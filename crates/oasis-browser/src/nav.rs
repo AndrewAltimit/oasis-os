@@ -17,6 +17,11 @@ pub struct BrowserHistoryEntry {
     pub scroll_y: i32,
     pub reader_mode: bool,
     pub timestamp: u64,
+    /// The page whose link, form or script opened this one; `None` when
+    /// the user did (URL bar, bookmark, home). Reloading the entry or
+    /// returning to it repeats the request on that page's behalf, so
+    /// `SameSite` cookies stay withheld.
+    pub initiator: Option<String>,
 }
 
 /// A bookmark.
@@ -64,6 +69,7 @@ impl NavigationController {
             scroll_y: 0,
             reader_mode: false,
             timestamp: 0,
+            initiator: None,
         });
     }
 
@@ -102,6 +108,32 @@ impl NavigationController {
     /// Get the current page title, if any.
     pub fn current_title(&self) -> Option<&str> {
         self.current.as_ref().map(|e| e.title.as_str())
+    }
+
+    /// The current entry's [`BrowserHistoryEntry::initiator`].
+    pub fn current_initiator(&self) -> Option<&str> {
+        self.current.as_ref()?.initiator.as_deref()
+    }
+
+    /// Set the current entry's [`BrowserHistoryEntry::initiator`].
+    pub fn set_initiator(&mut self, initiator: Option<String>) {
+        if let Some(entry) = self.current.as_mut() {
+            entry.initiator = initiator;
+        }
+    }
+
+    /// The current page as the initiator of a navigation it starts. The
+    /// browser's own bookmarks and history pages act for the user.
+    pub fn page_as_initiator(&self) -> Option<String> {
+        const OWN_PAGES: [&str; 4] = [
+            "vfs://bookmarks",
+            "oasis://bookmarks",
+            "vfs://history",
+            "oasis://history",
+        ];
+        self.current_url()
+            .filter(|url| !OWN_PAGES.contains(url))
+            .map(String::from)
     }
 
     /// Update the current page's scroll position (for restoring

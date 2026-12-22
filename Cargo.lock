@@ -1323,7 +1323,9 @@ dependencies = [
  "oasis-net",
  "oasis-types",
  "oasis-vfs",
+ "rcgen",
  "rustc-hash 2.1.1",
+ "rustls",
  "web-time",
 ]
 

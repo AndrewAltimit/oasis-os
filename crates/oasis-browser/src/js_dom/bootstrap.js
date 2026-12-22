@@ -532,13 +532,13 @@
       getPropertyValue: function(p) { return __oasis_style_get(nid, p); }
     }, {
       set: function(target, prop, value) {
-        if (prop === 'cssText') __oasis_setattr(nid, 'style', String(value));
+        if (prop === 'cssText') __oasis_style_set_text(nid, String(value));
         else if (typeof prop === 'string') __oasis_style_set(nid, kebab(prop), String(value));
         return true;
       },
       get: function(target, prop) {
         if (typeof target[prop] === 'function') return target[prop];
-        if (prop === 'cssText') return __oasis_getattr(nid, 'style') || '';
+        if (prop === 'cssText') return __oasis_style_text(nid);
         if (typeof prop === 'string') return __oasis_style_get(nid, kebab(prop));
         return undefined;
       }

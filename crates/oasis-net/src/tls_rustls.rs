@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use rustls::ClientConfig;
@@ -43,6 +44,8 @@ static SHARED_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
 #[derive(Clone)]
 pub struct RustlsTlsProvider {
     config: Arc<ClientConfig>,
+    /// [`TlsProvider::settings_id`] of `config` (0 = `SHARED_CONFIG`).
+    settings_id: u64,
 }
 
 impl RustlsTlsProvider {
@@ -54,6 +57,18 @@ impl RustlsTlsProvider {
     pub fn new() -> Self {
         Self {
             config: Arc::clone(&SHARED_CONFIG),
+            settings_id: 0,
+        }
+    }
+
+    /// Build a provider from a custom client configuration, e.g. one that
+    /// trusts a private CA. Connections made through it are only reused
+    /// by it and its clones.
+    pub fn with_config(config: Arc<ClientConfig>) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        Self {
+            config,
+            settings_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
 }
@@ -110,6 +125,10 @@ impl TlsProvider for RustlsTlsProvider {
             stream: Box::new(stream),
             alpn,
         })
+    }
+
+    fn settings_id(&self) -> Option<u64> {
+        Some(self.settings_id)
     }
 }
 

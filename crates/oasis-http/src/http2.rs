@@ -1,16 +1,17 @@
-//! Minimal synchronous HTTP/2 client (RFC 9113) — just enough to
-//! complete a single request on a freshly-opened TLS connection where
+//! Minimal synchronous HTTP/2 client (RFC 9113) for TLS connections where
 //! ALPN selected `h2`.
 //!
 //! Scope:
 //!
-//! * One request per connection. No multiplexing.
+//! * One request at a time per connection, each on its own stream
+//!   ([`H2Session`]); no multiplexing.
 //! * Request bodies up to the caller's limit, streamed out respecting
-//!   the initial flow-control window.
+//!   the initial flow-control window; only on a connection's first
+//!   request, so the peer's window never needs tracking.
 //! * Response bodies up to 8 MB (same cap as the HTTP/1.1 path),
 //!   streamed back as DATA frames. Flow control is handled by
 //!   opening a generous initial window and sending `WINDOW_UPDATE`
-//!   after every DATA frame to keep traffic flowing.
+//!   for every DATA frame to keep traffic flowing.
 //! * Full HPACK decode for server headers; encoder uses the simple
 //!   literal-without-indexing path (see the `hpack` sibling module).
 //! * Gracefully declines server push by RST_STREAM'ing any
@@ -20,7 +21,8 @@
 //! they add complexity without meaningfully improving "can this page
 //! load on our browser" compatibility.
 
-use std::io::{Read, Write};
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
 
 use oasis_types::error::{OasisError, Result};
 
@@ -177,55 +179,167 @@ fn write_all<W: Write>(w: &mut W, data: &[u8]) -> Result<()> {
 
 // --- Public entry point ---------------------------------------------
 
-/// Execute a single HTTP/2 request on an already-open TLS stream.
+/// Unread bytes a server may send on an idle connection before it is
+/// given up instead of buffered (it has no reason to send more than a few
+/// control frames).
+const MAX_IDLE_BYTES: usize = 16 * 1024;
+
+/// Client side of one HTTP/2 connection, used for one request at a time.
 ///
-/// The stream must have just completed the TLS handshake with ALPN
-/// having selected `h2`. This function writes the HTTP/2 connection
-/// preface, completes the SETTINGS exchange, sends the request, and
-/// reads frames until the server closes the request stream. On return,
-/// the stream is in an indeterminate state — the caller should not
-/// attempt to reuse it for another request without re-running the full
-/// preface, so most callers drop the stream after a single request.
-pub fn h2_request<S: Read + Write>(
-    stream: &mut S,
-    method: &str,
-    url: &Url,
-    body: Option<&[u8]>,
-    extra_headers: &[(&str, &str)],
-) -> Result<HttpResponse> {
-    // 1. Send preface + initial SETTINGS.
-    write_all(stream, CLIENT_PREFACE)?;
-    send_initial_settings(stream)?;
+/// Holds everything that outlives a stream: the HPACK decoding table, the
+/// next stream id and the connection flow-control window. The transport is
+/// passed to each call and must always be the same one.
+pub struct H2Session {
+    /// Header table of the peer's encoder.
+    table: DynamicTable,
+    /// Stream id of the next request (client streams are odd).
+    next_stream_id: u32,
+    /// Bytes the peer sent while the connection was idle.
+    pending: VecDeque<u8>,
+    /// Received bytes not yet credited to the connection window. The end
+    /// of a response is credited with the next request, not at once: the
+    /// server may already have closed the connection.
+    uncredited: u32,
+    /// No further request may be sent on this connection.
+    closing: bool,
+    /// Response headers for the latest request have arrived.
+    response_started: bool,
+}
 
-    // 2. Bound request-body size. HTTP/2's default initial send window
-    //    is 64 KiB (RFC 9113 §6.9.2); anything bigger would need us to
-    //    track the peer's WINDOW_UPDATE frames, which isn't worth the
-    //    complexity for a single-request client.
-    if let Some(data) = body
-        && data.len() > 65_535
-    {
-        return Err(OasisError::Backend(
-            "HTTP/2: request body exceeds default send window".into(),
-        ));
+impl Default for H2Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl H2Session {
+    /// State for a connection that just completed its TLS handshake with
+    /// ALPN having selected `h2`.
+    pub fn new() -> Self {
+        Self {
+            table: DynamicTable::new(HEADER_TABLE_SIZE),
+            next_stream_id: 1,
+            pending: VecDeque::new(),
+            uncredited: 0,
+            closing: false,
+            response_started: false,
+        }
     }
 
-    // 3. Build and send HEADERS frame for stream 1. We fragment into
-    //    CONTINUATION frames if the block exceeds the default
-    //    MAX_FRAME_SIZE (16 KiB is HTTP/2's floor and also the peer's
-    //    initial limit before SETTINGS arrives).
-    let header_block = encode_request_headers(method, url, body.map(|b| b.len()), extra_headers);
-    let end_stream = body.is_none();
-    write_header_block(stream, &header_block, 1, end_stream)?;
-
-    // 4. If there's a body, send it as DATA frames of at most the
-    //    default MAX_FRAME_SIZE (the peer's SETTINGS may not have
-    //    arrived yet), END_STREAM on the last.
-    if let Some(data) = body {
-        write_body(stream, data, 1)?;
+    /// Whether another request may follow the last one, which succeeded.
+    pub fn is_reusable(&self) -> bool {
+        !self.closing && self.next_stream_id < 1 << 31
     }
 
-    // 5. Drive the read loop.
-    read_response(stream)
+    /// Whether the peer began to answer the latest request. If it did not,
+    /// a failed request with a safe method may be sent again.
+    pub fn response_started(&self) -> bool {
+        self.response_started
+    }
+
+    /// Whether the idle connection is still open for requests. `stream`
+    /// must be non-blocking. Frames that arrived meanwhile are kept for
+    /// the next request to process.
+    pub(super) fn is_quiet(&mut self, stream: &mut impl Read) -> bool {
+        let mut buf = [0u8; 1024];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => return false,
+                Ok(n) if self.pending.len() + n <= MAX_IDLE_BYTES => {
+                    self.pending.extend(&buf[..n]);
+                },
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                _ => return false,
+            }
+        }
+        // A GOAWAY ends the connection: don't start a request on it.
+        let mut frames: &[u8] = self.pending.make_contiguous();
+        while let Ok(fh) = read_frame_header(&mut frames) {
+            if fh.frame_type == FRAME_GOAWAY {
+                return false;
+            }
+            frames = frames.get(fh.length as usize..).unwrap_or_default();
+        }
+        true
+    }
+
+    /// Send a request on the next stream (the first one is preceded by the
+    /// connection preface) and read frames until the server ends the
+    /// stream. After an error the connection must be dropped.
+    pub fn request<S: Read + Write>(
+        &mut self,
+        stream: &mut S,
+        method: &str,
+        url: &Url,
+        body: Option<&[u8]>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<HttpResponse> {
+        self.response_started = false;
+
+        // HTTP/2's default initial send window is 64 KiB (RFC 9113
+        // §6.9.2), per stream and for the connection as a whole; anything
+        // bigger would need us to track the peer's WINDOW_UPDATE frames.
+        if let Some(data) = body
+            && (data.len() > 65_535 || self.next_stream_id != 1)
+        {
+            return Err(OasisError::Backend(
+                "HTTP/2: request body exceeds default send window".into(),
+            ));
+        }
+
+        // Everything goes out in one write: one TLS record, and no small
+        // segments waiting for ACKs.
+        let mut out = Vec::new();
+        if self.next_stream_id == 1 {
+            write_all(&mut out, CLIENT_PREFACE)?;
+            send_initial_settings(&mut out)?;
+        }
+        if self.uncredited > 0 {
+            send_window_update(&mut out, 0, std::mem::take(&mut self.uncredited))?;
+        }
+        let stream_id = self.next_stream_id;
+        self.next_stream_id += 2;
+        // HEADERS are fragmented into CONTINUATION frames if the block
+        // exceeds the default MAX_FRAME_SIZE (16 KiB is HTTP/2's floor and
+        // also the peer's initial limit before SETTINGS arrives).
+        let header_block =
+            encode_request_headers(method, url, body.map(|b| b.len()), extra_headers);
+        write_header_block(&mut out, &header_block, stream_id, body.is_none())?;
+        // The body goes out as DATA frames of at most the default
+        // MAX_FRAME_SIZE, END_STREAM on the last.
+        if let Some(data) = body {
+            write_body(&mut out, data, stream_id)?;
+        }
+        write_all(stream, &out)?;
+
+        self.read_response(stream, stream_id)
+    }
+}
+
+/// A transport whose reads first drain the bytes received while idle.
+struct Resumed<'a, S> {
+    pending: VecDeque<u8>,
+    stream: &'a mut S,
+}
+
+impl<S: Read> Read for Resumed<'_, S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pending.is_empty() {
+            self.stream.read(buf)
+        } else {
+            self.pending.read(buf)
+        }
+    }
+}
+
+impl<S: Write> Write for Resumed<'_, S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Write a HEADERS frame, splitting into CONTINUATION frames if the
@@ -312,7 +426,8 @@ fn send_initial_settings<W: Write>(w: &mut W) -> Result<()> {
         SETTINGS_MAX_HEADER_LIST_SIZE,
         MAX_HEADER_LIST_SIZE as u32,
     );
-    // Only one concurrent stream (we only ever open stream 1).
+    // Only one concurrent stream (push is off, and we never have two
+    // requests in flight).
     push_setting(&mut payload, SETTINGS_MAX_CONCURRENT_STREAMS, 1);
 
     write_frame_header(w, payload.len() as u32, FRAME_SETTINGS, 0, 0)?;
@@ -451,373 +566,396 @@ fn is_connection_specific(name: &str) -> bool {
 
 // --- Response read loop ---------------------------------------------
 
-fn read_response<S: Read + Write>(stream: &mut S) -> Result<HttpResponse> {
-    let mut table = DynamicTable::new(HEADER_TABLE_SIZE);
-    let mut header_buf: Vec<u8> = Vec::new();
-    let mut waiting_continuation = false;
-
-    let mut response_headers: Option<Vec<(String, String)>> = None;
-    let mut body: Vec<u8> = Vec::new();
-    let mut stream_closed = false;
-
-    // Deadline to bound the read loop in case the server misbehaves.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let mut idle_frames = 0u32;
-
-    // Keep reading while the request stream is still open, or while
-    // we're still stitching CONTINUATION frames together (END_STREAM
-    // can arrive on the HEADERS frame before END_HEADERS completes
-    // the block, and we must still read the CONTINUATIONs).
-    while !stream_closed || waiting_continuation {
-        if std::time::Instant::now() > deadline {
-            return Err(OasisError::Backend("HTTP/2 response timed out".into()));
-        }
-
-        let fh = read_frame_header(stream)?;
-        // RFC 9113 §4.2: a frame larger than our advertised
-        // SETTINGS_MAX_FRAME_SIZE is a FRAME_SIZE_ERROR. Checked on the
-        // header, before the payload is allocated.
-        if fh.length > MAX_FRAME_SIZE {
-            let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
-            return Err(OasisError::Backend(
-                format!("HTTP/2 frame too large: {}", fh.length).into(),
-            ));
-        }
-        if waiting_continuation && fh.frame_type != FRAME_CONTINUATION {
-            let _ = send_goaway(stream, 1, ERROR_CODE_PROTOCOL_ERROR);
-            return Err(OasisError::Backend(
-                "HTTP/2: expected CONTINUATION frame".into(),
-            ));
-        }
-
-        // Read payload.
-        let mut payload = vec![0u8; fh.length as usize];
-        read_exact(stream, &mut payload)?;
-
-        let progress = match fh.frame_type {
-            FRAME_HEADERS | FRAME_CONTINUATION => fh.stream_id == 1,
-            FRAME_DATA => {
-                fh.stream_id == 1 && (!payload.is_empty() || fh.flags & FLAG_END_STREAM != 0)
-            },
-            FRAME_RST_STREAM | FRAME_GOAWAY => true,
-            _ => false,
+impl H2Session {
+    /// Read frames until stream `stream_id` ends.
+    fn read_response<S: Read + Write>(
+        &mut self,
+        transport: &mut S,
+        stream_id: u32,
+    ) -> Result<HttpResponse> {
+        let stream = &mut Resumed {
+            pending: std::mem::take(&mut self.pending),
+            stream: transport,
         };
-        if !progress {
-            idle_frames += 1;
-            if idle_frames > MAX_IDLE_FRAMES {
-                let _ = send_goaway(stream, 1, ERROR_CODE_ENHANCE_YOUR_CALM);
-                return Err(OasisError::Backend(
-                    "HTTP/2: too many frames without response progress".into(),
-                ));
+        let mut header_buf: Vec<u8> = Vec::new();
+        let mut waiting_continuation = false;
+
+        let mut response_headers: Option<Vec<(String, String)>> = None;
+        let mut body: Vec<u8> = Vec::new();
+        let mut stream_closed = false;
+
+        // Deadline to bound the read loop in case the server misbehaves.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut idle_frames = 0u32;
+
+        // Keep reading while the request stream is still open, or while
+        // we're still stitching CONTINUATION frames together (END_STREAM
+        // can arrive on the HEADERS frame before END_HEADERS completes
+        // the block, and we must still read the CONTINUATIONs).
+        while !stream_closed || waiting_continuation {
+            if std::time::Instant::now() > deadline {
+                return Err(OasisError::Backend("HTTP/2 response timed out".into()));
             }
-        }
 
-        match fh.frame_type {
-            FRAME_SETTINGS => {
-                // SETTINGS, like PING, is connection-level and MUST
-                // carry stream_id == 0 (RFC 9113 §6.5).
-                if fh.stream_id != 0 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend(
-                        "HTTP/2: SETTINGS on non-zero stream".into(),
-                    ));
-                }
-                if fh.flags & FLAG_ACK != 0 {
-                    // Server ACK'd our settings. RFC 9113 §6.5:
-                    // "Receipt of a SETTINGS frame with the ACK flag
-                    //  set and a length field value other than 0 MUST
-                    //  be treated as a connection error of type
-                    //  FRAME_SIZE_ERROR."
-                    if !payload.is_empty() {
-                        let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
-                        return Err(OasisError::Backend(
-                            "HTTP/2: SETTINGS ACK with non-empty payload".into(),
-                        ));
-                    }
-                } else {
-                    if !payload.len().is_multiple_of(6) {
-                        let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
-                        return Err(OasisError::Backend(
-                            "HTTP/2: malformed SETTINGS frame".into(),
-                        ));
-                    }
-                    // Walk the 6-byte entries. We only care about a
-                    // handful; everything else we accept silently.
-                    // RFC 9113 §6.5.2 gives the legal bounds and
-                    // requires FLOW_CONTROL_ERROR / PROTOCOL_ERROR on
-                    // out-of-range values.
-                    let mut i = 0;
-                    while i + 6 <= payload.len() {
-                        let id = u16::from_be_bytes([payload[i], payload[i + 1]]);
-                        let val = u32::from_be_bytes([
-                            payload[i + 2],
-                            payload[i + 3],
-                            payload[i + 4],
-                            payload[i + 5],
-                        ]);
-                        i += 6;
-                        match id {
-                            SETTINGS_INITIAL_WINDOW_SIZE if val > 0x7fff_ffff => {
-                                let _ = send_goaway(stream, 0, ERROR_CODE_FLOW_CONTROL_ERROR);
-                                return Err(OasisError::Backend(
-                                    "HTTP/2: FLOW_CONTROL_ERROR on INITIAL_WINDOW_SIZE".into(),
-                                ));
-                            },
-                            SETTINGS_MAX_FRAME_SIZE if !(16_384..=16_777_215).contains(&val) => {
-                                let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                                return Err(OasisError::Backend(
-                                    "HTTP/2: PROTOCOL_ERROR on MAX_FRAME_SIZE".into(),
-                                ));
-                            },
-                            SETTINGS_ENABLE_PUSH if val > 1 => {
-                                let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                                return Err(OasisError::Backend(
-                                    "HTTP/2: PROTOCOL_ERROR on ENABLE_PUSH".into(),
-                                ));
-                            },
-                            _ => {},
-                        }
-                    }
-                    send_settings_ack(stream)?;
-                }
-            },
-            FRAME_HEADERS => {
-                if fh.stream_id == 0 {
-                    // HEADERS on the connection stream is a protocol
-                    // error (RFC 9113 §6.2). RST_STREAM on 0 is itself
-                    // illegal, so we must escalate to a connection
-                    // error via GOAWAY.
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend("HTTP/2: HEADERS on stream 0".into()));
-                }
-                if fh.stream_id != 1 {
-                    // Stray frame on an unknown stream — reset it.
-                    send_rst_stream(stream, fh.stream_id, ERROR_CODE_CANCEL)?;
-                    continue;
-                }
-                let block = strip_headers_padding_and_priority(&payload, fh.flags)?;
-                extend_header_block(stream, &mut header_buf, block)?;
-
-                if fh.flags & FLAG_END_HEADERS != 0 {
-                    let headers = decode_header_block(stream, &header_buf, &mut table)?;
-                    keep_final_headers(&mut response_headers, headers);
-                    header_buf.clear();
-                    waiting_continuation = false;
-                } else {
-                    waiting_continuation = true;
-                }
-
-                if fh.flags & FLAG_END_STREAM != 0 {
-                    stream_closed = true;
-                }
-            },
-            FRAME_CONTINUATION => {
-                if fh.stream_id != 1 || !waiting_continuation {
-                    let _ = send_goaway(stream, 1, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend(
-                        "HTTP/2: unexpected CONTINUATION".into(),
-                    ));
-                }
-                extend_header_block(stream, &mut header_buf, &payload)?;
-                if fh.flags & FLAG_END_HEADERS != 0 {
-                    let headers = decode_header_block(stream, &header_buf, &mut table)?;
-                    keep_final_headers(&mut response_headers, headers);
-                    header_buf.clear();
-                    waiting_continuation = false;
-                }
-            },
-            FRAME_DATA => {
-                if fh.stream_id == 0 {
-                    // DATA on stream 0 is a connection-level protocol
-                    // error (RFC 9113 §6.1). Same escalation as above.
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend("HTTP/2: DATA on stream 0".into()));
-                }
-                if fh.stream_id != 1 {
-                    // The bytes still used up connection-level window.
-                    if !payload.is_empty() {
-                        send_window_update(stream, 0, fh.length)?;
-                    }
-                    send_rst_stream(stream, fh.stream_id, ERROR_CODE_CANCEL)?;
-                    continue;
-                }
-                let data = strip_data_padding(&payload, fh.flags)?;
-                if body.len() + data.len() > MAX_BODY_SIZE {
-                    send_rst_stream(stream, 1, ERROR_CODE_CANCEL)?;
-                    send_goaway(stream, 1, ERROR_CODE_CANCEL)?;
-                    return Err(OasisError::Backend(
-                        "HTTP/2 response body exceeds 8 MB limit".into(),
-                    ));
-                }
-                body.extend_from_slice(data);
-
-                // Replenish the flow-control window (both connection
-                // and stream) so the server can keep sending. The whole
-                // payload counts, padding included (RFC 9113 §6.1):
-                // crediting only the data let a padding-heavy server
-                // drain the window and stall until the deadline.
-                if !payload.is_empty() && fh.flags & FLAG_END_STREAM == 0 {
-                    send_window_update(stream, 0, fh.length)?;
-                    send_window_update(stream, 1, fh.length)?;
-                }
-
-                if fh.flags & FLAG_END_STREAM != 0 {
-                    stream_closed = true;
-                }
-            },
-            FRAME_WINDOW_UPDATE if payload.len() != 4 => {
+            let fh = read_frame_header(stream)?;
+            // RFC 9113 §4.2: a frame larger than our advertised
+            // SETTINGS_MAX_FRAME_SIZE is a FRAME_SIZE_ERROR. Checked on the
+            // header, before the payload is allocated.
+            if fh.length > MAX_FRAME_SIZE {
                 let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
                 return Err(OasisError::Backend(
-                    "HTTP/2: WINDOW_UPDATE payload not 4 bytes".into(),
+                    format!("HTTP/2 frame too large: {}", fh.length).into(),
                 ));
-            },
-            FRAME_WINDOW_UPDATE => {
-                // We don't track our send window precisely — request
-                // bodies are capped at 65k above, so updates are moot.
-            },
-            FRAME_PING => {
-                // RFC 9113 §6.7 — PING is a connection-level frame and
-                // MUST carry stream_id == 0. Anything else is a
-                // connection error.
-                if fh.stream_id != 0 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend(
-                        "HTTP/2: PING on non-zero stream".into(),
-                    ));
-                }
-                if payload.len() != 8 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
-                    return Err(OasisError::Backend("HTTP/2: malformed PING".into()));
-                }
-                if fh.flags & FLAG_ACK == 0 {
-                    let mut op = [0u8; 8];
-                    op.copy_from_slice(&payload);
-                    send_ping_ack(stream, &op)?;
-                }
-            },
-            FRAME_RST_STREAM => {
-                // RFC 9113 §6.4 — RST_STREAM on stream 0 is a
-                // connection error. We cannot reply with RST_STREAM on
-                // 0 (also illegal); escalate to GOAWAY.
-                if fh.stream_id == 0 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend("HTTP/2: RST_STREAM on stream 0".into()));
-                }
-                if payload.len() != 4 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
-                    return Err(OasisError::Backend(
-                        "HTTP/2: RST_STREAM payload not 4 bytes".into(),
-                    ));
-                }
-                if fh.stream_id == 1 {
-                    let code = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                    return Err(OasisError::Backend(
-                        format!("HTTP/2 stream reset by peer, code={code}").into(),
-                    ));
-                }
-            },
-            // If the request stream was already fully received we're
-            // fine; otherwise bail out.
-            FRAME_GOAWAY if !stream_closed => {
-                let code = if payload.len() >= 8 {
-                    u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]])
-                } else {
-                    0
-                };
-                return Err(OasisError::Backend(
-                    format!("HTTP/2 GOAWAY from peer, code={code}").into(),
-                ));
-            },
-            FRAME_PUSH_PROMISE => {
-                // RFC 9113 §6.6 — we sent ENABLE_PUSH=0, so this is a
-                // protocol error. Reject cleanly. The promised stream
-                // ID lives after any PADDED byte, so strip padding
-                // before indexing.
-                let body_slice = if fh.flags & FLAG_PADDED != 0 {
-                    if payload.is_empty() {
-                        return Err(OasisError::Backend(
-                            "HTTP/2: PUSH_PROMISE PADDED with empty frame".into(),
-                        ));
-                    }
-                    let pad_len = payload[0] as usize;
-                    if 1 + pad_len > payload.len() {
-                        return Err(OasisError::Backend(
-                            "HTTP/2: PUSH_PROMISE pad_len too large".into(),
-                        ));
-                    }
-                    &payload[1..payload.len() - pad_len]
-                } else {
-                    &payload[..]
-                };
-                // A PUSH_PROMISE that doesn't carry the 4-byte promised
-                // stream ID is malformed — treat as a connection-level
-                // protocol error (RFC 9113 §6.6).
-                if body_slice.len() < 4 {
-                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
-                    return Err(OasisError::Backend(
-                        "HTTP/2: PUSH_PROMISE too short for promised stream ID".into(),
-                    ));
-                }
-                let promised = u32::from_be_bytes([
-                    body_slice[0] & 0x7f,
-                    body_slice[1],
-                    body_slice[2],
-                    body_slice[3],
-                ]);
-                if promised == 0 {
-                    send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR)?;
-                    return Err(OasisError::Backend(
-                        "HTTP/2: PUSH_PROMISE with promised stream 0".into(),
-                    ));
-                }
-                send_rst_stream(stream, promised, ERROR_CODE_REFUSED_STREAM)?;
-            },
-            FRAME_PRIORITY => {
-                // Deprecated in RFC 9113 but still legal. Ignore.
-            },
-            _ => {
-                // Unknown frame types must be ignored (RFC 9113 §4.1).
-            },
-        }
-    }
-
-    let headers = response_headers
-        .ok_or_else(|| OasisError::Backend("HTTP/2: stream ended without headers".into()))?;
-
-    // Extract :status, strip pseudo-headers from the rest.
-    let mut status_code: u16 = 0;
-    let mut regular: Vec<(String, String)> = Vec::with_capacity(headers.len());
-    for (name, value) in headers {
-        if let Some(stripped) = name.strip_prefix(':') {
-            if stripped == "status" {
-                status_code = value.parse().unwrap_or(0);
             }
-            // Other pseudo-headers (RFC 9113 §8.3.1 lists none for
-            // responses) are dropped.
-            continue;
+            if waiting_continuation && fh.frame_type != FRAME_CONTINUATION {
+                let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                return Err(OasisError::Backend(
+                    "HTTP/2: expected CONTINUATION frame".into(),
+                ));
+            }
+
+            // Read payload.
+            let mut payload = vec![0u8; fh.length as usize];
+            read_exact(stream, &mut payload)?;
+
+            let progress = match fh.frame_type {
+                FRAME_HEADERS | FRAME_CONTINUATION => fh.stream_id == stream_id,
+                FRAME_DATA => {
+                    fh.stream_id == stream_id
+                        && (!payload.is_empty() || fh.flags & FLAG_END_STREAM != 0)
+                },
+                FRAME_RST_STREAM | FRAME_GOAWAY => true,
+                _ => false,
+            };
+            if !progress {
+                idle_frames += 1;
+                if idle_frames > MAX_IDLE_FRAMES {
+                    let _ = send_goaway(stream, 0, ERROR_CODE_ENHANCE_YOUR_CALM);
+                    return Err(OasisError::Backend(
+                        "HTTP/2: too many frames without response progress".into(),
+                    ));
+                }
+            }
+
+            match fh.frame_type {
+                FRAME_SETTINGS => {
+                    // SETTINGS, like PING, is connection-level and MUST
+                    // carry stream_id == 0 (RFC 9113 §6.5).
+                    if fh.stream_id != 0 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend(
+                            "HTTP/2: SETTINGS on non-zero stream".into(),
+                        ));
+                    }
+                    if fh.flags & FLAG_ACK != 0 {
+                        // Server ACK'd our settings. RFC 9113 §6.5:
+                        // "Receipt of a SETTINGS frame with the ACK flag
+                        //  set and a length field value other than 0 MUST
+                        //  be treated as a connection error of type
+                        //  FRAME_SIZE_ERROR."
+                        if !payload.is_empty() {
+                            let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                            return Err(OasisError::Backend(
+                                "HTTP/2: SETTINGS ACK with non-empty payload".into(),
+                            ));
+                        }
+                    } else {
+                        if !payload.len().is_multiple_of(6) {
+                            let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                            return Err(OasisError::Backend(
+                                "HTTP/2: malformed SETTINGS frame".into(),
+                            ));
+                        }
+                        // Walk the 6-byte entries. We only care about a
+                        // handful; everything else we accept silently.
+                        // RFC 9113 §6.5.2 gives the legal bounds and
+                        // requires FLOW_CONTROL_ERROR / PROTOCOL_ERROR on
+                        // out-of-range values.
+                        let mut i = 0;
+                        while i + 6 <= payload.len() {
+                            let id = u16::from_be_bytes([payload[i], payload[i + 1]]);
+                            let val = u32::from_be_bytes([
+                                payload[i + 2],
+                                payload[i + 3],
+                                payload[i + 4],
+                                payload[i + 5],
+                            ]);
+                            i += 6;
+                            match id {
+                                SETTINGS_INITIAL_WINDOW_SIZE if val > 0x7fff_ffff => {
+                                    let _ = send_goaway(stream, 0, ERROR_CODE_FLOW_CONTROL_ERROR);
+                                    return Err(OasisError::Backend(
+                                        "HTTP/2: FLOW_CONTROL_ERROR on INITIAL_WINDOW_SIZE".into(),
+                                    ));
+                                },
+                                SETTINGS_MAX_FRAME_SIZE
+                                    if !(16_384..=16_777_215).contains(&val) =>
+                                {
+                                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                                    return Err(OasisError::Backend(
+                                        "HTTP/2: PROTOCOL_ERROR on MAX_FRAME_SIZE".into(),
+                                    ));
+                                },
+                                SETTINGS_ENABLE_PUSH if val > 1 => {
+                                    let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                                    return Err(OasisError::Backend(
+                                        "HTTP/2: PROTOCOL_ERROR on ENABLE_PUSH".into(),
+                                    ));
+                                },
+                                SETTINGS_MAX_CONCURRENT_STREAMS if val == 0 => self.closing = true,
+                                _ => {},
+                            }
+                        }
+                        send_settings_ack(stream)?;
+                    }
+                },
+                FRAME_HEADERS => {
+                    if fh.stream_id == 0 {
+                        // HEADERS on the connection stream is a protocol
+                        // error (RFC 9113 §6.2). RST_STREAM on 0 is itself
+                        // illegal, so we must escalate to a connection
+                        // error via GOAWAY.
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend("HTTP/2: HEADERS on stream 0".into()));
+                    }
+                    if fh.stream_id != stream_id {
+                        // Stray frame on an unknown stream: reset it. Its
+                        // block is not decoded, so the HPACK table is out of
+                        // sync from here on.
+                        self.closing = true;
+                        send_rst_stream(stream, fh.stream_id, ERROR_CODE_CANCEL)?;
+                        continue;
+                    }
+                    self.response_started = true;
+                    let block = strip_headers_padding_and_priority(&payload, fh.flags)?;
+                    extend_header_block(stream, &mut header_buf, block)?;
+
+                    if fh.flags & FLAG_END_HEADERS != 0 {
+                        let headers = decode_header_block(stream, &header_buf, &mut self.table)?;
+                        keep_final_headers(&mut response_headers, headers);
+                        header_buf.clear();
+                        waiting_continuation = false;
+                    } else {
+                        waiting_continuation = true;
+                    }
+
+                    if fh.flags & FLAG_END_STREAM != 0 {
+                        stream_closed = true;
+                    }
+                },
+                FRAME_CONTINUATION => {
+                    if fh.stream_id != stream_id || !waiting_continuation {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend(
+                            "HTTP/2: unexpected CONTINUATION".into(),
+                        ));
+                    }
+                    extend_header_block(stream, &mut header_buf, &payload)?;
+                    if fh.flags & FLAG_END_HEADERS != 0 {
+                        let headers = decode_header_block(stream, &header_buf, &mut self.table)?;
+                        keep_final_headers(&mut response_headers, headers);
+                        header_buf.clear();
+                        waiting_continuation = false;
+                    }
+                },
+                FRAME_DATA => {
+                    if fh.stream_id == 0 {
+                        // DATA on stream 0 is a connection-level protocol
+                        // error (RFC 9113 §6.1). Same escalation as above.
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend("HTTP/2: DATA on stream 0".into()));
+                    }
+                    if fh.stream_id != stream_id {
+                        // The bytes still used up connection-level window.
+                        if !payload.is_empty() {
+                            send_window_update(stream, 0, fh.length)?;
+                        }
+                        send_rst_stream(stream, fh.stream_id, ERROR_CODE_CANCEL)?;
+                        continue;
+                    }
+                    let data = strip_data_padding(&payload, fh.flags)?;
+                    if body.len() + data.len() > MAX_BODY_SIZE {
+                        send_rst_stream(stream, stream_id, ERROR_CODE_CANCEL)?;
+                        send_goaway(stream, 0, ERROR_CODE_CANCEL)?;
+                        return Err(OasisError::Backend(
+                            "HTTP/2 response body exceeds 8 MB limit".into(),
+                        ));
+                    }
+                    body.extend_from_slice(data);
+
+                    // Replenish the flow-control window (both connection
+                    // and stream) so the server can keep sending. The whole
+                    // payload counts, padding included (RFC 9113 §6.1):
+                    // crediting only the data let a padding-heavy server
+                    // drain the window and stall until the deadline.
+                    if fh.flags & FLAG_END_STREAM != 0 {
+                        self.uncredited += fh.length;
+                    } else if !payload.is_empty() {
+                        send_window_update(stream, 0, fh.length)?;
+                        send_window_update(stream, stream_id, fh.length)?;
+                    }
+
+                    if fh.flags & FLAG_END_STREAM != 0 {
+                        stream_closed = true;
+                    }
+                },
+                FRAME_WINDOW_UPDATE if payload.len() != 4 => {
+                    let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                    return Err(OasisError::Backend(
+                        "HTTP/2: WINDOW_UPDATE payload not 4 bytes".into(),
+                    ));
+                },
+                FRAME_WINDOW_UPDATE => {
+                    // We don't track our send window precisely — request
+                    // bodies are capped at 65k above, so updates are moot.
+                },
+                FRAME_PING => {
+                    // RFC 9113 §6.7 — PING is a connection-level frame and
+                    // MUST carry stream_id == 0. Anything else is a
+                    // connection error.
+                    if fh.stream_id != 0 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend(
+                            "HTTP/2: PING on non-zero stream".into(),
+                        ));
+                    }
+                    if payload.len() != 8 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                        return Err(OasisError::Backend("HTTP/2: malformed PING".into()));
+                    }
+                    if fh.flags & FLAG_ACK == 0 {
+                        let mut op = [0u8; 8];
+                        op.copy_from_slice(&payload);
+                        send_ping_ack(stream, &op)?;
+                    }
+                },
+                FRAME_RST_STREAM => {
+                    // RFC 9113 §6.4 — RST_STREAM on stream 0 is a
+                    // connection error. We cannot reply with RST_STREAM on
+                    // 0 (also illegal); escalate to GOAWAY.
+                    if fh.stream_id == 0 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend("HTTP/2: RST_STREAM on stream 0".into()));
+                    }
+                    if payload.len() != 4 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                        return Err(OasisError::Backend(
+                            "HTTP/2: RST_STREAM payload not 4 bytes".into(),
+                        ));
+                    }
+                    if fh.stream_id == stream_id {
+                        let code =
+                            u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                        return Err(OasisError::Backend(
+                            format!("HTTP/2 stream reset by peer, code={code}").into(),
+                        ));
+                    }
+                },
+                FRAME_GOAWAY => {
+                    // No new streams on this connection, but the server still
+                    // finishes those up to `last_stream`: nginx announces its
+                    // `keepalive_requests` limit this way ahead of a normal
+                    // response. Later streams were not acted upon.
+                    self.closing = true;
+                    let (Some(last), Some(code)) = (payload.first_chunk(), payload.get(4..8))
+                    else {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_FRAME_SIZE_ERROR);
+                        return Err(OasisError::Backend("HTTP/2: malformed GOAWAY".into()));
+                    };
+                    let last_stream = u32::from_be_bytes(*last) & 0x7fff_ffff;
+                    if last_stream < stream_id || code != ERROR_CODE_NO_ERROR.to_be_bytes() {
+                        return Err(OasisError::Backend(
+                            format!("HTTP/2 GOAWAY from peer, code={code:?}").into(),
+                        ));
+                    }
+                },
+                FRAME_PUSH_PROMISE => {
+                    // RFC 9113 §6.6 — we sent ENABLE_PUSH=0, so this is a
+                    // protocol error. Reject cleanly. The promised stream
+                    // ID lives after any PADDED byte, so strip padding
+                    // before indexing.
+                    let body_slice = if fh.flags & FLAG_PADDED != 0 {
+                        if payload.is_empty() {
+                            return Err(OasisError::Backend(
+                                "HTTP/2: PUSH_PROMISE PADDED with empty frame".into(),
+                            ));
+                        }
+                        let pad_len = payload[0] as usize;
+                        if 1 + pad_len > payload.len() {
+                            return Err(OasisError::Backend(
+                                "HTTP/2: PUSH_PROMISE pad_len too large".into(),
+                            ));
+                        }
+                        &payload[1..payload.len() - pad_len]
+                    } else {
+                        &payload[..]
+                    };
+                    // A PUSH_PROMISE that doesn't carry the 4-byte promised
+                    // stream ID is malformed — treat as a connection-level
+                    // protocol error (RFC 9113 §6.6).
+                    if body_slice.len() < 4 {
+                        let _ = send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR);
+                        return Err(OasisError::Backend(
+                            "HTTP/2: PUSH_PROMISE too short for promised stream ID".into(),
+                        ));
+                    }
+                    let promised = u32::from_be_bytes([
+                        body_slice[0] & 0x7f,
+                        body_slice[1],
+                        body_slice[2],
+                        body_slice[3],
+                    ]);
+                    if promised == 0 {
+                        send_goaway(stream, 0, ERROR_CODE_PROTOCOL_ERROR)?;
+                        return Err(OasisError::Backend(
+                            "HTTP/2: PUSH_PROMISE with promised stream 0".into(),
+                        ));
+                    }
+                    send_rst_stream(stream, promised, ERROR_CODE_REFUSED_STREAM)?;
+                },
+                FRAME_PRIORITY => {
+                    // Deprecated in RFC 9113 but still legal. Ignore.
+                },
+                _ => {
+                    // Unknown frame types must be ignored (RFC 9113 §4.1).
+                },
+            }
         }
-        regular.push((name, value));
+
+        let headers = response_headers
+            .ok_or_else(|| OasisError::Backend("HTTP/2: stream ended without headers".into()))?;
+
+        // Extract :status, strip pseudo-headers from the rest.
+        let mut status_code: u16 = 0;
+        let mut regular: Vec<(String, String)> = Vec::with_capacity(headers.len());
+        for (name, value) in headers {
+            if let Some(stripped) = name.strip_prefix(':') {
+                if stripped == "status" {
+                    status_code = value.parse().unwrap_or(0);
+                }
+                // Other pseudo-headers (RFC 9113 §8.3.1 lists none for
+                // responses) are dropped.
+                continue;
+            }
+            regular.push((name, value));
+        }
+
+        if status_code == 0 {
+            return Err(OasisError::Backend(
+                "HTTP/2: response missing :status".into(),
+            ));
+        }
+
+        self.pending = std::mem::take(&mut stream.pending);
+
+        let body = super::http::decode_body(&regular, body)?;
+
+        Ok(HttpResponse {
+            status_code,
+            headers: regular,
+            body,
+        })
     }
-
-    if status_code == 0 {
-        return Err(OasisError::Backend(
-            "HTTP/2: response missing :status".into(),
-        ));
-    }
-
-    // Send a courteous GOAWAY so the peer knows we're done with the
-    // connection. Ignore errors — the response is already complete.
-    let _ = send_goaway(stream, 1, ERROR_CODE_NO_ERROR);
-
-    // Decode content-encoding using the shared HTTP/1.1 helper by
-    // going through `parse_response`. Easier: reuse `decode_body`.
-    let body = super::http::decode_body(&regular, body)?;
-
-    Ok(HttpResponse {
-        status_code,
-        headers: regular,
-        body,
-    })
 }
 
 /// Append a HEADERS / CONTINUATION fragment, refusing header blocks
@@ -827,7 +965,7 @@ fn read_response<S: Read + Write>(stream: &mut S) -> Result<HttpResponse> {
 /// `ENHANCE_YOUR_CALM`.
 fn extend_header_block<W: Write>(w: &mut W, header_buf: &mut Vec<u8>, frag: &[u8]) -> Result<()> {
     if header_buf.len() + frag.len() > MAX_HEADER_LIST_SIZE {
-        let _ = send_goaway(w, 1, ERROR_CODE_ENHANCE_YOUR_CALM);
+        let _ = send_goaway(w, 0, ERROR_CODE_ENHANCE_YOUR_CALM);
         return Err(OasisError::Backend(
             format!("HTTP/2: header block exceeds {MAX_HEADER_LIST_SIZE} bytes").into(),
         ));
@@ -861,7 +999,7 @@ fn decode_header_block<W: Write>(
     table: &mut DynamicTable,
 ) -> Result<Vec<(String, String)>> {
     decode_block_limited(block, table, HEADER_TABLE_SIZE, MAX_HEADER_LIST_SIZE).inspect_err(|_| {
-        let _ = send_goaway(w, 1, ERROR_CODE_COMPRESSION_ERROR);
+        let _ = send_goaway(w, 0, ERROR_CODE_COMPRESSION_ERROR);
     })
 }
 
@@ -919,6 +1057,17 @@ mod tests {
     use super::*;
 
     /// Frame types + error codes of every GOAWAY the client wrote.
+    /// One request on a new connection.
+    fn h2_request<S: Read + Write>(
+        stream: &mut S,
+        method: &str,
+        url: &Url,
+        body: Option<&[u8]>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<HttpResponse> {
+        H2Session::new().request(stream, method, url, body, extra_headers)
+    }
+
     fn goaway_codes(written: &[u8]) -> Vec<u32> {
         let mut codes = Vec::new();
         let mut i = CLIENT_PREFACE.len();
@@ -1087,8 +1236,12 @@ mod tests {
     /// Every frame the client wrote after the preface:
     /// `(type, flags, stream, payload)`.
     fn written_frames(written: &[u8]) -> Vec<(u8, u8, u32, Vec<u8>)> {
+        all_frames(&written[CLIENT_PREFACE.len()..])
+    }
+
+    fn all_frames(bytes: &[u8]) -> Vec<(u8, u8, u32, Vec<u8>)> {
         let mut frames = Vec::new();
-        let mut cursor = std::io::Cursor::new(&written[CLIENT_PREFACE.len()..]);
+        let mut cursor = std::io::Cursor::new(bytes);
         while let Ok(fh) = read_frame_header(&mut cursor) {
             let mut payload = vec![0; fh.length as usize];
             read_exact(&mut cursor, &mut payload).unwrap();
@@ -1736,5 +1889,127 @@ mod tests {
             "body suspiciously small: {} bytes",
             resp.body.len()
         );
+    }
+
+    /// A complete response on `stream_id`.
+    fn response_on(stream_id: u32, block: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut out = build_frame(FRAME_HEADERS, FLAG_END_HEADERS, stream_id, block);
+        out.extend(build_frame(FRAME_DATA, FLAG_END_STREAM, stream_id, body));
+        out
+    }
+
+    fn get(session: &mut H2Session, stream: &mut MemStream) -> Result<HttpResponse> {
+        let url = crate::Url::parse("https://example.com/").unwrap();
+        session.request(stream, "GET", &url, None, &[])
+    }
+
+    #[test]
+    fn session_carries_requests_on_successive_streams() {
+        // The first response adds `x-a: 1` to the HPACK table (literal
+        // with incremental indexing); the second refers to it (index 62).
+        let mut first = vec![0x88, 0x40];
+        first.extend(b"\x03x-a\x011");
+        let mut server = build_frame(FRAME_SETTINGS, 0, 0, &[]);
+        server.extend(response_on(1, &first, b"one"));
+        // A late frame for the finished stream must not disturb the next.
+        server.extend(build_frame(FRAME_RST_STREAM, 0, 1, &[0; 4]));
+        server.extend(response_on(3, &[0x88, 0x80 | 62], b"two"));
+        let mut stream = MemStream::new(server);
+        let mut session = H2Session::new();
+
+        assert_eq!(get(&mut session, &mut stream).unwrap().body, b"one");
+        assert!(session.is_reusable());
+        let sent = stream.written.len();
+        let resp = get(&mut session, &mut stream).unwrap();
+        assert_eq!(resp.body, b"two");
+        assert!(resp.headers.contains(&("x-a".into(), "1".into())));
+
+        // No GOAWAY, no second preface or SETTINGS; the window used by the
+        // first response's last frame is credited along with the request.
+        assert!(goaway_codes(&stream.written).is_empty());
+        let second: Vec<_> = all_frames(&stream.written[sent..])
+            .into_iter()
+            .map(|f| (f.0, f.2))
+            .collect();
+        assert_eq!(second, [(FRAME_WINDOW_UPDATE, 0), (FRAME_HEADERS, 3)]);
+    }
+
+    #[test]
+    fn graceful_goaway_finishes_the_response_but_ends_the_session() {
+        // last stream 1, NO_ERROR: our stream is still answered.
+        let goaway = |last: u32, code: u32| {
+            let mut payload = last.to_be_bytes().to_vec();
+            payload.extend(code.to_be_bytes());
+            build_frame(FRAME_GOAWAY, 0, 0, &payload)
+        };
+        let mut server = goaway(1, ERROR_CODE_NO_ERROR);
+        server.extend(response_on(1, &[0x88], b"bye"));
+        let mut session = H2Session::new();
+        let resp = get(&mut session, &mut MemStream::new(server)).unwrap();
+        assert_eq!(resp.body, b"bye");
+        assert!(!session.is_reusable());
+
+        // last stream 0: ours was not processed, so it may be retried.
+        let mut session = H2Session::new();
+        let mut stream = MemStream::new(goaway(0, ERROR_CODE_NO_ERROR));
+        assert!(get(&mut session, &mut stream).is_err());
+        assert!(!session.response_started());
+        // After response headers it may not.
+        let mut server = build_frame(FRAME_HEADERS, FLAG_END_HEADERS, 1, &[0x88]);
+        server.extend(goaway(1, ERROR_CODE_PROTOCOL_ERROR));
+        let mut session = H2Session::new();
+        assert!(get(&mut session, &mut MemStream::new(server)).is_err());
+        assert!(session.response_started());
+    }
+
+    #[test]
+    fn server_refusing_streams_ends_the_session() {
+        let mut settings = SETTINGS_MAX_CONCURRENT_STREAMS.to_be_bytes().to_vec();
+        settings.extend([0; 4]);
+        let mut server = build_frame(FRAME_SETTINGS, 0, 0, &settings);
+        server.extend(response_on(1, &[0x88], b""));
+        let mut session = H2Session::new();
+        get(&mut session, &mut MemStream::new(server)).unwrap();
+        assert!(!session.is_reusable());
+    }
+
+    /// An idle connection: some bytes, then `WouldBlock` (open) or EOF.
+    struct IdleSocket(std::io::Cursor<Vec<u8>>, bool);
+
+    impl Read for IdleSocket {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buf)? {
+                0 if self.1 => Err(std::io::ErrorKind::WouldBlock.into()),
+                n => Ok(n),
+            }
+        }
+    }
+
+    #[test]
+    fn idle_frames_are_kept_for_the_next_request() {
+        let probe = |s: &mut H2Session, bytes: Vec<u8>, open: bool| {
+            s.is_quiet(&mut IdleSocket(std::io::Cursor::new(bytes), open))
+        };
+        // Half a PING arrives while idle, the rest with the next response.
+        let ping = build_frame(FRAME_PING, 0, 0, b"12345678");
+        let mut session = H2Session::new();
+        assert!(probe(&mut session, ping[..12].to_vec(), true));
+        let mut rest = ping[12..].to_vec();
+        rest.extend(response_on(1, &[0x88], b"ok"));
+        let mut stream = MemStream::new(rest);
+        assert_eq!(get(&mut session, &mut stream).unwrap().body, b"ok");
+        let acks = written_frames(&stream.written)
+            .into_iter()
+            .filter(|f| f.0 == FRAME_PING && f.3 == b"12345678")
+            .count();
+        assert_eq!(acks, 1);
+
+        let goaway = build_frame(FRAME_GOAWAY, 0, 0, &[0, 0, 0, 1, 0, 0, 0, 0]);
+        let mut both = ping.clone();
+        both.extend(goaway);
+        assert!(!probe(&mut H2Session::new(), both, true));
+        assert!(!probe(&mut H2Session::new(), vec![], false));
+        let flood = vec![0; MAX_IDLE_BYTES + 1];
+        assert!(!probe(&mut H2Session::new(), flood, true));
     }
 }

@@ -105,6 +105,7 @@ pub(super) fn deep_copy_capped(
         return;
     }
     let new_id = dst.add_node(src.nodes[src_id].kind.clone());
+    dst.set_style_refused(new_id, src.is_style_refused(src_id));
     dst.append_child(dst_parent, new_id);
     if levels > 1 {
         for &child_src in &src.nodes[src_id].children {
@@ -116,6 +117,7 @@ pub(super) fn deep_copy_capped(
     let mut stack: Vec<NodeId> = src.nodes[src_id].children.iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
         let leaf = dst.add_node(src.nodes[n].kind.clone());
+        dst.set_style_refused(leaf, src.is_style_refused(n));
         dst.append_child(dst_parent, leaf);
         stack.extend(src.nodes[n].children.iter().rev().copied());
     }

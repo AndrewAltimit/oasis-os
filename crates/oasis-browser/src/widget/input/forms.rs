@@ -267,7 +267,8 @@ impl BrowserWidget {
             crate::forms::FormMethod::Get => {
                 let url = replace_query(&resolved_action, &encoded);
                 self.visited_urls.insert(url.clone());
-                self.navigate_vfs(&url, vfs);
+                let initiator = self.nav.page_as_initiator();
+                self.navigate_vfs_inner(&url, vfs, true, initiator);
             },
             crate::forms::FormMethod::Post => {
                 let body = encoded.into_bytes();

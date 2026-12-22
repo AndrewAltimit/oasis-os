@@ -588,6 +588,14 @@ pub struct BrowserWidget {
     /// response headers).
     page_csp: Option<loader::csp::CspPolicy>,
 
+    /// What the current document is held to: `page_csp` plus its
+    /// `<meta http-equiv>` policies, by position. Set by `load_html`.
+    csp: widget::pipeline::page_csp::PageCsp,
+
+    /// Page that started the load in progress, `None` for the user;
+    /// `load_html` moves it to the new history entry.
+    load_initiator: Option<String>,
+
     /// The page's CSP while reader mode shows our own generated page
     /// (whose `<style>` a `style-src 'self'` policy would block); put back
     /// when reader mode is toggled off.
@@ -784,6 +792,8 @@ impl BrowserWidget {
             animation_engine: css::animation::AnimationEngine::new(),
             last_tick_time: None,
             page_csp: None,
+            csp: Default::default(),
+            load_initiator: None,
             reader_saved_csp: None,
             text_cache: layout::text_cache::new_shared_cache(),
             #[cfg(feature = "web-fonts")]

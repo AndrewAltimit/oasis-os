@@ -319,6 +319,19 @@ impl JsEngine {
         n
     }
 
+    /// Stop scripts from compiling strings to code (CSP without
+    /// `'unsafe-eval'`): from now on `eval`, `new Function` and the
+    /// constructors of async / generator functions throw an `EvalError`,
+    /// and string callbacks of `setTimeout` / `setInterval` are reported
+    /// and dropped. [`eval`](Self::eval) and the other host entry points
+    /// keep working. There is no way back for this engine.
+    ///
+    /// Call it before running the scripts it is meant for: one that ran
+    /// earlier may have kept a reference to the original `eval`.
+    pub fn disable_string_compilation(&self) -> Result<(), JsError> {
+        self.eval(DISABLE_STRING_COMPILATION).map(|_| ())
+    }
+
     /// Convert an rquickjs error to a [`JsError`] and log it to the
     /// console buffer at error level.
     fn log_error(&self, ctx: &rquickjs::Ctx<'_>, err: rquickjs::Error) -> JsError {
@@ -347,6 +360,37 @@ impl JsEngine {
         })
     }
 }
+
+/// Replaces every way page scripts have to compile a string: `eval`,
+/// `Function`, and the `constructor` of each kind of function. The new
+/// `Function` keeps the original's `prototype`, so `f instanceof Function`
+/// still works.
+const DISABLE_STRING_COMPILATION: &str = r#"(function() {
+    if (eval.__oasis_disabled) return;
+    var protos = [
+        Function.prototype,
+        Object.getPrototypeOf(async function() {}),
+        Object.getPrototypeOf(function*() {}),
+        Object.getPrototypeOf(async function*() {})
+    ];
+    function refuse(name, proto) {
+        var f = {[name]: function() {
+            throw new EvalError("Refused to compile a string as JavaScript because " +
+                "'unsafe-eval' is not allowed by the page's Content Security Policy");
+        }}[name];
+        if (proto) Object.defineProperty(f, 'prototype', {value: proto, writable: false});
+        return f;
+    }
+    var disabledEval = refuse('eval');
+    Object.defineProperty(disabledEval, '__oasis_disabled', {value: true});
+    protos.forEach(function(proto) {
+        var f = refuse(proto.constructor.name, proto);
+        Object.defineProperty(proto, 'constructor',
+            {value: f, writable: false, configurable: false});
+        if (proto === Function.prototype) globalThis.Function = f;
+    });
+    globalThis.eval = disabledEval;
+})()"#;
 
 /// Convert a rquickjs `Value` to our public `JsValue` enum.
 fn convert_value(val: &rquickjs::Value<'_>) -> JsValue {
@@ -1056,5 +1100,89 @@ mod tests {
         assert_eq!(engine.eval("1 + 2").unwrap(), JsValue::Int(3));
         // Engine is still usable after a previous eval.
         assert_eq!(engine.eval("3 + 4").unwrap(), JsValue::Int(7));
+    }
+
+    #[test]
+    fn string_timers_run_and_report_syntax_errors() {
+        let engine = JsEngine::new(8 * 1024 * 1024).unwrap();
+        engine
+            .eval("var n = 0; setTimeout('n += 1', 0); setInterval('n += 10', 5);")
+            .unwrap();
+        engine.tick_timers(5.0);
+        assert_eq!(engine.eval("n").unwrap(), JsValue::Int(11));
+        // The scheduling script goes on; nothing is left to fire.
+        engine.eval("setTimeout('][', 0); n = 5;").unwrap();
+        assert_eq!(engine.eval("n").unwrap(), JsValue::Int(5));
+        let errors = engine.console_output();
+        assert!(errors.iter().any(|e| e.message.contains("SyntaxError")));
+    }
+
+    #[test]
+    fn disabled_string_compilation_covers_every_route() {
+        let engine = JsEngine::new(8 * 1024 * 1024).unwrap();
+        engine.disable_string_compilation().unwrap();
+        // Idempotent.
+        engine.disable_string_compilation().unwrap();
+        engine
+            .eval("function tryIt(f) { try { f(); return 'ran'; } catch (e) { return e.name; } }")
+            .unwrap();
+        for route in [
+            "eval('1')",
+            "(0, eval)('1')",
+            "globalThis.eval('1')",
+            "new Function('return 1')()",
+            "Function('return 1')()",
+            "Reflect.construct(Function, ['1'])",
+            "(function(){}).constructor('1')",
+            "(() => 1).constructor('1')",
+            "Function.prototype.constructor('1')",
+            "(class {}).constructor('1')",
+            "(async function(){}).constructor('1')",
+            "(function*(){}).constructor('1')",
+            "(async function*(){}).constructor('1')",
+            "new (class extends Function {})('1')",
+        ] {
+            assert_eq!(
+                engine.eval(&format!("tryIt(() => {route})")).unwrap(),
+                JsValue::String("EvalError".into()),
+                "{route}"
+            );
+        }
+        // The page cannot put a constructor back.
+        engine
+            .eval("tryIt(() => { 'use strict'; delete Function.prototype.constructor; })")
+            .unwrap();
+        // Ordinary code is unaffected.
+        assert_eq!(
+            engine
+                .eval(
+                    "(() => 1) instanceof Function && typeof Function === 'function' \
+                     && (function(){}).constructor === Function && Function.name === 'Function'"
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+    }
+
+    #[test]
+    fn disabled_string_compilation_drops_string_timers() {
+        let engine = JsEngine::new(8 * 1024 * 1024).unwrap();
+        engine.disable_string_compilation().unwrap();
+        engine
+            .eval(
+                "var ran = ''; setTimeout('ran += 1', 0); setInterval('ran += 2', 0); \
+                 setTimeout(function() { ran += 'f'; }, 0);",
+            )
+            .unwrap();
+        assert_eq!(engine.tick_timers(50.0), 1);
+        assert_eq!(engine.eval("ran").unwrap(), JsValue::String("f".into()));
+        let refusals = engine.console_output();
+        assert_eq!(
+            refusals
+                .iter()
+                .filter(|e| e.level == ConsoleLevel::Error && e.message.contains("EvalError"))
+                .count(),
+            2
+        );
     }
 }

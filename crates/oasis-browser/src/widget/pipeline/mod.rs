@@ -19,6 +19,7 @@ use crate::loader::{
 };
 use crate::reader;
 use crate::{BrowserWidget, LoadingState};
+use page_csp::PageCsp;
 
 #[cfg(native_net)]
 use crate::loader::io_thread::{IoRequestKind, IoThread};
@@ -26,6 +27,7 @@ use crate::loader::io_thread::{IoRequestKind, IoThread};
 mod document;
 mod gemini_page;
 mod navigation;
+pub(crate) mod page_csp;
 mod scripts;
 mod stylesheets;
 

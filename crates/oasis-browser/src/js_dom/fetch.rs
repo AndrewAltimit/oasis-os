@@ -35,17 +35,18 @@ use oasis_js::fetch::{FetchHandler, FetchRequest, FetchResponse};
 use oasis_js::rquickjs::{Ctx, Result as JsResult};
 use oasis_net::tls::TlsProvider;
 
-use crate::loader::csp::{CspPolicy, CspResourceType};
+use super::SharedCsp;
+use crate::loader::csp::CspResourceType;
 use crate::loader::{Url, is_http_token};
 
 /// Bind the browser's fetch handler for a page at `url` into `ctx`.
 pub(super) fn install_fetch_binding(
     ctx: &Ctx<'_>,
     url: &str,
-    csp: Option<&CspPolicy>,
+    csp: SharedCsp,
     tls: Option<Arc<dyn TlsProvider>>,
 ) -> JsResult<()> {
-    let handler = BrowserFetchHandler::new(url, csp.cloned(), Box::new(NetTransport { tls }));
+    let handler = BrowserFetchHandler::new(url, csp, Box::new(NetTransport { tls }));
     oasis_js::fetch::bind_fetch_handler(ctx, Box::new(handler))
 }
 
@@ -363,7 +364,7 @@ pub(crate) struct BrowserFetchHandler {
     page_url: Option<Url>,
     /// Document URL as given (for CSP `'self'` matching).
     page_url_str: String,
-    csp: Option<CspPolicy>,
+    csp: SharedCsp,
     transport: Box<dyn FetchTransport>,
     /// Network class of a web page's host, pinned when the page's bindings
     /// are installed (right after it loaded). Re-resolving on every
@@ -374,11 +375,7 @@ pub(crate) struct BrowserFetchHandler {
 }
 
 impl BrowserFetchHandler {
-    pub(crate) fn new(
-        page_url: &str,
-        csp: Option<CspPolicy>,
-        transport: Box<dyn FetchTransport>,
-    ) -> Self {
+    pub(crate) fn new(page_url: &str, csp: SharedCsp, transport: Box<dyn FetchTransport>) -> Self {
         let parsed = crate::loader::Url::parse(page_url).filter(|u| !u.host.is_empty());
         let page_class = parsed
             .as_ref()
@@ -395,6 +392,13 @@ impl BrowserFetchHandler {
 
     fn classify(&self, url: &Url) -> NetClass {
         classify_host(&url.host, &|h| self.transport.resolve_host(h))
+    }
+
+    /// Whether the page's CSP `connect-src` lets it connect to `url`.
+    fn connect_allowed(&self, url: &str) -> bool {
+        let csp = self.csp.borrow();
+        csp.as_ref()
+            .is_none_or(|p| p.allows(url, &self.page_url_str, CspResourceType::Connect))
     }
 
     fn fetch_data_uri(&self, raw: &str, method: &str) -> Result<FetchResponse, String> {
@@ -447,10 +451,7 @@ impl FetchHandler for BrowserFetchHandler {
             .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
         {
             // `data:` is a connect-src scheme source like any other.
-            if let Some(ref policy) = self.csp
-                && policy.is_active()
-                && !policy.allows(raw, &self.page_url_str, CspResourceType::Connect)
-            {
+            if !self.connect_allowed(raw) {
                 return Err("data: URL blocked by Content-Security-Policy connect-src".into());
             }
             return self.fetch_data_uri(raw, method);
@@ -483,10 +484,7 @@ impl FetchHandler for BrowserFetchHandler {
         }
         let target_str = target.to_string();
 
-        if let Some(ref policy) = self.csp
-            && policy.is_active()
-            && !policy.allows(&target_str, &self.page_url_str, CspResourceType::Connect)
-        {
+        if !self.connect_allowed(&target_str) {
             return Err(format!(
                 "{target_str} blocked by Content-Security-Policy connect-src"
             ));
@@ -535,14 +533,7 @@ impl FetchHandler for BrowserFetchHandler {
             }
             // Every hop must satisfy connect-src, not just the first:
             // otherwise a same-origin open redirect reaches any host.
-            if let Some(ref policy) = self.csp
-                && policy.is_active()
-                && !policy.allows(
-                    &next.to_string(),
-                    &self.page_url_str,
-                    CspResourceType::Connect,
-                )
-            {
+            if !self.connect_allowed(&next.to_string()) {
                 return false;
             }
             if let Some(pc) = page_class

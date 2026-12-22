@@ -167,7 +167,7 @@ impl BrowserWidget {
         let idx = self.selected_link as usize;
         if idx < self.link_map.len() {
             let href = self.link_map[idx].href.clone();
-            self.navigate_to(&href, vfs);
+            self.follow_link(&href, vfs);
         }
     }
 }
