@@ -296,7 +296,11 @@ shell and Docker; on Windows run it from Git Bash (it sets
 
 ```bash
 scripts/psp-smoke-test.sh            # backend + recovery EBOOTs
+scripts/psp-screenshot.sh --report   # pictures of the dashboard, a window, the terminal
 ```
+
+Both build PPSSPP 2.0.2 from source on first use; see
+[troubleshooting.md](troubleshooting.md#ppsspp-setup-for-psp-testing).
 
 ### Build
 
@@ -329,8 +333,9 @@ command sets it up (see [psp-plugin.md](psp-plugin.md)).
 # GUI mode
 docker compose --profile psp run --rm ppsspp /roms/release/EBOOT.PBP
 
-# Headless mode (CI)
-docker compose --profile psp run --rm -e PPSSPP_HEADLESS=1 ppsspp /roms/release/EBOOT.PBP
+# Headless mode; prints the guest's faults, --help lists the flags
+docker compose --profile psp run --rm -e PPSSPP_HEADLESS=1 ppsspp \
+  /roms/release/EBOOT.PBP --timeout-emulated=15
 ```
 
 Deterministic scripted runs use the autorun feature; see

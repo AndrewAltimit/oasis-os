@@ -77,8 +77,8 @@ run_ppsspp() {
 # ---------------------------------------------------------------------------
 
 # Verify that a shader skin activates the correct shader.
-# Since PPSSPP headless doesn't support --screenshot reliably, we rely on
-# the eboot.log for shader activation and performance data.
+# Reads shader activation and performance data from eboot.log; for pictures of
+# every preset use test-all-themes-ppsspp.sh.
 test_shader_activation() {
     local skin_key="$1"
     local expected_shader="${SHADER_SKINS[$skin_key]}"
