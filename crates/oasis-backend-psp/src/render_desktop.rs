@@ -3,10 +3,13 @@
 //! Draws all registered windows via the window manager's clipped render
 //! callback, dispatching each window ID to its content drawing function.
 
-use oasis_backend_psp::{PspBackend, SdiRegistry, StatusBarInfo, SystemInfo, WindowManager};
+use oasis_backend_psp::{
+    PspBackend, SCREEN_HEIGHT, SdiRegistry, StatusBarInfo, SystemInfo, WindowManager,
+};
 
 use crate::app_states::*;
 use crate::desktop;
+use crate::theme::{CONTENT_H, CONTENT_TOP};
 
 /// Render desktop mode: draw all WM windows with their content.
 #[allow(clippy::too_many_arguments)]
@@ -38,10 +41,15 @@ pub(crate) fn render_desktop(
     let br_status = br.status_msg.clone();
 
     backend.force_bitmap_font = true;
-    let _ = wm.draw_with_clips_noalloc(
-        sdi,
-        backend,
-        |window_id, cx, cy, cw, ch, be| match window_id {
+    let _ = wm.draw_with_clips_noalloc(sdi, backend, |window_id, cx, cy, cw, ch, be| {
+        // A fullscreen window's content spans the whole screen, but the
+        // status and bottom bars are drawn over it: keep clear of them.
+        let (cy, ch) = if ch == SCREEN_HEIGHT {
+            (CONTENT_TOP as i32, CONTENT_H)
+        } else {
+            (cy, ch)
+        };
+        match window_id {
             "terminal" => {
                 desktop::draw_terminal_windowed(&term.lines, &term.input, cx, cy, cw, ch, be)
             },
@@ -120,7 +128,7 @@ pub(crate) fn render_desktop(
                 be,
             ),
             _ => Ok(()),
-        },
-    );
+        }
+    });
     backend.force_bitmap_font = false;
 }

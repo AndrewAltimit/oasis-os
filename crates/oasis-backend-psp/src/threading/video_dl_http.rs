@@ -106,6 +106,14 @@ pub(super) unsafe fn http_open_with_redirect(
             return Err((format!("connect: {conn_id:#x}"), None));
         }
 
+        // Timeouts belong to the connection: sceHttpSetRecvTimeOut rejects a
+        // request ID. The request created below inherits them.
+        // SAFETY: Setting timeouts on valid connection ID.
+        unsafe {
+            sys::sceHttpSetConnectTimeOut(conn_id, 5_000_000);
+            sys::sceHttpSetRecvTimeOut(conn_id, 2_000_000);
+        }
+
         // SAFETY: Valid connection ID and null-terminated URL.
         let req_id = unsafe {
             sys::sceHttpCreateRequestWithURL(
@@ -121,12 +129,6 @@ pub(super) unsafe fn http_open_with_redirect(
                 sys::sceHttpDeleteConnection(conn_id);
             }
             return Err((format!("request: {req_id:#x}"), None));
-        }
-
-        // SAFETY: Setting timeouts on valid request ID.
-        unsafe {
-            sys::sceHttpSetConnectTimeOut(req_id, 5_000_000);
-            sys::sceHttpSetRecvTimeOut(req_id, 2_000_000);
         }
 
         // SAFETY: Sending HTTP GET request with no body.
