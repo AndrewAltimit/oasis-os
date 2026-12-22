@@ -385,6 +385,13 @@ impl Skin {
             .with_features(&self.features)
     }
 
+    /// The window theme that goes with `at` (this skin's
+    /// [`active_theme`](Self::active_theme)): the skin's `[wm_theme]` at the
+    /// chrome's scale, so titlebars match the bars around them.
+    pub fn wm_theme(&self, at: &ActiveTheme) -> oasis_wm::WmTheme {
+        self.theme.build_wm_theme().scaled(at.ui_scale)
+    }
+
     /// Apply this skin's layout to an SDI registry. Existing objects are
     /// updated, missing objects are created.
     pub fn apply_layout(&self, sdi: &mut SdiRegistry) {

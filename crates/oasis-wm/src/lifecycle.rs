@@ -50,7 +50,10 @@ impl WindowManager {
         let (x, y, cascaded) = match (config.x, config.y) {
             (Some(x), Some(y)) => (x, y, false),
             _ => {
-                let pos = (self.next_cascade_x, self.next_cascade_y);
+                let pos = (
+                    self.theme.px(self.next_cascade_x),
+                    self.theme.px(self.next_cascade_y),
+                );
                 self.advance_cascade();
                 (pos.0, pos.1, true)
             },
@@ -389,9 +392,11 @@ impl WindowManager {
         let band = room.saturating_sub(bottom);
         if window.outer_h > band {
             let chrome = window.outer_h.saturating_sub(config.height);
-            let min_h = MIN_PLACED_CONTENT_H.min(config.height);
+            let k = self.theme.scale;
+            let min_h = (MIN_PLACED_CONTENT_H * k).min(config.height);
             let fitted_h = [band, room]
-                .map(|space| space.saturating_sub(chrome).min(config.height))
+                // Whole content pixels: no clipped last row.
+                .map(|space| space.saturating_sub(chrome).min(config.height) / k * k)
                 .into_iter()
                 .find(|&h| h >= min_h);
             if let Some(fitted_h) = fitted_h {
@@ -428,17 +433,18 @@ impl WindowManager {
         self.next_cascade_y += CASCADE_OFFSET;
 
         // Wrap when we get close to the screen edge.
-        if self.next_cascade_x > self.screen_w as i32 / 2 {
+        if self.theme.px(self.next_cascade_x) > self.screen_w as i32 / 2 {
             self.next_cascade_x = CASCADE_OFFSET;
         }
-        if self.next_cascade_y > self.screen_h as i32 / 2 {
+        if self.theme.px(self.next_cascade_y) > self.screen_h as i32 / 2 {
             self.next_cascade_y = CASCADE_OFFSET;
         }
     }
 }
 
-/// Smallest content height [`WindowManager::place_cascaded`] shortens a
-/// window to (it never grows one).
+/// Smallest content height (in unscaled theme pixels)
+/// [`WindowManager::place_cascaded`] shortens a window to (it never grows
+/// one).
 const MIN_PLACED_CONTENT_H: u32 = 120;
 
 /// `pos` moved back so a `size`-long span starting there ends within a

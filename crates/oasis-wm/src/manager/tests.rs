@@ -1579,3 +1579,118 @@ fn buttons_under_a_modal_do_not_hover() {
     wm.handle_input(&hover, &mut sdi);
     assert_eq!(sdi.get("m.btn_close").unwrap().color, theme.btn_close_hover);
 }
+
+/// At 2x a window with twice the content size is its 1x self doubled:
+/// frame, titlebar, buttons and title text.
+#[test]
+fn scaled_theme_doubles_the_whole_window() {
+    let base = WmTheme {
+        title_text_shadow: true,
+        separator_enabled: true,
+        ..WmTheme::default()
+    };
+    let window = |theme: WmTheme, k: u32| {
+        let mut sdi = SdiRegistry::new();
+        let mut wm = WindowManager::with_theme(1600, 1200, theme);
+        let config = WindowConfig {
+            x: Some(50 * k as i32),
+            y: Some(50 * k as i32),
+            width: 200 * k,
+            height: 100 * k,
+            ..app_config("w")
+        };
+        wm.create_window(&config, &mut sdi).unwrap();
+        (wm, sdi)
+    };
+    let (_, one) = window(base.clone(), 1);
+    let (_, two) = window(base.clone().scaled(2), 2);
+    for part in [
+        "frame",
+        "titlebar",
+        "title_text",
+        "title_shadow",
+        "separator",
+        "content",
+        "btn_close",
+        "btn_minimize",
+        "btn_maximize",
+    ] {
+        let name = format!("w.{part}");
+        let (Ok(a), Ok(b)) = (one.get(&name), two.get(&name)) else {
+            panic!("no {name}");
+        };
+        assert_eq!((b.x, b.y), (a.x * 2, a.y * 2), "{name} position");
+        assert_eq!((b.w, b.h), (a.w * 2, a.h * 2), "{name} size");
+        if a.text.is_some() {
+            assert_eq!(b.font_size, a.font_size * 2, "{name} font");
+        }
+    }
+    // The screen rows a maximized window leaves free are the author's.
+    let scaled = base.clone().scaled(2);
+    assert_eq!(scaled.maximize_top_inset, base.maximize_top_inset);
+    assert_eq!(scaled.maximize_bottom_inset, base.maximize_bottom_inset);
+}
+
+/// New windows cascade, stay clear of the bars and keep a minimum size in
+/// scaled pixels.
+#[test]
+fn scaled_theme_scales_placement_and_minimum_size() {
+    use crate::drag_resize::{MIN_RESIZE_H, MIN_RESIZE_W};
+    use oasis_types::input::InputEvent;
+
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::with_theme(1280, 720, WmTheme::default().scaled(2));
+    wm.set_placement_insets(48, 48);
+    for id in ["a", "b", "c"] {
+        let config = WindowConfig {
+            x: None,
+            y: None,
+            width: 760,
+            height: 440,
+            ..app_config(id)
+        };
+        wm.create_window(&config, &mut sdi).unwrap();
+        let w = wm.get_window(id).unwrap();
+        assert!(w.y + w.outer_h as i32 <= 720 - 48, "{id} above the bar");
+        let (_, _, _, ch) = w.content_rect(wm.theme());
+        assert_eq!(ch % 2, 0, "{id}: whole scaled pixels");
+    }
+    let x = |id: &str| wm.get_window(id).unwrap().x;
+    assert_eq!(x("b") - x("a"), 2 * CASCADE_OFFSET);
+
+    // Drag c's bottom-right corner far up and left.
+    let c = wm.get_window("c").unwrap();
+    let (x, y) = (c.x + c.outer_w as i32 - 2, c.y + c.outer_h as i32 - 2);
+    wm.handle_input(&InputEvent::PointerClick { x, y }, &mut sdi);
+    wm.handle_input(&InputEvent::CursorMove { x: 0, y: 0 }, &mut sdi);
+    wm.handle_input(&InputEvent::PointerRelease { x: 0, y: 0 }, &mut sdi);
+    let (_, _, cw, ch) = wm.get_window("c").unwrap().content_rect(wm.theme());
+    assert_eq!((cw, ch), (2 * MIN_RESIZE_W, 2 * MIN_RESIZE_H));
+}
+
+/// A theme at another scale keeps what every window shows: the content of
+/// floating windows, and of the geometry a maximized one returns to.
+#[test]
+fn changing_the_theme_scale_keeps_the_logical_content_size() {
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::new(1600, 1200);
+    wm.create_window(&app_config("float"), &mut sdi).unwrap();
+    wm.create_window(&app_config("max"), &mut sdi).unwrap();
+    wm.maximize_window("max", &mut sdi).unwrap();
+    let content = |wm: &WindowManager, id: &str| {
+        let (_, _, w, h) = wm.get_window(id).unwrap().content_rect(wm.theme());
+        (w, h)
+    };
+    let (w, h) = content(&wm, "float");
+    for k in [2, 3, 1] {
+        wm.set_theme(WmTheme::default().scaled(k));
+        wm.restyle_windows(&mut sdi);
+        assert_eq!(content(&wm, "float"), (w * k, h * k), "{k}x");
+    }
+    wm.set_theme(WmTheme::default().scaled(2));
+    wm.restyle_windows(&mut sdi);
+    wm.fit_to_screen(&mut sdi);
+    assert_eq!(content(&wm, "max").0, 1600 - 2 * wm.theme().border_width);
+    wm.restore_window("max", &mut sdi).unwrap();
+    assert_eq!(content(&wm, "max"), (w * 2, h * 2));
+}

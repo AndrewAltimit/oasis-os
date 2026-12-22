@@ -737,7 +737,9 @@ scale with the screen width, whatever the skin's native size: `icon_width =
 and the start menu are pixels at the skin's *native* resolution. On a
 larger screen they grow by the whole number of times that resolution fits
 (a 480x272 skin on a 1280x720 desktop: 2x), so a skin with an 800x600 or
-larger native size should ask for a larger `font_small`. The bitmap font is
+larger native size should ask for a larger `font_small`. Windows (the
+`[wm_theme]` sizes and everything inside them) grow by the same number;
+`maximize_top_inset` / `maximize_bottom_inset` do not. The bitmap font is
 crispest at multiples of 8.
 
 ## Typography

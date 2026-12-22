@@ -262,6 +262,7 @@ impl Default for ActiveTheme {
             icon_label_pad_override: None,
             screen_w: 480,
             screen_h: 272,
+            ui_scale: 1,
             clear_color: Color::rgb(10, 10, 18),
             terminal_line_height: 16,
             cursor_scale: 1,

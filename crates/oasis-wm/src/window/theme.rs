@@ -9,6 +9,11 @@ use oasis_types::nine_patch::NinePatchSlices;
 /// populate these from the active skin's configuration.
 #[derive(Debug, Clone)]
 pub struct WmTheme {
+    /// Whole-number factor the pixel sizes of this theme are multiplied by
+    /// (1 = as authored; set with [`WmTheme::scaled`]). The WM scales its own
+    /// fixed distances (cascade step, minimum sizes, 1 px lines) by it, and
+    /// hosts draw window content at the same factor.
+    pub scale: u32,
     /// Titlebar height in pixels.
     pub titlebar_height: u32,
     /// Frame border width in pixels.
@@ -123,6 +128,7 @@ pub struct WmTheme {
 impl Default for WmTheme {
     fn default() -> Self {
         Self {
+            scale: 1,
             titlebar_height: 24,
             border_width: 1,
             titlebar_active_color: Color::rgb(50, 80, 140),
@@ -173,5 +179,44 @@ impl Default for WmTheme {
             titlebar_patch: None,
             frame_patch: None,
         }
+    }
+}
+
+impl WmTheme {
+    /// This theme with every pixel size `k` times larger (builder pattern;
+    /// 0 counts as 1), for windows that have to match shell chrome drawn at
+    /// that factor.
+    ///
+    /// `maximize_top_inset` / `maximize_bottom_inset` are left alone: they
+    /// are the skin author's screen rows, not a size of the window chrome.
+    #[must_use]
+    pub fn scaled(mut self, k: u32) -> Self {
+        let k = k.max(1);
+        let k16 = u16::try_from(k).unwrap_or(u16::MAX);
+        self.scale = self.scale.saturating_mul(k);
+        for v in [
+            &mut self.titlebar_height,
+            &mut self.border_width,
+            &mut self.button_size,
+            &mut self.resize_handle_size,
+        ] {
+            *v = v.saturating_mul(k);
+        }
+        for v in [
+            &mut self.titlebar_font_size,
+            &mut self.titlebar_radius,
+            &mut self.frame_border_radius,
+            &mut self.button_radius,
+            &mut self.content_stroke_width,
+        ] {
+            *v = v.saturating_mul(k16);
+        }
+        self.button_spacing = self.button_spacing.saturating_mul(i32::from(k16));
+        self
+    }
+
+    /// `v` pixels of an unscaled theme, as a coordinate offset.
+    pub(crate) fn px(&self, v: i32) -> i32 {
+        v.saturating_mul(i32::try_from(self.scale.max(1)).unwrap_or(i32::MAX))
     }
 }
