@@ -901,6 +901,11 @@ Recognized slots per app:
   colors and the derived widget theme — accent, surface, slider)
 - **`photo_viewer`** — `bg`, `placeholder_bg`, `placeholder_text`,
   `footer_bg`, `footer_text`, `hint_text`
+- **`games`** — `bg`, `board_bg`, `text`, `dim_text`, `accent`,
+  `accent_text` (selection), `tile_bg`, `tile_text` (buttons, cards, closed
+  cells), `good` (snake), `bad` (food, flags, mines), `piece_1` .. `piece_9`
+  (bricks, card letters, mine counts; default: the ANSI palette). Piece
+  colors are shifted toward `text` until they stand out from `board_bg`
 - **`tv_guide`** — `bg`, `grid_line`, `header_bg`, `selected_bg`,
   `live_badge`, and the rest of the grid palette (see
   `TvGuideColors` in `oasis-app-tv-guide`)

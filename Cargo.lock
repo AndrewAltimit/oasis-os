@@ -1028,8 +1028,11 @@ dependencies = [
 name = "oasis-app-games"
 version = "1.6.0"
 dependencies = [
+ "log",
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-platform",
+ "oasis-skin",
  "oasis-types",
  "oasis-vfs",
 ]
@@ -1041,6 +1044,7 @@ dependencies = [
  "jpeg-decoder",
  "log",
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",

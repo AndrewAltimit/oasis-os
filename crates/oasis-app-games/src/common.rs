@@ -10,6 +10,16 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// Unit step `(dx, dy)`, y down.
+    pub(crate) fn delta(self) -> (i32, i32) {
+        match self {
+            Self::Up => (0, -1),
+            Self::Down => (0, 1),
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+        }
+    }
+
     /// Returns `true` if `self` is the opposite of `other`.
     pub(crate) fn is_opposite(self, other: Self) -> bool {
         matches!(

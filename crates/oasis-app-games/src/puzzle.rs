@@ -100,6 +100,26 @@ impl SlidingPuzzle {
         true
     }
 
+    /// Slide the tile at `pos` into the gap next to it. Returns `false`
+    /// when it does not touch the gap.
+    pub fn slide_tile(&mut self, pos: usize) -> bool {
+        let s = self.size as usize;
+        let (row, col) = (pos / s, pos % s);
+        let (gap_row, gap_col) = (self.empty_pos / s, self.empty_pos % s);
+        let dir = if col == gap_col && row == gap_row + 1 {
+            Direction::Up
+        } else if col == gap_col && row + 1 == gap_row {
+            Direction::Down
+        } else if row == gap_row && col == gap_col + 1 {
+            Direction::Left
+        } else if row == gap_row && col + 1 == gap_col {
+            Direction::Right
+        } else {
+            return false;
+        };
+        self.slide(dir)
+    }
+
     /// Check if the puzzle is in the solved state.
     pub fn is_solved(&self) -> bool {
         let total = self.tiles.len();
@@ -475,6 +495,24 @@ mod tests {
         let moved = puzzle.slide(Direction::Left);
         assert!(moved);
         assert_eq!(puzzle.state, GameState::Won);
+    }
+
+    #[test]
+    fn slide_tile_moves_only_tiles_next_to_the_gap() {
+        for gap in 0..16usize {
+            for pos in 0..16usize {
+                let mut puzzle = SlidingPuzzle::new(4, 42);
+                puzzle.tiles.swap(gap, puzzle.empty_pos);
+                puzzle.empty_pos = gap;
+                let tile = puzzle.tiles[pos];
+                let distance = (gap / 4).abs_diff(pos / 4) + (gap % 4).abs_diff(pos % 4);
+                assert_eq!(puzzle.slide_tile(pos), distance == 1, "{gap} {pos}");
+                if distance == 1 {
+                    assert_eq!(puzzle.tiles[gap], tile);
+                    assert_eq!(puzzle.empty_pos, pos);
+                }
+            }
+        }
     }
 
     #[test]
