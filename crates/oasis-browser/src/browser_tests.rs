@@ -4207,6 +4207,44 @@ fn boxes_not_laid_out_again_are_moved() {
     assert_eq!(two.1, one.1 + 5.0);
 }
 
+/// Regression: balancing copied the inline-blocks of a paragraph, with
+/// everything in them, once per trial width at every nesting level. The
+/// trials now use empty stand-ins: each box must be back, content and
+/// all, in its place.
+#[test]
+fn balanced_lines_keep_the_content_of_inline_blocks() {
+    fn texts(b: &layout::box_model::LayoutBox, out: &mut Vec<String>) {
+        if let Some(t) = b.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            out.push(t.to_string());
+        }
+        b.children.iter().for_each(|c| texts(c, out));
+    }
+    let boxed = |t: &str| format!("<span style='display:inline-block'><b>{t}</b></span> ");
+    let words = ["one", "two", "three", "four", "five", "six", "seven"];
+    let html = |wrap: &str| {
+        let body: String = words.iter().map(|w| boxed(w)).collect();
+        format!("<body><div style='width:120px;text-wrap:{wrap}'>{body}</div></body>")
+    };
+    for wrap in ["wrap", "balance"] {
+        let mut found = Vec::new();
+        texts(&layout_of(&html(wrap)), &mut found);
+        assert_eq!(found, words, "{wrap}");
+    }
+
+    let open = "<div style='text-wrap:balance'>a b c d <span style='display:inline-block'>";
+    let nested = format!(
+        "<body>{}deep{}</body>",
+        open.repeat(100),
+        "</span> e f g</div>".repeat(100)
+    );
+    let start = std::time::Instant::now();
+    let mut found = Vec::new();
+    texts(&layout_of(&nested), &mut found);
+    assert!(found.iter().any(|t| t == "deep"));
+    let took = start.elapsed();
+    assert!(took.as_secs() < 20, "took {took:?}");
+}
+
 /// Regression: an all-inline flex container (a nav bar of links, or a
 /// bare text run) handed inline boxes to block layout as flex items,
 /// which sized each 0 x 0, so the links never rendered.

@@ -304,7 +304,7 @@ pub enum ReplacedContent {
 }
 
 /// A single box in the layout tree.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct LayoutBox {
     pub box_type: BoxType,
     pub dimensions: Dimensions,
@@ -347,6 +347,42 @@ pub struct LayoutBox {
     /// On the root box, which is `<body>`: the box of `<html>`, for the
     /// background of the canvas. It has no children.
     pub html: Option<Box<LayoutBox>>,
+}
+
+/// Inline layout clones each inline-block with its subtree, so this must
+/// get to the DOM depth cap on the UI thread's stack. A derived `clone`
+/// keeps several boxes (some KB) per level on it; here the recursion only
+/// goes through [`clone_boxes`], which holds none.
+impl Clone for LayoutBox {
+    fn clone(&self) -> Self {
+        let mut b = self.clone_childless();
+        clone_descendants(self, &mut b);
+        b
+    }
+}
+
+/// Give `to`, a childless clone of `from`, clones of its descendants.
+fn clone_descendants(from: &LayoutBox, to: &mut LayoutBox) {
+    to.children = clone_boxes(&from.children);
+    if let Some(source) = &from.inline_source {
+        to.inline_source = Some(Box::new(clone_boxes(source)));
+    }
+    to.html.clone_from(&from.html);
+}
+
+fn clone_boxes(from: &[LayoutBox]) -> Vec<LayoutBox> {
+    #[inline(never)]
+    fn push_childless(out: &mut Vec<LayoutBox>, b: &LayoutBox) {
+        out.push(b.clone_childless());
+    }
+    let mut out = Vec::with_capacity(from.len());
+    for b in from {
+        push_childless(&mut out, b);
+        if let Some(to) = out.last_mut() {
+            clone_descendants(b, to);
+        }
+    }
+    out
 }
 
 /// Layout-time sizing state of a box that is not part of its style.
@@ -408,6 +444,27 @@ pub struct AutoHeight {
 }
 
 impl LayoutBox {
+    /// This box without its descendants.
+    pub(crate) fn clone_childless(&self) -> Self {
+        Self {
+            box_type: self.box_type.clone(),
+            dimensions: self.dimensions.clone(),
+            children: Vec::new(),
+            node: self.node,
+            style_node: self.style_node,
+            style: self.style.clone(),
+            text: self.text.clone(),
+            dirty: self.dirty,
+            background_texture: self.background_texture,
+            background_texture_size: self.background_texture_size,
+            mask_image_data: self.mask_image_data.as_ref().map(Arc::clone),
+            cell_span: self.cell_span,
+            sizing: self.sizing,
+            inline_source: None,
+            html: None,
+        }
+    }
+
     /// Create a new layout box with the given type, style, and DOM node.
     pub fn new(box_type: BoxType, style: ComputedStyle, node: Option<NodeId>) -> Self {
         Self {

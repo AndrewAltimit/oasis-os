@@ -19,6 +19,7 @@ use crate::css::values::Dimension;
 /// single column (or holds text): the caller then runs normal
 /// block layout. (It used to return without laying out the children at
 /// all, so a one-column multicol box rendered empty at 0 px tall.)
+#[inline(never)]
 pub fn layout_multicol(
     container: &mut LayoutBox,
     _containing_width: f32,

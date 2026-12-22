@@ -569,6 +569,7 @@ fn share_auto_margins(layout_box: &mut LayoutBox, containing_width: f32) {
 /// Delegates to [`layout_table`] which computes column widths, row heights,
 /// and positions cells. The results are copied back into the table's layout
 /// box and offset into the table's content coordinate space.
+#[inline(never)]
 fn layout_table_children(layout_box: &mut LayoutBox, measurer: &dyn TextMeasurer) {
     let content_width = layout_box.dimensions.content.width;
     // `layout_table` takes the table's own padding and border off the
@@ -613,6 +614,7 @@ pub(crate) fn is_out_of_flow(layout_box: &LayoutBox) -> bool {
 /// margin-box corner `(x, y)`: where it stays unless `top` / `left` / ...
 /// move it (`layout::positioning`). An `auto` width shrinks to fit
 /// unless `left` and `right` stretch the box.
+#[inline(never)]
 pub(crate) fn layout_out_of_flow(
     child: &mut LayoutBox,
     x: f32,
