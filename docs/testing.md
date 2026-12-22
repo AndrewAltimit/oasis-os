@@ -344,6 +344,24 @@ cargo test -p oasis-app --test sdl_parity
   backend's canvas calls cannot run natively; only its shared pure-Rust
   pieces (glyph masks, metrics) are exercised.
 
+## Frame-cost scenarios
+
+`crates/oasis-app/benches/shell_scenarios.rs` runs the harness shell through
+whole scenarios (boot, idle dashboards, shader wallpapers, dragging a window,
+streaming terminal output, scrolling a long page) and prints median / p95 step
+and render times, drawn frames, allocations per frame and a hash of every drawn
+framebuffer. Two builds that print the same hashes drew the same pixels, so it
+measures an optimization and checks that it changed nothing visible:
+
+```bash
+cargo bench -p oasis-app --bench shell_scenarios            # all, ~20 s
+cargo bench -p oasis-app --bench shell_scenarios -- drag    # by name
+```
+
+Times are the software framebuffer's (UE5, harness), not SDL's GPU path. On a
+busy machine keep a copy of the old bench binary (`target/release/deps/`) and
+alternate it with the new one.
+
 ## Coverage, hangs and suite health
 
 **Coverage.** CI's advisory job runs

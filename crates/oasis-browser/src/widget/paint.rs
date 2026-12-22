@@ -245,7 +245,7 @@ impl BrowserWidget {
             .collect();
 
         // Paint layout tree via cached display list.
-        if let Some(doc_h) = self.layout_root.as_ref().map(LayoutBox::scrollable_height) {
+        if self.layout_root.is_some() {
             // Rebuild display list when layout changed or on first paint.
             // The display list is also cleared by load_html on navigation.
             let needs_rebuild = layout_changed
@@ -258,7 +258,12 @@ impl BrowserWidget {
 
             if needs_rebuild {
                 self.record_display_list(content_y, content_h, &counter_styles);
-                self.scroll.set_content_height(doc_h as i32);
+                // Walks the whole tree, so only when the layout may have
+                // changed, not on every scroll step.
+                if let Some(layout) = &self.layout_root {
+                    self.scroll
+                        .set_content_height(layout.scrollable_height() as i32);
+                }
 
                 // Replay from the freshly built display list.
                 self.replay_display_list(

@@ -78,5 +78,9 @@ criterion = { workspace = true }
 name = "shell_frame"
 harness = false
 
+[[bench]]
+name = "shell_scenarios"
+harness = false
+
 [lints]
 workspace = true

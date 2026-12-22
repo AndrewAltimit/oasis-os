@@ -216,8 +216,10 @@ fn upscale_nn(
     {
         let src = &lo_buf[band.min(ih - 1) * iw..][..iw];
         let (first, rest) = rows.split_at_mut(row_bytes);
-        for (x, px) in first.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *px = src[(x / scale).min(iw - 1)];
+        // `iw` is `width / scale` rounded up, so the cells cover the row.
+        let first_px = first.as_chunks_mut::<4>().0;
+        for (cell, &color) in first_px.chunks_mut(scale).zip(src) {
+            cell.fill(color);
         }
         for row in rest.chunks_exact_mut(row_bytes) {
             row.copy_from_slice(first);
