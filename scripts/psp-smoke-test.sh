@@ -3,15 +3,21 @@
 # they actually come up.
 #
 # Checks (each one can fail):
-#   backend boot   OASIS-OS EBOOT runs until the timeout (an early exit means a
-#                  crash or a quit), eboot.log on ms0: shows psp_main, the main
-#                  loop and at least 300 rendered frames, and PPSSPP reports no
-#                  bad memory/execution access.
+#   every run      PPSSPPHeadless exits 0 (1 = the EBOOT did not boot, >= 128 =
+#                  the emulator itself crashed). A bad memory read or write, a
+#                  jump to a bad address or a `break` instruction stops the
+#                  guest and is reported with its address and call stack. The
+#                  EBOOT imports no function PPSSPP cannot resolve.
+#   backend boot   OASIS-OS EBOOT is still running after the timeout (an early
+#                  end means a crash or a quit), eboot.log on ms0: shows
+#                  psp_main, the main loop and at least 300 rendered frames.
+#                  The dashboard screenshot is not blank, and pressing Cross
+#                  (which opens the app under the cursor) changes the screen.
 #   backend self   With the ms0:/SELFTEST sentinel the EBOOT runs its built-in
 #                  self-test, writes selftest.log with `EXIT_CODE: 0` and exits
 #                  on its own before the timeout.
-#   recovery boot  Recovery EBOOT runs until the timeout, reaches its TCP server
-#                  (sceNetInetListen) and PPSSPP reports no bad access.
+#   recovery boot  Recovery EBOOT is still running after the timeout and
+#                  reached its TCP server (sceNetInetListen).
 #
 # Usage:
 #   scripts/psp-smoke-test.sh [--backend EBOOT.PBP] [--recovery EBOOT.PBP]
@@ -20,31 +26,36 @@
 #   output paths. Pass a single flag to test only that EBOOT.
 #
 # Environment:
-#   PPSSPP_IMAGE        Docker image whose PPSSPPHeadless binary is used. When
-#                       unset, docker/ppsspp.Dockerfile is built (layer-cached)
-#                       and tagged oasis-ppsspp-headless:local.
-#   PSP_SMOKE_TIMEOUT   Seconds per boot run (default 20).
+#   PPSSPP_IMAGE        Docker image to use; see scripts/lib-ppsspp.sh.
+#   PSP_SMOKE_TIMEOUT   Emulated seconds per boot run (default 12, minimum 12).
+#                       PPSSPPHeadless runs as fast as the host allows.
 #   PSP_SMOKE_WORKDIR   Scratch directory (default: a fresh mktemp dir). Kept
-#                       after the run so the logs can be inspected.
+#                       after the run: <run>/ppsspp.log, <run>/*.png and the
+#                       memory stick with the EBOOT's own logs.
 
 set -euo pipefail
 
-# Absolute path of a directory, as Docker can mount it. Under Git Bash on
-# Windows `pwd -W` gives the C:/... form Docker Desktop needs; elsewhere it
-# fails and plain `pwd` is used.
-abs_dir() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
-# Git Bash would otherwise rewrite the container-side paths passed to
-# `docker run` (/smoke/...) into Windows paths. No effect elsewhere.
-export MSYS_NO_PATHCONV=1
-
+# shellcheck source=scripts/lib-ppsspp.sh
+source "$(dirname "$0")/lib-ppsspp.sh"
 PROJECT_DIR="$(abs_dir "$(dirname "$0")/..")"
 
-TIMEOUT="${PSP_SMOKE_TIMEOUT:-20}"
-SELFTEST_TIMEOUT=60
+TIMEOUT="${PSP_SMOKE_TIMEOUT:-12}"
+SELFTEST_TIMEOUT=30
 MIN_FRAME=300
-# PPSSPP -l lines that mean the guest crashed (halted on a bad jump) or
-# touched unmapped memory (PPSSPP ignores those by default and keeps going).
-CRASH_RE='Bad execution access|Invalid exec address|Bad memory access'
+# Emulated seconds of the dashboard screenshot, the Cross press and the
+# screenshot after it. The main loop starts at about 3 s.
+SHOT_AT=6
+PRESS_AT=7
+SHOT2_AT=10
+PSP_CTRL_CROSS=0x4000
+# What PPSSPP prints when it stops the guest (Core/Core.cpp, MemFault.cpp).
+CRASH_RE='SIGSEGV at|Invalid jump to|Bad execution access|Bad memory access|CPU exception:'
+# Imports PPSSPP cannot resolve, except the ones listed here. rust-psp declares
+# sceKernelLockLwMutex (bea46419) and sceKernelUnlockLwMutex (15b6446b) in
+# ThreadManForUser; they are exported by Kernel_Library, so std's Mutex does not
+# lock. Remove them when RUST_PSP_REV has the fix.
+UNRESOLVED_RE='Unknown syscall from known HLE module|unresolved import'
+KNOWN_UNRESOLVED_RE='ThreadManForUser.*(bea46419|15b6446b)'
 
 BACKEND=""
 RECOVERY=""
@@ -64,13 +75,16 @@ done
 WORKDIR="${PSP_SMOKE_WORKDIR:-$(mktemp -d "${TMPDIR:-/tmp}/psp-smoke.XXXXXX")}"
 mkdir -p "$WORKDIR"
 WORKDIR="$(abs_dir "$WORKDIR")"
+rm -rf "$WORKDIR"/{backend-boot,backend-selftest,recovery-boot}
 
-if [ -z "${PPSSPP_IMAGE:-}" ]; then
-    PPSSPP_IMAGE="oasis-ppsspp-headless:local"
-    echo "Building $PPSSPP_IMAGE from docker/ppsspp.Dockerfile..."
-    docker build --quiet -f "$PROJECT_DIR/docker/ppsspp.Dockerfile" \
-        -t "$PPSSPP_IMAGE" "$PROJECT_DIR" >/dev/null
+if [ "$TIMEOUT" -lt 12 ]; then
+    echo "PSP_SMOKE_TIMEOUT must be at least 12" >&2
+    exit 2
 fi
+PYTHON=python3
+"$PYTHON" -c '' 2>/dev/null || PYTHON=python # Windows
+
+ppsspp_image
 
 FAILURES=0
 fail() {
@@ -78,62 +92,63 @@ fail() {
     FAILURES=$((FAILURES + 1))
 }
 
-# run_ppsspp <name> <eboot> <timeout> [--selftest]
-# Copies the EBOOT into <workdir>/<name>/game (mounted as host0:), creates a
-# fresh memory stick at <workdir>/<name>/ms (ms0:), runs PPSSPPHeadless with
-# full logging and keeps only the lines the checks need in <name>/ppsspp.log.
+# run_ppsspp <name> <eboot> <timeout> <log level> [PPSSPPHeadless flags...]
+# Runs a copy of the EBOOT in <workdir>/<name> (see ppsspp_headless) and applies
+# the checks that hold for every run. Output: <name>/ppsspp.log.
 run_ppsspp() {
-    local name="$1" eboot="$2" timeout="$3" mode="${4:-}"
-    local dir="$WORKDIR/$name"
-    rm -rf "$dir"
+    local name="$1" eboot="$2" timeout="$3" loglevel="$4"
+    shift 4
+    local dir="$WORKDIR/$name" rc=0
     mkdir -p "$dir/game" "$dir/ms/PSP/GAME/OASISOS"
     cp "$eboot" "$dir/game/EBOOT.PBP"
-    if [ "$mode" = "--selftest" ]; then
-        touch "$dir/ms/SELFTEST"
-    fi
 
-    echo "--- $name: PPSSPPHeadless (timeout ${timeout}s)"
-    # PPSSPPHeadless keeps its memory stick in $HOME/.ppsspp. It exits 0
-    # whether the guest finished, crashed or timed out, so the verdict comes
-    # from its output, not its exit code. -l is very chatty (millions of
-    # lines); stream it through grep instead of storing it.
-    local rc
-    set +e
-    docker run --rm \
-        --user "$(id -u):$(id -g)" \
-        -e HOME=/smoke/home \
-        -v "$dir/game:/smoke/game:ro" \
-        -v "$dir/ms:/smoke/home/.ppsspp" \
-        --entrypoint PPSSPPHeadless \
-        "$PPSSPP_IMAGE" \
-        /smoke/game/EBOOT.PBP -r /smoke/game --timeout="$timeout" -l 2>&1 |
-        grep -a -E "^TIMEOUT\$|$CRASH_RE|sceNetInetListen\(" >"$dir/ppsspp.log"
-    rc="${PIPESTATUS[0]}"
-    set -e
-    # 125-127: docker itself failed (bad image, mount or entrypoint).
-    if [ "$rc" -ge 125 ]; then
-        fail "$name: docker run failed with exit code $rc"
-    fi
-}
+    echo "--- $name: PPSSPPHeadless ($timeout emulated seconds)"
+    ppsspp_headless "$dir" "$timeout" --log --loglevel="$loglevel" "$@" \
+        >"$dir/ppsspp.log" 2>&1 || rc=$?
 
-check_no_crash() {
-    local name="$1"
-    if grep -a -q -E "$CRASH_RE" "$WORKDIR/$name/ppsspp.log"; then
-        fail "$name: PPSSPP reported a bad access:"
-        grep -a -E "$CRASH_RE" "$WORKDIR/$name/ppsspp.log" | head -5
+    local log="$dir/ppsspp.log"
+    case "$rc" in
+        0) ;;
+        1) fail "$name: PPSSPP could not boot the EBOOT (exit code 1)" ;;
+        125 | 126 | 127) fail "$name: docker run failed with exit code $rc" ;;
+        *) fail "$name: PPSSPPHeadless crashed with exit code $rc" ;;
+    esac
+    [ "$rc" -eq 0 ] || tail -n 5 "$log"
+    if grep -a -q -x 'TIMEOUT' "$log"; then
+        fail "$name: hung: $timeout emulated seconds took over $PPSSPP_WALL_TIMEOUT real ones"
+    fi
+    if grep -a -q -E "$CRASH_RE" "$log"; then
+        fail "$name: PPSSPP stopped the guest on a CPU or memory fault:"
+        grep -a -m 1 -A 6 -E "$CRASH_RE" "$log" | cut -c1-200
+    fi
+    if grep -a -E "$UNRESOLVED_RE" "$log" | grep -v -E "$KNOWN_UNRESOLVED_RE" \
+        >"$dir/unresolved.txt"; then
+        fail "$name: the EBOOT imports functions PPSSPP cannot resolve:"
+        cut -c1-200 "$dir/unresolved.txt" | sed -n '1,5p'
     fi
 }
 
+# True when the guest was still running at the emulated timeout.
 timed_out() {
-    grep -a -q -x 'TIMEOUT' "$WORKDIR/$1/ppsspp.log"
+    grep -a -q -x -F 'TIMEOUT (emulated)' "$WORKDIR/$1/ppsspp.log"
 }
 
 test_backend_boot() {
     local name=backend-boot
-    run_ppsspp "$name" "$BACKEND" "$TIMEOUT"
+    local dir="$WORKDIR/$name"
+    # Log level 3 (warnings) is enough to see unresolved imports; more slows
+    # the run down several times.
+    run_ppsspp "$name" "$BACKEND" "$TIMEOUT" 3 \
+        --press="$PRESS_AT:$PSP_CTRL_CROSS:0.1" \
+        --screenshot-at="$(printf '%s:/psp/%s,' \
+            "$SHOT_AT" dashboard.png "$SHOT_AT" dashboard.bmp \
+            "$SHOT2_AT" app.png)$SHOT2_AT:/psp/app.bmp"
+    if ! "$PYTHON" "$PROJECT_DIR/scripts/psp_frame_check.py" \
+        "$dir/dashboard.bmp" "$dir/app.bmp"; then
+        fail "$name: screenshot check failed (see $dir/*.png)"
+    fi
     local log="$WORKDIR/$name/ms/PSP/GAME/OASISOS/eboot.log"
-    timed_out "$name" || fail "$name: EBOOT exited before the ${TIMEOUT}s timeout (crash or quit)"
-    check_no_crash "$name"
+    timed_out "$name" || fail "$name: EBOOT stopped before the ${TIMEOUT}s timeout (crash or quit)"
     if [ ! -f "$log" ]; then
         fail "$name: no ms0:/PSP/GAME/OASISOS/eboot.log written"
         return
@@ -153,10 +168,11 @@ test_backend_boot() {
 
 test_backend_selftest() {
     local name=backend-selftest
-    run_ppsspp "$name" "$BACKEND" "$SELFTEST_TIMEOUT" --selftest
+    mkdir -p "$WORKDIR/$name/ms"
+    touch "$WORKDIR/$name/ms/SELFTEST"
+    run_ppsspp "$name" "$BACKEND" "$SELFTEST_TIMEOUT" 3
     local log="$WORKDIR/$name/ms/PSP/GAME/OASISOS/selftest.log"
     timed_out "$name" && fail "$name: self-test did not exit within ${SELFTEST_TIMEOUT}s"
-    check_no_crash "$name"
     if [ ! -f "$log" ]; then
         fail "$name: no ms0:/PSP/GAME/OASISOS/selftest.log written"
         return
@@ -167,9 +183,10 @@ test_backend_selftest() {
 
 test_recovery_boot() {
     local name=recovery-boot
-    run_ppsspp "$name" "$RECOVERY" "$TIMEOUT"
-    timed_out "$name" || fail "$name: EBOOT exited before the ${TIMEOUT}s timeout (crash or quit)"
-    check_no_crash "$name"
+    # Log level 4 (info) shows the socket calls.
+    run_ppsspp "$name" "$RECOVERY" "$TIMEOUT" 4 \
+        --screenshot-save=/psp/recovery.png
+    timed_out "$name" || fail "$name: EBOOT stopped before the ${TIMEOUT}s timeout (crash or quit)"
     grep -a -q -F 'sceNetInetListen(' "$WORKDIR/$name/ppsspp.log" ||
         fail "$name: never reached its TCP server (no sceNetInetListen call)"
 }

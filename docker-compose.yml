@@ -56,6 +56,8 @@ services:
         GROUP_ID: ${GROUP_ID:-1000}
     user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
     runtime: nvidia
+    # PPSSPP 2.x backs the PSP's RAM with /dev/shm; Docker's 64 MB is too small.
+    shm_size: 256m
     volumes:
       - ./crates/oasis-backend-psp/target/mipsel-sony-psp-std:/roms
       - ./crates/oasis-backend-psp/target/psp-memstick:/home/ppsspp/.config/ppsspp

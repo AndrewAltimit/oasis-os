@@ -100,13 +100,37 @@ docker compose --profile psp build ppsspp
 docker compose --profile psp run --rm -e PPSSPP_HEADLESS=1 ppsspp /roms/release/EBOOT.PBP
 ```
 
+The image is pinned to PPSSPP 2.0.2 (`PPSSPP_REF` in `docker/ppsspp.Dockerfile`)
+and compiles it from source. That takes a while; cap the compile jobs on a
+shared machine with `PPSSPP_MAKE_JOBS=6` for the scripts, or
+`docker build --build-arg MAKE_JOBS=6 -f docker/ppsspp.Dockerfile .`.
+
 CI's emulator gate is `scripts/psp-smoke-test.sh` (no GPU needed; it builds
-`docker/ppsspp.Dockerfile` itself unless `PPSSPP_IMAGE` is set). It boots
-the release EBOOTs in PPSSPPHeadless and fails on a crash, an early exit, or
-missing boot markers in `eboot.log` / `selftest.log`; the script header lists
-the checks. Run it locally after `cargo psp --release` (on Windows, from Git
+the image itself unless `PPSSPP_IMAGE` is set). It boots the release EBOOTs in
+PPSSPPHeadless and fails on a bad memory access or jump, an early exit, missing
+boot markers in `eboot.log` / `selftest.log`, an import PPSSPP cannot resolve,
+or a dashboard that is blank or ignores a button press; the script header lists
+the checks. Screenshots and PPSSPP's output stay in its work directory, which CI
+uploads as the `psp-smoke` artifact. Run it locally after `cargo psp --release` (on Windows, from Git
 Bash). The PSP tooling scripts also have unit tests that CI runs:
 `python3 -m unittest discover -s scripts -p "test_*.py"`.
+
+What PPSSPPHeadless reports:
+
+| Symptom | Meaning |
+|---------|---------|
+| Exit code 135 (SIGBUS) soon after boot | `/dev/shm` is too small. PPSSPP 2.x keeps the PSP's RAM there and Docker gives a container 64 MB; run it with `--shm-size=256m` (the Compose service and the scripts do) |
+| Exit code 1, `Failed to boot` | PPSSPP could not load the EBOOT |
+| Exit code 0 | The run ended. This says nothing about the guest: it is also 0 after a guest crash |
+| `TIMEOUT (emulated)` | The guest was still running at the end, which is what a boot test wants |
+| `Read Word: SIGSEGV at ...`, `Invalid jump to ...`, `break instruction hit` | The guest crashed; the MIPS call stack follows. PPSSPP 1.20.4 ignored bad reads and writes without a message |
+| `unresolved import <library>/<NID>` (with `--log`) | The EBOOT imports a function from a library that does not export it; the call does nothing |
+
+A known case of the last one: the pinned rust-psp imports
+`sceKernelLockLwMutex` / `sceKernelUnlockLwMutex` from `ThreadManForUser`
+instead of `Kernel_Library`, so `std::sync::Mutex` does not lock in PPSSPP (and,
+going by the PSPSDK import tables, not on hardware either). The smoke test
+allows these two until `RUST_PSP_REV` moves to a fixed revision.
 
 ### GPU Passthrough
 
