@@ -4138,6 +4138,75 @@ fn nested_flex_layout_count_is_linear_in_depth() {
     }
 }
 
+/// Regression: each nesting level laid its subtree out twice: a clamped
+/// box again once it knew its last line, a column's blocks again in their
+/// column, an absolutely positioned box again with the flex or grid item
+/// around it (81916 box layouts at depth 14).
+#[test]
+fn boxes_laid_out_again_do_not_multiply_with_depth() {
+    let clamp = "<div style='display:-webkit-box;-webkit-box-orient:vertical;\
+                 overflow:hidden;-webkit-line-clamp:1'><p>a</p><p>b</p>";
+    let clamp_inline = format!("{clamp}<span style='display:inline-block'>");
+    let absolute = |display: &str| {
+        format!("<div style='display:{display}'><div><div style='position:absolute'><p>a</p>")
+    };
+    let pats = [
+        (clamp.to_string(), "</div>"),
+        (clamp_inline, "</span></div>"),
+        ("<div style='columns:2'><p>a</p>".to_string(), "</div>"),
+        (absolute("flex"), "</div></div></div>"),
+        (absolute("grid"), "</div></div></div>"),
+    ];
+    for (open, close) in &pats {
+        let depth = 20;
+        let html = format!(
+            "<body>{}x{}</body>",
+            open.repeat(depth),
+            close.repeat(depth)
+        );
+        crate::layout::block::LAYOUT_CALLS.with(|c| c.set(0));
+        let _ = layout_of(&html);
+        let n = crate::layout::block::LAYOUT_CALLS.with(|c| c.get());
+        assert!(n <= 8 * depth * depth, "{open}: {n} box layouts");
+    }
+}
+
+/// The skipped layout of an absolutely positioned box still moves it (and
+/// what is in it) to where the final layout of its item puts it, and a
+/// block moved to the second column takes its content along.
+#[test]
+fn boxes_not_laid_out_again_are_moved() {
+    fn text_at(b: &layout::box_model::LayoutBox, want: &str) -> Option<(f32, f32)> {
+        let c = &b.dimensions.content;
+        if b.text.as_deref().is_some_and(|t| t.trim() == want) {
+            return Some((c.x, c.y));
+        }
+        b.children.iter().find_map(|c| text_at(c, want))
+    }
+    let root = layout_of(
+        "<body style='margin:0'><div style='display:flex;flex-direction:column;height:200px'>\
+         <div style='flex:1'>a</div><div style='flex:1'>b\
+         <div style='position:absolute;padding:3px'><p style='margin:0'>pin</p></div>\
+         </div></div></body>",
+    );
+    let (b, pin) = (text_at(&root, "b").unwrap(), text_at(&root, "pin").unwrap());
+    assert!(b.1 >= 100.0, "{b:?}");
+    assert_eq!(pin.0, 3.0);
+    assert!(pin.1 > b.1 && pin.1 < b.1 + 30.0, "{pin:?} below {b:?}");
+
+    let root = layout_of(
+        "<body style='margin:0'><div style='columns:2;column-gap:0;width:200px'>\
+         <div style='height:40px'>one</div>\
+         <div style='height:40px;padding:5px'><p style='margin:0'>two</p></div></div></body>",
+    );
+    let (one, two) = (
+        text_at(&root, "one").unwrap(),
+        text_at(&root, "two").unwrap(),
+    );
+    assert_eq!(two.0, 105.0);
+    assert_eq!(two.1, one.1 + 5.0);
+}
+
 /// Regression: an all-inline flex container (a nav bar of links, or a
 /// bare text run) handed inline boxes to block layout as flex items,
 /// which sized each 0 x 0, so the links never rendered.

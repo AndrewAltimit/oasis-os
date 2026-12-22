@@ -261,6 +261,32 @@ fn layout_block_in(
     }
 }
 
+thread_local! {
+    /// Clamped boxes being laid out inside each other on this thread.
+    static CLAMPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Most clamped boxes inside each other that are laid out a second time to
+/// end in an ellipsis. Each doubles the work for what is in it; one nested
+/// deeper does without the ellipsis.
+const MAX_NESTED_CLAMPS: u32 = 2;
+
+/// A clamped box, while it is laid out.
+struct Clamped;
+
+impl Clamped {
+    fn enter() -> Self {
+        CLAMPED.set(CLAMPED.get() + 1);
+        Self
+    }
+}
+
+impl Drop for Clamped {
+    fn drop(&mut self) {
+        CLAMPED.set(CLAMPED.get() - 1);
+    }
+}
+
 /// Lay out the children of a box that establishes a block formatting
 /// context, showing no more lines than its `line-clamp` allows.
 #[inline(never)]
@@ -271,12 +297,14 @@ pub(super) fn layout_own_flow(
 ) -> ContentExtent {
     let mut floats = FloatContext::new();
     floats.clamp = layout_box.style.clamped_lines().map(LineClamp::new);
+    let _clamped = floats.clamp.is_some().then(Clamped::enter);
     layout_block_children(layout_box, &mut floats, contained, measurer);
     if let Some(LineClamp {
         overflowed: true,
         ellipsized: false,
         ..
     }) = floats.clamp
+        && CLAMPED.get() <= MAX_NESTED_CLAMPS
     {
         // The last line shown ended its paragraph, and later blocks turned
         // out to hold more lines: again, now with an ellipsis there.
@@ -592,6 +620,8 @@ pub(crate) fn layout_out_of_flow(
     containing_width: f32,
     measurer: &dyn TextMeasurer,
 ) {
+    let _pass = PassGuard::enter();
+    let before = child.dimensions.clone();
     resolve_edge_sizes(child, containing_width);
     child.sizing.forced_height = None;
     let stretched = child.style.left != Dimension::Auto && child.style.right != Dimension::Auto;
@@ -599,6 +629,21 @@ pub(crate) fn layout_out_of_flow(
         && !stretched
         && !matches!(child.box_type, BoxType::Replaced(_)))
     .then(|| fit_content_in(child, containing_width, measurer));
+    // A flex or grid container may be laid out twice in a pass, at its
+    // content height and at a given one. This box is the same in both:
+    // doing it twice at every level would double the work per level.
+    let constraint = ItemConstraint {
+        containing_width,
+        width: child.sizing.forced_width.unwrap_or(-1.0),
+        height: None,
+    };
+    let key = Some((intrinsic::current_pass(), constraint));
+    if child.sizing.laid_out == key {
+        child.dimensions = before;
+        super::flex::place_item(child, x, y);
+        return;
+    }
+    child.sizing.laid_out = key;
     let d = &mut child.dimensions;
     d.content.x = x + d.margin.left + d.border.left + d.padding.left;
     d.content.y = y + d.margin.top + d.border.top + d.padding.top;
