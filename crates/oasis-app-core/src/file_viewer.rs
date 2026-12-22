@@ -43,6 +43,8 @@ pub struct ListingEntry {
     pub name: String,
     /// What the entry is.
     pub kind: ListingKind,
+    /// Size in bytes (0 for folders).
+    pub size: u64,
 }
 
 /// A listed directory: the display rows ([`list_directory`]'s format and
@@ -76,14 +78,15 @@ impl DirListing {
 /// name, with a `..` row everywhere but `/`.
 pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
     let mut out = DirListing::default();
-    let entry = |name: &str, kind| {
+    let entry = |name: &str, kind, size| {
         Some(ListingEntry {
             name: name.to_string(),
             kind,
+            size,
         })
     };
     if path != "/" {
-        out.push("..".to_string(), entry("..", ListingKind::ParentDir));
+        out.push("..".to_string(), entry("..", ListingKind::ParentDir, 0));
     }
 
     match vfs.readdir(path) {
@@ -100,7 +103,7 @@ pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
             files.sort_by(|a, b| a.name.cmp(&b.name));
 
             for d in &dirs {
-                out.push(format!("{}/", d.name), entry(&d.name, ListingKind::Dir));
+                out.push(format!("{}/", d.name), entry(&d.name, ListingKind::Dir, 0));
             }
             for f in &files {
                 let size = f.size;
@@ -109,7 +112,7 @@ pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
                 } else {
                     format!("{}  ({size} B)", f.name)
                 };
-                out.push(line, entry(&f.name, ListingKind::File));
+                out.push(line, entry(&f.name, ListingKind::File, size));
             }
 
             if dirs.is_empty() && files.is_empty() {

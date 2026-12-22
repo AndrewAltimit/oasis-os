@@ -5,14 +5,21 @@
 //! package source or install path yet; the screen says so instead of
 //! listing made-up packages.
 
-use oasis_app_core::{App, AppAction, ContentState, impl_content_app_methods};
+use oasis_app_core::{App, AppAction};
+use oasis_i18n::tr;
+use oasis_skin::ActiveTheme;
+use oasis_types::backend::SdiBackend;
 use oasis_types::input::Button;
 use oasis_vfs::Vfs;
+
+use crate::card::{Row, Table};
 
 /// Package Manager app.
 #[derive(Debug)]
 pub struct PackageManagerApp {
-    content: ContentState,
+    path: String,
+    table: Table,
+    lines: Vec<String>,
 }
 
 impl PackageManagerApp {
@@ -20,25 +27,64 @@ impl PackageManagerApp {
     /// `"SDL3"`, `"WASM Canvas 2D"`).
     pub fn new(path: &str, backend: &str) -> Self {
         let version = env!("CARGO_PKG_VERSION");
-        let mut content = ContentState::new("Package Manager", path);
-        content.lines = vec![
-            "Package Manager".to_string(),
-            String::new(),
-            "Installed packages:".to_string(),
-            format!("  oasis-core      {version}  (system)"),
-            format!("  {backend:<15} {version}  (backend)"),
-            String::new(),
-            "No package sources configured.".to_string(),
+        let row = |name: &str, kind: &str| Row {
+            dot: None,
+            cells: vec![name.to_string(), version.to_string(), kind.to_string()],
+        };
+        let mut table = Table::default();
+        table.header = ["packages.name", "packages.version", "packages.kind"]
+            .map(|key| tr!(key).to_string())
+            .to_vec();
+        table.rows = vec![
+            row("oasis-core", tr!("packages.system")),
+            row(backend, tr!("packages.backend")),
         ];
-        Self { content }
+        table.footer = tr!("packages.no_sources").to_string();
+        Self {
+            path: path.to_string(),
+            lines: table.text_lines(),
+            table,
+        }
     }
 }
 
 impl App for PackageManagerApp {
-    impl_content_app_methods!(content);
+    fn title(&self) -> &str {
+        "Package Manager"
+    }
+
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    fn layout(&mut self, _cw: u32, ch: u32, at: &ActiveTheme) {
+        self.table.layout(ch, at);
+    }
+
+    fn draw_windowed(
+        &self,
+        cx: i32,
+        cy: i32,
+        cw: u32,
+        ch: u32,
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> oasis_types::error::Result<()> {
+        self.table.draw((cx, cy, cw, ch), backend, at)
+    }
 
     fn handle_input(&mut self, button: &Button, _vfs: &dyn Vfs) -> AppAction {
-        self.content.handle_nav(button).unwrap_or(AppAction::None)
+        match button {
+            Button::Up => self.table.scroll_by(-1),
+            Button::Down => self.table.scroll_by(1),
+            Button::Cancel => return AppAction::Exit,
+            _ => {},
+        }
+        AppAction::None
     }
 }
 
@@ -59,7 +105,7 @@ mod tests {
     fn lists_core_and_the_host_backend() {
         let app = PackageManagerApp::new("/apps/pkgmgr", "WASM");
         assert!(app.lines().iter().any(|l| l.contains("oasis-core")));
-        assert!(app.lines().iter().any(|l| l.starts_with("  WASM ")));
+        assert!(app.lines().iter().any(|l| l.starts_with("WASM ")));
     }
 
     #[test]

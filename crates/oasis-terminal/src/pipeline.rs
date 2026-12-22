@@ -4,6 +4,7 @@ use oasis_types::error::{OasisError, Result};
 use oasis_vfs::Vfs;
 
 use super::expander::resolve_path;
+use super::heredoc::EXPAND_MARK;
 use super::interpreter::CommandOutput;
 
 // ---------------------------------------------------------------------------
@@ -277,6 +278,9 @@ pub(crate) enum StdinSource<'a> {
     /// `<<< word`: the expanded word (no trailing newline, like the text
     /// every command of this shell passes on).
     HereString(&'a str),
+    /// A here-document whose body is expanded (the quoted word
+    /// [`crate::heredoc`] wrote).
+    HereDoc(&'a str),
 }
 
 /// Parsed redirections for a command.
@@ -292,10 +296,8 @@ pub(crate) struct Redirections<'a> {
     pub(crate) stdout: StreamDest,
     /// Where stderr goes.
     pub(crate) stderr: StreamDest,
-    /// Stdin source (`<` / `<<<`; the last one wins).
+    /// Stdin source (`<` / `<<<` / `<<`; the last one wins).
     pub(crate) stdin: Option<StdinSource<'a>>,
-    /// An operator the shell does not implement (`<<` here-documents).
-    pub(crate) unsupported: Option<&'static str>,
 }
 
 impl Default for Redirections<'_> {
@@ -305,7 +307,6 @@ impl Default for Redirections<'_> {
             stdout: StreamDest::Stdout,
             stderr: StreamDest::Stderr,
             stdin: None,
-            unsupported: None,
         }
     }
 }
@@ -315,7 +316,6 @@ impl Redirections<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         self.files.is_empty()
             && self.stdin.is_none()
-            && self.unsupported.is_none()
             && self.stdout == StreamDest::Stdout
             && self.stderr == StreamDest::Stderr
     }
@@ -350,7 +350,7 @@ enum RedirOp {
     In,
     /// `<<<`.
     HereString,
-    /// `<<` (here-document; unsupported).
+    /// `<<` followed by [`EXPAND_MARK`]: a here-document body.
     HereDoc,
     /// `2>&1`.
     ErrToOut,
@@ -397,7 +397,9 @@ fn redirect_op_at(b: &[u8], i: usize) -> Option<(RedirOp, usize)> {
         },
         b'>' => out_op(0, 1),
         b'<' if at(1) == Some(b'<') && at(2) == Some(b'<') => Some((RedirOp::HereString, 3)),
-        b'<' if at(1) == Some(b'<') => Some((RedirOp::HereDoc, 2)),
+        b'<' if at(1) == Some(b'<') && at(2) == Some(EXPAND_MARK as u8) => {
+            Some((RedirOp::HereDoc, 3))
+        },
         b'<' => Some((RedirOp::In, 1)),
         _ => None,
     }
@@ -412,7 +414,7 @@ fn open<'a>(files: &mut Vec<Redirect<'a>>, path: &'a str, append: bool) -> Strea
 /// Parse redirect operators from a command string.
 ///
 /// Supports `> f`, `>> f`, `1> f`, `2> f`, `2>> f`, `&> f`, `&>> f`,
-/// `< f`, `<<< word`, `2>&1` and `>&2`, applied left to right. Only
+/// `< f`, `<<< word`, here-documents (inlined by [`crate::heredoc`]), `2>&1` and `>&2`, applied left to right. Only
 /// top-level operators count (see [`scan`]): `\>`, `">"` and
 /// `$(cat < f)` are not redirections of this command. A target is the
 /// one word after its operator; words after it are arguments again
@@ -472,9 +474,7 @@ pub(crate) fn parse_redirect(input: &str) -> (Cow<'_, str>, Redirections<'_>) {
         match op {
             RedirOp::In => parsed.stdin = Some(StdinSource::File(path)),
             RedirOp::HereString => parsed.stdin = Some(StdinSource::HereString(path)),
-            RedirOp::HereDoc => {
-                parsed.unsupported = Some("here-documents (<<) are not supported; use <<< or <");
-            },
+            RedirOp::HereDoc => parsed.stdin = Some(StdinSource::HereDoc(path)),
             RedirOp::Out { append } => parsed.stdout = open(files, path, append),
             RedirOp::Err { append } => parsed.stderr = open(files, path, append),
             RedirOp::Both { append } => {
@@ -642,7 +642,6 @@ mod tests {
         let (cmd, r) = parse_redirect("cat <<< 'a b' x");
         assert_eq!(cmd, "cat x");
         assert_eq!(r.stdin, Some(StdinSource::HereString("'a b'")));
-        assert!(parse_redirect("cat << EOF").1.unsupported.is_some());
     }
 
     #[test]

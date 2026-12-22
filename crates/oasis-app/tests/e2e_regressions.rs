@@ -4,7 +4,8 @@
 use oasis_app::Mode;
 use oasis_app::harness::Harness;
 use oasis_apps::TvGuideRunnerExt as _;
-use oasis_core::input::Key;
+use oasis_core::input::{Key, Modifiers};
+use oasis_core::vfs::Vfs as _;
 
 /// Escape (Cancel) in a windowed app must reach the app first. The Text
 /// Editor answers Cancel with its unsaved-changes prompt; the desktop host
@@ -954,5 +955,87 @@ fn escape_in_terminal_only_skin_keeps_the_terminal() {
     assert!(
         h.sdi_rect("terminal_bg").is_some(),
         "terminal hidden by Escape"
+    );
+}
+
+/// Type `line` + Enter into the focused terminal window.
+fn enter(h: &mut Harness, line: &str) {
+    h.type_text(line);
+    h.key(Key::Enter);
+    h.render_now();
+}
+
+/// The terminal window drew escape sequences as text (`ls` colours folder
+/// names) and cut every line at the window's edge.
+#[test]
+fn terminal_window_wraps_long_lines_and_draws_colours() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    assert!(h.open_app("Terminal"));
+    h.settle();
+    enter(&mut h, "ls /home");
+    let text = h.frame_text().join("\n");
+    assert!(text.contains("user/"), "{text}");
+    assert!(!text.contains("[94"), "raw escape sequence: {text}");
+    let dir = h.frame_text_calls().iter().find(|t| t.text == "user/");
+    let blue = h.state().active_theme.ansi.color(12);
+    assert_eq!(dir.map(|t| t.color), Some(blue));
+
+    let words: Vec<String> = (0..30).map(|i| format!("word{i}")).collect();
+    enter(&mut h, "clear");
+    enter(&mut h, &format!("echo {}", words.join(" ")));
+    let text = h.frame_text().join("\n");
+    assert!(words.iter().all(|w| text.contains(w.as_str())), "{text}");
+
+    // The wheel reaches the very first line although lines wrap.
+    enter(&mut h, "clear");
+    enter(&mut h, "echo top-line");
+    for _ in 0..6 {
+        enter(&mut h, &format!("echo {}", words.join(" ")));
+    }
+    assert!(!h.text_drawn_contains("top-line"));
+    let win = h.find_window("Terminal").expect("window");
+    let (x, y) = oasis_app::harness::rect_center(win.content);
+    h.move_to(x, y);
+    for _ in 0..20 {
+        h.scroll(-1);
+    }
+    h.render_now();
+    assert!(h.text_drawn_contains("> echo top-line"));
+    for _ in 0..20 {
+        h.scroll(1);
+    }
+    h.render_now();
+    assert!(!h.text_drawn_contains("top-line"), "back at the prompt");
+}
+
+/// A here-document or an open block is entered over several lines at a
+/// continuation prompt; Ctrl+C gives up on all of it.
+#[test]
+fn terminal_multi_line_commands() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    assert!(h.open_app("Terminal"));
+    h.settle();
+    enter(&mut h, "cat <<EOF > /tmp/hd");
+    h.type_text("for");
+    h.run_frames(2);
+    h.render_now();
+    assert!(h.text_drawn_contains(". for"), "{:?}", h.frame_text());
+    enter(&mut h, " $HOME");
+    enter(&mut h, "EOF");
+    let written = h.vfs().read("/tmp/hd").expect("written");
+    assert_eq!(String::from_utf8_lossy(&written), "for /home");
+    // Echoed once, line by line.
+    let lines = &h.state().terminal.output_lines;
+    let tail = &lines[lines.len() - 3..];
+    assert_eq!(tail, ["> cat <<EOF > /tmp/hd", ". for $HOME", ". EOF"]);
+
+    enter(&mut h, "for i in 1 2; do");
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    enter(&mut h, "echo free");
+    assert_eq!(
+        h.state().terminal.output_lines.last().map(String::as_str),
+        Some("free")
     );
 }

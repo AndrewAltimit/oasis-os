@@ -193,12 +193,22 @@ impl AppRunner {
         else {
             return 0;
         };
-        let before = (simple.content.lines.len(), simple.content.scroll);
+        let before = (simple.content.lines.len(), simple.scroll_offset());
         let cloned = simple.sync_terminal_lines(output, prompt, scroll_offset);
-        if cloned > 0 || before != (simple.content.lines.len(), simple.content.scroll) {
+        if cloned > 0 || before != (simple.content.lines.len(), simple.scroll_offset()) {
             self.redraw_pending = true;
         }
         cloned
+    }
+
+    /// The largest useful scroll offset of a Terminal runner (see
+    /// [`SimpleApp::max_scroll_offset`](super::simple_app::SimpleApp::max_scroll_offset));
+    /// 0 for other runners.
+    pub fn terminal_max_scroll(&self) -> usize {
+        self.delegate
+            .as_any()
+            .downcast_ref::<super::simple_app::SimpleApp>()
+            .map_or(0, super::simple_app::SimpleApp::max_scroll_offset)
     }
 
     /// Draw the app into its window's content area (inside the clip region

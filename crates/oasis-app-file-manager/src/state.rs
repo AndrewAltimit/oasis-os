@@ -8,8 +8,8 @@ use oasis_app_core::ContentState;
 use oasis_ui::menu_bar::MenuBar;
 use oasis_vfs::Vfs;
 
-use crate::commands::default_menu_bar;
-use crate::model::{Clipboard, Dialog, FileOp, FilePanel, NavTarget, ViewMode, list_panel};
+use crate::commands::{MenuSignature, menus};
+use crate::model::{Clipboard, Dialog, FileOp, FilePanel, NavTarget, ViewMode};
 
 use oasis_app_core::file_viewer::list_directory;
 
@@ -35,6 +35,8 @@ pub struct FileManagerApp {
     /// One-line feedback for the last operation (shown in the hint /
     /// status strip until the next key press).
     pub status: Option<String>,
+    /// `status` reports a failure (drawn in the error color).
+    pub status_is_error: bool,
     /// Active view mode (toggled via Button::Select).
     pub view_mode: ViewMode,
     /// Cached column count for the Explorer icon grid, set by
@@ -52,6 +54,8 @@ pub struct FileManagerApp {
     pub(crate) cached_font_hint: u16,
     /// Top menu bar (File / Edit / View) shared by both view modes.
     pub menu: MenuBar,
+    /// What `menu`'s entries were built for (see [`Self::update_menu`]).
+    pub(crate) menu_signature: MenuSignature,
     /// Last-clicked tile index (absolute, into `panels[active].lines`).
     /// Used to fake double-click without timing info: clicking the same
     /// already-selected tile activates it; clicking a different tile
@@ -60,6 +64,9 @@ pub struct FileManagerApp {
     /// Click target produced by the input handlers, applied with the vfs
     /// right after (see `FileManagerApp::apply_pending_navigation`).
     pub pending_navigation: Option<NavTarget>,
+    /// The active panel's order or filter changed: list it again (see
+    /// `FileManagerApp::apply_relist`).
+    pub(crate) relist: bool,
     /// Wall time since the panels were last compared against the VFS
     /// (see [`FileManagerApp::rescan`]).
     pub(crate) rescan_elapsed_ms: u32,
@@ -79,7 +86,7 @@ impl FileManagerApp {
         let mut content = ContentState::new("File Manager", path);
         content.browse_dir = Some("/".to_string());
         content.lines = list_directory(vfs, "/");
-        Self {
+        let mut app = Self {
             content,
             content_size: (0, 0),
             panels: [FilePanel::new("/", vfs), FilePanel::new("/", vfs)],
@@ -88,17 +95,44 @@ impl FileManagerApp {
             dialog: None,
             clipboard: None,
             status: None,
+            status_is_error: false,
             view_mode: ViewMode::Explorer,
             explorer_cols: 1,
             explorer_visible_rows: 1,
             dual_visible_rows: 13,
             cached_font_hint: 11,
-            menu: default_menu_bar(),
+            menu: MenuBar::new(Vec::new()),
+            menu_signature: MenuSignature::default(),
             last_click_tile: None,
             pending_navigation: None,
+            relist: false,
             rescan_elapsed_ms: 0,
             swallow_text: None,
+        };
+        app.update_menu();
+        app
+    }
+
+    /// Rebuild the menus when the language, or an option they show as
+    /// active, changed.
+    pub(crate) fn update_menu(&mut self) {
+        let signature = MenuSignature::of(self);
+        if signature != self.menu_signature {
+            self.menu.menus = menus(&signature);
+            self.menu_signature = signature;
         }
+    }
+
+    /// Show `msg` as feedback for the last action.
+    pub(crate) fn say(&mut self, msg: String) {
+        self.status = Some(msg);
+        self.status_is_error = false;
+    }
+
+    /// Show `msg` as the reason the last action failed.
+    pub(crate) fn fail(&mut self, msg: String) {
+        self.status = Some(msg);
+        self.status_is_error = true;
     }
 
     /// Re-list both panels and pick up entries created, renamed or
@@ -118,7 +152,7 @@ impl FileManagerApp {
                 changed = true;
                 continue;
             }
-            let (lines, _) = list_panel(vfs, &dir);
+            let (lines, _) = panel.listing(vfs);
             if lines == panel.lines {
                 continue;
             }
@@ -137,10 +171,16 @@ impl FileManagerApp {
 
     /// Toggle between dual-panel and Explorer view modes.
     pub fn toggle_view_mode(&mut self) {
-        self.view_mode = match self.view_mode {
+        self.set_view_mode(match self.view_mode {
             ViewMode::Dual => ViewMode::Explorer,
             ViewMode::Explorer => ViewMode::Dual,
-        };
+        });
+    }
+
+    /// Switch to `mode`.
+    pub(crate) fn set_view_mode(&mut self, mode: ViewMode) {
+        self.view_mode = mode;
+        self.last_click_tile = None;
         // The views scroll differently (Explorer by whole rows of tiles):
         // re-reveal each selection so the scroll suits the new view.
         let (step, page) = self.scroll_step_page();

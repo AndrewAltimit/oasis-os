@@ -739,7 +739,12 @@ impl OasisWasm {
                 terminal_sdi::setup_terminal_objects_with_cursor(
                     &mut self.sdi,
                     &self.output_lines,
-                    &self.cwd,
+                    // Further lines of a multi-line command.
+                    if self.shell.block_lines() > 0 {
+                        "..."
+                    } else {
+                        &self.cwd
+                    },
                     &input_text,
                     cursor_col,
                     self.terminal_scroll_offset,
@@ -760,7 +765,7 @@ impl OasisWasm {
                     .find(|(id, _)| id == "terminal")
                 {
                     let (input_text, cursor_col) = self.shell.display();
-                    let prompt = format!("> {input_text}");
+                    let prompt = format!("{}{input_text}", self.shell.prompt());
                     runner.sync_terminal_lines(
                         &self.output_lines,
                         &prompt,

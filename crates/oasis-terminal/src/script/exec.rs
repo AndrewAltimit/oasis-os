@@ -106,6 +106,7 @@ impl CommandRegistry {
 
         let data = env.vfs.read(&full_path)?;
         let source = String::from_utf8_lossy(&data);
+        let source = crate::heredoc::inline_heredocs(&source)?;
         let count = split_statements(&source).len();
         if count == 0 {
             return Ok(CommandOutput::Text("(empty script)".to_string()));
@@ -138,7 +139,8 @@ impl CommandRegistry {
         source: &str,
         env: &mut Environment<'_>,
     ) -> Result<Vec<String>> {
-        let nodes = parse_script(split_statements(source))?;
+        let source = crate::heredoc::inline_heredocs(source)?;
+        let nodes = parse_script(split_statements(&source))?;
         let mut ctx = ExecCtx::new(true);
         self.begin_top_level();
         let depth = self.exec_depth.get();
@@ -163,7 +165,8 @@ impl CommandRegistry {
         line: &str,
         env: &mut Environment<'_>,
     ) -> Result<CommandOutput> {
-        let nodes = parse_script(split_statements(line))?;
+        let line = crate::heredoc::inline_heredocs(line)?;
+        let nodes = parse_script(split_statements(&line))?;
         let mut ctx = ExecCtx::new(false);
         self.run_nodes(&nodes, env, &mut ctx);
         Ok(crate::executor::merge_outputs(ctx.outputs))
@@ -391,7 +394,6 @@ impl CommandRegistry {
         let (cmd, redirections) = crate::pipeline::parse_redirect(redirs);
         if !cmd.trim().is_empty()
             || redirections.stdin.is_some()
-            || redirections.unsupported.is_some()
             || redirections.stdout == crate::pipeline::StreamDest::Stderr
             || (redirections.stderr_file().is_some() && redirections.stderr != redirections.stdout)
         {

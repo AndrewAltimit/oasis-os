@@ -7,7 +7,7 @@
 use oasis_app_core::testing::{AppHarness, fuzz_app};
 use oasis_app_core::{App, AppAction};
 use oasis_app_system_monitor::PackageManagerApp;
-use oasis_types::input::{Button, Key};
+use oasis_types::input::Button;
 use oasis_vfs::{MemoryVfs, Vfs};
 
 fn pm() -> AppHarness {
@@ -22,28 +22,16 @@ fn lists_installed_packages_with_the_workspace_version() {
     let mut h = pm();
     let text = h.screen_text();
     let version = env!("CARGO_PKG_VERSION");
-    assert!(
-        text.contains(&format!("oasis-core      {version}")),
-        "{text}"
-    );
+    assert!(text.contains("oasis-core"), "{text}");
+    assert!(text.contains(version), "{text}");
     assert!(text.contains("SDL3"), "{text}");
-    assert!(text.contains("No package sources configured."), "{text}");
+    assert!(text.contains("No package sources configured"), "{text}");
 }
 
 #[test]
-fn navigation_moves_the_selection_and_cancel_exits() {
+fn input_is_harmless_and_cancel_exits() {
     let mut h = pm();
-    for _ in 0..3 {
-        h.key(Key::Down);
-    }
-    let sel = h.draw().find_text_containing("> ").unwrap().text.clone();
-    assert!(sel.contains("oasis-core"), "{sel}");
-    // Past the end the selection stays on the last line.
-    for _ in 0..20 {
-        h.press(Button::Down);
-    }
-    let sel = h.draw().find_text_containing("> ").unwrap().text.clone();
-    assert!(sel.contains("No package sources"), "{sel}");
+    h.press(Button::Down);
     assert_eq!(h.press(Button::Confirm), AppAction::None);
     assert_eq!(h.click(10, 10), AppAction::None);
     assert_eq!(h.press(Button::Cancel), AppAction::Exit);

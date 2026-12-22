@@ -8,6 +8,7 @@
 use oasis_app_core::render::ellipsize;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
+use oasis_types::color::{legible, over};
 use oasis_ui::button::{Button as UiButton, ButtonStyle};
 use oasis_ui::progress_bar::ProgressBar;
 use oasis_ui::{DrawContext, Widget};
@@ -24,10 +25,12 @@ pub struct RadioColors {
     /// Now-playing panel background / border.
     pub panel_bg: Color,
     pub panel_border: Color,
-    /// Primary text (station name, list rows).
+    /// Primary / secondary text on the now-playing panel (station, track).
     pub text: Color,
-    /// Secondary text (track, genre, hints).
     pub dim_text: Color,
+    /// Primary / secondary text on the window (list rows, genre, hints).
+    pub list_text: Color,
+    pub list_dim: Color,
     /// State badge fills.
     pub playing: Color,
     pub loading: Color,
@@ -50,21 +53,39 @@ impl RadioColors {
     pub fn from_theme(at: &ActiveTheme) -> Self {
         let c = |key: &str, default: Color| at.app_color("radio", key).unwrap_or(default);
         let ui = &at.ui_theme;
+        let bg = c("bg", at.app.bg);
+        let panel_bg = c("panel_bg", ui.surface);
+        let header_bg = c("header_bg", at.app.title_bar_bg);
+        let selected_bg = c("selected_bg", at.app.selected_bg);
+        // The skin's text colors are paired with its panels; the station
+        // list sits on the window background, which may be the opposite.
+        let text = c("text", ui.text_primary);
+        let dim = c("dim_text", ui.text_secondary);
         Self {
-            bg: c("bg", at.app.bg),
-            panel_bg: c("panel_bg", ui.surface),
+            bg,
+            panel_bg,
             panel_border: c("panel_border", ui.border_subtle),
-            text: c("text", ui.text_primary),
-            dim_text: c("dim_text", ui.text_secondary),
+            text: legible(text, over(panel_bg, bg), 4.5),
+            dim_text: legible(dim, over(panel_bg, bg), 3.0),
+            list_text: legible(text, bg, 4.5),
+            list_dim: legible(dim, bg, 3.0),
             playing: c("playing", ui.success),
             loading: c("loading", ui.warning),
             stopped: c("stopped", ui.button_bg_disabled),
             error: c("error", ui.error),
             badge_text: c("badge_text", ui.text_on_accent),
-            header_bg: c("header_bg", at.app.title_bar_bg),
-            header_text: c("header_text", at.app.title_bar_text),
-            selected_bg: c("selected_bg", at.app.selected_bg),
-            selected_text: c("selected_text", at.app.selected_text),
+            header_bg,
+            header_text: legible(
+                c("header_text", at.app.title_bar_text),
+                over(header_bg, bg),
+                3.0,
+            ),
+            selected_bg,
+            selected_text: legible(
+                c("selected_text", at.app.selected_text),
+                over(selected_bg, bg),
+                4.5,
+            ),
             favorite: c("favorite", ui.warning),
         }
     }
@@ -103,7 +124,7 @@ impl RadioApp {
             "Enter=Tune  Space=Fav  Esc/Start=Stop  +/-=Vol",
             "",
             at.font_hint,
-            (colors.dim_text, colors.dim_text),
+            (colors.list_dim, colors.list_dim),
         )
     }
 
@@ -120,12 +141,15 @@ impl RadioApp {
         backend.fill_rounded_rect(p.x, p.y, p.w, p.h, radius, colors.panel_bg)?;
         backend.stroke_rounded_rect(p.x, p.y, p.w, p.h, radius, 1, colors.panel_border)?;
 
+        let panel = over(colors.panel_bg, colors.bg);
+
         // State badge + station name.
         let state = self.status.state;
         let label = state.label();
         let badge_w = backend.measure_text(label, font) + 8;
         backend.fill_rounded_rect(p.x + 6, p.y + 5, badge_w, 12, 3, colors.badge(state))?;
-        backend.draw_text(label, p.x + 10, p.y + 7, font, colors.badge_text)?;
+        let badge_text = legible(colors.badge_text, over(colors.badge(state), panel), 3.0);
+        backend.draw_text(label, p.x + 10, p.y + 7, font, badge_text)?;
         let name_x = p.x + 12 + badge_w as i32;
         let name_w = (p.x + p.w as i32 - 6 - name_x).max(0) as u32;
         let station = self.status.station.as_deref().unwrap_or("No station");
@@ -134,7 +158,9 @@ impl RadioApp {
 
         // Track / error line.
         let (line, color) = match (&self.status.error, &self.status.now_playing) {
-            (Some(err), _) if state == PlayState::Error => (err.as_str(), colors.error),
+            (Some(err), _) if state == PlayState::Error => {
+                (err.as_str(), legible(colors.error, panel, 3.0))
+            },
             (_, Some(np)) => (np.as_str(), colors.dim_text),
             _ if state == PlayState::Stopped => {
                 ("Select a station and press Enter", colors.dim_text)
@@ -192,11 +218,12 @@ impl RadioApp {
         {
             let s = &self.stations[idx];
             let r = l.row_rect(row);
-            let text_color = if idx == self.selected {
+            let (text_color, dim_color) = if idx == self.selected {
                 backend.fill_rect(r.x, r.y, r.w, ROW_H, colors.selected_bg)?;
-                colors.selected_text
+                let dim = legible(colors.dim_text, over(colors.selected_bg, colors.bg), 3.0);
+                (colors.selected_text, dim)
             } else {
-                colors.text
+                (colors.list_text, colors.list_dim)
             };
             let ty = r.y + 3;
             if s.favorite {
@@ -206,11 +233,37 @@ impl RadioApp {
             backend.draw_text(&name, r.x + 4 + mark_w, ty, font, text_color)?;
             let genre_x = r.x + 8 + mark_w + name_w as i32;
             let genre = ellipsize(backend, &s.genre, font, genre_w);
-            backend.draw_text(&genre, genre_x, ty, font, colors.dim_text)?;
+            backend.draw_text(&genre, genre_x, ty, font, dim_color)?;
             let info = ellipsize(backend, &s.info, font, info_w);
             let info_x = r.x + r.w as i32 - 4 - backend.measure_text(&info, font) as i32;
-            backend.draw_text(&info, info_x, ty, font, colors.dim_text)?;
+            backend.draw_text(&info, info_x, ty, font, dim_color)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oasis_types::color::contrast_ratio;
+
+    /// xp drew the station list white on cream.
+    #[test]
+    fn text_is_readable_on_every_builtin_skin() {
+        for name in oasis_skin::builtin::builtin_names() {
+            let skin = oasis_skin::resolve_skin(name).expect("builtin");
+            let c = RadioColors::from_theme(&ActiveTheme::from_skin(&skin.theme));
+            for (what, fg, bg) in [
+                ("station", c.text, c.panel_bg),
+                ("track", c.dim_text, c.panel_bg),
+                ("list", c.list_text, c.bg),
+                ("genre", c.list_dim, c.bg),
+                ("header", c.header_text, c.header_bg),
+                ("selection", c.selected_text, c.selected_bg),
+            ] {
+                let ratio = contrast_ratio(fg, over(bg, c.bg));
+                assert!(ratio >= 3.0, "{name}: {what} has contrast {ratio:.1}");
+            }
+        }
     }
 }

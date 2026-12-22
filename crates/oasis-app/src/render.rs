@@ -103,6 +103,11 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
             // Input line as shown after the prompt (reverse-search aware) and
             // the cursor column within it.
             let (input_text, cursor_col) = state.terminal.session.display();
+            // Further lines of a multi-line command are typed at `...>`.
+            let prompt_dir = match state.terminal.session.block_lines() {
+                0 => state.terminal.cwd.as_str(),
+                _ => "...",
+            };
             let sig = {
                 use std::hash::{Hash, Hasher};
                 let at = &state.active_theme;
@@ -114,7 +119,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 for line in &term.output_lines[start..end] {
                     line.hash(&mut h);
                 }
-                term.cwd.hash(&mut h);
+                prompt_dir.hash(&mut h);
                 input_text.hash(&mut h);
                 cursor_col.hash(&mut h);
                 term.scroll_offset.hash(&mut h);
@@ -141,7 +146,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 terminal_sdi::setup_terminal_objects_with_cursor(
                     sdi,
                     &state.terminal.output_lines,
-                    &state.terminal.cwd,
+                    prompt_dir,
                     &input_text,
                     cursor_col,
                     state.terminal.scroll_offset,
@@ -190,7 +195,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                         // Incremental sync: only lines not already in the
                         // runner are cloned (was a full scrollback clone
                         // here plus another inside the runner).
-                        let prompt = format!("> {input_text}");
+                        let prompt = format!("{}{input_text}", state.terminal.session.prompt());
                         runner.sync_terminal_lines(
                             &state.terminal.output_lines,
                             &prompt,

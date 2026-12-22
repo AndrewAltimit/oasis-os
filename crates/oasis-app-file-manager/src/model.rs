@@ -6,12 +6,46 @@
 //! rendering layer and the input/command layer (`list_panel`,
 //! `build_tree_entries`).
 
+use std::collections::BTreeSet;
+
 use oasis_app_core::file_viewer::{join_path, parent_dir};
+use oasis_i18n::tr;
 use oasis_vfs::Vfs;
 
 // ---------------------------------------------------------------
 // FilePanel: per-panel state for dual-panel browsing
 // ---------------------------------------------------------------
+
+/// What a panel's entries are ordered by (folders always come first).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SortKey {
+    /// Name, ignoring case.
+    #[default]
+    Name,
+    /// Size in bytes.
+    Size,
+    /// File extension, then name.
+    Type,
+}
+
+impl SortKey {
+    /// The next key, in menu order.
+    pub(crate) fn next(self) -> Self {
+        match self {
+            SortKey::Name => SortKey::Size,
+            SortKey::Size => SortKey::Type,
+            SortKey::Type => SortKey::Name,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            SortKey::Name => tr!("files.by_name"),
+            SortKey::Size => tr!("files.by_size"),
+            SortKey::Type => tr!("files.by_type"),
+        }
+    }
+}
 
 /// Per-panel state for dual-panel file browsing.
 #[derive(Debug, Clone)]
@@ -33,21 +67,84 @@ pub struct FilePanel {
     /// Rebuilt on every navigation via [`Self::refresh`] so the tree
     /// shows siblings of the current path at each ancestor level.
     pub tree_entries: Vec<TreeEntry>,
+    /// Order of the listing, and whether it is reversed.
+    pub sort: SortKey,
+    pub reversed: bool,
+    /// Only entries whose name contains this (ignoring case) are listed;
+    /// empty = all. Cleared by going to another folder.
+    pub filter: String,
+    /// Names of the marked entries; file operations act on them instead of
+    /// the selected one when there are any.
+    pub marked: BTreeSet<String>,
 }
 
 impl FilePanel {
     /// Create a new panel rooted at the given directory.
     pub fn new(dir: &str, vfs: &dyn Vfs) -> Self {
-        let (lines, entries) = list_panel(vfs, dir);
-        let tree_entries = build_tree_entries(dir, vfs);
-        Self {
+        let mut panel = Self {
             browse_dir: dir.to_string(),
-            lines,
-            entries,
+            lines: Vec::new(),
+            entries: Vec::new(),
             scroll: 0,
             cursor: 0,
-            tree_entries,
+            tree_entries: build_tree_entries(dir, vfs),
+            sort: SortKey::default(),
+            reversed: false,
+            filter: String::new(),
+            marked: BTreeSet::new(),
+        };
+        (panel.lines, panel.entries) = panel.listing(vfs);
+        panel
+    }
+
+    /// List the panel's folder in its order, reduced to its filter.
+    pub(crate) fn listing(&self, vfs: &dyn Vfs) -> Listing {
+        let (lines, entries) = list_panel(vfs, &self.browse_dir);
+        let filter = self.filter.to_lowercase();
+        let shown = |e: &PanelEntry| {
+            e.kind == EntryKind::ParentDir || e.name.to_lowercase().contains(&filter)
+        };
+        let mut rows: Vec<(String, Option<PanelEntry>)> = lines
+            .into_iter()
+            .zip(entries)
+            .filter(|(_, e)| e.as_ref().is_none_or(shown))
+            .collect();
+        let name = |e: &PanelEntry| (e.name.to_lowercase(), e.name.clone());
+        let extension = |e: &PanelEntry| match e.name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => ext.to_lowercase(),
+            _ => String::new(),
+        };
+        // `..`, folders, files, notes: only folders and files are ordered.
+        let group = |e: &Option<PanelEntry>| match e.as_ref().map(|e| e.kind) {
+            Some(EntryKind::ParentDir) => 0,
+            Some(EntryKind::Dir) => 1,
+            Some(EntryKind::File) => 2,
+            None => 3,
+        };
+        rows.sort_by(|(_, a), (_, b)| {
+            let order = group(a).cmp(&group(b));
+            let (Some(a), Some(b)) = (a, b) else {
+                return order;
+            };
+            let by_key = match self.sort {
+                SortKey::Name => std::cmp::Ordering::Equal,
+                SortKey::Size => a.size.cmp(&b.size),
+                SortKey::Type => extension(a).cmp(&extension(b)),
+            };
+            let by_key = by_key.then_with(|| name(a).cmp(&name(b)));
+            order.then(if self.reversed {
+                by_key.reverse()
+            } else {
+                by_key
+            })
+        });
+        let nothing = rows
+            .iter()
+            .all(|(_, e)| e.as_ref().is_some_and(|e| e.kind == EntryKind::ParentDir));
+        if nothing && !filter.is_empty() {
+            rows.push((tr!("files.no_match").to_string(), None));
         }
+        rows.into_iter().unzip()
     }
 
     pub(crate) fn visible_count(&self, max_visible: usize) -> usize {
@@ -107,7 +204,9 @@ impl FilePanel {
     /// Navigate to `dir` and rebuild the cached listing + folder tree.
     pub fn navigate_to(&mut self, dir: &str, vfs: &dyn Vfs) {
         self.browse_dir = dir.to_string();
-        (self.lines, self.entries) = list_panel(vfs, dir);
+        self.filter.clear();
+        self.marked.clear();
+        (self.lines, self.entries) = self.listing(vfs);
         self.tree_entries = build_tree_entries(dir, vfs);
         self.scroll = 0;
         self.cursor = 0;
@@ -120,6 +219,52 @@ impl FilePanel {
             return None;
         }
         Some(join_path(&self.browse_dir, &entry.name))
+    }
+
+    /// Whether the entry at display line `idx` is marked.
+    pub(crate) fn is_marked(&self, idx: usize) -> bool {
+        self.entry(idx)
+            .is_some_and(|e| self.marked.contains(&e.name))
+    }
+
+    /// Mark or unmark the entry at display line `idx`.
+    pub(crate) fn toggle_mark(&mut self, idx: usize) {
+        let Some(name) = self
+            .entry(idx)
+            .filter(|e| e.kind != EntryKind::ParentDir)
+            .map(|e| e.name.clone())
+        else {
+            return;
+        };
+        if !self.marked.remove(&name) {
+            self.marked.insert(name);
+        }
+    }
+
+    /// Mark every listed entry, or none when all are marked already.
+    pub(crate) fn toggle_mark_all(&mut self) {
+        let all: BTreeSet<String> = self
+            .entries
+            .iter()
+            .flatten()
+            .filter(|e| e.kind != EntryKind::ParentDir)
+            .map(|e| e.name.clone())
+            .collect();
+        self.marked = if self.marked == all {
+            BTreeSet::new()
+        } else {
+            all
+        };
+    }
+
+    /// Paths a file operation acts on: the marked entries, else the
+    /// selected one.
+    pub(crate) fn target_paths(&self) -> Vec<String> {
+        if self.marked.is_empty() {
+            return self.selected_path().into_iter().collect();
+        }
+        let paths = self.marked.iter();
+        paths.map(|n| join_path(&self.browse_dir, n)).collect()
     }
 
     /// Select absolute entry `idx`, scrolling (in multiples of `step`
@@ -139,7 +284,10 @@ impl FilePanel {
 
     /// Refresh the panel listing from VFS.
     pub fn refresh(&mut self, vfs: &dyn Vfs) {
-        (self.lines, self.entries) = list_panel(vfs, &self.browse_dir);
+        (self.lines, self.entries) = self.listing(vfs);
+        let entries = &self.entries;
+        self.marked
+            .retain(|name| entries.iter().flatten().any(|e| e.name == *name));
         self.tree_entries = build_tree_entries(&self.browse_dir, vfs);
         // Clamp scroll first so it never points past the new list end
         // (otherwise a shrink leaves the pane rendering empty), then the
@@ -153,9 +301,11 @@ impl FilePanel {
 /// The real directory entry behind one display line of a [`FilePanel`].
 pub(crate) use oasis_app_core::file_viewer::ListingEntry as PanelEntry;
 
-/// List `dir` for a panel: the display lines plus, per line, the real
-/// entry it stands for.
-pub(crate) fn list_panel(vfs: &dyn Vfs, dir: &str) -> (Vec<String>, Vec<Option<PanelEntry>>) {
+/// Display lines plus, per line, the real entry it stands for.
+pub(crate) type Listing = (Vec<String>, Vec<Option<PanelEntry>>);
+
+/// List `dir` in the order every app lists folders.
+pub(crate) fn list_panel(vfs: &dyn Vfs, dir: &str) -> Listing {
     let listing = oasis_app_core::file_viewer::list_directory_entries(vfs, dir);
     (listing.lines, listing.entries)
 }
@@ -213,15 +363,17 @@ pub enum NamePurpose {
         /// Path being renamed.
         from: String,
     },
+    /// Set the active panel's filter.
+    Filter,
 }
 
 /// A modal prompt blocking normal browsing input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
-    /// "Delete X?" Yes / No confirmation.
+    /// "Delete X?" / "Delete n marked items?" Yes / No confirmation.
     ConfirmDelete {
-        /// Path that will be deleted on confirmation.
-        path: String,
+        /// Paths that will be deleted on confirmation.
+        paths: Vec<String>,
     },
     /// Inline text entry for a new folder or rename.
     NameEntry {
@@ -235,8 +387,8 @@ pub enum Dialog {
 /// Clipboard contents for Copy/Cut + Paste.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clipboard {
-    /// Absolute path of the copied / cut entry.
-    pub path: String,
+    /// Absolute paths of the copied / cut entries.
+    pub paths: Vec<String>,
     /// `true` for Cut (paste moves), `false` for Copy.
     pub cut: bool,
 }

@@ -1308,9 +1308,99 @@ fn here_strings_feed_stdin() {
     assert_eq!(sh.ok("cat <<< \"hi $W\""), "hi world");
     assert_eq!(sh.ok("cat <<<'a b' > /tmp/h"), "");
     assert_eq!(sh.ok("cat /tmp/h"), "a b");
-    // Here-documents are not supported, and say so.
-    let err = sh.run("cat << EOF").unwrap_err();
-    assert!(err.contains("not supported"), "{err}");
+}
+
+#[test]
+fn here_documents_feed_stdin() {
+    let mut sh = Shell::memory();
+    sh.ok("set W=world");
+    // Parameters and `$(...)` expand; quotes, globs and `;` are text.
+    assert_eq!(
+        sh.ok("cat <<EOF\nhi $W; it's \"$(echo a b)\" * \\$W \\n\n# kept\nEOF"),
+        "hi world; it's \"a b\" * $W \\n\n# kept"
+    );
+    // A quoted delimiter keeps the body as written.
+    assert_eq!(
+        sh.ok("cat <<'EOF'\n$W $(echo x) \\$\nEOF"),
+        "$W $(echo x) \\$"
+    );
+    // `<<-` drops leading tabs; the rest of the line still applies.
+    sh.ok("cat <<-EOF > /tmp/h\n\tone\n\t\ttwo\n\tEOF");
+    assert_eq!(sh.ok("cat /tmp/h"), "one\ntwo");
+    assert_eq!(
+        sh.ok("cat <<A | grep b && echo yes\nabc\nxyz\nA"),
+        "abc\nyes"
+    );
+    assert_eq!(sh.ok("cat <<E\nE"), "");
+    // A value is text: it is not expanded again.
+    sh.ok("set V='$W'");
+    assert_eq!(sh.ok("cat <<E\n$V ${NOPE:-d}\nE"), "$W d");
+    // Unclosed or unnamed ones are errors, not silent.
+    let err = sh.run("cat << EOF\nbody").unwrap_err();
+    assert!(err.contains("EOF"), "{err}");
+    assert!(sh.run("cat <<").is_err());
+    // Typed text is what history keeps.
+    assert!(sh.ok("history").contains("cat <<E\n$V"));
+}
+
+#[test]
+fn here_documents_in_scripts_loops_functions_and_jobs() {
+    let mut sh = Shell::memory();
+    let script = "for n in 1 2; do\n  cat <<EOF >> /tmp/out\nif $n; then $1\nEOF\ndone\n\
+                  function f() {\n  cat <<EOF\nin $1\nEOF\n}\nf fn\nnosuchcmd\n";
+    sh.vfs.write("/tmp/s.sh", script.as_bytes()).unwrap();
+    // The error names the source line: bodies do not shift the count.
+    let out = sh.ok("run /tmp/s.sh arg");
+    assert!(out.starts_with("in fn\n"), "{out}");
+    assert!(out.contains("error at line 12"), "{out}");
+    assert_eq!(sh.ok("cat /tmp/out"), "if 1; then arg\nif 2; then arg");
+    // A background job keeps the values of the moment it was started.
+    sh.ok("set X=now");
+    sh.ok("cat <<EOF > /tmp/job &\n$X $(echo run) \\$X\nEOF");
+    sh.ok("set X=later");
+    while sh.tick().is_some() {}
+    assert_eq!(sh.ok("cat /tmp/job"), "now run $X");
+}
+
+#[test]
+fn unfinished_commands_continue_on_the_next_line() {
+    let mut sh = Shell::memory();
+    let enter = |sh: &mut Shell, line: &str| {
+        sh.session.set_line(line);
+        let ev = InputEvent::ButtonPress(Button::Confirm);
+        sh.session
+            .handle_event(&ev, &sh.reg, "/", sh.vfs.as_ref())
+            .unwrap()
+    };
+    assert_eq!(
+        enter(&mut sh, "cat <<EOF"),
+        SessionEvent::Continue("cat <<EOF".into())
+    );
+    assert_eq!(sh.session.prompt(), oasis_terminal::CONTINUATION_PROMPT);
+    // Blank lines belong to the body.
+    assert_eq!(enter(&mut sh, ""), SessionEvent::Continue(String::new()));
+    let SessionEvent::SubmitBlock { text, last_line } = enter(&mut sh, "EOF") else {
+        panic!("complete");
+    };
+    assert_eq!(
+        (text.as_str(), last_line.as_str()),
+        ("cat <<EOF\n\nEOF", "EOF")
+    );
+    assert_eq!(sh.session.prompt(), oasis_terminal::PROMPT);
+
+    // Blocks too; Ctrl+C abandons the whole command.
+    for line in ["for i in 1 2", "do", "if true; then"] {
+        assert_eq!(enter(&mut sh, line), SessionEvent::Continue(line.into()));
+    }
+    let vfs = sh.vfs.as_ref();
+    let ev = sh
+        .session
+        .handle_key(Key::Char('c'), Modifiers::CTRL, &sh.reg, "/", vfs);
+    assert_eq!(ev, Some(SessionEvent::Interrupted(String::new())));
+    // Wrong or complete lines are submitted at once.
+    for line in ["echo hi", "echo a; done", "for x y", "cat <<", "echo if"] {
+        assert_eq!(enter(&mut sh, line), SessionEvent::Submit(line.into()));
+    }
 }
 
 #[test]
@@ -1631,4 +1721,19 @@ fn rm_recursive_does_not_follow_directory_symlinks() {
     );
     assert!(!root.join("d").exists());
     assert!(std::fs::symlink_metadata(root.join("top")).is_err());
+}
+
+/// The lines of a function body (or of any text run at once) used to be
+/// glued into one command: this printed `a echo b`.
+#[test]
+fn lines_of_a_function_body_are_separate_commands() {
+    let mut sh = Shell::memory();
+    let script = b"function f() {\n  echo a\n  echo b\n}\nf\n";
+    sh.vfs.write("/tmp/s.sh", script).unwrap();
+    assert_eq!(sh.ok("run /tmp/s.sh"), "a\nb");
+    assert_eq!(sh.ok("cat <<E\nx\nE\necho b"), "x\nb");
+    // A quoted newline is not a separator.
+    assert_eq!(sh.ok("echo 'a\nb'"), "a\nb");
+    // Only the last command goes to the background.
+    assert!(sh.ok("echo now\necho later &").starts_with("now"));
 }

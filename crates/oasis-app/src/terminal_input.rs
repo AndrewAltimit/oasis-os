@@ -10,10 +10,9 @@
 //!
 //! [`scroll`] is the one mouse-wheel path for both terminal views.
 
-use oasis_app_core::render::WINDOWED_TOP_PAD;
 use oasis_core::input::{InputEvent, Key, Modifiers};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::terminal::{Environment, SessionEvent};
+use oasis_core::terminal::{CONTINUATION_PROMPT, Environment, PROMPT, SessionEvent};
 use oasis_core::terminal_sdi;
 use oasis_core::vfs::MemoryVfs;
 
@@ -33,36 +32,25 @@ pub fn focused(state: &AppState) -> bool {
     }
 }
 
-/// Rows of text the windowed terminal shows: the line count
-/// `oasis_app_core::render::draw_content_windowed` fits in the terminal
-/// window's content area (it has no context header row). `None` while no
-/// terminal window is open.
-pub fn windowed_rows(state: &AppState) -> Option<usize> {
-    let win = state.wm.get_window(TERMINAL_WIN)?;
-    let (_, _, _, ch) = win.content_rect(state.wm.theme());
-    let line_h = state.active_theme.terminal_line_height.max(12) as i32;
-    let rows = (ch as i32 - WINDOWED_TOP_PAD as i32 - 16) / line_h;
-    Some(rows.max(1) as usize)
-}
-
-/// `(lines, rows)` of the visible terminal view: the windowed terminal
-/// scrolls its scrollback plus the prompt line through the window's rows,
-/// the fullscreen one its scrollback through `visible_output_lines` (the
-/// prompt has its own row there).
-fn scroll_extent(state: &AppState) -> (usize, usize) {
-    let len = state.terminal.output_lines.len();
-    match windowed_rows(state).filter(|_| state.mode == Mode::Desktop) {
-        Some(rows) => (len + 1, rows),
-        None => (len, terminal_sdi::visible_output_lines(&state.active_theme)),
+/// How far back the visible terminal view can scroll: until the oldest line
+/// is at the top (both views wrap long lines).
+fn max_scroll(state: &AppState) -> usize {
+    if state.mode != Mode::Desktop {
+        return terminal_sdi::max_scroll_offset(&state.terminal.output_lines, &state.active_theme);
     }
+    state
+        .content
+        .open_runners
+        .iter()
+        .find(|(id, _)| id == TERMINAL_WIN)
+        .map_or(0, |(_, runner)| runner.terminal_max_scroll())
 }
 
 /// Mouse wheel over the terminal (fullscreen, or the windowed one):
 /// negative `delta` scrolls back into older lines, positive returns toward
 /// the prompt. Clamped so the oldest line is the furthest you can go.
 pub fn scroll(state: &mut AppState, delta: i32) {
-    let (len, rows) = scroll_extent(state);
-    let max_offset = len.saturating_sub(rows);
+    let max_offset = max_scroll(state);
     let step = delta.unsigned_abs() as usize * WHEEL_LINES;
     let term = &mut state.terminal;
     term.scroll_offset = if delta < 0 {
@@ -122,6 +110,25 @@ fn apply_session_event(
     match event {
         SessionEvent::Redraw => {},
         SessionEvent::Submit(line) => run_line(&line, state, sdi, vfs),
+        SessionEvent::SubmitBlock { text, last_line } => {
+            state
+                .terminal
+                .print(format!("{CONTINUATION_PROMPT}{last_line}"));
+            execute_line(&text, state, sdi, vfs);
+        },
+        SessionEvent::Continue(line) => {
+            // Echoed at the prompt it was typed at: the first line of the
+            // command, or a further one.
+            let term = &mut state.terminal;
+            let prompt = if term.session.block_lines() == 1 {
+                PROMPT
+            } else {
+                CONTINUATION_PROMPT
+            };
+            term.print(format!("{prompt}{line}"));
+            term.scroll_offset = 0;
+            commands::trim_output(&mut term.output_lines);
+        },
         SessionEvent::Interrupted(line) => {
             state.terminal.print(format!("> {line}^C"));
             state.terminal.scroll_offset = 0;
@@ -220,9 +227,20 @@ pub fn poll_cron(
 
 /// Echo and execute one submitted terminal line, then persist history.
 pub fn run_line(line: &str, state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryVfs) {
+    if !line.trim().is_empty() {
+        for (i, part) in line.lines().enumerate() {
+            let prompt = if i == 0 { PROMPT } else { CONTINUATION_PROMPT };
+            state.terminal.print(format!("{prompt}{part}"));
+        }
+    }
+    execute_line(line, state, sdi, vfs);
+}
+
+/// Execute an already echoed line (or multi-line command), then persist
+/// history.
+fn execute_line(line: &str, state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryVfs) {
     state.terminal.scroll_offset = 0;
     if !line.trim().is_empty() {
-        state.terminal.print(format!("> {line}"));
         let (result, cwd) = {
             let mut env = make_env(state, vfs);
             let result = state

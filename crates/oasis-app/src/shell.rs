@@ -1064,6 +1064,7 @@ impl<B: ShellBackend> Shell<B> {
 
     /// Draw and present one frame at time `now`.
     pub fn render(&mut self, now: Instant) -> Result<()> {
+        let started = Instant::now();
         let anim_secs = self.anim_secs(now);
         let state = &mut self.state;
         let sdi = &mut self.sdi;
@@ -1081,6 +1082,7 @@ impl<B: ShellBackend> Shell<B> {
             &mut phase_clock,
             true,
         )?;
+        self.sysmon_probe.record_frame(started.elapsed());
 
         // `screenshot`: capture the finished frame before presenting it.
         if let Some(path) = self.pending_screenshot.take() {

@@ -8,6 +8,7 @@
 use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
+use oasis_types::color::{lerp_color, over};
 use oasis_ui::slider::Slider;
 use oasis_ui::toggle::Toggle;
 use oasis_ui::{DrawContext, Widget};
@@ -59,7 +60,7 @@ impl SettingsApp {
             let (fill, text_color) = if active {
                 (colors.selected_bg, colors.selected_text)
             } else {
-                (at.ui_theme.surface, colors.text)
+                (at.ui_theme.surface, colors.tab_text)
             };
             backend.fill_rounded_rect(r.x, r.y, r.w, r.h, radius, fill)?;
             if active {
@@ -217,6 +218,17 @@ impl SettingsApp {
                 toggle.focused = selected;
                 let tx = c.x + c.w as i32 - tw as i32;
                 let tyy = r.y + (r.h.saturating_sub(th) / 2) as i32;
+                if !*on {
+                    // Skins tint the "off" track so lightly that light ones
+                    // showed no switch at all.
+                    let row_bg = if selected {
+                        colors.selected_bg
+                    } else {
+                        colors.bg
+                    };
+                    let track = lerp_color(over(row_bg, colors.bg), text_color, 0.35);
+                    backend.fill_rounded_rect(tx, tyy, tw, th, th as u16 / 2, track)?;
+                }
                 let mut ctx = DrawContext::new(backend, &at.ui_theme);
                 toggle.draw(&mut ctx, tx, tyy, tw, th)?;
             },
