@@ -16,6 +16,9 @@ software renderer, and a stricter PSP emulator test.
 - **File Manager:** Square opens the menus; it used to create a folder.
 - **Dashboard and bars** of a skin drawn at twice its native size or more grow with the
   screen. Hosts get the scaled theme from the new `Skin::active_theme(w, h)`.
+- **Scaled windows:** `apps::default_window_size` takes an `&ActiveTheme` instead of a width and
+  height; `AppRunner::draw_windowed` and `handle_click` take screen pixels and apply the
+  theme's `ui_scale` themselves. `ActiveTheme` gains `ui_scale`, `WmTheme` gains `scale`.
 - **oasis-app-core:** `id3::Id3Tags` is replaced by `audio_tags::AudioTags` (adds `album`).
 - **oasis-css:** `ComputedStyle::grid_area` and `GridAreaValue::name` removed (the four grid
   lines carry the name); `GridLine` gains `NthNamed` / `SpanNamed`; `GridTemplate` and
@@ -120,6 +123,13 @@ software renderer, and a stricter PSP emulator test.
   labels. `[app_themes]` gains a `games` section.
 - Bars, bar text, the tab row and the start menu grow by the whole number of times the skin's
   native size fits the screen: a 480x272 skin at 1280x720 draws them at 2x.
+- Windows, their titlebar buttons and the apps in them grow by the same factor, so a new
+  window shows about as much as at 480x272, larger. Text is rasterized at its final size, not
+  enlarged; clicks are mapped back (`ScaledBackend`, `apps::content_scale`,
+  `WmTheme::scaled`, `Skin::wm_theme`). Open windows keep their content size when the skin or
+  the resolution changes. Toasts and the fullscreen terminal keep their small text, and web
+  fonts in the browser may look soft.
+- WASM: open windows take the window chrome of a newly chosen skin.
 - Fixed: text shadows drew on top of icon labels, window titles and toasts; long translated
   labels were cut in free layouts; the TV Guide header overlapped with large fonts; hosts
   using the C ABI never drew a skin's static wallpaper.
