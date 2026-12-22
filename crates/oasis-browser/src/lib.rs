@@ -428,6 +428,11 @@ pub struct BrowserWidget {
 
     /// GPU textures for decoded images, keyed by src URL.
     image_textures: HashMap<String, TextureId>,
+    /// Whether the layout tree may hold boxes without their image texture
+    /// or mask: set when the tree is replaced and when a texture or mask
+    /// becomes available, cleared by the walk that assigns them. Painting
+    /// (every scroll step included) skips that walk otherwise.
+    image_assign_pending: bool,
 
     /// Texture atlas for packing small images (reduces GPU bind switches).
     image_atlas: image_atlas::ImageAtlas,
@@ -736,6 +741,7 @@ impl BrowserWidget {
             #[cfg(native_net)]
             image_decode_in_flight: 0,
             image_textures: HashMap::new(),
+            image_assign_pending: false,
             image_atlas: image_atlas::ImageAtlas::new(),
             retired_textures: Vec::new(),
             pending_images: Vec::new(),
@@ -984,6 +990,7 @@ impl BrowserWidget {
         }
 
         self.layout_root = Some(layout_root);
+        self.image_assign_pending = true;
         self.link_map.clear();
         self.last_layout_w = self.window_w;
         self.layout_dirty = false;

@@ -229,6 +229,7 @@ impl BrowserWidget {
         self.styles = styles;
         self.href_map = href_map;
         self.layout_root = Some(layout_root);
+        self.image_assign_pending = true;
         self.link_map.clear();
 
         // 7b. Rebuild form state from the fresh DOM. Without this
