@@ -171,6 +171,28 @@ pub fn contrast_ratio(a: Color, b: Color) -> f64 {
     (lighter + 0.05) / (darker + 0.05)
 }
 
+/// The opaque color a translucent `top` shows over an opaque `under`.
+pub fn over(top: Color, under: Color) -> Color {
+    let c = lerp_color(under, top, f32::from(top.a) / 255.0);
+    Color::rgb(c.r, c.g, c.b)
+}
+
+/// `fg` if it reaches `min_ratio` contrast on `bg`, else the nearest shade
+/// toward white or black (whichever `bg` contrasts more with) that does.
+/// For text and marks an app draws on a skin color it did not pair itself.
+/// `bg` must be opaque: pass a translucent surface through [`over`] first.
+pub fn legible(fg: Color, bg: Color, min_ratio: f64) -> Color {
+    let end = if contrast_ratio(Color::WHITE, bg) >= contrast_ratio(Color::BLACK, bg) {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    };
+    (0..10)
+        .map(|i| lerp_color(fg, end, i as f32 / 10.0))
+        .find(|c| contrast_ratio(*c, bg) >= min_ratio)
+        .unwrap_or(end)
+}
+
 /// Check whether `fg` on `bg` meets WCAG AA for normal text (>= 4.5:1).
 pub fn meets_wcag_aa(fg: Color, bg: Color) -> bool {
     contrast_ratio(fg, bg) >= 4.5
@@ -223,6 +245,29 @@ mod tests {
     // -----------------------------------------------------------------------
     // Item 70 (continued): parse_hex_color tests
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn over_blends_by_alpha() {
+        let under = Color::rgb(10, 20, 30);
+        assert_eq!(over(Color::rgba(255, 255, 255, 0), under), under);
+        assert_eq!(over(Color::rgb(1, 2, 3), under), Color::rgb(1, 2, 3));
+        let mid = over(Color::rgba(110, 120, 130, 128), under);
+        assert!((58..=62).contains(&mid.r) && mid.a == 255, "{mid:?}");
+    }
+
+    #[test]
+    fn legible_keeps_readable_colors_and_shifts_the_rest() {
+        let blue = Color::rgb(20, 40, 160);
+        assert_eq!(legible(blue, Color::WHITE, 4.5), blue);
+        for bg in [Color::BLACK, blue, Color::rgb(128, 128, 128), Color::WHITE] {
+            for fg in [Color::WHITE, Color::BLACK, blue, bg] {
+                assert!(
+                    contrast_ratio(legible(fg, bg, 4.5), bg) >= 4.5,
+                    "{fg:?} on {bg:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn parse_hex_rgb_valid() {

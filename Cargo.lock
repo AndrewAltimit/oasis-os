@@ -1095,6 +1095,7 @@ name = "oasis-app-system-monitor"
 version = "1.6.0"
 dependencies = [
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-platform",
  "oasis-skin",
  "oasis-test-backend",
