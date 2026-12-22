@@ -27,6 +27,12 @@ pub struct Document {
     /// lazily; ids past the end are live). Guards against double frees
     /// and lets callers holding a stale id (JS wrappers) detect it.
     freed: Vec<bool>,
+    /// `reused[id]` is true once slot `id` has been freed, so whatever
+    /// lives there now came later (sized lazily like `freed`).
+    reused: Vec<bool>,
+    /// Elements whose `style` attribute is not applied; see
+    /// [`Document::set_style_refused`].
+    style_refused: std::collections::HashSet<NodeId>,
     /// The compatibility mode the parser chose from the DOCTYPE (WHATWG
     /// §13.2.6.4.1); hand-built documents are in no-quirks mode.
     pub quirks_mode: QuirksMode,
@@ -652,6 +658,8 @@ impl Document {
             id_index: std::collections::HashMap::new(),
             free_list: Vec::new(),
             freed: Vec::new(),
+            reused: Vec::new(),
+            style_refused: std::collections::HashSet::new(),
             quirks_mode: QuirksMode::NoQuirks,
         }
     }
@@ -668,6 +676,8 @@ impl Document {
         self.id_index.clear();
         self.free_list.clear();
         self.freed.clear();
+        self.reused.clear();
+        self.style_refused.clear();
         self.quirks_mode = QuirksMode::NoQuirks;
         self.nodes.push(Node {
             kind: NodeKind::Document,
@@ -696,6 +706,8 @@ impl Document {
             id_index,
             free_list: Vec::new(),
             freed: Vec::new(),
+            reused: Vec::new(),
+            style_refused: std::collections::HashSet::new(),
             quirks_mode: QuirksMode::NoQuirks,
         }
     }
@@ -878,6 +890,30 @@ impl Document {
         self.freed.get(id).copied().unwrap_or(false)
     }
 
+    /// Whether the node in slot `id` replaced an earlier, freed one. Ids
+    /// of all other nodes ascend in creation order (document order for
+    /// what the parser built).
+    pub fn is_slot_reused(&self, id: NodeId) -> bool {
+        self.reused.get(id).copied().unwrap_or(false)
+    }
+
+    /// Record whether element `id`'s `style` attribute was refused by a
+    /// Content Security Policy. Such an attribute is still there to read,
+    /// but its declarations must not be applied. The mark goes away with
+    /// the node.
+    pub fn set_style_refused(&mut self, id: NodeId, refused: bool) {
+        if refused {
+            self.style_refused.insert(id);
+        } else {
+            self.style_refused.remove(&id);
+        }
+    }
+
+    /// Whether element `id`'s `style` attribute must not be applied.
+    pub fn is_style_refused(&self, id: NodeId) -> bool {
+        self.style_refused.contains(&id)
+    }
+
     /// Number of live (allocated, not freed) nodes in the arena.
     pub fn live_node_count(&self) -> usize {
         self.nodes.len() - self.free_list.len()
@@ -900,9 +936,13 @@ impl Document {
         self.nodes[node_id].parent = None;
         self.nodes[node_id].children.clear();
         if self.freed.len() <= node_id {
-            self.freed.resize(self.nodes.len().max(node_id + 1), false);
+            let len = self.nodes.len().max(node_id + 1);
+            self.freed.resize(len, false);
+            self.reused.resize(len, false);
         }
         self.freed[node_id] = true;
+        self.reused[node_id] = true;
+        self.style_refused.remove(&node_id);
         self.free_list.push(node_id);
     }
 
@@ -1245,6 +1285,23 @@ mod tests {
         assert_eq!(doc.remove_child(child), Some(parent));
         assert!(doc.get(parent).children.is_empty());
         assert_eq!(doc.get(child).parent, None);
+    }
+
+    #[test]
+    fn slot_marks_follow_the_node() {
+        let mut doc = Document::new();
+        let a = doc.add_node(NodeKind::Text("a".into()));
+        let b = doc.add_node(NodeKind::Text("b".into()));
+        doc.set_style_refused(a, true);
+        assert!(doc.is_style_refused(a) && !doc.is_style_refused(b));
+        doc.free_subtree(a);
+        let c = doc.add_node(NodeKind::Text("c".into()));
+        assert_eq!(c, a);
+        assert!(doc.is_slot_reused(c) && !doc.is_slot_reused(b));
+        assert!(!doc.is_style_refused(c), "mark outlived its node");
+        doc.set_style_refused(c, true);
+        doc.clear();
+        assert!(!doc.is_style_refused(c) && !doc.is_slot_reused(c));
     }
 
     #[test]

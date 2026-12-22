@@ -51,6 +51,17 @@ pub trait TlsProvider: Send + Sync {
         })
     }
 
+    /// Identifies this provider's TLS settings (trust roots, certificate
+    /// verification, client credentials), so clients can reuse an open
+    /// connection only for requests that would have negotiated it the
+    /// same way. Providers returning the same id must be interchangeable.
+    ///
+    /// The default `None` means "unknown": connections made through this
+    /// provider are never reused.
+    fn settings_id(&self) -> Option<u64> {
+        None
+    }
+
     /// Resolve `host` to its addresses (empty when it cannot be resolved).
     ///
     /// The default uses the std resolver. PSP overrides it with the

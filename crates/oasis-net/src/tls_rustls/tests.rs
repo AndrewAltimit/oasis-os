@@ -113,9 +113,7 @@ fn make_client_config(certified_key: &rcgen::CertifiedKey) -> RustlsTlsProvider 
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
-    RustlsTlsProvider {
-        config: Arc::new(config),
-    }
+    RustlsTlsProvider::with_config(Arc::new(config))
 }
 
 /// Spawn a TCP listener that accepts one connection and runs a TLS
