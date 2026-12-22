@@ -483,8 +483,8 @@ impl Window {
         const FLOATING_WIDGET: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",
@@ -494,8 +494,8 @@ impl Window {
         const PANEL: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "content",
             "content_stroke",
@@ -503,8 +503,8 @@ impl Window {
         const DIALOG: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",
@@ -514,8 +514,8 @@ impl Window {
         const APP_WINDOW: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",

@@ -40,6 +40,7 @@ use oasis_core::skin::builtin::builtin_names;
 use oasis_core::skin::resolve_skin;
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
+use oasis_core::taskbar::Taskbar;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 use oasis_core::wallpaper;
 use oasis_core::wm::manager::WindowManager;
@@ -280,38 +281,22 @@ fn render_and_save(
     Ok(())
 }
 
-/// `render_and_save` plus the skin's `[[chrome_layers]]` overlay pass —
-/// a no-op for skins without chrome layers, so historical goldens are
-/// unaffected.
-fn render_and_save_themed(
+/// Render a skin scenario the way the shell draws it (see
+/// [`capture_assets::render_scene`]).
+fn render_skin_and_save(
     backend: &mut SdlBackend,
     sdi: &mut SdiRegistry,
-    w: u32,
-    h: u32,
-    path: &Path,
     at: &ActiveTheme,
+    dashboard: Option<&DashboardState>,
+    out_dir: &Path,
 ) -> anyhow::Result<()> {
-    if at.chrome_layers.is_empty() {
-        return render_and_save(backend, sdi, w, h, path);
-    }
-    let mut cache = oasis_core::vector_overlay::LayerOpsCache::new();
-    backend.clear(Color::rgb(10, 10, 18))?;
-    sdi.draw(backend)?;
-    oasis_core::vector_overlay::render_vector_chrome(backend, at, 0, &mut cache)?;
-    oasis_core::statusbar::render_status_glyphs(backend, sdi)?;
-    backend.swap_buffers()?;
-
-    backend.clear(Color::rgb(10, 10, 18))?;
-    sdi.draw(backend)?;
-    oasis_core::vector_overlay::render_vector_chrome(backend, at, 0, &mut cache)?;
-    oasis_core::statusbar::render_status_glyphs(backend, sdi)?;
-    // The cache is per-scenario but the backend lives on: free any
-    // baked layer textures before the cache drops.
-    cache.release_targets(backend);
-
-    let pixels = backend.read_pixels(0, 0, w, h)?;
-    save_png(path, w, h, &pixels)?;
-    Ok(())
+    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard)?;
+    save_png(
+        &out_dir.join("actual.png"),
+        at.screen_w,
+        at.screen_h,
+        &pixels,
+    )
 }
 
 /// Render the browser widget directly (bypasses SDI -- browser paints to the
@@ -695,7 +680,7 @@ fn run_skin_scenario(
     h: u32,
 ) -> anyhow::Result<()> {
     let skin = resolve_skin(skin_name)?;
-    let active_theme = ActiveTheme::from_skin(&skin.theme);
+    let active_theme = skin.active_theme(w, h);
     let platform = DesktopPlatform::new();
 
     let mut vfs = MemoryVfs::new();
@@ -716,7 +701,7 @@ fn run_skin_scenario(
     let mut bottom_bar = BottomBar::new();
     bottom_bar.total_pages = dashboard.page_count();
 
-    let start_menu = if skin.features.start_menu {
+    let mut start_menu = if skin.features.start_menu {
         Some(StartMenuState::new_with_theme(
             StartMenuState::default_items(&active_theme),
             &active_theme,
@@ -726,23 +711,12 @@ fn run_skin_scenario(
     };
 
     let mut sdi = SdiRegistry::new();
-    skin.apply_layout(&mut sdi);
+    skin.apply_layout_scaled(&mut sdi, w, h);
     // Skin assets (layout textures, tab pills, image decals) — no-op for
     // skins without an assets/ directory.
     capture_assets::setup(&skin, &active_theme, &mut sdi, backend, &mut status_bar);
 
-    // Wallpaper.
-    let wp_data = wallpaper::generate_with_assets(w, h, &active_theme, &skin.assets);
-    let wallpaper_tex = backend.load_texture(w, h, &wp_data)?;
-    {
-        let obj = sdi.create("wallpaper");
-        obj.x = 0;
-        obj.y = 0;
-        obj.w = w;
-        obj.h = h;
-        obj.texture = Some(wallpaper_tex);
-        obj.z = -1000;
-    }
+    let wallpaper_tex = capture_assets::setup_wallpaper(&skin, &active_theme, &mut sdi, backend)?;
 
     // Cursor (themed `[cursor]` texture when the skin opts in).
     let mut mouse_cursor = CursorState::new(w, h);
@@ -784,14 +758,7 @@ fn run_skin_scenario(
                 sm.update_sdi(&mut sdi, &active_theme);
             }
             mouse_cursor.update_sdi(&mut sdi);
-            render_and_save_themed(
-                backend,
-                &mut sdi,
-                w,
-                h,
-                &out_dir.join("actual.png"),
-                &active_theme,
-            )?;
+            render_skin_and_save(backend, &mut sdi, &active_theme, Some(&dashboard), out_dir)?;
         },
         "terminal" => {
             dashboard.hide_sdi(&mut sdi);
@@ -818,65 +785,43 @@ fn run_skin_scenario(
                 "status",
             );
             mouse_cursor.update_sdi(&mut sdi);
-            render_and_save_themed(
-                backend,
-                &mut sdi,
-                w,
-                h,
-                &out_dir.join("actual.png"),
-                &active_theme,
-            )?;
+            render_skin_and_save(backend, &mut sdi, &active_theme, None, out_dir)?;
         },
         "start_menu" => {
             dashboard.update_sdi(&mut sdi, &active_theme);
             status_bar.update_sdi(&mut sdi, &active_theme, &skin.features);
             bottom_bar.update_sdi(&mut sdi, &active_theme, &skin.features);
-            // Update start menu SDI (visible by default after update).
-            if let Some(ref sm) = start_menu {
+            // Open the menu and let its animation finish.
+            if let Some(ref mut sm) = start_menu {
+                sm.toggle();
+                for _ in 0..120 {
+                    sm.tick_animation();
+                }
                 sm.update_sdi(&mut sdi, &active_theme);
             }
-            mouse_cursor.set_position(40, 250);
+            mouse_cursor.set_position(40, h as i32 - 22);
             mouse_cursor.update_sdi(&mut sdi);
-            render_and_save_themed(
-                backend,
-                &mut sdi,
-                w,
-                h,
-                &out_dir.join("actual.png"),
-                &active_theme,
-            )?;
+            render_skin_and_save(backend, &mut sdi, &active_theme, Some(&dashboard), out_dir)?;
         },
         "windows" => {
             dashboard.hide_sdi(&mut sdi);
-            StatusBar::hide_sdi(&mut sdi);
-            BottomBar::hide_sdi(&mut sdi);
-            if let Some(ref sm) = start_menu {
-                sm.hide_sdi(&mut sdi);
-            }
             hide_terminal_objects(&mut sdi);
 
-            // Historical scenarios render with the default WM theme; only
-            // skins that define nine-patch chrome opt into their themed WM
-            // so the bitmap chrome shows up in the fixture.
-            let has_patches =
-                skin.theme.wm_theme.as_ref().is_some_and(|o| {
-                    o.titlebar_nine_patch.is_some() || o.frame_nine_patch.is_some()
-                });
-            let mut wm = if has_patches {
-                let mut wm_theme = skin.theme.build_wm_theme();
-                capture_assets::resolve_wm_patches(&skin, &mut wm_theme, backend);
-                WindowManager::with_theme(w, h, wm_theme)
-            } else {
-                WindowManager::new(w, h)
-            };
+            // The skin's own window chrome, as the shell builds it.
+            let mut wm_theme = skin.theme.build_wm_theme();
+            capture_assets::resolve_wm_patches(&skin, &mut wm_theme, backend);
+            let mut wm = WindowManager::with_theme(w, h, wm_theme);
+            // Positions and sizes are authored for 480x272.
+            let sx = |v: u32| v * w / 480;
+            let sy = |v: u32| v * h / 272;
             let configs = [
                 WindowConfig {
                     id: "win1".to_string(),
                     title: "File Manager".to_string(),
-                    x: Some(20),
-                    y: Some(30),
-                    width: 200,
-                    height: 150,
+                    x: Some(sx(20) as i32),
+                    y: Some(sy(30) as i32),
+                    width: sx(200),
+                    height: sy(150),
                     window_type: WindowType::AppWindow,
                     always_on_top: false,
                     modal: false,
@@ -884,10 +829,10 @@ fn run_skin_scenario(
                 WindowConfig {
                     id: "win2".to_string(),
                     title: "Settings".to_string(),
-                    x: Some(80),
-                    y: Some(60),
-                    width: 180,
-                    height: 130,
+                    x: Some(sx(80) as i32),
+                    y: Some(sy(60) as i32),
+                    width: sx(180),
+                    height: sy(130),
                     window_type: WindowType::AppWindow,
                     always_on_top: false,
                     modal: false,
@@ -895,10 +840,10 @@ fn run_skin_scenario(
                 WindowConfig {
                     id: "win3".to_string(),
                     title: "Terminal".to_string(),
-                    x: Some(140),
-                    y: Some(90),
-                    width: 220,
-                    height: 140,
+                    x: Some(sx(140) as i32),
+                    y: Some(sy(90) as i32),
+                    width: sx(220),
+                    height: sy(140),
                     window_type: WindowType::AppWindow,
                     always_on_top: false,
                     modal: false,
@@ -907,15 +852,27 @@ fn run_skin_scenario(
             for cfg in &configs {
                 wm.create_window(cfg, &mut sdi)?;
             }
+            status_bar.update_sdi(&mut sdi, &active_theme, &skin.features);
+            bottom_bar.reserve_taskbar = true;
+            bottom_bar.update_sdi(&mut sdi, &active_theme, &skin.features);
+            Taskbar::new().update_sdi_in(
+                &mut sdi,
+                &active_theme,
+                wm.windows(),
+                wm.active_window(),
+                bottom_bar.taskbar_span(),
+            );
+            if let Some(ref sm) = start_menu {
+                sm.update_sdi(&mut sdi, &active_theme);
+            }
             mouse_cursor.set_position(250, 130);
             mouse_cursor.update_sdi(&mut sdi);
-            render_and_save_themed(
+            render_skin_and_save(
                 backend,
                 &mut sdi,
-                w,
-                h,
-                &out_dir.join("actual.png"),
-                &active_theme,
+                &capture_assets::behind_windows(&active_theme),
+                None,
+                out_dir,
             )?;
         },
         "browser" => {
@@ -960,7 +917,9 @@ fn run_skin_scenario(
     }
 
     // Clean up textures to avoid resource leaks.
-    backend.destroy_texture(wallpaper_tex)?;
+    if let Some(tex) = wallpaper_tex {
+        backend.destroy_texture(tex)?;
+    }
     if let Ok(obj) = sdi.get_mut("mouse_cursor")
         && let Some(tex) = obj.texture.take()
     {
@@ -1795,13 +1754,19 @@ fn main() -> anyhow::Result<()> {
         .size
         .unwrap_or((config.screen_width, config.screen_height));
 
-    let mut backend = SdlBackend::new("OASIS Screenshot Tests", w, h)?;
-    backend.init(w, h)?;
+    let new_backend = |(w, h): (u32, u32)| -> anyhow::Result<SdlBackend> {
+        let mut backend = SdlBackend::new("OASIS Screenshot Tests", w, h)?;
+        backend.init(w, h)?;
+        Ok(backend)
+    };
+    let mut backend = Some(new_backend((w, h))?);
+    let mut backend_size = (w, h);
 
     let base_dir = PathBuf::from("screenshots/tests");
     fs::create_dir_all(&base_dir)?;
 
     let scenarios = all_scenarios();
+    let all_skins = all_skin_names();
     let mut completed = 0;
     let mut failed = 0;
 
@@ -1824,43 +1789,58 @@ fn main() -> anyhow::Result<()> {
 
         log::info!("Running scenario: {}", scenario.name);
 
-        let result = match scenario.category {
-            "skin" => {
-                // Parse "{skin}_{view}" from name.
-                let all_skins = all_skin_names();
-                let (skin, view) = all_skins
-                    .iter()
-                    .find_map(|s| {
-                        scenario
-                            .name
-                            .strip_prefix(s.as_str())
-                            .and_then(|rest| rest.strip_prefix('_'))
-                            .map(|view| (s.as_str(), view))
-                    })
-                    .unwrap_or(("classic", "dashboard"));
-                run_skin_scenario(&mut backend, skin, view, &out_dir, w, h)
+        // Parse "{skin}_{view}" from the name of a skin scenario.
+        let (skin, view) = all_skins
+            .iter()
+            .find_map(|s| {
+                let rest = scenario.name.strip_prefix(s.as_str())?;
+                Some((s.as_str(), rest.strip_prefix('_')?))
+            })
+            .unwrap_or(("classic", "dashboard"));
+        // Each skin at its own resolution unless `--size` is given: xp
+        // (1024x768) squeezed into 480x272 is not what it ships.
+        let size = match (scenario.category, args.size) {
+            ("skin", None) => {
+                let manifest = resolve_skin(skin)?.manifest;
+                (manifest.screen_width, manifest.screen_height)
             },
+            _ => (w, h),
+        };
+        if size != backend_size {
+            // SDL allows one event pump: drop the old backend first.
+            if let Some(mut old) = backend.take() {
+                old.shutdown()?;
+            }
+            backend_size = size;
+        }
+        let mut current = match backend.take() {
+            Some(b) => b,
+            None => new_backend(size)?,
+        };
+        let result = match scenario.category {
+            "skin" => run_skin_scenario(&mut current, skin, view, &out_dir, size.0, size.1),
             "browser" => {
                 let page = scenario
                     .name
                     .strip_prefix("browser_")
                     .unwrap_or(&scenario.name);
-                run_browser_scenario(&mut backend, page, &out_dir, w, h, args.full_page)
+                run_browser_scenario(&mut current, page, &out_dir, w, h, args.full_page)
             },
             "browser_live" => {
                 let page = scenario
                     .name
                     .strip_prefix("browser_")
                     .unwrap_or(&scenario.name);
-                run_browser_live_scenario(&mut backend, page, &out_dir, w, h)
+                run_browser_live_scenario(&mut current, page, &out_dir, w, h)
             },
-            "widget" => run_widget_gallery(&mut backend, &out_dir, w, h),
-            "wm" => run_wm_scenario(&mut backend, &scenario.name, &out_dir, w, h),
-            "tv_guide" => run_tv_guide_scenario(&mut backend, &scenario.name, &out_dir, w, h),
+            "widget" => run_widget_gallery(&mut current, &out_dir, w, h),
+            "wm" => run_wm_scenario(&mut current, &scenario.name, &out_dir, w, h),
+            "tv_guide" => run_tv_guide_scenario(&mut current, &scenario.name, &out_dir, w, h),
             _ => {
                 anyhow::bail!("Unknown scenario category: {}", scenario.category);
             },
         };
+        backend = Some(current);
 
         match result {
             Ok(()) => {
@@ -1899,7 +1879,9 @@ fn main() -> anyhow::Result<()> {
         generate_report(&base_dir, &scenarios)?;
     }
 
-    backend.shutdown()?;
+    if let Some(mut backend) = backend {
+        backend.shutdown()?;
+    }
 
     println!();
     if args.check {

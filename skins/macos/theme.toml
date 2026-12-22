@@ -64,14 +64,43 @@ bar_gradient_bottom = "#1C1C1E"
 
 [wallpaper]
 style = "gradient"
-color_stops = ["#C9D6FF", "#E2E2E2"]
+color_stops = ["#2B3A8C", "#6A5BC0", "#D978A8", "#F7B58A"]
 wave_enabled = false
 angle = 90
+
+# Overlapping ribbons, back to front.
+[[wallpaper.ridges]]
+color = "#8E6BD8"
+color_bottom = "#5A3FB0"
+height = 0.62
+amplitude = 0.1
+frequency = 0.7
+phase = 0.2
+slope = 0.25
+
+[[wallpaper.ridges]]
+color = "#E77BB0"
+color_bottom = "#9A3F9E"
+height = 0.44
+amplitude = 0.09
+frequency = 0.8
+phase = 0.55
+slope = -0.2
+
+[[wallpaper.ridges]]
+color = "#F9A66C"
+color_bottom = "#C8447E"
+height = 0.26
+amplitude = 0.08
+frequency = 0.75
+phase = 0.0
+slope = 0.18
 
 [geometry]
 tab_row_height = 0
 statusbar_height = 24
 bottombar_height = 52
+font_small = 16
 icon_width = 40
 icon_height = 44
 font_body = 13
@@ -85,14 +114,6 @@ focus_ring_color = "#007AFF60"
 focus_ring_width = 3
 cursor_pad = 3
 toast_slide_in = true
-
-[[background_layers]]
-kind = "glass_shard"
-color = "#FFFFFF18"
-points = [[0.2, 0.3], [0.5, 0.1], [0.6, 0.5]]
-[background_layers.animation]
-drift_x = 0.5
-drift_y = 0.3
 
 [app_overrides]
 app_bg = "#FFFFFF"
@@ -112,8 +133,10 @@ body_color = "#FFFFFF"
 fold_color = "#D1D1D6"
 outline_color = "#00000010"
 shadow_color = "#00000020"
-label_color = "#1D1D1F"
-cursor_color = "#007AFF40"
+label_color = "#FFFFFF"
+label_shadow_color = "#00000090"
+label_selected_bg_color = "#0A66D8"
+cursor_color = "#FFFFFF50"
 icon_border_radius = 10
 cursor_border_radius = 10
 icon_style = "vector"
@@ -132,11 +155,13 @@ button_text = "#FFFFFF"
 panel_border_radius = 10
 panel_shadow_level = 2
 button_label = "Finder"
-button_width = 64
-button_height = 24
+button_width = 96
+button_height = 30
 button_shape = "round"
 panel_width = 260
 columns = 1
+item_icon_size = 20
+item_row_height = 30
 header_text = "User"
 header_bg = "#FFFFFF"
 header_text_color = "#1D1D1F"

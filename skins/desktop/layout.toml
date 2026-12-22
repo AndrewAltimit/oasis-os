@@ -1,11 +1,4 @@
-[desktop_bg]
-x = 0
-y = 0
-w = 800
-h = 600
-color = "#1A1A2D"
-gradient_top = "#22223A"
-gradient_bottom = "#121220"
+# The wallpaper (`[wallpaper]` in theme.toml) is the backdrop.
 
 [taskbar_bg]
 x = 0

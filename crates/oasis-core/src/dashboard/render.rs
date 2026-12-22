@@ -24,6 +24,7 @@ impl DashboardState {
     /// Accepts an `ActiveTheme` for skin-driven colors. Pass
     /// `&ActiveTheme::default()` for legacy behaviour.
     pub fn update_sdi(&mut self, sdi: &mut SdiRegistry, at: &ActiveTheme) {
+        self.fit_free_cells(at);
         let page_apps = self.current_page_apps();
         let slide_offset = self.slide_offset(at);
         let origins = self.page_cell_origins();
@@ -51,6 +52,7 @@ impl DashboardState {
                 text_pad: at.icon_label_pad,
                 left_align: self.config.left_align_icons,
                 lift: self.hover_lift_px(i, at),
+                selected: i == self.selected,
             };
             match at.icon.style.as_str() {
                 "card" => self.draw_card_icon(sdi, at, names, geo, app),
@@ -72,6 +74,13 @@ impl DashboardState {
             for name in names.all() {
                 if let Ok(obj) = sdi.get_mut(name) {
                     obj.z = z;
+                }
+            }
+            // Label backing goes below the text: at an equal z the shadow
+            // painted over the glyphs it is meant to lift.
+            for (name, below) in [(&names.plate, 2), (&names.shadow, 1), (&names.shadow2, 1)] {
+                if let Ok(obj) = sdi.get_mut(name) {
+                    obj.z = z - below;
                 }
             }
         }

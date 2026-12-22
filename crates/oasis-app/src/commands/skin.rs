@@ -77,9 +77,7 @@ pub fn apply_skin_swap(name: &str, state: &mut AppState, sdi: &mut SdiRegistry, 
 fn derive_theme(state: &mut AppState, skin: &mut Skin, sw: u32, sh: u32) {
     let prefs = crate::user_prefs::current(state);
     prefs.patch_features(&mut skin.features);
-    state.active_theme = ActiveTheme::from_skin(&skin.theme)
-        .with_screen_size(sw, sh)
-        .with_features(&skin.features);
+    state.active_theme = skin.active_theme(sw, sh);
     prefs.apply_font_scale(&mut state.active_theme);
     state.browser_config = BrowserConfig::from_skin_theme(&skin.theme);
     if let Some(ref mut bw) = state.content.browser {

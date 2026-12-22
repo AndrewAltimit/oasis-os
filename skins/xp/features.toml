@@ -6,6 +6,7 @@ browser = true
 window_manager = true
 dashboard_pages = 1
 icons_per_page = 15
+icon_layout = "free"
 grid_cols = 5
 grid_rows = 3
 start_menu = true

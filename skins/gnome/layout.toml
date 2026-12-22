@@ -1,8 +1,2 @@
-# GNOME layout -- top panel (28px) + content + dock (36px) = 600px.
-
-[content_bg]
-x = 0
-y = 28
-w = 800
-h = 536
-color = "#242424"
+# No layout objects: the bars and icons are drawn by the shell and the
+# wallpaper (`[wallpaper]` in theme.toml) shows through everywhere else.

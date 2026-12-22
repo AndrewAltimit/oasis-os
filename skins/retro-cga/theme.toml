@@ -159,6 +159,8 @@ label_color = "#FFFFFF"
 # Solid black under the white labels: the green / magenta CGA wallpaper
 # washed out the default translucent shadow.
 label_shadow_color = "#000000"
+label_bg_color = "#000000"
+label_selected_bg_color = "#AA00AA"
 cursor_color = "#FF55FF80"
 icon_border_radius = 0
 cursor_border_radius = 0
@@ -172,8 +174,8 @@ cursor_stroke_width = 2
 panel_bg = "#000000"
 panel_border = "#55FFFF"
 item_text = "#FFFFFF"
-item_text_active = "#000000"
-highlight_color = "#55FFFF"
+item_text_active = "#FFFF55"
+highlight_color = "#AA00AA"
 button_bg = "#FF55FF"
 button_text = "#000000"
 panel_border_radius = 0

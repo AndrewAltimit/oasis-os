@@ -132,6 +132,29 @@ pub unsafe extern "C" fn oasis_create_full(
     })
 }
 
+/// Upload the skin's static wallpaper below the scene. Skins with a shader
+/// background skip it (`render_frame` paints the shader first) and drop
+/// their opaque content backdrop, as the desktop shell does.
+fn setup_wallpaper(
+    backend: &mut Ue5Backend,
+    sdi: &mut SdiRegistry,
+    at: &ActiveTheme,
+    skin: &oasis_core::skin::Skin,
+) {
+    if oasis_core::vector_overlay::get_shader_layer(at).is_some() {
+        if let Ok(obj) = sdi.get_mut("content_bg") {
+            obj.visible = false;
+        }
+        return;
+    }
+    let (w, h) = (at.screen_w, at.screen_h);
+    let pixels = oasis_core::wallpaper::generate_with_assets(w, h, at, &skin.assets);
+    match backend.load_texture(w, h, &pixels) {
+        Ok(tex) => oasis_core::terminal_sdi::setup_wallpaper(sdi, tex, w, h),
+        Err(e) => log::warn!("oasis_create: wallpaper upload failed: {e}"),
+    }
+}
+
 /// Shared instance construction for [`oasis_create`] and [`oasis_create_full`].
 ///
 /// # Safety
@@ -212,17 +235,17 @@ unsafe fn create_instance(
     };
 
     // Scale the theme + layout to the requested buffer resolution (the desktop/
-    // wasm app does the same via `with_screen_size` + `apply_layout_scaled`).
+    // wasm app does the same via `Skin::active_theme` + `apply_layout_scaled`).
     // Without this the UI stays laid out for 480x272 regardless of buffer size.
     let active_theme = skin
         .as_ref()
-        .map(|s| ActiveTheme::from_skin(&s.theme).with_features(&s.features))
-        .unwrap_or_default()
-        .with_screen_size(width, height);
+        .map(|s| s.active_theme(width, height))
+        .unwrap_or_else(|| ActiveTheme::default().with_screen_size(width, height));
 
     // Apply skin layout (scaled to the target resolution) if available.
     let dashboard = if let Some(ref skin) = skin {
         skin.apply_layout_scaled(&mut sdi, width, height);
+        setup_wallpaper(&mut backend, &mut sdi, &active_theme, skin);
         let apps = discover_apps(&vfs, "/apps", None).unwrap_or_default();
         let dash_config = DashboardConfig::from_features(&skin.features, &active_theme);
         Some(DashboardState::new(dash_config, apps))

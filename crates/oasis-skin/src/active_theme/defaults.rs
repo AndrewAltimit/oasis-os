@@ -63,6 +63,8 @@ impl Default for ActiveTheme {
                 shadow_color: Color::rgba(0, 0, 0, 70),
                 label_color: Color::rgba(255, 255, 255, 230),
                 label_shadow: Some(Color::rgba(0, 0, 0, 120)),
+                label_bg: None,
+                label_selected_bg: None,
                 cursor_color: Color::rgba(255, 255, 255, 90),
                 border_radius: 4,
                 cursor_border_radius: 6,
@@ -185,6 +187,9 @@ impl Default for ActiveTheme {
                 animated: false,
                 source: None,
                 fit: "cover".to_string(),
+                clouds: 0.0,
+                cloud_color: Color::WHITE,
+                ridges: Vec::new(),
             },
             toast: ToastTheme {
                 info_bg: Color::rgba(50, 100, 200, 220),

@@ -479,9 +479,7 @@ impl<B: ShellBackend> Shell<B> {
         }
 
         // Derive runtime theme from the active skin, applying screen dimensions.
-        let mut active_theme = ActiveTheme::from_skin(&skin.theme)
-            .with_screen_size(config.screen_width, config.screen_height)
-            .with_features(&skin.features);
+        let mut active_theme = skin.active_theme(config.screen_width, config.screen_height);
         prefs.apply_font_scale(&mut active_theme);
         let browser_config = BrowserConfig::from_skin_theme(&skin.theme);
 

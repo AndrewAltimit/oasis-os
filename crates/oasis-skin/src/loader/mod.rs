@@ -22,6 +22,7 @@ use oasis_sdi::SdiRegistry;
 use oasis_types::backend::{SdiBackend, TextureId};
 use oasis_types::error::{OasisError, Result};
 
+use super::active_theme::ActiveTheme;
 use super::assets::SkinAsset;
 use super::corrupted::CorruptedModifiers;
 use super::strings::SkinStrings;
@@ -371,6 +372,17 @@ impl Skin {
             strings: strings_toml,
             corrupted: Some(corrupted_toml),
         })
+    }
+
+    /// The runtime theme of this skin on a `screen_w` x `screen_h` screen:
+    /// layout metrics and chrome scaled from the skin's native resolution,
+    /// feature flags applied. Every host derives its theme here so the same
+    /// skin looks the same on all of them.
+    pub fn active_theme(&self, screen_w: u32, screen_h: u32) -> ActiveTheme {
+        ActiveTheme::from_skin(&self.theme)
+            .with_screen_size(screen_w, screen_h)
+            .with_chrome_scale(self.manifest.screen_width, self.manifest.screen_height)
+            .with_features(&self.features)
     }
 
     /// Apply this skin's layout to an SDI registry. Existing objects are

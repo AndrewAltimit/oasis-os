@@ -963,11 +963,11 @@ fn cross_skin_palette_snapshot() {
         ),
         (
             "xp",
-            "#1F3E7BFF|#1F3E7BFF|#FFFFFFFF|#0033991E|#FFFFFFFF|#FFFFFFFF|#5B9BD5A0|#ECE9D8FF|#1F3E7BFF|#309E30FF|#ECE9D8FF|#1443A1FF|#003399DC",
+            "#1F3E7BFF|#1F3E7BFF|#FFFFFFFF|#0033991E|#FFFFFFFF|#FFFFFFFF|#0A2F8090|#ECE9D8FF|#1F3E7BFF|#309E30FF|#ECE9D8FF|#1443A1FF|#003399DC",
         ),
         (
             "macos",
-            "#F5F5F780|#2C2C2EFF|#1D1D1FFF|#007AFF1E|#86868BFF|#F5F5F7FF|#007AFF40|#FFFFFFFF|#F5F5F7FF|#007AFFFF|#FFFFFFFF|#E8E8E8FF|#007AFFDC",
+            "#F5F5F780|#2C2C2EFF|#1D1D1FFF|#007AFF1E|#86868BFF|#F5F5F7FF|#FFFFFF50|#FFFFFFFF|#F5F5F7FF|#007AFFFF|#FFFFFFFF|#E8E8E8FF|#007AFFDC",
         ),
         (
             "gnome",
@@ -979,7 +979,7 @@ fn cross_skin_palette_snapshot() {
         ),
         (
             "balatro",
-            "#08081080|#0A0A14FF|#00F0FFFF|#00F0FF1E|#FF2060FF|#FFD000FF|#00F0FF30|#12122AFF|#0E0E20FF|#FF206080|#0A0A14FF|#12122AFF|#00F0FFDC",
+            "#08081080|#0A0A14FF|#00F0FFFF|#00F0FF1E|#FF2060FF|#FFD000FF|#00F0FFFF|#12122AFF|#0E0E20FF|#FF206080|#0A0A14FF|#12122AFF|#00F0FFDC",
         ),
         (
             "paper",
@@ -987,7 +987,7 @@ fn cross_skin_palette_snapshot() {
         ),
         (
             "win95",
-            "#C0C0C0FF|#283C5A5A|#000000FF|#0000801E|#000000FF|#000000FF|#00008050|#C0C0C0FF|#C0C0C0FF|#C0C0C0FF|#C0C0C0FF|#148A8AFF|#000080DC",
+            "#C0C0C0FF|#283C5A5A|#000000FF|#0000801E|#000000FF|#000000FF|#00008080|#C0C0C0FF|#C0C0C0FF|#C0C0C0FF|#C0C0C0FF|#148A8AFF|#000080DC",
         ),
         (
             "solarized",
@@ -1263,24 +1263,24 @@ fn from_skin_full_derivation_pinned() {
     use crate::builtin::{builtin_names, load_builtin};
 
     const EXPECTED: &[(&str, u64)] = &[
-        ("<default>", 0x28be829252ad0ed7),
-        ("classic", 0xa92c6ef6936fc767),
-        ("altimit", 0xd51b7301db450b2c),
-        ("balatro", 0x4fc1fab96f3e5ab6),
-        ("corrupted", 0xe1747017ccad2d0c),
-        ("desktop", 0x3af6d26993d176ea),
-        ("gnome", 0xdf018d2ba18fe23f),
-        ("highcontrast", 0x59d10dfa62439c36),
-        ("macos", 0x95ff212ee7c1fd5e),
-        ("modern", 0x33641dd56f5a635b),
-        ("paper", 0x378783fb3bb048d5),
-        ("psix-hifi", 0xb41d6c6fba75cceb),
-        ("psix-tribute", 0xea269c7ec394d9be),
-        ("retro-cga", 0x51872e3b43c92d91),
-        ("solarized", 0x9c8b6835a761acf9),
-        ("vaporwave", 0x97611038297b2ac9),
-        ("win95", 0x65b113d7b554db41),
-        ("xp", 0x99c4d33754bac4e9),
+        ("<default>", 0xbdd7efc93d6d0f31),
+        ("classic", 0x9a89ba5085e7dbf6),
+        ("altimit", 0x1c29c7a53af4537c),
+        ("balatro", 0x884916bd6d067939),
+        ("corrupted", 0x800c0feec4799056),
+        ("desktop", 0xc3c4e41600a4ceaa),
+        ("gnome", 0x9b5009b69f926270),
+        ("highcontrast", 0x593969011e5a74c6),
+        ("macos", 0x1d9bf50d71b28224),
+        ("modern", 0x908a69d10dc686cc),
+        ("paper", 0xa438119cb3338e43),
+        ("psix-hifi", 0xf27b36c4d41f9183),
+        ("psix-tribute", 0x53f9af844e92bc06),
+        ("retro-cga", 0xe38352feb9e4973d),
+        ("solarized", 0xd6430437980947fc),
+        ("vaporwave", 0xdf5fef31ff337d8e),
+        ("win95", 0x445675c58732b4d9),
+        ("xp", 0xd43858b2a0634676),
     ];
 
     let mut cases: Vec<(String, SkinTheme)> = vec![("<default>".into(), SkinTheme::default())];
@@ -1308,4 +1308,79 @@ fn from_skin_full_derivation_pinned() {
         matches,
         "ActiveTheme::from_skin output changed; new table:\n{table}"
     );
+}
+
+// -- Wallpaper scenery / label plates / chrome scale --
+
+#[test]
+fn wallpaper_ridges_and_clouds_derive() {
+    let skin: SkinTheme = toml::from_str(
+        r##"
+        [wallpaper]
+        clouds = 7.0
+        [[wallpaper.ridges]]
+        color = "#112233"
+        height = 0.4
+        [[wallpaper.ridges]]
+        color = "#445566"
+        color_bottom = "#000000"
+        height = 0.2
+        amplitude = 0.1
+        frequency = 2.0
+        phase = 0.5
+        slope = -0.1
+        depth = 0.05
+        "##,
+    )
+    .unwrap();
+    let wp = ActiveTheme::from_skin(&skin).wallpaper;
+    assert_eq!(wp.clouds, 1.0, "cloud cover is clamped");
+    assert_eq!(wp.cloud_color, Color::WHITE);
+    assert_eq!(wp.ridges.len(), 2);
+    let back = &wp.ridges[0];
+    assert_eq!(back.color_bottom, back.color);
+    assert_eq!(back.depth, back.height, "the gradient reaches the bottom");
+    assert_eq!(wp.ridges[1].slope, -0.1);
+    assert!(
+        ActiveTheme::from_skin(&SkinTheme::default())
+            .wallpaper
+            .ridges
+            .is_empty()
+    );
+}
+
+#[test]
+fn selected_label_plate_falls_back_to_the_plain_one() {
+    let theme = |extra: &str| -> ActiveTheme {
+        ActiveTheme::from_skin(&toml::from_str(&format!("[icon_overrides]\n{extra}")).unwrap())
+    };
+    let at = theme("label_bg_color = \"#00000080\"");
+    assert_eq!(at.icon.label_selected_bg, Some(Color::rgba(0, 0, 0, 128)));
+    let at = theme("label_selected_bg_color = \"#000080\"");
+    assert_eq!(at.icon.label_bg, None);
+    assert_eq!(at.icon.label_selected_bg, Some(Color::rgb(0, 0, 128)));
+}
+
+#[test]
+fn chrome_scale_is_the_whole_multiple_that_fits() {
+    let base = ActiveTheme::default();
+    let at = |w, h| {
+        ActiveTheme::default()
+            .with_screen_size(w, h)
+            .with_chrome_scale(480, 272)
+    };
+    // Native, and anything short of twice the size: untouched.
+    for (w, h) in [(480, 272), (900, 500), (320, 240)] {
+        assert_eq!(at(w, h).font_small, base.font_small, "{w}x{h}");
+        assert_eq!(at(w, h).statusbar_height, base.statusbar_height);
+    }
+    // 1280x720 fits 480x272 twice.
+    let big = at(1280, 720);
+    assert_eq!(big.font_small, 2 * base.font_small);
+    assert_eq!(big.statusbar_height, 2 * base.statusbar_height);
+    assert_eq!(big.bottombar_height, 2 * base.bottombar_height);
+    assert_eq!(big.menu.button_width, 2 * base.menu.button_width);
+    assert_eq!(big.menu.item_row_height, 2 * base.menu.item_row_height);
+    // Limited by the shorter side.
+    assert_eq!(at(1920, 500).font_small, base.font_small);
 }

@@ -25,8 +25,8 @@ use crate::SkinTheme;
 use crate::theme::{BarOverrides, bar_backdrop, composite_over, parse_hex_color, readable_on};
 
 use super::{
-    ActiveTheme, AnsiPalette, AppScreenTheme, BarTheme, IconTheme, OskTheme, ScrollbarTheme,
-    StartMenuTheme, ToastTheme, WallpaperTheme,
+    ActiveTheme, AnsiPalette, AppScreenTheme, BarTheme, IconTheme, OskTheme, RidgeTheme,
+    ScrollbarTheme, StartMenuTheme, ToastTheme, WallpaperTheme,
 };
 
 /// Parse an optional hex color override, falling back to `fallback`.
@@ -646,6 +646,9 @@ impl ActiveTheme {
             ico.and_then(|i| i.label_color.as_ref()),
             with_alpha(text, 230),
         );
+        let label_bg = ico
+            .and_then(|i| i.label_bg_color.as_ref())
+            .and_then(|s| parse_hex_color(s));
         let icon_label_shadow = if let Some(c) = ico
             .and_then(|i| i.label_shadow_color.as_ref())
             .and_then(|s| parse_hex_color(s))
@@ -675,6 +678,11 @@ impl ActiveTheme {
             ),
             label_color: icon_label_color,
             label_shadow: icon_label_shadow,
+            label_bg,
+            label_selected_bg: ico
+                .and_then(|i| i.label_selected_bg_color.as_ref())
+                .and_then(|s| parse_hex_color(s))
+                .or(label_bg),
             cursor_color: ov(
                 ico.and_then(|i| i.cursor_color.as_ref()),
                 with_alpha(primary, 80),
@@ -1047,6 +1055,42 @@ impl ActiveTheme {
                 .as_ref()
                 .and_then(|w| w.fit.clone())
                 .unwrap_or_else(|| "cover".to_string()),
+            clouds: skin
+                .wallpaper
+                .as_ref()
+                .and_then(|w| w.clouds)
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            cloud_color: skin
+                .wallpaper
+                .as_ref()
+                .and_then(|w| w.cloud_color.as_ref())
+                .and_then(|s| parse_hex_color(s))
+                .unwrap_or(Color::WHITE),
+            ridges: skin
+                .wallpaper
+                .as_ref()
+                .and_then(|w| w.ridges.as_ref())
+                .into_iter()
+                .flatten()
+                .filter_map(|r| {
+                    let color = parse_hex_color(&r.color)?;
+                    Some(RidgeTheme {
+                        color,
+                        color_bottom: r
+                            .color_bottom
+                            .as_ref()
+                            .and_then(|s| parse_hex_color(s))
+                            .unwrap_or(color),
+                        height: r.height,
+                        amplitude: r.amplitude.unwrap_or(0.05),
+                        frequency: r.frequency.unwrap_or(1.0),
+                        phase: r.phase.unwrap_or(0.0),
+                        slope: r.slope.unwrap_or(0.0),
+                        depth: r.depth.unwrap_or(r.height),
+                    })
+                })
+                .collect(),
         }
     }
 

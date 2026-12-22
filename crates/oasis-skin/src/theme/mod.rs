@@ -19,7 +19,7 @@ pub use overrides::{
     BarOverrides, BootOverrides, BrowserOverrides, CursorConfig, Density, ElevationLayerConfig,
     ElevationOverrides, GeometryOverrides, GradientPreset, IconOverrides, LayerAnimationConfig,
     LayerPositionConfig, NinePatchDef, OskOverrides, PaletteOverrides, ScrollbarOverrides,
-    StartMenuOverrides, TransitionOverrides, TypographyOverrides, WallpaperConfig,
+    StartMenuOverrides, TransitionOverrides, TypographyOverrides, WallpaperConfig, WallpaperRidge,
     WmThemeOverrides,
 };
 pub use overrides::{EASING_NAMES, resolve_easing};

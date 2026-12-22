@@ -158,28 +158,27 @@ impl WindowManager {
                 let text_x = layout.x;
                 let avail_w = layout.text_w;
                 let text_y = title_text_y(ty, th, theme);
-                let obj = sdi.create(window.sdi_name("title_text"));
-                obj.x = text_x;
-                obj.y = text_y;
-                obj.w = avail_w;
-                obj.h = th;
-                obj.text = Some(layout.text.clone());
-                obj.font_size = theme.titlebar_font_size;
-                obj.text_color = theme.titlebar_text_color;
-                obj.color = Color::rgba(0, 0, 0, 0);
-
-                // Title text shadow (Tier 3).
+                // Title text shadow (Tier 3): created first, so it stacks below the text.
                 if theme.title_text_shadow {
                     let sobj = sdi.create(window.sdi_name("title_shadow"));
                     sobj.x = text_x.saturating_add(1);
                     sobj.y = text_y.saturating_add(1);
                     sobj.w = avail_w;
                     sobj.h = th;
-                    sobj.text = Some(layout.text);
+                    sobj.text = Some(layout.text.clone());
                     sobj.font_size = theme.titlebar_font_size;
                     sobj.text_color = theme.title_text_shadow_color;
                     sobj.color = Color::rgba(0, 0, 0, 0);
                 }
+                let obj = sdi.create(window.sdi_name("title_text"));
+                obj.x = text_x;
+                obj.y = text_y;
+                obj.w = avail_w;
+                obj.h = th;
+                obj.text = Some(layout.text);
+                obj.font_size = theme.titlebar_font_size;
+                obj.text_color = theme.titlebar_text_color;
+                obj.color = Color::rgba(0, 0, 0, 0);
             }
 
             // Separator (Tier 2): 1px bar at titlebar bottom edge.

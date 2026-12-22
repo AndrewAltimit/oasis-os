@@ -43,6 +43,7 @@ struct IconNames {
     label2: String,
     shadow: String,
     shadow2: String,
+    plate: String,
 }
 
 impl IconNames {
@@ -57,11 +58,12 @@ impl IconNames {
             label2: format!("icon_label2_{i}"),
             shadow: format!("icon_shadow_{i}"),
             shadow2: format!("icon_shadow2_{i}"),
+            plate: format!("icon_plate_{i}"),
         }
     }
 
-    /// All 9 names as an array of references.
-    fn all(&self) -> [&str; 9] {
+    /// All 10 names as an array of references.
+    fn all(&self) -> [&str; 10] {
         [
             &self.outline,
             &self.icon,
@@ -72,6 +74,7 @@ impl IconNames {
             &self.label2,
             &self.shadow,
             &self.shadow2,
+            &self.plate,
         ]
     }
 }
@@ -94,6 +97,8 @@ struct IconGeometry {
     /// Hover lift (px) already subtracted from `iy`; the label adds it
     /// back so only the icon body rises.
     lift: i32,
+    /// This icon is the current selection.
+    selected: bool,
 }
 
 /// Runtime state for the icon grid dashboard.
@@ -133,6 +138,9 @@ pub struct DashboardState {
     /// [`labels::LabelWrapCache`]). `RefCell` for the same reason as
     /// `scene_cache`: the icon draw methods borrow `self` immutably.
     label_wrap_cache: labels::LabelWrapCache,
+    /// `config.free_cell_w` as the skin set it; the live value may be
+    /// wider (see [`DashboardState::fit_free_cells`]).
+    free_cell_base: u32,
     /// Icon index (within the current page) under the pointer, if any.
     /// Set from pointer motion via [`DashboardState::set_hover`].
     pub hover_index: Option<usize>,
@@ -147,6 +155,7 @@ impl DashboardState {
         let per_page = config.icons_per_page as usize;
         let icon_names = (0..per_page).map(IconNames::new).collect();
         Self {
+            free_cell_base: config.free_cell_w,
             config,
             apps,
             page: 0,
