@@ -1,28 +1,42 @@
-//! Games collection app: Snake, Memory Match, and Sliding Puzzle.
+//! Games collection app: Snake, Memory Match, Sliding Puzzle, Brickfall
+//! (falling blocks) and Minefield (mine clearing).
 //!
-//! Provides three classic games in a single app, selectable from a menu.
-//! All games use text-based rendering through content lines and a
-//! deterministic LCG PRNG (no external dependencies).
+//! The games are picked from a menu that shows each one's best result. All
+//! of them play with the D-pad and Confirm, the keyboard or the mouse, and
+//! draw their boards with fills in the skin's colors ([`view`]); `lines()`
+//! mirrors the screen as plain text for tests and automation.
 //!
-//! Real-time games (Snake, Memory Match's reveal timer) run on a fixed
-//! 60 Hz simulation clock driven by [`App::tick`], so their speed is
-//! independent of the host's frame rate. The Snake high score persists
-//! to [`HIGH_SCORES_PATH`].
+//! Real-time games (Snake, Brickfall, Memory Match's reveal timer,
+//! Minefield's clock) run on a fixed 60 Hz simulation clock driven by
+//! [`App::tick`], so their speed is independent of the host's frame rate.
+//! Boards come from a deterministic LCG PRNG. Best results persist to
+//! [`HIGH_SCORES_PATH`].
 
+mod brickfall;
 mod common;
 mod memory;
+mod minefield;
 mod prng;
 mod puzzle;
+mod scores;
 mod snake;
+mod view;
 
+pub use brickfall::Brickfall;
 pub use common::{Direction, GameState};
 pub use memory::{Card, MemoryGame};
+pub use minefield::{MineSize, Minefield};
 pub use puzzle::SlidingPuzzle;
+pub use scores::HighScores;
 pub use snake::SnakeGame;
+pub use view::GAMES_APP_THEME;
 
-use oasis_app_core::{App, AppAction, ContentState, impl_content_app_methods};
+use oasis_app_core::vfs_util::write_creating_dirs;
+use oasis_app_core::{App, AppAction};
 use oasis_platform::TimeService;
-use oasis_types::input::Button;
+use oasis_skin::ActiveTheme;
+use oasis_types::backend::SdiBackend;
+use oasis_types::input::{Button, Key, Modifiers};
 use oasis_vfs::Vfs;
 
 // ---------------------------------------------------------------
@@ -40,30 +54,77 @@ pub enum ActiveGame {
     Memory,
     /// Sliding puzzle game.
     Puzzle,
+    /// Falling-block puzzle.
+    Brickfall,
+    /// Mine-clearing puzzle.
+    Minefield,
 }
 
-/// Games collection app containing Snake, Memory Match, and Sliding Puzzle.
+/// The games in menu order.
+const GAMES: [ActiveGame; 5] = [
+    ActiveGame::Snake,
+    ActiveGame::Memory,
+    ActiveGame::Puzzle,
+    ActiveGame::Brickfall,
+    ActiveGame::Minefield,
+];
+
+/// Button of the side panel next to a board. The mouse can always click
+/// them; the D-pad reaches them while the game is paused or over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelAction {
+    /// Pause or resume.
+    Pause,
+    /// Start a new game.
+    Restart,
+    /// Turn the falling brick.
+    Turn,
+    /// Drop the falling brick.
+    Drop,
+    /// Toggle whether clicks plant flags.
+    Flag,
+    /// Next field size (starts a new game).
+    Size,
+    /// Back to the game selection.
+    Menu,
+}
+
+/// Games collection app; see the crate docs.
 #[derive(Debug)]
 pub struct GamesApp {
-    content: ContentState,
+    path: String,
+    /// The screen as text ([`App::lines`]). Everything a tick can change on
+    /// screen shows up here, so comparing it decides about redraws.
+    lines: Vec<String>,
     active_game: ActiveGame,
     menu_cursor: usize,
     snake: SnakeGame,
     memory: MemoryGame,
     puzzle: SlidingPuzzle,
+    brickfall: Brickfall,
+    minefield: Minefield,
     /// Shuffle PRNG state: seeds every board reset.
     rng: u64,
     /// Unsimulated wall time, in thirds of a millisecond (one 60 Hz
     /// simulation step = [`SIM_STEP_UNITS`]).
     sim_accum: u32,
+    /// Selected panel button while the game is not running.
+    panel_focus: usize,
+    /// Game state after the last input or tick.
+    last_state: GameState,
+    /// Time left (ms) in which Confirm is ignored after a game over: a
+    /// press meant for the game must not start the next one unseen.
+    confirm_guard_ms: u32,
+    /// Geometry of the last laid out frame.
+    layout: view::Layout,
+    /// Best results so far.
+    scores: HighScores,
     /// Whether the high-score file has been read (lazily, on the first
     /// hook that sees the VFS).
     scores_loaded: bool,
-    /// Snake high score as last read from / written to disk.
-    persisted_snake_high: u32,
+    /// Best results as last read from / written to disk.
+    persisted_scores: HighScores,
 }
-
-const MENU_ITEMS: [&str; 3] = ["Snake", "Memory Match", "Sliding Puzzle"];
 
 /// VFS path of the persisted high-score table.
 pub const HIGH_SCORES_PATH: &str = "/home/user/.games.toml";
@@ -78,30 +139,8 @@ const SIM_STEP_UNITS: u32 = 50;
 /// of game time at once and run the snake into a wall unseen.
 const MAX_TICK_MS: u32 = 250;
 
-/// Parse the Snake high score out of the `.games.toml` table.
-///
-/// Hand-rolled for the one key it needs (`high_score` under `[snake]`);
-/// anything malformed reads as 0.
-fn parse_snake_high_score(text: &str) -> u32 {
-    let mut in_snake = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_snake = line == "[snake]";
-        } else if in_snake
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "high_score"
-        {
-            return value.trim().parse().unwrap_or(0);
-        }
-    }
-    0
-}
-
-/// Serialize the high-score table.
-fn format_high_scores(snake_high: u32) -> String {
-    format!("# OASIS_OS games high scores\n\n[snake]\nhigh_score = {snake_high}\n")
-}
+/// How long Confirm is ignored after a game over (ms).
+const CONFIRM_GUARD_MS: u32 = 600;
 
 /// Seed of [`GamesApp::new`]: the same boards every run, for tests and
 /// headless captures.
@@ -145,22 +184,30 @@ impl GamesApp {
     pub fn with_seed(path: &str, seed: u64) -> Self {
         let mut rng = seed;
         let mut app = Self {
-            content: ContentState::new("Games", path),
+            path: path.to_string(),
+            lines: Vec::new(),
             active_game: ActiveGame::Menu,
             menu_cursor: 0,
             snake: SnakeGame::new(20, 15, prng::next_random(&mut rng)),
             memory: MemoryGame::new(4, 4, prng::next_random(&mut rng)),
             puzzle: SlidingPuzzle::new(4, prng::next_random(&mut rng)),
+            brickfall: Brickfall::new(prng::next_random(&mut rng)),
+            minefield: Minefield::new(MineSize::Small, prng::next_random(&mut rng)),
             rng,
             sim_accum: 0,
+            panel_focus: 0,
+            last_state: GameState::Playing,
+            confirm_guard_ms: 0,
+            layout: view::Layout::default(),
+            scores: HighScores::default(),
             scores_loaded: false,
-            persisted_snake_high: 0,
+            persisted_scores: HighScores::default(),
         };
         app.update_lines();
         app
     }
 
-    /// Next seed for a board reset (Select in Memory / Puzzle).
+    /// Next seed for a board reset.
     fn next_seed(&mut self) -> u64 {
         prng::next_random(&mut self.rng)
     }
@@ -185,26 +232,173 @@ impl GamesApp {
         &self.puzzle
     }
 
-    /// Read the persisted high scores once.
-    fn load_high_scores(&mut self, vfs: &dyn Vfs) {
-        if self.scores_loaded {
-            return;
-        }
-        self.scores_loaded = true;
-        let Ok(data) = vfs.read(HIGH_SCORES_PATH) else {
-            return;
-        };
-        let high = parse_snake_high_score(&String::from_utf8_lossy(&data));
-        self.persisted_snake_high = high;
-        if high > self.snake.high_score {
-            self.snake.high_score = high;
-            self.update_lines();
+    /// Get a reference to the falling-block game.
+    pub fn brickfall(&self) -> &Brickfall {
+        &self.brickfall
+    }
+
+    /// Get a reference to the mine-clearing game.
+    pub fn minefield(&self) -> &Minefield {
+        &self.minefield
+    }
+
+    /// Best results so far.
+    pub fn high_scores(&self) -> HighScores {
+        self.scores
+    }
+
+    /// State of the active game (`Playing` on the menu).
+    pub fn state(&self) -> GameState {
+        match self.active_game {
+            ActiveGame::Menu => GameState::Playing,
+            ActiveGame::Snake => self.snake.state,
+            ActiveGame::Memory => self.memory.state,
+            ActiveGame::Puzzle => self.puzzle.state,
+            ActiveGame::Brickfall => self.brickfall.state,
+            ActiveGame::Minefield => self.minefield.state,
         }
     }
 
-    /// Whether the in-memory high score is newer than the file.
-    fn scores_dirty(&self) -> bool {
-        self.scores_loaded && self.snake.high_score > self.persisted_snake_high
+    /// State of the active game when it is one that can be paused.
+    fn pausable_state(&mut self) -> Option<&mut GameState> {
+        match self.active_game {
+            ActiveGame::Snake => Some(&mut self.snake.state),
+            ActiveGame::Brickfall => Some(&mut self.brickfall.state),
+            ActiveGame::Minefield => Some(&mut self.minefield.state),
+            ActiveGame::Menu | ActiveGame::Memory | ActiveGame::Puzzle => None,
+        }
+    }
+
+    /// Columns and rows of the active board.
+    fn board_size(&self) -> (i32, i32) {
+        match self.active_game {
+            ActiveGame::Menu => (1, 1),
+            ActiveGame::Snake => (self.snake.width as i32, self.snake.height as i32),
+            ActiveGame::Memory => (self.memory.cols as i32, self.memory.rows as i32),
+            ActiveGame::Puzzle => (self.puzzle.size as i32, self.puzzle.size as i32),
+            ActiveGame::Brickfall => (brickfall::WELL_W as i32, brickfall::WELL_H as i32),
+            ActiveGame::Minefield => (self.minefield.cols as i32, self.minefield.rows as i32),
+        }
+    }
+
+    /// Panel buttons of the active game, top to bottom.
+    fn panel_actions(&self) -> Vec<PanelAction> {
+        let state = self.state();
+        let playing = state == GameState::Playing;
+        let mut actions = Vec::new();
+        if playing && self.active_game == ActiveGame::Brickfall {
+            actions.extend([PanelAction::Turn, PanelAction::Drop]);
+        }
+        if playing && self.active_game == ActiveGame::Minefield {
+            actions.push(PanelAction::Flag);
+        }
+        let pausable = !matches!(self.active_game, ActiveGame::Memory | ActiveGame::Puzzle);
+        if pausable && (playing || state == GameState::Paused) {
+            actions.push(PanelAction::Pause);
+        }
+        actions.push(PanelAction::Restart);
+        // Changing the size drops the game: not next to the board in play.
+        if self.active_game == ActiveGame::Minefield && !playing {
+            actions.push(PanelAction::Size);
+        }
+        actions.push(PanelAction::Menu);
+        actions
+    }
+
+    /// Carry out a panel button.
+    fn activate(&mut self, action: PanelAction) {
+        match action {
+            PanelAction::Pause => self.toggle_pause(),
+            PanelAction::Restart => self.restart(),
+            PanelAction::Turn => {
+                self.brickfall.turn(true);
+            },
+            PanelAction::Drop => self.brickfall.hard_drop(),
+            PanelAction::Flag => self.minefield.flag_mode = !self.minefield.flag_mode,
+            PanelAction::Size => {
+                self.minefield.size = self.minefield.size.next();
+                self.restart();
+                // Wait, paused, with the button still selected, so that
+                // sizes can be stepped through.
+                self.minefield.state = GameState::Paused;
+                self.last_state = GameState::Paused;
+                self.panel_focus = self
+                    .panel_actions()
+                    .iter()
+                    .position(|a| *a == PanelAction::Size)
+                    .unwrap_or(0);
+            },
+            PanelAction::Menu => self.leave_game(),
+        }
+    }
+
+    fn toggle_pause(&mut self) {
+        if let Some(state) = self.pausable_state() {
+            *state = match *state {
+                GameState::Playing => GameState::Paused,
+                GameState::Paused => GameState::Playing,
+                over => over,
+            };
+        }
+    }
+
+    /// Start a new round of the active game.
+    fn restart(&mut self) {
+        let seed = self.next_seed();
+        match self.active_game {
+            ActiveGame::Menu => {},
+            ActiveGame::Snake => self.snake.reset(),
+            ActiveGame::Memory => self.memory.reset(seed),
+            ActiveGame::Puzzle => self.puzzle.reset(seed),
+            ActiveGame::Brickfall => self.brickfall.reset(seed),
+            ActiveGame::Minefield => self.minefield.reset(seed),
+        }
+    }
+
+    /// Back to the menu; a running game waits, paused.
+    fn leave_game(&mut self) {
+        if self.state() == GameState::Playing {
+            self.toggle_pause();
+        }
+        self.active_game = ActiveGame::Menu;
+    }
+
+    /// Merge the results reached in this session into the best ones.
+    fn collect_scores(&mut self) {
+        // A score counts even when its game is never finished.
+        if self.brickfall.state != GameState::Playing {
+            self.brickfall.bank_score();
+        }
+        let mut reached = HighScores {
+            snake: self.snake.high_score,
+            brickfall: self.brickfall.high_score,
+            ..HighScores::default()
+        };
+        if self.memory.state == GameState::Won {
+            reached.memory_moves = self.memory.moves;
+        }
+        if self.puzzle.state == GameState::Won {
+            reached.puzzle_moves = self.puzzle.moves;
+        }
+        if self.minefield.state == GameState::Won {
+            reached.minefield_secs[self.minefield.size as usize] = self.minefield.seconds().max(1);
+        }
+        self.scores = self.scores.best_of(reached);
+        self.snake.high_score = self.scores.snake;
+        self.brickfall.high_score = self.scores.brickfall;
+    }
+
+    /// Read the persisted high scores once. Returns whether it did.
+    fn load_high_scores(&mut self, vfs: &dyn Vfs) -> bool {
+        if self.scores_loaded {
+            return false;
+        }
+        self.scores_loaded = true;
+        if let Ok(data) = vfs.read(HIGH_SCORES_PATH) {
+            self.persisted_scores = HighScores::parse(&String::from_utf8_lossy(&data));
+            self.scores = self.scores.best_of(self.persisted_scores);
+        }
+        true
     }
 
     /// Run one fixed 60 Hz simulation step of the active game.
@@ -212,257 +406,298 @@ impl GamesApp {
         match self.active_game {
             ActiveGame::Snake => self.snake.tick(),
             ActiveGame::Memory => self.memory.tick(),
+            ActiveGame::Brickfall => self.brickfall.tick(),
+            ActiveGame::Minefield => self.minefield.tick(),
             ActiveGame::Menu | ActiveGame::Puzzle => {},
         }
     }
 
-    /// Rebuild content lines from the active game state.
+    /// Bring everything derived from the game up to date after an input or
+    /// a tick.
+    fn refresh(&mut self) {
+        let state = self.state();
+        if state != self.last_state {
+            self.last_state = state;
+            self.panel_focus = 0;
+            self.confirm_guard_ms = if state == GameState::GameOver {
+                CONFIRM_GUARD_MS
+            } else {
+                0
+            };
+        }
+        self.collect_scores();
+        self.update_lines();
+    }
+
+    /// Rebuild the text mirror of the screen.
     fn update_lines(&mut self) {
-        self.content.lines = match self.active_game {
+        self.lines = match self.active_game {
             ActiveGame::Menu => self.menu_lines(),
             ActiveGame::Snake => self.snake.grid_text(),
             ActiveGame::Memory => self.memory.grid_text(),
             ActiveGame::Puzzle => self.puzzle.grid_text(),
+            ActiveGame::Brickfall => self.brickfall.grid_text(),
+            ActiveGame::Minefield => self.minefield.grid_text(),
         };
     }
 
-    /// Generate the menu display lines.
+    /// The menu as text.
     fn menu_lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        lines.push("Games".into());
-        let sep: String = std::iter::repeat_n('\u{2500}', 21).collect();
-        lines.push(sep.clone());
-
-        for (i, item) in MENU_ITEMS.iter().enumerate() {
-            if i == self.menu_cursor {
-                lines.push(format!("  > {item}"));
-            } else {
-                lines.push(format!("    {item}"));
-            }
-        }
-
-        lines.push(sep);
-        lines.push("  Select with Confirm".into());
-        lines
+        const NAMES: [&str; GAMES.len()] = [
+            "Snake",
+            "Memory Match",
+            "Sliding Puzzle",
+            "Brickfall",
+            "Minefield",
+        ];
+        NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mark = if i == self.menu_cursor { "> " } else { "  " };
+                format!("{mark}{name}")
+            })
+            .collect()
     }
 
     /// Handle input when on the menu screen.
     fn handle_menu_input(&mut self, button: &Button) -> AppAction {
         match button {
-            Button::Up => {
-                if self.menu_cursor > 0 {
-                    self.menu_cursor -= 1;
+            Button::Up => self.menu_cursor = self.menu_cursor.saturating_sub(1),
+            Button::Down => self.menu_cursor = (self.menu_cursor + 1).min(GAMES.len() - 1),
+            Button::Confirm => self.active_game = GAMES[self.menu_cursor],
+            Button::Cancel => return AppAction::Exit,
+            _ => {},
+        }
+        AppAction::None
+    }
+
+    /// Handle input while a game is paused or over: the D-pad walks the
+    /// panel buttons.
+    fn handle_panel_input(&mut self, button: &Button) {
+        let actions = self.panel_actions();
+        match button {
+            Button::Up => self.panel_focus = self.panel_focus.saturating_sub(1),
+            Button::Down => self.panel_focus = (self.panel_focus + 1).min(actions.len() - 1),
+            Button::Confirm if self.confirm_guard_ms == 0 => {
+                if let Some(&action) = actions.get(self.panel_focus) {
+                    self.activate(action);
                 }
-                AppAction::None
             },
-            Button::Down => {
-                if self.menu_cursor + 1 < MENU_ITEMS.len() {
-                    self.menu_cursor += 1;
-                }
-                AppAction::None
-            },
-            Button::Confirm => {
-                self.active_game = match self.menu_cursor {
-                    0 => ActiveGame::Snake,
-                    1 => ActiveGame::Memory,
-                    2 => ActiveGame::Puzzle,
-                    _ => ActiveGame::Menu,
-                };
-                AppAction::None
-            },
-            Button::Cancel => AppAction::Exit,
-            _ => AppAction::None,
+            _ => {},
         }
     }
 
-    /// Handle input when playing Snake.
-    fn handle_snake_input(&mut self, button: &Button) -> AppAction {
-        match button {
-            Button::Up => {
-                self.snake.set_direction(Direction::Up);
-                AppAction::None
+    /// Handle input of the running game.
+    fn handle_play_input(&mut self, button: &Button) {
+        let dir = match button {
+            Button::Up => Some(Direction::Up),
+            Button::Down => Some(Direction::Down),
+            Button::Left => Some(Direction::Left),
+            Button::Right => Some(Direction::Right),
+            _ => None,
+        };
+        match (self.active_game, button, dir) {
+            (ActiveGame::Snake, _, Some(dir)) => self.snake.set_direction(dir),
+            (ActiveGame::Memory, _, Some(dir)) => {
+                let (dx, dy) = dir.delta();
+                let (x, y) = self.memory.cursor;
+                self.memory.cursor = (
+                    x.saturating_add_signed(dx).min(self.memory.cols - 1),
+                    y.saturating_add_signed(dy).min(self.memory.rows - 1),
+                );
             },
-            Button::Down => {
-                self.snake.set_direction(Direction::Down);
-                AppAction::None
+            (ActiveGame::Memory, Button::Confirm, _) => self.memory.flip_at_cursor(),
+            (ActiveGame::Puzzle, _, Some(dir)) => {
+                self.puzzle.slide(dir);
             },
-            Button::Left => {
-                self.snake.set_direction(Direction::Left);
-                AppAction::None
+            (ActiveGame::Brickfall, Button::Left, _) => {
+                self.brickfall.shift(-1);
             },
-            Button::Right => {
-                self.snake.set_direction(Direction::Right);
-                AppAction::None
+            (ActiveGame::Brickfall, Button::Right, _) => {
+                self.brickfall.shift(1);
             },
-            Button::Start => {
-                match self.snake.state {
-                    GameState::Playing => {
-                        self.snake.state = GameState::Paused;
-                    },
-                    GameState::Paused => {
-                        self.snake.state = GameState::Playing;
-                    },
-                    _ => {},
-                }
-                AppAction::None
+            (ActiveGame::Brickfall, Button::Up, _) => {
+                self.brickfall.turn(true);
             },
-            Button::Select => {
-                self.snake.reset();
-                AppAction::None
+            (ActiveGame::Brickfall, Button::Square, _) => {
+                self.brickfall.turn(false);
             },
-            Button::Cancel => {
-                self.active_game = ActiveGame::Menu;
-                AppAction::None
+            (ActiveGame::Brickfall, Button::Down, _) => self.brickfall.soft_drop(),
+            (ActiveGame::Brickfall, Button::Confirm | Button::Triangle, _) => {
+                self.brickfall.hard_drop();
             },
-            _ => AppAction::None,
+            (ActiveGame::Minefield, _, Some(dir)) => {
+                let (dx, dy) = dir.delta();
+                self.minefield.move_cursor(dx as isize, dy as isize);
+            },
+            (ActiveGame::Minefield, Button::Confirm, _) => self.minefield.dig(),
+            (ActiveGame::Minefield, Button::Square | Button::Triangle, _) => {
+                self.minefield.toggle_flag();
+            },
+            _ => {},
         }
     }
 
-    /// Handle input when playing Memory Match.
-    fn handle_memory_input(&mut self, button: &Button) -> AppAction {
-        match button {
-            Button::Up => {
-                if self.memory.cursor.1 > 0 {
-                    self.memory.cursor.1 -= 1;
-                }
-                AppAction::None
-            },
-            Button::Down => {
-                if self.memory.cursor.1 + 1 < self.memory.rows {
-                    self.memory.cursor.1 += 1;
-                }
-                AppAction::None
-            },
-            Button::Left => {
-                if self.memory.cursor.0 > 0 {
-                    self.memory.cursor.0 -= 1;
-                }
-                AppAction::None
-            },
-            Button::Right => {
-                if self.memory.cursor.0 + 1 < self.memory.cols {
-                    self.memory.cursor.0 += 1;
-                }
-                AppAction::None
-            },
-            Button::Confirm => {
+    /// Handle a click on board cell `(col, row)` of the running game.
+    fn click_board(&mut self, col: usize, row: usize) {
+        match self.active_game {
+            // Snake is steered, not pointed at.
+            ActiveGame::Menu | ActiveGame::Snake => {},
+            ActiveGame::Memory => {
+                self.memory.cursor = (col as u32, row as u32);
                 self.memory.flip_at_cursor();
-                AppAction::None
             },
-            Button::Select => {
-                let seed = self.next_seed();
-                self.memory.reset(seed);
-                AppAction::None
+            ActiveGame::Puzzle => {
+                self.puzzle
+                    .slide_tile(row * self.puzzle.size as usize + col);
             },
-            Button::Cancel => {
-                self.active_game = ActiveGame::Menu;
-                AppAction::None
+            ActiveGame::Brickfall => self.brickfall.slide_to(col as i32),
+            ActiveGame::Minefield => {
+                self.minefield.cursor = (col, row);
+                self.minefield.act();
             },
-            _ => AppAction::None,
-        }
-    }
-
-    /// Handle input when playing Sliding Puzzle.
-    fn handle_puzzle_input(&mut self, button: &Button) -> AppAction {
-        match button {
-            Button::Up => {
-                self.puzzle.slide(Direction::Up);
-                AppAction::None
-            },
-            Button::Down => {
-                self.puzzle.slide(Direction::Down);
-                AppAction::None
-            },
-            Button::Left => {
-                self.puzzle.slide(Direction::Left);
-                AppAction::None
-            },
-            Button::Right => {
-                self.puzzle.slide(Direction::Right);
-                AppAction::None
-            },
-            Button::Select => {
-                let seed = self.next_seed();
-                self.puzzle.reset(seed);
-                AppAction::None
-            },
-            Button::Cancel => {
-                self.active_game = ActiveGame::Menu;
-                AppAction::None
-            },
-            _ => AppAction::None,
         }
     }
 }
 
 impl App for GamesApp {
-    impl_content_app_methods!(content);
+    fn title(&self) -> &str {
+        "Games"
+    }
+
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    fn layout(&mut self, cw: u32, ch: u32, at: &ActiveTheme) {
+        self.layout = view::Layout::compute(self, cw, ch, at);
+    }
+
+    fn draw_windowed(
+        &self,
+        cx: i32,
+        cy: i32,
+        cw: u32,
+        ch: u32,
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> oasis_types::error::Result<()> {
+        self.draw(cx, cy, cw, ch, backend, at)
+    }
 
     fn handle_input(&mut self, button: &Button, _vfs: &dyn Vfs) -> AppAction {
-        let action = match self.active_game {
-            ActiveGame::Menu => self.handle_menu_input(button),
-            ActiveGame::Snake => self.handle_snake_input(button),
-            ActiveGame::Memory => self.handle_memory_input(button),
-            ActiveGame::Puzzle => self.handle_puzzle_input(button),
-        };
-        self.update_lines();
+        let mut action = AppAction::None;
+        match (self.active_game, button) {
+            (ActiveGame::Menu, _) => action = self.handle_menu_input(button),
+            (_, Button::Cancel) => self.leave_game(),
+            (_, Button::Start) => self.toggle_pause(),
+            (_, Button::Select) => self.restart(),
+            _ if self.state() == GameState::Playing => self.handle_play_input(button),
+            _ => self.handle_panel_input(button),
+        }
+        self.refresh();
         action
     }
 
-    /// The wheel moves the menu selection only: in a game, Up / Down steer
-    /// (snake) or slide tiles (puzzle), which a scroll must not do.
+    /// Letter shortcuts for actions whose buttons sit on function keys.
+    fn handle_key(&mut self, key: &Key, mods: Modifiers, vfs: &dyn Vfs) -> Option<AppAction> {
+        if mods != Modifiers::NONE || self.active_game == ActiveGame::Menu {
+            return None;
+        }
+        let button = match key {
+            Key::Char('p') => Button::Start,
+            Key::Char('n') => Button::Select,
+            Key::Char('f') if self.active_game == ActiveGame::Minefield => Button::Triangle,
+            _ => return None,
+        };
+        Some(self.handle_input(&button, vfs))
+    }
+
+    fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
+        if self.active_game == ActiveGame::Menu {
+            let hit = self.layout.menu.iter().find(|(_, r)| r.contains(lx, ly));
+            let Some(&(index, _)) = hit else {
+                return AppAction::None;
+            };
+            self.menu_cursor = index;
+            return self.handle_input(&Button::Confirm, vfs);
+        }
+        let button = self.layout.buttons.iter().find(|(_, r)| r.contains(lx, ly));
+        if let Some(&(action, _)) = button {
+            self.activate(action);
+        } else if let Some((col, row)) = self.layout.cell_at(lx, ly)
+            && self.state() == GameState::Playing
+        {
+            self.click_board(col, row);
+        }
+        self.refresh();
+        AppAction::None
+    }
+
+    /// The wheel moves the menu selection and turns the falling brick. In
+    /// the other games Up / Down steer or slide tiles, which a scroll must
+    /// not do.
     fn handle_scroll(&mut self, delta: i32, _vfs: &dyn Vfs) -> bool {
-        if !matches!(self.active_game, ActiveGame::Menu) || delta == 0 {
+        if delta == 0 {
             return false;
         }
-        let button = if delta < 0 { Button::Up } else { Button::Down };
-        for _ in 0..delta.unsigned_abs().min(oasis_app_core::MAX_WHEEL_STEPS) {
-            self.handle_menu_input(&button);
+        match self.active_game {
+            ActiveGame::Menu => {
+                let button = if delta < 0 { Button::Up } else { Button::Down };
+                for _ in 0..delta.unsigned_abs().min(oasis_app_core::MAX_WHEEL_STEPS) {
+                    self.handle_menu_input(&button);
+                }
+            },
+            ActiveGame::Brickfall if self.brickfall.turn(delta > 0) => {},
+            _ => return false,
         }
-        self.update_lines();
+        self.refresh();
         true
     }
 
     fn tick(&mut self, dt_ms: u32, vfs: &dyn Vfs) -> bool {
-        self.load_high_scores(vfs);
+        let scores = self.scores;
+        let mut stale = self.load_high_scores(vfs);
+        self.confirm_guard_ms = self.confirm_guard_ms.saturating_sub(dt_ms);
 
         if matches!(self.active_game, ActiveGame::Menu | ActiveGame::Puzzle) {
             // Turn-based screens: drop the backlog so resuming a real-time
             // game does not replay the time spent here.
             self.sim_accum = 0;
+        } else {
+            self.sim_accum += dt_ms.min(MAX_TICK_MS) * 3;
+            while self.sim_accum >= SIM_STEP_UNITS {
+                self.sim_accum -= SIM_STEP_UNITS;
+                self.sim_step();
+                stale = true;
+            }
+        }
+        if !stale {
             return false;
         }
 
-        self.sim_accum += dt_ms.min(MAX_TICK_MS) * 3;
-        let mut stepped = false;
-        while self.sim_accum >= SIM_STEP_UNITS {
-            self.sim_accum -= SIM_STEP_UNITS;
-            self.sim_step();
-            stepped = true;
-        }
-        if !stepped {
-            return false;
-        }
-
-        let before = std::mem::take(&mut self.content.lines);
-        self.update_lines();
-        self.content.lines != before
+        let lines = std::mem::take(&mut self.lines);
+        self.refresh();
+        self.lines != lines || self.scores != scores
     }
 
     fn apply_vfs_ops(&mut self, vfs: &mut dyn Vfs) -> bool {
-        if !self.scores_dirty() {
+        self.collect_scores();
+        if !self.scores_loaded || self.scores == self.persisted_scores {
             return false;
         }
-        let high = self.snake.high_score;
         // Record the attempt either way: a read-only VFS must not turn
         // into a write retry every frame.
-        self.persisted_snake_high = high;
-        if let Some((dir, _)) = HIGH_SCORES_PATH.rsplit_once('/')
-            && !vfs.exists(dir)
+        self.persisted_scores = self.scores;
+        if let Err(e) = write_creating_dirs(vfs, HIGH_SCORES_PATH, self.scores.format().as_bytes())
         {
-            let _ = vfs.mkdir(dir);
+            log::warn!("games: cannot save high scores: {e}");
         }
-        let _ = vfs.write(HIGH_SCORES_PATH, format_high_scores(high).as_bytes());
         true
     }
 }
@@ -586,15 +821,18 @@ mod tests {
         assert_eq!(app.menu_cursor, 2);
 
         // Should not go past last item.
-        app.handle_input(&Button::Down, &vfs);
-        assert_eq!(app.menu_cursor, 2);
+        for _ in 0..GAMES.len() {
+            app.handle_input(&Button::Down, &vfs);
+        }
+        assert_eq!(app.menu_cursor, GAMES.len() - 1);
 
         app.handle_input(&Button::Up, &vfs);
-        assert_eq!(app.menu_cursor, 1);
+        assert_eq!(app.menu_cursor, GAMES.len() - 2);
 
         // Should not go above first item.
-        app.handle_input(&Button::Up, &vfs);
-        app.handle_input(&Button::Up, &vfs);
+        for _ in 0..GAMES.len() {
+            app.handle_input(&Button::Up, &vfs);
+        }
         assert_eq!(app.menu_cursor, 0);
     }
 
@@ -876,7 +1114,7 @@ mod tests {
         assert!(app.apply_vfs_ops(&mut vfs), "new high score is written");
         assert!(!app.apply_vfs_ops(&mut vfs), "written once");
         let text = String::from_utf8(vfs.read(HIGH_SCORES_PATH).unwrap()).unwrap();
-        assert_eq!(parse_snake_high_score(&text), 7);
+        assert_eq!(HighScores::parse(&text).snake, 7);
 
         let mut fresh = GamesApp::new("/apps/games");
         fresh.tick(0, &vfs); // Loads the saved scores.
@@ -899,15 +1137,7 @@ mod tests {
         assert!(app.snake.high_score >= 3);
         assert!(app.apply_vfs_ops(&mut vfs));
         let text = String::from_utf8(vfs.read(HIGH_SCORES_PATH).unwrap()).unwrap();
-        assert_eq!(parse_snake_high_score(&text), app.snake.high_score);
-    }
-
-    #[test]
-    fn parse_high_scores_tolerates_junk() {
-        assert_eq!(parse_snake_high_score(""), 0);
-        assert_eq!(parse_snake_high_score("[snake]\nhigh_score = x"), 0);
-        assert_eq!(parse_snake_high_score("[other]\nhigh_score = 9"), 0);
-        assert_eq!(parse_snake_high_score(&format_high_scores(42)), 42);
+        assert_eq!(HighScores::parse(&text).snake, app.snake.high_score);
     }
 
     #[test]
