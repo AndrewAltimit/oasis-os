@@ -22,11 +22,12 @@
 //!                               `balatro`, `retro-cga`, `solarized`,
 //!                               `highcontrast`, `altimit`).
 //! - `wait <frames>`          -- pause N frames before the next command.
-//! - `screenshot <ms0:/path>` -- request a capture: writes the sentinel
-//!                               `<path>.req` and pauses until the host
-//!                               harness deletes it (see
-//!                               [`request_screenshot`]). Nothing is
-//!                               written to `<path>` itself.
+//! - `screenshot <ms0:/path>` -- save the displayed frame to `<path>`. In
+//!                               PPSSPPHeadless the emulator writes the file
+//!                               (see [`capture_in_emulator`]); elsewhere the
+//!                               sentinel `<path>.req` asks the host harness
+//!                               to capture, and the script pauses until the
+//!                               harness deletes it.
 //! - `log <message>`          -- append a line to `autorun.log`.
 //! - `exit [code]`            -- write `autorun.done`, then `sceKernelExitGame`.
 //!
@@ -50,6 +51,8 @@ const DONE_MARKER: &str = "ms0:/PSP/GAME/OASISOS/autorun.done";
 /// Screenshot/sentinel writes are constrained to this prefix so a crafted
 /// AUTORUN.txt cannot create or truncate files outside our own dir.
 const SCREENSHOT_PREFIX: &str = "ms0:/PSP/GAME/OASISOS/";
+/// Where the harness points PPSSPPHeadless's `--screenshot-save`.
+const EMULATOR_SHOT_PATH: &str = "ms0:/PSP/GAME/OASISOS/autorun-shot.png";
 
 /// One parsed autorun command.
 #[derive(Debug)]
@@ -72,9 +75,8 @@ pub struct AutorunRunner {
     /// edge-detection in `input.rs::poll_events_inner`).
     pending_release: Option<InputEvent>,
     /// When set, autorun is blocked until the host harness removes this
-    /// sentinel file. Used by `screenshot` so the host has time to grab
-    /// the PPSSPP window with scrot before the next command advances the
-    /// emulator state.
+    /// sentinel file. Used by `screenshot` outside PPSSPPHeadless, so the
+    /// host has time to capture before the next command changes the screen.
     waiting_for_sentinel: Option<String>,
 }
 
@@ -161,10 +163,14 @@ impl AutorunRunner {
                 append_log(&format!("[autorun] wait {frames}"));
             },
             Cmd::Screenshot(path) => {
-                request_screenshot(&path);
-                // Block until the host harness deletes the sentinel.
-                self.waiting_for_sentinel = Some(format!("{path}.req"));
-                append_log(&format!("[autorun] screenshot {path} (await capture)"));
+                if capture_in_emulator(&path) {
+                    append_log(&format!("[autorun] screenshot {path} (saved)"));
+                } else {
+                    request_screenshot(&path);
+                    // Block until the host harness deletes the sentinel.
+                    self.waiting_for_sentinel = Some(format!("{path}.req"));
+                    append_log(&format!("[autorun] screenshot {path} (await capture)"));
+                }
             },
             Cmd::Log(msg) => append_log(&format!("[autorun] {msg}")),
             Cmd::Exit(code) => {
@@ -340,15 +346,37 @@ fn touch_marker(path: &str, code: i32) {
     }
 }
 
-/// Request a screenshot for the given ms0: path.
+/// Have PPSSPPHeadless save the displayed frame to `path`. Returns `false`
+/// when nothing was saved (real hardware, PPSSPP's GUI, or a run without
+/// `--screenshot-save` pointing at [`EMULATOR_SHOT_PATH`]).
 ///
-/// Dumping VRAM (what the TCP `screenshot` / `screencap` commands do on
-/// real hardware) does not work in PPSSPP: the GU renders to host
-/// textures and never syncs pixels back to the emulated VRAM, so reads
-/// return only the stale boot screen. Instead we drop a 0-byte sentinel
-/// `<path>.req`; the host harness (`scripts/test-settings-ppsspp.sh`)
-/// watches for it, captures the PPSSPP window with `scrot`, and deletes
-/// it, which releases the script.
+/// The emulator writes the file before the devctl returns, so the frame is
+/// exactly the one on screen when the script reached this command.
+fn capture_in_emulator(path: &str) -> bool {
+    /// PPSSPP's `EMULATOR_DEVCTL__EMIT_SCREENSHOT` (Core/HLE/sceIo.cpp).
+    const EMIT_SCREENSHOT: u32 = 0x20;
+    // A leftover file must not pass for a new capture.
+    let _ = psp::io::remove_file(EMULATOR_SHOT_PATH);
+    // SAFETY: NUL-terminated device name; the command takes no buffers. A real
+    // PSP has no such device and returns an error.
+    unsafe {
+        psp::sys::sceIoDevctl(
+            c"kemulator:".as_ptr().cast(),
+            EMIT_SCREENSHOT,
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+            0,
+        );
+    }
+    let _ = psp::io::remove_file(path);
+    psp::io::rename(EMULATOR_SHOT_PATH, path).is_ok()
+}
+
+/// Ask the host to take the screenshot for the given ms0: path: drop a 0-byte
+/// sentinel `<path>.req`, which the host deletes once it has captured the
+/// screen (e.g. over the TCP `screencap` command on real hardware), releasing
+/// the script.
 fn request_screenshot(path: &str) {
     // Belt-and-braces: parse_one already rejects paths outside our
     // dir, but reject again here so any future internal caller can't
