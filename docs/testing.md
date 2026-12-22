@@ -395,7 +395,7 @@ keep a wide margin: debug builds under a loaded CI runner are slow.
 **Hostile-input sweeps.** Parsers of user data get two kinds of
 robustness tests: a deterministic sweep (every truncation and single-byte
 corruption of a valid input, or every token on every property, as in
-`oasis-app-core`'s ID3 tests and `oasis-css`'s `values::apply::tests::fuzz`)
+`oasis-app-core`'s audio tag tests and `oasis-css`'s `values::apply::tests::fuzz`)
 and, where the crate already depends on `proptest`, a structured property
 test that draws from real names and hostile values instead of random
 bytes (random strings almost never reach the interesting arms).

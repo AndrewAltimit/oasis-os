@@ -9,13 +9,16 @@
 //!   cargo run -p oasis-app --bin oasis-screenshot xp          # single skin
 //!   cargo run -p oasis-app --bin oasis-screenshot --all       # all skins
 //!   OASIS_SKIN=xp cargo run -p oasis-app --bin oasis-screenshot
+//!   cargo run -p oasis-app --bin oasis-screenshot -- --apps   # apps, see capture_apps
 //!
 //! Output:
 //!   screenshots/{skin}/01_dashboard.png   -- Main dashboard view
 //!   screenshots/{skin}/02_media_tab.png   -- AUDIO media tab selected
 //!   screenshots/{skin}/03_mods_tab.png    -- MODS top tab selected
 //!   screenshots/{skin}/04_terminal.png    -- Terminal mode
+//!   screenshots/apps/*.png                -- Running apps (`--apps`)
 
+mod capture_apps;
 mod capture_assets;
 
 use std::fs;
@@ -46,7 +49,9 @@ fn main() -> anyhow::Result<()> {
         .nth(1)
         .or_else(|| std::env::var("OASIS_SKIN").ok());
 
-    if arg.as_deref() == Some("--all") {
+    if arg.as_deref() == Some("--apps") {
+        capture_apps::capture(Path::new("screenshots/apps"))?;
+    } else if arg.as_deref() == Some("--all") {
         let names = all_skin_names();
         println!("Capturing {} skins...", names.len());
         for name in &names {
