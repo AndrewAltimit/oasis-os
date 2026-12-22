@@ -291,7 +291,13 @@ impl DisplayList {
                 DisplayItem::PushClip { x, y, w, h } => {
                     st.flush(backend)?;
                     let sticky = st.sticky();
-                    let raw = (x + scroll_dx + sticky.0, y + scroll_dy + sticky.1, *w, *h);
+                    // (A `clip-path` can start at the least `i32`.)
+                    let raw = (
+                        x.saturating_add(scroll_dx + sticky.0),
+                        y.saturating_add(scroll_dy + sticky.1),
+                        *w,
+                        *h,
+                    );
                     st.push_clip(backend, raw)?;
                     continue;
                 },
@@ -1604,6 +1610,34 @@ mod tests {
             _ => None,
         });
         assert_eq!(clip, Some((10, 10, 50, 50)), "clip in layer-local space");
+    }
+
+    /// Regression: a clip from the least `i32` (a huge `clip-path`) moved
+    /// by the scroll offset wrapped around and hid the page.
+    #[test]
+    fn unbounded_clips_survive_scrolling() {
+        use oasis_test_backend::{DrawCommand, RecordingBackend};
+
+        let mut dl = DisplayList::new();
+        dl.push(DisplayItem::PushClip {
+            x: i32::MIN,
+            y: i32::MIN,
+            w: u32::MAX,
+            h: u32::MAX,
+        });
+        dl.push(DisplayItem::PopClip);
+        let mut backend = RecordingBackend::new(480, 272);
+        dl.replay(&mut backend, -5, -40, Some((0, 30, 480, 242)))
+            .unwrap();
+        assert!(matches!(
+            backend.commands()[0],
+            DrawCommand::SetClip {
+                x: 0,
+                y: 30,
+                w: 480,
+                h: 242
+            }
+        ));
     }
 
     /// Regression: a layer left open (an unbalanced list, or a backend
