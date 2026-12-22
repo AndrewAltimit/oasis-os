@@ -975,6 +975,9 @@ impl BrowserWidget {
             if updated {
                 layout_measurer!(self, measurer);
                 layout::block::relayout_tree(layout_root, measurer, viewport_w, viewport_h);
+                // Line fragments were rebuilt from the inline source, which
+                // carries no textures.
+                self.image_assign_pending = true;
                 self.link_map.clear();
             }
             return;
