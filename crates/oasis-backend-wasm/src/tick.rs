@@ -1,6 +1,7 @@
 //! `OasisWasm::tick` phases: one method per stage of the frame, in the
 //! order `tick` runs them.
 
+use oasis_core::apps::content_scale::draw_scaled;
 use oasis_core::backend::SdiCore;
 use oasis_core::cursor::CursorState;
 
@@ -414,6 +415,7 @@ impl OasisWasm {
             let iframe_ref = &mut self.iframe;
             let open_runners = &mut self.open_runners;
             let active_theme = &self.active_theme;
+            let ui_scale = active_theme.ui_scale;
             let dashboard = &self.dashboard;
             let frame = self.frame_counter as u32;
             // The DOM iframe overlay sits above the canvas at a fixed
@@ -442,14 +444,16 @@ impl OasisWasm {
                     let is_topmost = active_window_id.as_deref() == Some(window_id);
                     let result = if window_id == "browser" {
                         if let Some(ref mut bw) = *browser {
-                            bw.set_window(cx, cy, cw, ch);
                             let url = bw.current_url().map(|s| s.to_string());
                             let is_http = url.as_ref().is_some_and(|u| {
                                 u.starts_with("http://") || u.starts_with("https://")
                             });
                             if is_http && let Some(ref u) = url {
-                                let url_bar_h = bw.config.url_bar_height;
-                                let status_bar_h = bw.config.status_bar_height;
+                                // The page itself runs in the iframe at
+                                // full resolution; only the bars above and
+                                // below it are drawn at the chrome's scale.
+                                let url_bar_h = bw.config.url_bar_height * ui_scale;
+                                let status_bar_h = bw.config.status_bar_height * ui_scale;
                                 let content_y = cy + url_bar_h as i32;
                                 let content_h = ch.saturating_sub(url_bar_h + status_bar_h);
                                 if is_topmost {
@@ -457,11 +461,17 @@ impl OasisWasm {
                                 } else {
                                     iframe_ref.soft_hide();
                                 }
-                                bw.paint_chrome_only(be)
                             } else {
                                 iframe_ref.hide();
-                                bw.paint(be)
                             }
+                            draw_scaled(be, (cx, cy, cw, ch), ui_scale, |be, x, y, w, h| {
+                                bw.set_window(x, y, w, h);
+                                if is_http {
+                                    bw.paint_chrome_only(be)
+                                } else {
+                                    bw.paint(be)
+                                }
+                            })
                         } else {
                             iframe_ref.hide();
                             Ok(())
@@ -476,9 +486,9 @@ impl OasisWasm {
                         if window_id == "video_embed"
                             && let Some(ref url) = youtube_active_url
                         {
-                            let title_h = active_theme.app.title_bar_height as i32;
-                            let inner_y = cy + title_h;
-                            let inner_h = ch.saturating_sub(active_theme.app.title_bar_height);
+                            let title_h = active_theme.app.title_bar_height * ui_scale;
+                            let inner_y = cy + title_h as i32;
+                            let inner_h = ch.saturating_sub(title_h);
                             if is_topmost {
                                 iframe_ref.show(url, cx, inner_y, cw, inner_h);
                             } else {

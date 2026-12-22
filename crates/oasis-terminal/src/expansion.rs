@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use oasis_types::error::{OasisError, Result};
 
 use crate::expander::{Word, expand_words, split_words};
+use crate::heredoc::{EXPAND_MARK, quoted_word_end};
 use crate::pipeline::capture_text;
 use crate::registry::CommandRegistry;
 use crate::types::{Environment, MAX_EXPANDED_LEN};
@@ -219,6 +220,22 @@ fn parse_dollar(chars: &[char], i: usize, in_double: bool) -> Option<(Dollar, us
                 .map_or(chars.len(), |n| i + 1 + n);
             Some((Dollar::Var(chars[i + 1..end].iter().collect()), end))
         },
+        _ => None,
+    }
+}
+
+/// Index just past the expansion starting at the `$` at `chars[i]`, as
+/// inside double quotes, or `None` for a literal `$`.
+pub(crate) fn dollar_end(chars: &[char], i: usize) -> Option<usize> {
+    parse_dollar(chars, i, true).map(|(_, end)| end)
+}
+
+/// The plain parameter (`$NAME` / `${NAME}`) at the `$` at `chars[i]` and
+/// the index past it; `None` for operator forms, `$(...)` and a literal
+/// `$`.
+pub(crate) fn plain_parameter(chars: &[char], i: usize) -> Option<(String, usize)> {
+    match parse_dollar(chars, i, true)? {
+        (Dollar::Var(name), end) => Some((name, end)),
         _ => None,
     }
 }
@@ -453,6 +470,15 @@ impl CommandRegistry {
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
+            // A here-document body is quoted text that is still expanded.
+            if !in_double && !in_single && chars[i..].starts_with(&['<', '<', EXPAND_MARK]) {
+                let end = quoted_word_end(&chars, i + 3);
+                let word: String = chars[i + 3..end].iter().collect();
+                out.extend(['<', '<', EXPAND_MARK]);
+                out.push_str(&self.freeze_heredoc(&word, cwd));
+                i = end;
+                continue;
+            }
             if in_single {
                 in_single = c != '\'';
                 out.push(c);

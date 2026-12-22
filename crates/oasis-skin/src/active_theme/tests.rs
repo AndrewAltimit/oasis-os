@@ -1263,24 +1263,24 @@ fn from_skin_full_derivation_pinned() {
     use crate::builtin::{builtin_names, load_builtin};
 
     const EXPECTED: &[(&str, u64)] = &[
-        ("<default>", 0xbdd7efc93d6d0f31),
-        ("classic", 0x9a89ba5085e7dbf6),
-        ("altimit", 0x1c29c7a53af4537c),
-        ("balatro", 0x884916bd6d067939),
-        ("corrupted", 0x800c0feec4799056),
-        ("desktop", 0xc3c4e41600a4ceaa),
-        ("gnome", 0x9b5009b69f926270),
-        ("highcontrast", 0x593969011e5a74c6),
-        ("macos", 0x1d9bf50d71b28224),
-        ("modern", 0x908a69d10dc686cc),
-        ("paper", 0xa438119cb3338e43),
-        ("psix-hifi", 0xf27b36c4d41f9183),
-        ("psix-tribute", 0x53f9af844e92bc06),
-        ("retro-cga", 0xe38352feb9e4973d),
-        ("solarized", 0xd6430437980947fc),
-        ("vaporwave", 0xdf5fef31ff337d8e),
-        ("win95", 0x445675c58732b4d9),
-        ("xp", 0xd43858b2a0634676),
+        ("<default>", 0xc779f8ed6d74d9ab),
+        ("classic", 0x9a772f66d4085d20),
+        ("altimit", 0x8b2a4ca2730b8ed2),
+        ("balatro", 0x96cc424cdff86303),
+        ("corrupted", 0x0d77a6f895661cba),
+        ("desktop", 0x7a0fd0268aee582c),
+        ("gnome", 0x5e2bf28687b0882e),
+        ("highcontrast", 0x157a6dcece71da10),
+        ("macos", 0xd1021671225ad6c0),
+        ("modern", 0x611d74031085eec0),
+        ("paper", 0x63d08f60a6caeea1),
+        ("psix-hifi", 0x2a5711d24adb6d1d),
+        ("psix-tribute", 0xfb572c392c6de9ba),
+        ("retro-cga", 0x9c3b946ff3762e5f),
+        ("solarized", 0x019efa3dafa8c680),
+        ("vaporwave", 0x9e696206abad8272),
+        ("win95", 0x229762d4f1f92233),
+        ("xp", 0xdda8ad85118d9c1a),
     ];
 
     let mut cases: Vec<(String, SkinTheme)> = vec![("<default>".into(), SkinTheme::default())];
@@ -1371,12 +1371,18 @@ fn chrome_scale_is_the_whole_multiple_that_fits() {
     };
     // Native, and anything short of twice the size: untouched.
     for (w, h) in [(480, 272), (900, 500), (320, 240)] {
+        assert_eq!(at(w, h).ui_scale, 1, "{w}x{h}");
         assert_eq!(at(w, h).font_small, base.font_small, "{w}x{h}");
         assert_eq!(at(w, h).statusbar_height, base.statusbar_height);
     }
     // 1280x720 fits 480x272 twice.
     let big = at(1280, 720);
+    assert_eq!(big.ui_scale, 2);
     assert_eq!(big.font_small, 2 * base.font_small);
+    // Window content is scaled as it is drawn: its sizes stay as authored.
+    assert_eq!(big.content_font_small(), base.font_small);
+    assert_eq!(big.font_body, base.font_body);
+    assert_eq!(big.app.title_bar_height, base.app.title_bar_height);
     assert_eq!(big.statusbar_height, 2 * base.statusbar_height);
     assert_eq!(big.bottombar_height, 2 * base.bottombar_height);
     assert_eq!(big.menu.button_width, 2 * base.menu.button_width);

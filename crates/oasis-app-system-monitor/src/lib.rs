@@ -3,7 +3,7 @@
 //! (what the build ships), which used to be separate placeholder crates.
 //!
 //! The System Monitor shows platform identification, active backend and VFS type, plus
-//! themed gauges for CPU, memory, battery and uptime. Live values come
+//! history graphs for CPU, memory and frame time, battery and uptime. Live values come
 //! from a [`SysStatus`] snapshot the host publishes to
 //! [`status::STATUS_PATH`] (see [`probe::HostProbe`]); anything the host
 //! cannot measure renders as an explicit "N/A" gauge.
@@ -14,11 +14,13 @@
 //! when the file's bytes differ, so an idle monitor never forces redraws.
 
 use oasis_app_core::{App, AppAction, ContentState};
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::input::Button;
 use oasis_vfs::Vfs;
 
+mod card;
 pub mod network;
 pub mod packages;
 pub mod probe;
@@ -170,24 +172,24 @@ impl SystemMonitorApp {
         true
     }
 
-    /// Info rows shown above the gauges: `(label, value)`.
+    /// Info rows shown below the graphs: `(label, value)`.
     fn info_rows(&self) -> [(&'static str, String); 3] {
-        let or_na = |v: &Option<String>| v.clone().unwrap_or_else(|| "N/A".to_string());
+        let or_na = |v: &Option<String>| v.clone().unwrap_or_else(|| tr!("sysmon.na").to_string());
         [
-            ("Platform", or_na(&self.status.platform)),
-            ("Backend", or_na(&self.status.backend)),
-            ("VFS", self.vfs_type.clone()),
+            (tr!("sysmon.platform"), or_na(&self.status.platform)),
+            (tr!("sysmon.backend"), or_na(&self.status.backend)),
+            (tr!("sysmon.vfs"), self.vfs_type.clone()),
         ]
     }
 
-    /// Status line under the gauges.
+    /// Status line at the bottom.
     fn footer(&self) -> &'static str {
         if self.stale {
-            "Stale - the host stopped updating"
+            tr!("sysmon.stale")
         } else if self.live {
-            "Live - updates every second"
+            tr!("sysmon.live")
         } else {
-            "Waiting for host status (live data N/A)"
+            tr!("sysmon.waiting")
         }
     }
 
@@ -335,7 +337,7 @@ mod tests {
     fn without_host_data_every_gauge_is_na() {
         let app = app();
         assert!(!app.is_live());
-        for label in ["CPU", "Memory", "Battery", "Uptime"] {
+        for label in ["CPU", "Memory", "Frame time", "Battery", "Uptime"] {
             let line = app
                 .lines()
                 .iter()
@@ -344,7 +346,7 @@ mod tests {
             assert!(line.contains("N/A"), "{line}");
         }
         let texts = drawn_texts(&app);
-        assert_eq!(texts.iter().filter(|t| t.starts_with("N/A")).count(), 4);
+        assert_eq!(texts.iter().filter(|t| t.starts_with("N/A")).count(), 5);
         assert!(texts.iter().any(|t| t.contains("Waiting for host status")));
     }
 
@@ -423,7 +425,7 @@ mod tests {
             }
             end = end.max(y1);
         }
-        assert_eq!(bands, 4);
+        assert_eq!(bands, 2, "CPU and memory; a host without history gets bars");
     }
 
     #[test]
@@ -552,7 +554,7 @@ mod tests {
     #[test]
     fn text_bar_clamps() {
         let full = Gauge {
-            label: "X",
+            label: "X".to_string(),
             fraction: Some(1.0),
             text: String::new(),
             level: Level::Normal,
@@ -586,5 +588,30 @@ mod tests {
         let app = app();
         let any = app.as_any();
         assert!(any.downcast_ref::<SystemMonitorApp>().is_some());
+    }
+
+    /// Published history draws as a graph; more samples fill more of it.
+    #[test]
+    fn history_is_drawn_as_a_graph() {
+        let columns = |n: usize| {
+            let mut vfs = MemoryVfs::new();
+            let mut app = app();
+            let status = SysStatus {
+                cpu_percent: Some(50.0),
+                cpu_history: (0..n).map(|i| (i % 100) as f32).collect(),
+                ..SysStatus::default()
+            };
+            publish(&mut vfs, &status);
+            app.tick(16, &vfs);
+            let mut backend = RecordingBackend::new(400, 260);
+            let at = ActiveTheme::default();
+            app.draw_windowed(0, 0, 400, 260, &mut backend, &at)
+                .expect("draw");
+            let line = SysmonColors::from_theme(&at).line;
+            let is_line = |c: &&DrawCommand| matches!(c, DrawCommand::FillRect { w: 1, color, .. } if *color == line);
+            backend.commands().iter().filter(is_line).count()
+        };
+        let (short, full) = (columns(30), columns(status::HISTORY_LEN));
+        assert!(short > 50 && full > 3 * short, "{short} / {full}");
     }
 }

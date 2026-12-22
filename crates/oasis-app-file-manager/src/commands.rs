@@ -7,42 +7,86 @@
 
 use oasis_app_core::AppAction;
 use oasis_app_core::file_viewer::{app_for_file, join_path, parent_dir, view_generic_file};
+use oasis_i18n::{Locale, get_locale, tr};
 use oasis_types::input::{Button, Key, Modifiers};
-use oasis_ui::menu_bar::{Menu, MenuBar, MenuEntry, MenuKey};
+use oasis_ui::menu_bar::{Menu, MenuEntry, MenuKey};
 use oasis_vfs::Vfs;
 
-use crate::model::{Clipboard, Dialog, EntryKind, FileOp, NamePurpose, NavTarget, ViewMode};
-use crate::ops::{MAX_NAME_LEN, apply_file_op, file_name, validate_name};
+use crate::model::{
+    Clipboard, Dialog, EntryKind, FileOp, NamePurpose, NavTarget, SortKey, ViewMode,
+};
+use crate::ops::{MAX_NAME_LEN, apply_file_op, batch_message, file_name, validate_name};
 use crate::state::FileManagerApp;
 
-/// Build the default file-manager menu bar.
-pub(crate) fn default_menu_bar() -> MenuBar {
-    MenuBar::new(vec![
+/// What the menus show: language and active options (`None` = not built).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MenuSignature(Option<(Locale, ViewMode, SortKey, bool, bool)>);
+
+impl MenuSignature {
+    pub(crate) fn of(app: &FileManagerApp) -> Self {
+        let p = app.active();
+        Self(Some((
+            get_locale(),
+            app.view_mode,
+            p.sort,
+            p.reversed,
+            !p.filter.is_empty(),
+        )))
+    }
+}
+
+/// Build the menus. Active options carry a `*`.
+pub(crate) fn menus(signature: &MenuSignature) -> Vec<Menu> {
+    let Some((_, view, sort, reversed, filtered)) = signature.0 else {
+        return Vec::new();
+    };
+    let action = |key: &str, id: &str, shortcut: &str| {
+        MenuEntry::action(tr!(key), id).with_shortcut(shortcut)
+    };
+    let option = |label: &str, id: &str, on: bool| {
+        let entry = MenuEntry::action(label, id);
+        if on { entry.with_shortcut("*") } else { entry }
+    };
+    let sort_option = |key: SortKey, id: &str| option(key.label(), id, sort == key);
+    vec![
         Menu::new(
-            "File",
-            vec![MenuEntry::action("Close", "file.close").with_shortcut("Esc")],
+            tr!("menu.file"),
+            vec![action("ui.close", "file.close", "Esc")],
         ),
         Menu::new(
-            "Edit",
+            tr!("menu.edit"),
             vec![
-                MenuEntry::action("New Folder", "edit.mkdir").with_shortcut("\u{25a1}"),
-                MenuEntry::action("Rename", "edit.rename").with_shortcut("F2"),
+                action("files.new_folder", "edit.mkdir", "Ctrl+Shift+N"),
+                action("files.rename", "edit.rename", "F2"),
+                action("ui.delete", "edit.delete", "Del"),
                 MenuEntry::Separator,
-                MenuEntry::action("Cut", "edit.cut").with_shortcut("Ctrl+X"),
-                MenuEntry::action("Copy", "edit.copy").with_shortcut("Ctrl+C"),
-                MenuEntry::action("Paste", "edit.paste").with_shortcut("Ctrl+V"),
+                action("files.mark", "edit.mark", "Space"),
+                action("ui.select_all", "edit.mark_all", "Ctrl+A"),
                 MenuEntry::Separator,
-                MenuEntry::action("Delete", "edit.delete").with_shortcut("Del"),
+                action("ui.cut", "edit.cut", "Ctrl+X"),
+                action("ui.copy", "edit.copy", "Ctrl+C"),
+                action("ui.paste", "edit.paste", "Ctrl+V"),
             ],
         ),
         Menu::new(
-            "View",
+            tr!("menu.view"),
             vec![
-                MenuEntry::action("Grid", "view.grid"),
-                MenuEntry::action("List", "view.list"),
+                option(tr!("files.grid"), "view.grid", view == ViewMode::Explorer),
+                option(tr!("files.list"), "view.list", view == ViewMode::Dual),
+                MenuEntry::Separator,
+                sort_option(SortKey::Name, "view.by_name"),
+                sort_option(SortKey::Size, "view.by_size"),
+                sort_option(SortKey::Type, "view.by_type"),
+                option(tr!("files.reverse"), "view.reverse", reversed),
+                MenuEntry::Separator,
+                action(
+                    "files.filter",
+                    "view.filter",
+                    if filtered { "*" } else { "Ctrl+F" },
+                ),
             ],
         ),
-    ])
+    ]
 }
 
 impl FileManagerApp {
@@ -81,12 +125,19 @@ impl FileManagerApp {
     /// Dispatch a menu-bar action by id.
     pub(crate) fn run_menu_action(&mut self, id: &str) -> AppAction {
         match id {
-            "view.grid" => {
-                self.view_mode = ViewMode::Explorer;
+            "view.grid" => self.set_view_mode(ViewMode::Explorer),
+            "view.list" => self.set_view_mode(ViewMode::Dual),
+            "view.by_name" => self.set_sort(SortKey::Name),
+            "view.by_size" => self.set_sort(SortKey::Size),
+            "view.by_type" => self.set_sort(SortKey::Type),
+            "view.reverse" => {
+                let p = self.active_mut();
+                p.reversed = !p.reversed;
+                self.relist = true;
             },
-            "view.list" => {
-                self.view_mode = ViewMode::Dual;
-            },
+            "view.filter" => self.begin_filter(),
+            "edit.mark" => self.mark_selected(),
+            "edit.mark_all" => self.active_mut().toggle_mark_all(),
             "edit.mkdir" => self.begin_new_folder(),
             "edit.rename" => self.begin_rename(),
             "edit.cut" => self.clipboard_set(true),
@@ -97,6 +148,56 @@ impl FileManagerApp {
             _ => {},
         }
         AppAction::None
+    }
+
+    /// Order the active panel by `key`.
+    pub(crate) fn set_sort(&mut self, key: SortKey) {
+        self.active_mut().sort = key;
+        self.relist = true;
+    }
+
+    /// Mark or unmark the selected entry and step to the next one.
+    pub(crate) fn mark_selected(&mut self) {
+        let (step, page) = self.scroll_step_page();
+        let p = self.active_mut();
+        let idx = p.scroll + p.cursor;
+        p.toggle_mark(idx);
+        if idx + 1 < p.lines.len() {
+            p.reveal(idx + 1, step, page);
+        }
+    }
+
+    /// Open the prompt for the active panel's filter.
+    pub(crate) fn begin_filter(&mut self) {
+        self.status = None;
+        self.dialog = Some(Dialog::NameEntry {
+            purpose: NamePurpose::Filter,
+            text: self.active().filter.clone(),
+        });
+    }
+
+    /// Square: open the menus at the entry operations, so a gamepad
+    /// reaches everything the mouse does.
+    pub(crate) fn open_menu(&mut self) {
+        let w = self.content_size.0;
+        self.menu.handle_key(Key::F(10), w);
+        self.menu.handle_key(Key::Right, w);
+    }
+
+    /// Gamepad input while a menu is open.
+    pub(crate) fn handle_menu_button(&mut self, button: &Button) -> AppAction {
+        let key = match button {
+            Button::Up => Key::Up,
+            Button::Down => Key::Down,
+            Button::Left => Key::Left,
+            Button::Right => Key::Right,
+            Button::Confirm => Key::Enter,
+            _ => Key::Escape,
+        };
+        match self.menu.handle_key(key, self.content_size.0) {
+            MenuKey::Activate(id) => self.run_menu_action(&id),
+            _ => AppAction::None,
+        }
     }
 
     /// Handle input in dual-panel mode (no file viewer open).
@@ -148,13 +249,12 @@ impl FileManagerApp {
                 }
             },
             Button::Triangle => {
-                // Delete selected entry (after a Yes/No confirmation).
+                // Delete the marked / selected entries (after a Yes/No confirmation).
                 self.request_delete();
                 AppAction::None
             },
             Button::Square => {
-                // New folder in the active directory (name prompt).
-                self.begin_new_folder();
+                self.open_menu();
                 AppAction::None
             },
             Button::Start => {
@@ -236,13 +336,12 @@ impl FileManagerApp {
                 }
             },
             Button::Triangle => {
-                // Delete selected entry (after a Yes/No confirmation).
+                // Delete the marked / selected entries (after a Yes/No confirmation).
                 self.request_delete();
                 AppAction::None
             },
             Button::Square => {
-                // New folder in the active directory (name prompt).
-                self.begin_new_folder();
+                self.open_menu();
                 AppAction::None
             },
             Button::Start => {
@@ -310,11 +409,13 @@ impl FileManagerApp {
 // ---------------------------------------------------------------
 
 impl FileManagerApp {
-    /// Open the "Delete X?" confirmation for the selected entry.
+    /// Open the delete confirmation for the marked entries, or for the
+    /// selected one.
     pub(crate) fn request_delete(&mut self) {
         self.status = None;
-        if let Some(path) = self.active().selected_path() {
-            self.dialog = Some(Dialog::ConfirmDelete { path });
+        let paths = self.active().target_paths();
+        if !paths.is_empty() {
+            self.dialog = Some(Dialog::ConfirmDelete { paths });
         }
     }
 
@@ -340,36 +441,44 @@ impl FileManagerApp {
         }
     }
 
-    /// Put the selected entry on the clipboard (Cut when `cut`).
+    /// Put the marked entries, or the selected one, on the clipboard (Cut
+    /// when `cut`).
     pub(crate) fn clipboard_set(&mut self, cut: bool) {
-        if let Some(path) = self.active().selected_path() {
-            let verb = if cut { "Cut" } else { "Copied" };
-            self.status = Some(format!("{verb} {} to clipboard", file_name(&path)));
-            self.clipboard = Some(Clipboard { path, cut });
-        }
+        let paths = self.active().target_paths();
+        let name = match paths.as_slice() {
+            [] => return,
+            [path] => file_name(path).to_string(),
+            _ => tr!("files.n_items", n = paths.len()),
+        };
+        self.say(if cut {
+            tr!("files.clip_cut", name = name)
+        } else {
+            tr!("files.clip_copied", name = name)
+        });
+        self.active_mut().marked.clear();
+        self.clipboard = Some(Clipboard { paths, cut });
     }
 
-    /// Paste the clipboard entry into the active panel's directory.
-    /// A Cut clipboard is consumed (the entry moves); Copy can be pasted
+    /// Paste the clipboard entries into the active panel's directory.
+    /// A Cut clipboard is consumed (the entries move); Copy can be pasted
     /// repeatedly.
     pub(crate) fn paste(&mut self) {
         let Some(clip) = self.clipboard.clone() else {
-            self.status = Some("Clipboard is empty".to_string());
+            self.fail(tr!("files.clip_empty").to_string());
             return;
         };
-        let to_dir = self.active().browse_dir.clone();
+        let dir = self.active().browse_dir.clone();
         if clip.cut {
             self.clipboard = None;
-            self.pending_ops.push(FileOp::Move {
-                from: clip.path,
-                to_dir,
-            });
-        } else {
-            self.pending_ops.push(FileOp::Copy {
-                from: clip.path,
-                to_dir,
-            });
         }
+        self.pending_ops.extend(clip.paths.into_iter().map(|from| {
+            let to_dir = dir.clone();
+            if clip.cut {
+                FileOp::Move { from, to_dir }
+            } else {
+                FileOp::Copy { from, to_dir }
+            }
+        }));
     }
 
     /// Gamepad shortcut (Start): copy the selection when the clipboard is
@@ -395,19 +504,28 @@ impl FileManagerApp {
             return;
         };
         match dialog {
-            Dialog::ConfirmDelete { path } => {
-                self.pending_ops.push(FileOp::Delete(path));
+            Dialog::ConfirmDelete { paths } => {
+                self.pending_ops
+                    .extend(paths.into_iter().map(FileOp::Delete));
+            },
+            Dialog::NameEntry {
+                purpose: NamePurpose::Filter,
+                text,
+            } => {
+                self.active_mut().filter = text.trim().to_string();
+                self.relist = true;
             },
             Dialog::NameEntry { purpose, text } => {
                 let name = match validate_name(&text) {
                     Ok(name) => name.to_string(),
                     Err(msg) => {
-                        self.status = Some(msg);
+                        self.fail(msg);
                         self.dialog = Some(Dialog::NameEntry { purpose, text });
                         return;
                     },
                 };
                 match purpose {
+                    NamePurpose::Filter => {},
                     NamePurpose::NewFolder { dir } => {
                         self.pending_ops.push(FileOp::Mkdir(join_path(&dir, &name)));
                     },
@@ -481,6 +599,8 @@ impl FileManagerApp {
                 Key::Char('c' | 'C') => self.clipboard_set(false),
                 Key::Char('x' | 'X') => self.clipboard_set(true),
                 Key::Char('v' | 'V') => self.paste(),
+                Key::Char('a' | 'A') => self.active_mut().toggle_mark_all(),
+                Key::Char('f' | 'F') => self.begin_filter(),
                 _ => return None,
             }
             return Some(AppAction::None);
@@ -492,6 +612,17 @@ impl FileManagerApp {
         match key {
             Key::Delete => self.request_delete(),
             Key::F(2) => self.begin_rename(),
+            Key::Space if !mods.has_command() => {
+                self.status = None;
+                self.mark_selected();
+            },
+            Key::Backspace if !mods.has_command() => {
+                let p = self.active();
+                if p.browse_dir != "/" {
+                    let up = parent_dir(&p.browse_dir);
+                    self.pending_navigation = Some(NavTarget::Folder(up));
+                }
+            },
             _ => return None,
         }
         Some(AppAction::None)
@@ -514,18 +645,51 @@ impl FileManagerApp {
         }
     }
 
+    /// List the active panel again after its order or filter changed,
+    /// keeping the selected entry selected.
+    pub(crate) fn apply_relist(&mut self, vfs: &dyn Vfs) {
+        if !std::mem::take(&mut self.relist) {
+            return;
+        }
+        let (step, page) = self.scroll_step_page();
+        let p = self.active_mut();
+        let selected = p.selected_entry().map(|e| e.name.clone());
+        p.refresh(vfs);
+        let at = |name: String| {
+            p.entries
+                .iter()
+                .position(|e| e.as_ref().is_some_and(|e| e.name == name))
+        };
+        let idx = selected.and_then(at).unwrap_or(0);
+        p.scroll = 0;
+        p.reveal(idx, step, page);
+        self.last_click_tile = None;
+    }
+
     /// Apply every queued [`FileOp`], then re-list both panels so the
     /// result shows up immediately. Returns `true` if anything ran.
     pub(crate) fn apply_pending_ops(&mut self, vfs: &mut dyn Vfs) -> bool {
         if self.pending_ops.is_empty() {
             return false;
         }
-        for op in std::mem::take(&mut self.pending_ops) {
-            match apply_file_op(vfs, &op) {
+        let ops = std::mem::take(&mut self.pending_ops);
+        let mut done: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        for op in &ops {
+            match apply_file_op(vfs, op) {
                 Ok(msg) if msg.is_empty() => {},
-                Ok(msg) => self.status = Some(msg),
-                Err(e) => self.status = Some(format!("Error: {e}")),
+                Ok(msg) => done.push(msg),
+                Err(e) => errors.push(e),
             }
+        }
+        // A failure is what the user has to know about, however many of
+        // the other items went well.
+        match (errors.len(), errors.pop(), done.len(), done.pop()) {
+            (1, Some(msg), ..) => self.fail(tr!("files.error", msg = msg)),
+            (n, Some(msg), ..) => self.fail(tr!("files.error_more", msg = msg, n = n)),
+            (_, None, 1, Some(msg)) => self.say(msg),
+            (_, None, n, Some(_)) => self.say(batch_message(&ops[0], n)),
+            _ => {},
         }
         for panel in &mut self.panels {
             // A panel whose directory vanished (deleted / moved) falls

@@ -92,7 +92,17 @@ impl InputBackend for HeadlessBackend {
     }
 }
 
-impl ShaderBlitTarget for HeadlessBackend {}
+impl ShaderBlitTarget for HeadlessBackend {
+    fn update_texture_in_place(
+        &mut self,
+        tex: TextureId,
+        width: u32,
+        height: u32,
+        rgba_data: &[u8],
+    ) -> Result<()> {
+        self.inner.update_texture(tex, width, height, rgba_data)
+    }
+}
 
 impl ShellBackend for HeadlessBackend {
     const NAME: &'static str = "Headless";

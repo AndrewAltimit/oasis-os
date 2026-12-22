@@ -6,12 +6,13 @@
 //! alongside the renderer that defines the geometry, since callers in
 //! [`crate::commands`] must agree byte-for-byte on the layout.
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{BatchRect, BatchText, Color, SdiBackend};
 use oasis_ui::menu_bar::MenuStyle;
 
 use crate::colors::FileManagerColors;
-use crate::model::{EntryKind, TreeEntry};
+use crate::model::{EntryKind, FilePanel, TreeEntry};
 use crate::state::FileManagerApp;
 
 /// Pixel height reserved for the file-manager menu bar (matches the
@@ -22,22 +23,142 @@ pub(crate) const FM_ADDR_H: u32 = 18;
 /// Pixel height of the status strip in Explorer view.
 pub(crate) const FM_STATUS_H: u32 = 14;
 
-/// Height of the dual view's panel area (below the header row and the
-/// menu strip, above the 14 px hint line).
-fn dual_content_h(ch: u32, at: &ActiveTheme) -> u32 {
-    ch.saturating_sub(at.app.title_bar_height + FM_MENU_H + 14)
+/// Height of a list-view panel's heading strip and of its rows.
+const PANE_HEAD_H: u32 = 15;
+const LIST_ROW_H: u32 = 16;
+/// Font size of the list rows.
+const LIST_FONT: u16 = 12;
+/// Side of a mark checkbox, and of the area a click on it covers.
+const MARK_SIDE: u32 = 9;
+const MARK_HIT: i32 = 15;
+
+/// Layout of the list view: two panels below the menu, above the status
+/// strip.
+pub(crate) struct DualGeom {
+    pub panes: [Box2d; 2],
+    /// Rows a panel shows.
+    pub rows: usize,
+    pub status_y: i32,
 }
 
-/// Rows of a dual-view panel `draw_windowed_dual` draws in a content area
-/// `ch` tall (input navigates against the same count).
-pub(crate) fn dual_max_lines(ch: u32, at: &ActiveTheme) -> usize {
-    (dual_content_h(ch, at) / at.terminal_line_height.max(12)) as usize
+/// What a point of a list-view panel belongs to (row = visible row).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaneHit {
+    Heading,
+    Order,
+    Mark(usize),
+    Row(usize),
+}
+
+/// Width of the order label at the end of a heading `w` wide.
+fn order_label_w(w: u32) -> u32 {
+    w / 2
+}
+
+pub(crate) fn dual_geom(cx: i32, cy: i32, cw: u32, ch: u32) -> DualGeom {
+    let y = cy + FM_MENU_H as i32 + 2;
+    let status_y = cy + ch.saturating_sub(FM_STATUS_H) as i32;
+    let h = (status_y - 2 - y).max(0) as u32;
+    let half = (cw / 2).saturating_sub(1);
+    let left = Box2d {
+        x: cx,
+        y,
+        w: half,
+        h,
+    };
+    let right = Box2d {
+        x: cx + half as i32 + 2,
+        w: cw.saturating_sub(half + 2),
+        ..left
+    };
+    DualGeom {
+        panes: [left, right],
+        rows: (h.saturating_sub(PANE_HEAD_H + 2) / LIST_ROW_H) as usize,
+        status_y,
+    }
+}
+
+impl DualGeom {
+    pub(crate) fn hit(&self, x: i32, y: i32) -> Option<(usize, PaneHit)> {
+        let pane = self.panes.iter().position(|p| {
+            (p.x..p.x + p.w as i32).contains(&x) && (p.y..p.y + p.h as i32).contains(&y)
+        })?;
+        let p = self.panes[pane];
+        let row_y = y - p.y - PANE_HEAD_H as i32 - 1;
+        let hit = if row_y < 0 {
+            if x >= p.x + (p.w - order_label_w(p.w)) as i32 {
+                PaneHit::Order
+            } else {
+                PaneHit::Heading
+            }
+        } else {
+            let row = row_y as usize / LIST_ROW_H as usize;
+            if row >= self.rows {
+                return None;
+            }
+            if x < p.x + MARK_HIT {
+                PaneHit::Mark(row)
+            } else {
+                PaneHit::Row(row)
+            }
+        };
+        Some((pane, hit))
+    }
+}
+
+/// Draw a mark checkbox (a filled square when `on`).
+fn push_mark(batch: &mut Vec<BatchRect>, x: i32, y: i32, on: bool, colors: &FileManagerColors) {
+    let rect = |d: u32, color| BatchRect {
+        x: x + d as i32,
+        y: y + d as i32,
+        w: MARK_SIDE - 2 * d,
+        h: MARK_SIDE - 2 * d,
+        color,
+    };
+    batch.push(rect(0, colors.pane_dim_text));
+    batch.push(rect(1, colors.pane_bg));
+    if on {
+        batch.push(rect(2, colors.pane_text));
+    }
+}
+
+/// Whether grid tiles show checkboxes: on all of them once something is
+/// marked, before that on the selected one.
+fn tile_has_mark(panel: &FilePanel, abs: usize) -> bool {
+    panel
+        .entry(abs)
+        .is_some_and(|e| e.kind != EntryKind::ParentDir)
+        && (!panel.marked.is_empty() || abs == panel.scroll + panel.cursor)
+}
+
+/// Whether a click on grid tile `abs` lands on its checkbox.
+pub(crate) fn tile_mark_hit(
+    g: &private::ExplorerGeom,
+    lx: i32,
+    ly: i32,
+    panel: &FilePanel,
+    abs: usize,
+) -> bool {
+    let i = abs.saturating_sub(panel.scroll);
+    let tx = g.grid_x + 4 + (i % g.cols.max(1)) as i32 * g.tile_w as i32;
+    let ty = g.body_y + 4 + (i / g.cols.max(1)) as i32 * g.tile_h as i32;
+    tile_has_mark(panel, abs) && lx - tx < MARK_HIT && ly - ty < MARK_HIT
+}
+
+/// `size` bytes, short enough for a list column.
+fn short_size(size: u64) -> String {
+    match size {
+        0..1024 => format!("{size} B"),
+        1024..1_048_576 => format!("{} KB", size / 1024),
+        _ => format!("{:.1} MB", size as f64 / 1_048_576.0),
+    }
 }
 
 // Re-exported for use in `lib.rs` tests that need to mirror the renderer's
 // hit-test geometry exactly.
 pub(crate) use private::{
-    Box2d, compute_explorer_geom, draw_outline, grid_hit_test, push_icon, tree_hit_test,
+    Box2d, compute_explorer_geom, draw_outline, grid_hit_test, push_icon, tree_first_row,
+    tree_hit_test, tree_line_h,
 };
 
 mod private {
@@ -58,7 +179,6 @@ mod private {
         pub grid_x: i32,
         pub grid_w: u32,
         pub status_y: i32,
-        pub status_h: u32,
         pub tile_w: u32,
         pub tile_h: u32,
         pub icon_w: u32,
@@ -111,7 +231,6 @@ mod private {
             grid_x,
             grid_w,
             status_y,
-            status_h,
             tile_w,
             tile_h,
             icon_w,
@@ -137,9 +256,24 @@ mod private {
         if ly < g.body_y + 4 || ly >= g.body_y + g.body_h as i32 - 4 {
             return None;
         }
-        let line_h = (font_hint as i32 + 2).max(11);
-        let row = ((ly - (g.body_y + 4)) / line_h) as usize;
-        tree_entries.get(row).map(|e| e.path.clone())
+        let row = ((ly - (g.body_y + 4)) / tree_line_h(font_hint)) as usize;
+        let first = tree_first_row(g, tree_entries, font_hint);
+        tree_entries.get(first + row).map(|e| e.path.clone())
+    }
+
+    /// Height of a folder-tree row.
+    pub(crate) fn tree_line_h(font_hint: u16) -> i32 {
+        (font_hint as i32 + 2).max(11)
+    }
+
+    /// First tree row to show: the current folder stays in view, about in
+    /// the middle, when the tree is taller than its pane.
+    pub(crate) fn tree_first_row(g: &ExplorerGeom, tree: &[TreeEntry], font_hint: u16) -> usize {
+        let rows = ((g.body_h as i32 - 8) / tree_line_h(font_hint)).max(1) as usize;
+        let current = tree.iter().position(|e| e.is_current).unwrap_or(0);
+        current
+            .saturating_sub(rows / 2)
+            .min(tree.len().saturating_sub(rows))
     }
 
     /// Hit-test the icon grid. Returns the absolute index into `lines` (i.e.
@@ -283,21 +417,57 @@ mod private {
                 });
             },
         }
-        push_outline(batch, x, y, w, h, colors.divider);
+        push_outline(batch, x, y, w, h, colors.icon_outline);
     }
 }
 
-/// Default hint line under the dual-panel view.
-const DUAL_HINT: &str = "L/R=panel  \u{25b3}=del  \u{25a1}=new  F2=rename  Start=copy/paste";
-
 impl FileManagerApp {
-    /// The last operation's feedback, or `default` when there is none.
-    pub(crate) fn status_or(&self, default: &str) -> String {
-        self.status.clone().unwrap_or_else(|| default.to_string())
+    /// Status strip: the last operation's outcome, else what the active
+    /// panel lists, plus the key hints.
+    fn draw_status(
+        &self,
+        (x, y, w): (i32, i32, u32),
+        colors: &FileManagerColors,
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> oasis_types::error::Result<()> {
+        let (text, color) = match &self.status {
+            Some(msg) if self.status_is_error => (msg.clone(), colors.status_error),
+            Some(msg) => (msg.clone(), colors.status_text),
+            None => {
+                let panel = self.active();
+                // Real entries only: not `..`, nor an `(empty directory)`
+                // or error row.
+                let count = panel
+                    .entries
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.kind != EntryKind::ParentDir)
+                    .count();
+                let mut text = tr!("files.items", n = count);
+                if !panel.marked.is_empty() {
+                    text.push_str("  ");
+                    text.push_str(&tr!("files.marked", n = panel.marked.len()));
+                }
+                if !panel.filter.is_empty() {
+                    text.push_str("  ");
+                    text.push_str(&tr!("files.filtered", text = panel.filter));
+                }
+                (text, colors.status_text)
+            },
+        };
+        backend.fill_rect(x, y, w, FM_STATUS_H, colors.status_bg)?;
+        oasis_app_core::render::draw_status_strip(
+            backend,
+            (x, y, w, FM_STATUS_H),
+            &text,
+            tr!("files.hint"),
+            at.font_hint,
+            (color, colors.status_text),
+        )
     }
 
-    /// Draw dual-panel layout to backend (windowed mode).
-    #[allow(clippy::too_many_arguments)]
+    /// Draw the list view: two panels side by side.
     pub(crate) fn draw_windowed_dual(
         &self,
         cx: i32,
@@ -308,109 +478,134 @@ impl FileManagerApp {
         at: &ActiveTheme,
     ) -> oasis_types::error::Result<()> {
         let colors = FileManagerColors::from_theme(at);
-        let half_w = (cw / 2).saturating_sub(1);
-        let divider_x = cx + half_w as i32;
-
-        // Context header row: panel paths only. The WM titlebar already
-        // shows "File Manager", so the app title is not repeated here. The
-        // row keeps `title_bar_height` so `handle_click`'s dual-mode hit
-        // math is unchanged.
-        let header = format!(
-            "[L: {}]  [R: {}]",
-            self.panels[0].browse_dir, self.panels[1].browse_dir,
-        );
-        backend.draw_text_ellipsis(
-            &header,
-            cx + 4,
-            cy + 2,
-            12,
-            colors.dim_text,
-            cw.saturating_sub(8),
-        )?;
-        backend.fill_rect(
-            cx,
-            cy + at.app.title_bar_height as i32 - 4,
-            cw,
-            1,
-            colors.divider,
-        )?;
-
-        // Menu bar below the title bar.
-        let title_h = at.app.title_bar_height as i32;
-        let menu_y = cy + title_h;
+        let g = dual_geom(cx, cy, cw, ch);
         let menu_style = MenuStyle::from_theme(&at.ui_theme);
         self.menu
-            .draw_bar(backend, cx, menu_y, cw, FM_MENU_H, &menu_style)?;
-
-        // Vertical divider below the menu strip.
-        let content_y = menu_y + FM_MENU_H as i32;
-        let content_h = dual_content_h(ch, at);
-        backend.fill_rect(divider_x, content_y, 1, content_h, colors.divider)?;
-
-        // Draw each panel.
-        let line_h = at.terminal_line_height.max(12) as i32;
-        let max_lines = dual_max_lines(ch, at);
-        for (pi, panel) in self.panels.iter().enumerate() {
-            let px = if pi == 0 { cx } else { divider_x + 1 };
-            let pw = if pi == 0 {
-                half_w
-            } else {
-                cw.saturating_sub(half_w + 1)
-            };
-            let is_active = pi == self.active_panel;
-
-            if is_active {
-                backend.fill_rect(px, content_y, pw, 1, colors.selected_text)?;
-            }
-
-            let visible = panel
-                .lines
-                .len()
-                .saturating_sub(panel.scroll)
-                .min(max_lines);
-            for i in 0..visible {
-                let line_idx = panel.scroll + i;
-                let line = &panel.lines[line_idx];
-                let prefix = if is_active && i == panel.cursor {
-                    "> "
-                } else {
-                    "  "
-                };
-                let text = format!("{prefix}{line}");
-                let text_color = if is_active && i == panel.cursor {
-                    colors.selected_text
-                } else {
-                    colors.text
-                };
-                let y = content_y + 2 + i as i32 * line_h;
-                backend.draw_text_ellipsis(
-                    &text,
-                    px + 2,
-                    y,
-                    12,
-                    text_color,
-                    pw.saturating_sub(4),
-                )?;
-            }
+            .draw_bar(backend, cx, cy, cw, FM_MENU_H, &menu_style)?;
+        for (i, panel) in self.panels.iter().enumerate() {
+            let active = i == self.active_panel;
+            self.draw_pane(g.panes[i], g.rows, panel, active, &colors, backend, at)?;
         }
-
-        let scroll_y = cy + ch as i32 - 14;
-        backend.draw_text_ellipsis(
-            &self.status_or(DUAL_HINT),
-            cx + 4,
-            scroll_y,
-            10,
-            colors.dim_text,
-            cw.saturating_sub(8),
-        )?;
+        self.draw_status((cx, g.status_y, cw), &colors, backend, at)?;
 
         // Drop-down floats above the rest of the windowed content.
         if self.menu.is_open() {
             self.menu
-                .draw_dropdown(backend, (cx, menu_y, cw, FM_MENU_H), &menu_style)?;
+                .draw_dropdown(backend, (cx, cy, cw, FM_MENU_H), &menu_style)?;
         }
-
         Ok(())
+    }
+
+    /// One list-view panel: a heading (path, order) and its rows (mark,
+    /// icon, name, size).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pane(
+        &self,
+        p: Box2d,
+        rows: usize,
+        panel: &FilePanel,
+        active: bool,
+        colors: &FileManagerColors,
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> oasis_types::error::Result<()> {
+        if p.w < 2 * MARK_HIT as u32 {
+            return Ok(());
+        }
+        let font = at.font_hint;
+        backend.fill_rect(p.x, p.y, p.w, p.h, colors.pane_bg)?;
+        // Heading; the active panel's is highlighted.
+        let (head_bg, head_text) = if active {
+            (colors.selected_bg, colors.pane_selected_text)
+        } else {
+            (colors.pane_bg, colors.pane_dim_text)
+        };
+        backend.fill_rect(p.x, p.y, p.w, PANE_HEAD_H, head_bg)?;
+        let order_w = order_label_w(p.w);
+        let path_w = (p.w - order_w).saturating_sub(8);
+        let path = path_tail(&*backend, &panel.browse_dir, font, path_w);
+        backend.draw_text(&path, p.x + 4, p.y + 3, font, head_text)?;
+        let arrow = if panel.reversed { "v" } else { "^" };
+        let order = format!("{} {arrow}", panel.sort.label());
+        let order =
+            oasis_app_core::render::ellipsize(&*backend, &order, font, order_w.saturating_sub(4));
+        let order_x = p.x + p.w as i32 - 4 - backend.measure_text(&order, font) as i32;
+        backend.draw_text(&order, order_x, p.y + 3, font, head_text)?;
+        backend.fill_rect(p.x, p.y + PANE_HEAD_H as i32, p.w, 1, colors.divider)?;
+
+        let mut rects = Vec::new();
+        let rows_y = p.y + PANE_HEAD_H as i32 + 1;
+        let shown = || (panel.scroll..panel.lines.len()).take(rows).enumerate();
+        for (i, idx) in shown() {
+            let y = rows_y + i as i32 * LIST_ROW_H as i32;
+            if active && i == panel.cursor {
+                rects.push(BatchRect {
+                    x: p.x + 1,
+                    y,
+                    w: p.w - 2,
+                    h: LIST_ROW_H,
+                    color: colors.selected_bg,
+                });
+            }
+            let Some(entry) = panel.entry(idx) else {
+                continue;
+            };
+            if entry.kind != EntryKind::ParentDir {
+                push_mark(&mut rects, p.x + 4, y + 3, panel.is_marked(idx), colors);
+            }
+            push_icon(&mut rects, p.x + 17, y + 3, 11, 10, entry.kind, colors);
+        }
+        // Scroll thumb, only when there is more than fits.
+        let total = panel.lines.len();
+        if rows > 0 && total > rows {
+            let track = rows as u32 * LIST_ROW_H;
+            let thumb = (track * rows as u32 / total as u32).max(6);
+            let top = panel.scroll.min(total - rows) as u32;
+            let y = (track - thumb) * top / (total - rows) as u32;
+            rects.push(BatchRect {
+                x: p.x + p.w as i32 - 4,
+                y: rows_y + y as i32,
+                w: 3,
+                h: thumb,
+                color: colors.pane_dim_text,
+            });
+        }
+        backend.submit_rect_batch(&rects)?;
+        for (i, idx) in shown() {
+            let y = rows_y + i as i32 * LIST_ROW_H as i32;
+            let selected = active && i == panel.cursor;
+            let (text, dim) = if selected {
+                (colors.pane_selected_text, colors.pane_selected_text)
+            } else {
+                (colors.pane_text, colors.pane_dim_text)
+            };
+            let right = p.x + p.w as i32 - 5;
+            let Some(entry) = panel.entry(idx) else {
+                let w = (right - p.x - 5).max(0) as u32;
+                let line = panel.lines[idx].trim();
+                backend.draw_text_ellipsis(line, p.x + 5, y + 2, LIST_FONT, dim, w)?;
+                continue;
+            };
+            let mut name_end = right;
+            if entry.kind == EntryKind::File {
+                let size = short_size(entry.size);
+                let size_x = right - backend.measure_text(&size, font) as i32;
+                // Names matter more than sizes in a narrow panel.
+                if size_x - p.x > 100 {
+                    backend.draw_text(&size, size_x, y + 4, font, dim)?;
+                    name_end = size_x - 6;
+                }
+            }
+            let x = p.x + 32;
+            let w = (name_end - x).max(0) as u32;
+            backend.draw_text_ellipsis(&entry.name, x, y + 2, LIST_FONT, text, w)?;
+        }
+        let frame = if active {
+            colors.selected_text
+        } else {
+            colors.divider
+        };
+        draw_outline(backend, p.x, p.y, p.w, p.h, frame)
     }
 
     /// Direct-draw Explorer view in windowed mode.
@@ -441,7 +636,7 @@ impl FileManagerApp {
         // Address bar.
         backend.fill_rect(g.menu_x, g.addr_y, g.menu_w, g.addr_h, colors.bg)?;
         backend.draw_text(
-            "Address:",
+            tr!("files.address"),
             g.menu_x + 4,
             g.addr_y + 2,
             at.font_hint,
@@ -449,7 +644,7 @@ impl FileManagerApp {
         )?;
         // The field starts after the label as the font draws it (a fixed
         // 56 px let wider fonts run the label into the path).
-        let addr_label_w = backend.measure_text("Address:", at.font_hint) as i32;
+        let addr_label_w = backend.measure_text(tr!("files.address"), at.font_hint) as i32;
         let addr_field_x = g.menu_x + (addr_label_w + 8).max(56);
         let addr_field_w = (g.menu_x + g.menu_w as i32 - 4 - addr_field_x).max(0) as u32;
         backend.fill_rect(
@@ -487,8 +682,9 @@ impl FileManagerApp {
         backend.fill_rect(g.tree_x, g.body_y, g.tree_w, g.body_h, colors.pane_bg)?;
         draw_outline(backend, g.tree_x, g.body_y, g.tree_w, g.body_h, dark)?;
         let tree_entries = &panel.tree_entries;
-        let tree_line_h = (at.font_hint as i32 + 2).max(11);
-        for (i, entry) in tree_entries.iter().enumerate() {
+        let tree_line_h = tree_line_h(at.font_hint);
+        let first = tree_first_row(&g, tree_entries, at.font_hint);
+        for (i, entry) in tree_entries.iter().skip(first).enumerate() {
             let y = g.body_y + 4 + i as i32 * tree_line_h;
             if y + tree_line_h > g.body_y + g.body_h as i32 - 4 {
                 break;
@@ -504,16 +700,17 @@ impl FileManagerApp {
             }
             let indent = entry.depth as i32 * 8;
             let color = if entry.is_current {
-                colors.selected_text
+                colors.pane_selected_text
             } else {
                 colors.pane_text
             };
-            backend.draw_text(
+            backend.draw_text_ellipsis(
                 &entry.label,
                 g.tree_x + 4 + indent,
                 y + 1,
                 at.font_hint,
                 color,
+                (g.tree_w as i32 - 8 - indent).max(0) as u32,
             )?;
         }
 
@@ -571,6 +768,10 @@ impl FileManagerApp {
                 kind,
                 &colors,
             );
+            if tile_has_mark(panel, abs_idx) {
+                let on = panel.is_marked(abs_idx);
+                push_mark(&mut tile_rects, tx + 2, ty + 2, on, &colors);
+            }
             // Tile labels fit the tile in pixels (as the font draws them),
             // centred under the icon: a name too wide first drops to a
             // smaller size (down to 8 px), then is ellipsized. A
@@ -585,7 +786,7 @@ impl FileManagerApp {
             let label_w = backend.measure_text(&label, size);
             let label_x = tx + (g.tile_w as i32 - label_w as i32).max(2) / 2;
             let label_color = if is_selected {
-                colors.selected_text
+                colors.pane_selected_text
             } else {
                 colors.pane_text
             };
@@ -613,21 +814,7 @@ impl FileManagerApp {
             backend.submit_text_batch(&text_batch, size, false, false)?;
         }
 
-        // Status.
-        // Real entries only: not `..`, nor an `(empty directory)` / error row.
-        let count = (0..panel.lines.len())
-            .filter_map(|i| panel.entry(i))
-            .filter(|e| e.kind != EntryKind::ParentDir)
-            .count();
-        backend.fill_rect(g.menu_x, g.status_y, g.menu_w, g.status_h, colors.status_bg)?;
-        oasis_app_core::render::draw_status_strip(
-            backend,
-            (g.menu_x, g.status_y, g.menu_w, g.status_h),
-            &self.status_or(&format!("{count} object(s)")),
-            "View>List  Cancel=back",
-            at.font_hint,
-            (colors.status_text, colors.status_text),
-        )?;
+        self.draw_status((g.menu_x, g.status_y, g.menu_w), &colors, backend, at)?;
 
         // Drop-down floats above the rest of the windowed content.
         if self.menu.is_open() {

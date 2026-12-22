@@ -81,6 +81,7 @@ pub mod script;
 pub mod startmenu;
 pub mod statusbar;
 pub mod taskbar;
+mod term_wrap;
 pub mod terminal;
 pub mod terminal_sdi;
 pub mod text_fit;

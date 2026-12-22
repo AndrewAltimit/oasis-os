@@ -381,13 +381,9 @@ fn wait_loaded(h: &mut Harness) {
 
 /// The browser's window rect as set by the WM at the last paint.
 fn viewport(h: &Harness) -> (i32, i32, i32, i32) {
-    let bw = browser(h);
-    (
-        bw.window_x(),
-        bw.window_y(),
-        bw.window_w() as i32,
-        bw.window_h() as i32,
-    )
+    let win = h.windows().into_iter().find(|w| w.id == "browser");
+    let (x, y, w, hh) = win.expect("browser window open").content;
+    (x, y, w as i32, hh as i32)
 }
 
 /// Text runs painted in the page area (below the chrome, above the
@@ -396,8 +392,9 @@ fn page_runs(h: &mut Harness) -> Vec<DrawnText> {
     h.render_now();
     let (x, y, w, hh) = viewport(h);
     let cfg = &browser(h).config;
-    let top = y + cfg.url_bar_height as i32;
-    let bottom = y + hh - cfg.status_bar_height as i32;
+    let k = h.state().active_theme.ui_scale as i32;
+    let top = y + cfg.url_bar_height as i32 * k;
+    let bottom = y + hh - cfg.status_bar_height as i32 * k;
     let mut runs: Vec<DrawnText> = h
         .frame_text_calls()
         .iter()
@@ -453,11 +450,12 @@ enum Chrome {
 fn click_chrome(h: &mut Harness, what: Chrome) {
     let (x, y, _, _) = viewport(h);
     let cfg = &browser(h).config;
-    let (bw, bh) = (cfg.button_width as i32, cfg.url_bar_height as i32);
+    let k = h.state().active_theme.ui_scale as i32;
+    let (bw, bh) = (cfg.button_width as i32 * k, cfg.url_bar_height as i32 * k);
     let cx = match what {
         Chrome::Back => x + bw / 2,
         Chrome::Forward => x + bw + bw / 2,
-        Chrome::UrlBar => x + bw * 2 + 24,
+        Chrome::UrlBar => x + bw * 2 + 24 * k,
     };
     h.click(cx, y + bh / 2);
 }

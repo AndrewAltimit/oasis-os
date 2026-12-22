@@ -310,14 +310,26 @@ jobs:
 
       # -- PSP Emulator Test -------------------------------------------------
       # Boots OASIS-OS (normal boot + built-in self-test); fails on a crash,
-      # an early exit or missing boot markers.
+      # an early exit, missing boot markers or a blank or frozen screen. The
+      # first run after a PPSSPP bump compiles PPSSPP.
       - name: PSP smoke test (PPSSPPHeadless)
-        timeout-minutes: 15
+        timeout-minutes: 45
         env:
           PSP_SMOKE_WORKDIR: ${{ runner.temp }}/psp-smoke
         run: >-
           scripts/psp-smoke-test.sh --backend
           crates/oasis-backend-psp/target/mipsel-sony-psp-std/release/EBOOT.PBP
+
+      - name: Upload PSP smoke test screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psp-smoke
+          path: |
+            ${{ runner.temp }}/psp-smoke/**/*.png
+            ${{ runner.temp }}/psp-smoke/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Fix Docker file ownership
         if: always()

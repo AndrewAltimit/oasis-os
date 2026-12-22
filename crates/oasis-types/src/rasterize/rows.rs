@@ -304,6 +304,43 @@ pub fn stroke_rounded_rect_rows(
     });
 }
 
+/// One edge of a [`polygon_rows`] polygon: it crosses rows `lo..hi` at
+/// `x0 + (y - y0) / dy * dx`.
+#[derive(Clone, Copy)]
+struct PolyEdge {
+    lo: i64,
+    hi: i64,
+    x0: i64,
+    y0: i64,
+    dx: f32,
+    dy: f32,
+}
+
+impl PolyEdge {
+    /// Covers no row.
+    const NONE: Self = Self {
+        lo: 0,
+        hi: 0,
+        x0: 0,
+        y0: 0,
+        dx: 0.0,
+        dy: 0.0,
+    };
+
+    fn new(a: (i32, i32), b: (i32, i32)) -> Self {
+        let (x0, y0) = (a.0 as i64, a.1 as i64);
+        let (x1, y1) = (b.0 as i64, b.1 as i64);
+        Self {
+            lo: y0.min(y1),
+            hi: y0.max(y1),
+            x0,
+            y0,
+            dx: (x1 - x0) as f32,
+            dy: (y1 - y0) as f32,
+        }
+    }
+}
+
 /// Rows of a filled polygon under the even-odd rule, sampled at integer
 /// row coordinates and limited to `bounds` (only rows inside it are
 /// visited and spans are clipped to its columns; see [`thick_line_rows`]).
@@ -328,15 +365,28 @@ pub fn polygon_rows(
     // order (and so the even-odd pairing) is kept, and a pair entirely
     // outside collapses to an empty span.
     let (cx0, cx1) = ((win.x0 - 1).max(i32::MIN as i64), win.x1);
+    // Resolve the edges once, not once per row. Icon and wallpaper
+    // polygons are quads by the hundred, so the usual few edges stay off
+    // the heap.
+    let mut few = [PolyEdge::NONE; 8];
+    let many: Vec<PolyEdge>;
     let n = points.len();
+    let edge = |i: usize| PolyEdge::new(points[i], points[(i + 1) % n]);
+    let edges = if n <= few.len() {
+        for (i, e) in few[..n].iter_mut().enumerate() {
+            *e = edge(i);
+        }
+        &few[..n]
+    } else {
+        many = (0..n).map(edge).collect();
+        &many[..]
+    };
     for y in win.rows(y_min, y_max) {
         xs.clear();
-        for i in 0..n {
-            let (x0, y0) = (points[i].0 as i64, points[i].1 as i64);
-            let (x1, y1) = (points[(i + 1) % n].0 as i64, points[(i + 1) % n].1 as i64);
-            if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
-                let t = (y - y0) as f32 / (y1 - y0) as f32;
-                let x = x0 + (t * (x1 - x0) as f32) as i64;
+        for e in edges {
+            if e.lo <= y && y < e.hi {
+                let t = (y - e.y0) as f32 / e.dy;
+                let x = e.x0 + (t * e.dx) as i64;
                 xs.push(x.clamp(cx0, cx1) as i32);
             }
         }
@@ -551,6 +601,41 @@ mod tests {
             polygon_rows(&[(1, 1), (5, 5)], &mut xs, ClipRect::UNBOUNDED, put)
         });
         assert!(g.iter().all(|&n| n == 0));
+    }
+
+    /// The spans of a row are the sorted crossings of the edges covering
+    /// it, whether the edges fit the inline storage or not.
+    #[test]
+    fn polygon_rows_match_edge_by_edge_crossings() {
+        let mut seed = 0x2545_F491u32;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n) as i32
+        };
+        let mut xs = Vec::new();
+        for n in (3..=20).cycle().take(400) {
+            let pts: Vec<(i32, i32)> = (0..n).map(|_| (next(90) - 10, next(60) - 10)).collect();
+            let mut want = Vec::new();
+            for y in -10..50 {
+                let mut row: Vec<i32> = (0..n)
+                    .map(|i| (pts[i], pts[(i + 1) % n]))
+                    .filter(|&(a, b)| (a.1 <= y && b.1 > y) || (b.1 <= y && a.1 > y))
+                    .map(|(a, b)| {
+                        let t = (y - a.1) as f32 / (b.1 - a.1) as f32;
+                        a.0 + (t * (b.0 - a.0) as f32) as i32
+                    })
+                    .collect();
+                row.sort_unstable();
+                want.extend(row.as_chunks::<2>().0.iter().map(|p| (y, p[0], p[1] + 1)));
+            }
+            let mut got = Vec::new();
+            polygon_rows(&pts, &mut xs, ClipRect::UNBOUNDED, |y, a, b| {
+                got.push((y, a, b))
+            });
+            assert_eq!(got, want, "{pts:?}");
+        }
     }
 
     #[test]

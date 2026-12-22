@@ -83,7 +83,7 @@ fn derive_theme(state: &mut AppState, skin: &mut Skin, sw: u32, sh: u32) {
     if let Some(ref mut bw) = state.content.browser {
         bw.apply_chrome_theme(&state.browser_config);
     }
-    state.wm.set_theme(skin.theme.build_wm_theme());
+    state.wm.set_theme(skin.wm_theme(&state.active_theme));
     let (top, bottom) = oasis_core::apps::chrome_insets(&state.active_theme, &skin.features);
     state.wm.set_placement_insets(top, bottom);
 }

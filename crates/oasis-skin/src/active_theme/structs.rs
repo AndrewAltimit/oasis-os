@@ -624,6 +624,15 @@ pub struct ActiveTheme {
     /// Screen height (default 272, PSP native).
     pub screen_h: u32,
 
+    /// Whole-number factor the shell chrome is drawn at
+    /// ([`with_chrome_scale`](ActiveTheme::with_chrome_scale)); 1 at the
+    /// skin's native size. Windows and the content inside them use the same
+    /// factor: the bar and menu fields of this theme are already multiplied
+    /// by it, the app fields (`font_body`, `font_hint`, `font_heading`,
+    /// `terminal_line_height`, `app`, `ui_theme`) are not, because app
+    /// content is laid out at 1x and scaled as it is drawn.
+    pub ui_scale: u32,
+
     /// Clear/background color for the frame.
     pub clear_color: Color,
 

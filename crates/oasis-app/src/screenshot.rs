@@ -170,7 +170,7 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
     // For dashboard+WM skins, defer window creation to screenshot 4 so
     // dashboard screenshots 1-3 don't have overlapping windows.
     let mut wm = if has_wm {
-        let mut wm_theme = skin.theme.build_wm_theme();
+        let mut wm_theme = skin.wm_theme(&active_theme);
         capture_assets::resolve_wm_patches(&skin, &mut wm_theme, &mut backend);
         let mut wm = WindowManager::with_theme(w, h, wm_theme);
         if !has_dashboard {

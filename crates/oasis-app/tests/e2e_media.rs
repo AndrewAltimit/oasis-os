@@ -109,46 +109,30 @@ mod tv {
 
     /// Find the painted volume bar: returns `(x0, width, y)`.
     ///
-    /// Located from pixels, the way a user finds it: the "VOL…" label is
-    /// drawn in the fill color on the bar's row, left of the bar. The bar
-    /// is the first long run of fill-colored pixels right of the label
-    /// start (glyph strokes are only a few pixels wide), framed by 1px
-    /// border columns and followed by the track color.
+    /// Located from pixels: the "VOL..." label is drawn left of the bar,
+    /// centered on it, and ends just inside the bar's border. So on the row
+    /// above the label's glyphs the longest single-color run right of the
+    /// label's start is the bar's top border.
     fn locate_volume_bar(h: &Harness) -> (i32, u32, i32) {
         let label = h
             .frame_text_calls()
             .iter()
             .find(|t| t.text.starts_with("VOL"))
-            .unwrap_or_else(|| panic!("volume label drawn: {:?}", h.frame_text()))
-            .clone();
+            .unwrap_or_else(|| panic!("volume label drawn: {:?}", h.frame_text()));
+        let row = (label.y - 1) as u32;
         let (w, _) = h.size();
-        let w = w as i32;
+        let mut best = (0, 0);
+        let mut x = label.x as u32;
+        while x < w {
+            let color = h.pixel(x, row);
+            let len = (x..w).take_while(|&x| h.pixel(x, row) == color).count() as u32;
+            if len > best.1 {
+                best = (x, len);
+            }
+            x += len;
+        }
         let y = label.y + i32::from(label.font_size) / 2;
-        let fill = [label.color.r, label.color.g, label.color.b];
-        let rgb = |x: i32| {
-            let p = h.pixel(x as u32, y as u32);
-            [p[0], p[1], p[2]]
-        };
-        let run_end = |from: i32, color: [u8; 3]| {
-            let mut x = from;
-            while x < w && rgb(x) == color {
-                x += 1;
-            }
-            x
-        };
-        let mut x = label.x;
-        let fill_start = loop {
-            assert!(x < w, "no volume bar fill right of the label on row {y}");
-            if rgb(x) == fill && run_end(x, fill) - x >= 6 {
-                break x;
-            }
-            x += 1;
-        };
-        let track_start = run_end(fill_start, fill);
-        let right_border = run_end(track_start, rgb(track_start));
-        // `fill_start - 1` and `right_border` are the 1px border columns.
-        let x0 = fill_start - 1;
-        (x0, (right_border - x0 + 1) as u32, y)
+        (best.0 as i32, best.1, y)
     }
 
     #[test]
@@ -501,11 +485,13 @@ mod tv_catalog {
         h.app_runner("TV Guide").unwrap().refresh_tv_text();
         h.settle();
         h.render_now();
-        assert!(
-            h.text_drawn_contains(error),
-            "'{error}' on screen: {:?}",
-            h.frame_text()
-        );
+        // The guide cuts a line that is wider than its window.
+        let line = format!("Error: {error}");
+        let shown = h.frame_text().iter().any(|t| {
+            let stem = t.trim_end_matches('.');
+            t == &line || (stem.len() > 20 && line.starts_with(stem))
+        });
+        assert!(shown, "'{error}' on screen: {:?}", h.frame_text());
     }
 
     #[test]

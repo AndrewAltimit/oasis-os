@@ -1,7 +1,8 @@
 //! Host-side probe that fills a [`SysStatus`] and publishes it to the VFS.
 //!
-//! Hosts own the platform services, so they sample them (plus, on Linux,
-//! `/proc/stat` and `/proc/meminfo`) about once a second and write the
+//! Hosts own the platform services, so they sample them (plus the OS
+//! counters: `/proc/stat` and `/proc/meminfo` on Linux, `GetSystemTimes`
+//! and `GlobalMemoryStatusEx` on Windows) about once a second and write the
 //! result to [`STATUS_PATH`], where the System Monitor app picks it up:
 //!
 //! ```ignore
@@ -10,10 +11,12 @@
 //! probe.publish(&mut vfs, Some(&platform), Some(&platform))?;
 //! ```
 
+use std::time::Duration;
+
 use oasis_platform::{BatteryState, PowerService, TimeService};
 use oasis_vfs::Vfs;
 
-use crate::status::{BatteryStatus, STATUS_PATH, SysStatus};
+use crate::status::{BatteryStatus, HISTORY_LEN, STATUS_PATH, SysStatus};
 
 /// Samples platform services and OS counters into [`SysStatus`] snapshots.
 ///
@@ -24,6 +27,21 @@ pub struct HostProbe {
     platform: String,
     backend: String,
     prev_cpu: Option<CpuTimes>,
+    /// Frames drawn since the last sample: count, total and slowest time.
+    frames: u32,
+    frame_total: Duration,
+    frame_max: Duration,
+    cpu_history: Vec<f32>,
+    mem_history: Vec<f32>,
+    frame_history: Vec<f32>,
+}
+
+/// Append `v` to a history of at most [`HISTORY_LEN`] samples.
+fn push_sample(history: &mut Vec<f32>, v: f32) {
+    if history.len() >= HISTORY_LEN {
+        history.remove(0);
+    }
+    history.push(v);
 }
 
 /// Aggregate CPU time counters (`busy`, `total`) in clock ticks.
@@ -42,7 +60,21 @@ impl HostProbe {
             platform: platform.to_string(),
             backend: backend.to_string(),
             prev_cpu: None,
+            frames: 0,
+            frame_total: Duration::ZERO,
+            frame_max: Duration::ZERO,
+            cpu_history: Vec::new(),
+            mem_history: Vec::new(),
+            frame_history: Vec::new(),
         }
+    }
+
+    /// Count a drawn frame that took `time` (not counting the wait for the
+    /// display).
+    pub fn record_frame(&mut self, time: Duration) {
+        self.frames += 1;
+        self.frame_total += time;
+        self.frame_max = self.frame_max.max(time);
     }
 
     /// Take one snapshot from the given services and the OS counters.
@@ -76,7 +108,30 @@ impl HostProbe {
         if let Some((used, total)) = os::memory_kb() {
             s.mem_used_kb = Some(used);
             s.mem_total_kb = Some(total);
+            if total > 0 {
+                push_sample(
+                    &mut self.mem_history,
+                    (used as f64 * 100.0 / total as f64) as f32,
+                );
+            }
         }
+        if let Some(load) = s.cpu_percent {
+            push_sample(&mut self.cpu_history, load);
+        }
+        if self.frames > 0 {
+            let max = self.frame_max.as_secs_f32() * 1000.0;
+            s.frame_ms = Some(self.frame_total.as_secs_f32() * 1000.0 / self.frames as f32);
+            s.frame_max_ms = Some(max);
+            push_sample(&mut self.frame_history, max);
+            (self.frames, self.frame_total, self.frame_max) = (0, Duration::ZERO, Duration::ZERO);
+        } else if !self.frame_history.is_empty() {
+            // Nothing needed drawing.
+            (s.frame_ms, s.frame_max_ms) = (Some(0.0), Some(0.0));
+            push_sample(&mut self.frame_history, 0.0);
+        }
+        s.cpu_history.clone_from(&self.cpu_history);
+        s.mem_history.clone_from(&self.mem_history);
+        s.frame_history.clone_from(&self.frame_history);
         s
     }
 
@@ -159,9 +214,70 @@ mod os {
     }
 }
 
-/// Non-Linux hosts have no OS counters here: CPU load and memory stay N/A
+#[cfg(windows)]
+mod os {
+    use super::CpuTimes;
+
+    /// `FILETIME`: 100 ns ticks, split in halves.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    impl FileTime {
+        fn ticks(self) -> u64 {
+            u64::from(self.high) << 32 | u64::from(self.low)
+        }
+    }
+
+    /// `MEMORYSTATUSEX`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        page_and_virtual: [u64; 5],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+    }
+
+    pub(super) fn cpu_times() -> Option<CpuTimes> {
+        let [mut idle, mut kernel, mut user] = [FileTime::default(); 3];
+        // SAFETY: the three pointers are to live, writable `FILETIME`s, all
+        // the call accesses.
+        let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+        // Kernel time includes the idle time.
+        let total = kernel.ticks() + user.ticks();
+        (ok != 0).then(|| CpuTimes {
+            busy: total.saturating_sub(idle.ticks()),
+            total,
+        })
+    }
+
+    pub(super) fn memory_kb() -> Option<(u64, u64)> {
+        let mut status = MemoryStatus {
+            length: size_of::<MemoryStatus>() as u32,
+            ..MemoryStatus::default()
+        };
+        // SAFETY: `status` is a live, writable `MEMORYSTATUSEX` whose
+        // `length` holds its size, as the call requires.
+        let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+        let used = status.total_phys.saturating_sub(status.avail_phys);
+        (ok != 0).then_some((used / 1024, status.total_phys / 1024))
+    }
+}
+
+/// Other hosts have no OS counters here: CPU load and memory stay N/A
 /// unless the platform services provide them.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 mod os {
     use super::CpuTimes;
 
@@ -275,5 +391,32 @@ mod tests {
             SysStatus::parse(&String::from_utf8_lossy(&data)).uptime_secs,
             Some(8)
         );
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn os_counters_give_plausible_readings() {
+        let a = os::cpu_times().expect("cpu counters");
+        assert!(a.total > 0 && a.busy <= a.total, "{a:?}");
+        let (used, total) = os::memory_kb().expect("memory counters");
+        assert!(used > 0 && used < total, "{used} of {total}");
+    }
+
+    #[test]
+    fn frames_are_averaged_per_sample_and_kept_as_history() {
+        let mut probe = HostProbe::new("Test", "Test");
+        assert_eq!(probe.sample(None, None).frame_ms, None);
+        probe.record_frame(Duration::from_millis(2));
+        probe.record_frame(Duration::from_millis(6));
+        let s = probe.sample(None, None);
+        assert_eq!((s.frame_ms, s.frame_max_ms), (Some(4.0), Some(6.0)));
+        // An idle second draws nothing: zero, not the old reading.
+        let s = probe.sample(None, None);
+        assert_eq!((s.frame_ms, s.frame_max_ms), (Some(0.0), Some(0.0)));
+        assert_eq!(s.frame_history, [6.0, 0.0]);
+        for _ in 0..2 * HISTORY_LEN {
+            probe.sample(None, None);
+        }
+        assert_eq!(probe.sample(None, None).frame_history.len(), HISTORY_LEN);
     }
 }

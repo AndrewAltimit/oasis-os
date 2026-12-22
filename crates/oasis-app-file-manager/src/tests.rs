@@ -499,6 +499,64 @@ fn rescan_keeps_moved_selection_visible() {
     assert!(p.lines[p.scroll + p.cursor].starts_with("z.txt"));
 }
 
+/// With the Size sort a file that grows moves: the selection must follow the
+/// file, or Delete would act on the one that took its row.
+#[test]
+fn rescan_keeps_the_selection_on_a_file_that_changed_size() {
+    let mut vfs = setup_vfs();
+    vfs.mkdir("/s").unwrap();
+    for (name, len) in [("a", 1), ("b", 2), ("c", 3)] {
+        vfs.write(&format!("/s/{name}"), &vec![0; len]).unwrap();
+    }
+    let mut fm = FileManagerApp::new("/apps/fm", &vfs);
+    fm.panels[0].sort = SortKey::Size;
+    select(&mut fm, &vfs, 0, "/s", "a");
+    vfs.write("/s/a", &[0; 9]).unwrap();
+    assert!(fm.rescan(&vfs));
+    assert_eq!(fm.panels[0].selected_path().as_deref(), Some("/s/a"));
+}
+
+/// The second click of a double-click opens the entry the first one
+/// selected, not one that took its row since.
+#[test]
+fn a_first_click_is_forgotten_when_the_rows_change() {
+    let mut vfs = setup_vfs();
+    vfs.mkdir("/s/a/sub").unwrap();
+    vfs.mkdir("/s/c").unwrap();
+    let g = view::dual_geom(0, 0, 600, 400);
+    // Row 1: `a` in /s, `sub` in /s/a (row 0 is `..`).
+    let at_row = |app: &mut FileManagerApp, vfs: &MemoryVfs| {
+        let y = (0..400)
+            .find(|&y| matches!(g.hit(20, y), Some((0, view::PaneHit::Row(1)))))
+            .unwrap();
+        // Past the checkbox.
+        let x = (0..300)
+            .find(|&x| matches!(g.hit(x, y), Some((0, view::PaneHit::Row(1)))))
+            .unwrap();
+        click_at(app, x + 1, y, 600, 400, vfs);
+    };
+    let open = |vfs: &MemoryVfs| {
+        let mut fm = FileManagerApp::new("/apps/fm", vfs);
+        fm.set_view_mode(ViewMode::Dual);
+        fm.panels[0].navigate_to("/s", vfs);
+        fm
+    };
+
+    let mut fm = open(&vfs);
+    at_row(&mut fm, &vfs);
+    fm.handle_input(&Button::Confirm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s/a");
+    at_row(&mut fm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s/a", "opened by one click");
+
+    let mut fm = open(&vfs);
+    at_row(&mut fm, &vfs);
+    vfs.mkdir("/s/_new").unwrap();
+    assert!(fm.rescan(&vfs));
+    at_row(&mut fm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s", "opened by one click");
+}
+
 /// Explorer tile labels are cut to the tile in pixels: a character-count
 /// cut let wide names spill into the next tile.
 #[test]
@@ -793,8 +851,11 @@ fn new_folder_names_are_unique() {
     let mut vfs = setup_vfs();
     let mut fm = FileManagerApp::new("/apps/fm", &vfs);
     fm.panels[0].navigate_to("/tmp", &vfs);
+    fm.layout(480, 272, &ActiveTheme::default());
     for _ in 0..3 {
+        // Square opens the menus at New Folder.
         fm.handle_input(&Button::Square, &vfs);
+        fm.handle_input(&Button::Confirm, &vfs);
         assert!(fm.accepts_text());
         fm.handle_input(&Button::Confirm, &vfs);
         fm.apply_vfs_ops(&mut vfs);
@@ -923,7 +984,7 @@ fn switching_to_explorer_after_dual_scroll_keeps_cursor_valid() {
 #[test]
 fn dual_view_cursor_stays_on_a_drawn_row() {
     // Navigation used the shared line-list row count, which is taller than
-    // the dual view's panel area: Down walked the `> ` marker off-screen.
+    // the dual view's panel area: Down walked the selection off-screen.
     let vfs = many_files_vfs(40);
     let mut fm = FileManagerApp::new("/apps/files", &vfs);
     fm.panels[0].navigate_to("/many", &vfs);
@@ -934,10 +995,10 @@ fn dual_view_cursor_stays_on_a_drawn_row() {
         h.press(Button::Down);
         let fm = h.app_as::<FileManagerApp>();
         let p = &fm.panels[0];
-        let selected = p.lines[p.scroll + p.cursor].clone();
+        let selected = p.selected_entry().expect("entry").name.clone();
         let shown = h.screen_text();
         assert!(
-            shown.contains(&format!("> {selected}")),
+            shown.contains(&selected),
             "selected `{selected}` not drawn:\n{shown}"
         );
     }
@@ -952,4 +1013,87 @@ fn explorer_status_counts_real_entries_only() {
     let mut h = oasis_app_core::testing::AppHarness::with_vfs(Box::new(fm), vfs);
     let text = h.screen_text();
     assert!(text.contains("0 object(s)"), "{text}");
+}
+
+fn names(p: &FilePanel) -> Vec<&str> {
+    p.entries
+        .iter()
+        .flatten()
+        .map(|e| e.name.as_str())
+        .collect()
+}
+
+#[test]
+fn listing_is_ordered_and_filtered() {
+    let mut vfs = MemoryVfs::new();
+    for d in ["/d", "/d/Zoo", "/d/art"] {
+        vfs.mkdir(d).unwrap();
+    }
+    for (name, size) in [("b.txt", 30), ("A.txt", 10), ("c.md", 20)] {
+        vfs.write(&format!("/d/{name}"), &vec![0; size]).unwrap();
+    }
+    let mut p = FilePanel::new("/d", &vfs);
+    let mut order = |sort, reversed, filter: &str| {
+        (p.sort, p.reversed, p.filter) = (sort, reversed, filter.to_string());
+        p.refresh(&vfs);
+        names(&p).join(" ")
+    };
+    assert_eq!(
+        order(SortKey::Name, false, ""),
+        ".. art Zoo A.txt b.txt c.md"
+    );
+    assert_eq!(
+        order(SortKey::Name, true, ""),
+        ".. Zoo art c.md b.txt A.txt"
+    );
+    assert_eq!(
+        order(SortKey::Size, false, ""),
+        ".. art Zoo A.txt c.md b.txt"
+    );
+    assert_eq!(
+        order(SortKey::Type, false, ""),
+        ".. art Zoo c.md A.txt b.txt"
+    );
+    assert_eq!(order(SortKey::Name, false, "TXT"), ".. A.txt b.txt");
+    assert_eq!(order(SortKey::Name, false, "nope"), "..");
+    assert_eq!(p.lines, ["..", "(no matches)"]);
+    // Another folder starts unfiltered; the order stays.
+    p.sort = SortKey::Size;
+    p.navigate_to("/", &vfs);
+    assert_eq!((p.filter.as_str(), p.sort), ("", SortKey::Size));
+}
+
+#[test]
+fn marks_follow_the_listing() {
+    let mut vfs = setup_vfs();
+    vfs.write("/tmp/a", b"1").unwrap();
+    vfs.write("/tmp/b", b"1").unwrap();
+    let mut p = FilePanel::new("/tmp", &vfs);
+    p.toggle_mark(0);
+    assert!(p.marked.is_empty(), "`..` cannot be marked");
+    p.toggle_mark_all();
+    assert_eq!(p.target_paths(), ["/tmp/a", "/tmp/b"]);
+    vfs.remove("/tmp/a").unwrap();
+    p.refresh(&vfs);
+    assert_eq!(p.target_paths(), ["/tmp/b"]);
+    p.toggle_mark_all();
+    assert!(p.marked.is_empty());
+}
+
+/// The folder tree used to be cut off below its pane, with the current
+/// folder out of sight and unreachable.
+#[test]
+fn folder_tree_keeps_the_current_folder_in_view() {
+    let mut vfs = MemoryVfs::new();
+    for i in 0..40 {
+        vfs.mkdir(&format!("/dir{i:02}")).unwrap();
+    }
+    let mut fm = FileManagerApp::new("/apps/files", &vfs);
+    fm.panels[0].navigate_to("/dir30", &vfs);
+    let mut h = oasis_app_core::testing::AppHarness::with_vfs(Box::new(fm), vfs);
+    let text = h.screen_text();
+    assert!(text.contains("dir30") && text.contains("dir31"), "{text}");
+    h.click_text("dir31");
+    let fm = h.app_as::<FileManagerApp>();
+    assert_eq!(fm.panels[0].browse_dir, "/dir31");
 }

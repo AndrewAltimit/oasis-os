@@ -420,8 +420,9 @@ fn resize_wide(start: Geometry, edge: ResizeEdge, dx: i64, dy: i64, theme: &WmTh
     // or sized by `resize_window`) keeps its size as the floor: grabbing a
     // handle must not make it jump to the minimum before the pointer moves.
     let border2 = u64::from(theme.border_width) * 2;
-    let min_w = (u64::from(MIN_RESIZE_W) + border2).min(u64::from(start.w)) as i64;
-    let min_h = (u64::from(MIN_RESIZE_H) + u64::from(theme.titlebar_height) + border2)
+    let k = u64::from(theme.scale);
+    let min_w = (u64::from(MIN_RESIZE_W) * k + border2).min(u64::from(start.w)) as i64;
+    let min_h = (u64::from(MIN_RESIZE_H) * k + u64::from(theme.titlebar_height) + border2)
         .min(u64::from(start.h)) as i64;
     let (left, right, top, bottom) = edge_sides(edge);
     let (x0, y0) = (i64::from(start.x), i64::from(start.y));

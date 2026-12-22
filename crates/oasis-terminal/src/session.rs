@@ -23,8 +23,8 @@
 //! | Ctrl+R | Reverse history search (again: older match; Esc / Ctrl+G cancel) |
 //! | Tab | Complete commands, `$VARS` and VFS paths |
 //! | Ctrl+L | Clear the screen |
-//! | Ctrl+C | Abandon the line |
-//! | Enter (Cross) | Submit |
+//! | Ctrl+C | Abandon the line (and the multi-line command it is part of) |
+//! | Enter (Cross) | Submit; in an unfinished multi-line command, next line |
 //!
 //! Every shortcut uses plain keys, Ctrl or Alt+letter, so none collides with
 //! the window manager's Alt+Tab / Super / Ctrl+Alt combos.
@@ -40,6 +40,23 @@ use crate::line_edit::{EditAction, EditResult, LineEditor};
 /// Default VFS path of the persisted history file.
 pub const HISTORY_PATH: &str = "/home/user/.oasis_history";
 
+/// Prompt of a new command line.
+pub const PROMPT: &str = "> ";
+
+/// Prompt of the further lines of a multi-line command (as wide as
+/// [`PROMPT`] in characters, so cursor columns stay the same).
+pub const CONTINUATION_PROMPT: &str = ". ";
+
+/// Whether Enter after `text` should ask for another line: it ends inside
+/// a here-document or an `if` / loop / `case` block.
+fn wants_more(text: &str) -> bool {
+    match crate::heredoc::inline_heredocs(text) {
+        Err(crate::heredoc::HeredocError::Unterminated(_)) => true,
+        Err(crate::heredoc::HeredocError::MissingDelimiter) => false,
+        Ok(text) => crate::script::is_compound(&text) && crate::script::is_incomplete(&text),
+    }
+}
+
 /// What the host should do after an input was applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
@@ -47,6 +64,19 @@ pub enum SessionEvent {
     Redraw,
     /// The user pressed Enter: execute this line (may be empty).
     Submit(String),
+    /// Enter ended the last line of a multi-line command (see
+    /// [`SessionEvent::Continue`]): execute `text`, echo only `last_line`.
+    SubmitBlock {
+        /// The whole command, newline-separated.
+        text: String,
+        /// The line just entered.
+        last_line: String,
+    },
+    /// Enter on a line that starts or continues a multi-line command (an
+    /// open here-document or `if` / loop / `case` block). Echo it with the
+    /// prompt it was typed at; the session keeps it and
+    /// [`ShellSession::prompt`] changes until the command is complete.
+    Continue(String),
     /// Ctrl+C: the line was abandoned (contains the discarded text).
     Interrupted(String),
     /// Ctrl+L: clear the scrollback.
@@ -60,6 +90,8 @@ pub enum SessionEvent {
 pub struct ShellSession {
     editor: LineEditor,
     history_path: String,
+    /// Lines of the multi-line command being entered (empty: none).
+    block: String,
 }
 
 impl Default for ShellSession {
@@ -79,6 +111,7 @@ impl ShellSession {
         Self {
             editor: LineEditor::new(),
             history_path: path.to_string(),
+            block: String::new(),
         }
     }
 
@@ -90,6 +123,21 @@ impl ShellSession {
     /// Current input line.
     pub fn buffer(&self) -> &str {
         self.editor.buffer()
+    }
+
+    /// The prompt of the current line: [`PROMPT`], or
+    /// [`CONTINUATION_PROMPT`] inside a multi-line command.
+    pub fn prompt(&self) -> &'static str {
+        if self.block.is_empty() {
+            PROMPT
+        } else {
+            CONTINUATION_PROMPT
+        }
+    }
+
+    /// Lines entered so far of an unfinished multi-line command.
+    pub fn block_lines(&self) -> usize {
+        self.block.matches('\n').count()
     }
 
     /// Cursor position in characters.
@@ -251,11 +299,12 @@ impl ShellSession {
                 }
                 let line = self.editor.buffer().to_string();
                 self.editor.clear();
-                SessionEvent::Submit(line)
+                self.accept(line)
             },
             EditAction::Cancel => {
                 let line = self.editor.buffer().to_string();
                 self.editor.clear();
+                self.block.clear();
                 SessionEvent::Interrupted(line)
             },
             EditAction::StartSearch if self.editor.is_searching() => {
@@ -266,6 +315,23 @@ impl ShellSession {
                 EditResult::ClearScreen => SessionEvent::ClearScreen,
                 _ => SessionEvent::Redraw,
             },
+        }
+    }
+
+    /// Enter: submit `line`, or collect it when the command goes on.
+    fn accept(&mut self, line: String) -> SessionEvent {
+        let first = self.block.is_empty();
+        if first && !wants_more(&line) {
+            return SessionEvent::Submit(line);
+        }
+        self.block.push_str(&line);
+        if first || wants_more(&self.block) {
+            self.block.push('\n');
+            return SessionEvent::Continue(line);
+        }
+        SessionEvent::SubmitBlock {
+            text: std::mem::take(&mut self.block),
+            last_line: line,
         }
     }
 

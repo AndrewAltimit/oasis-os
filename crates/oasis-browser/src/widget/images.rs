@@ -785,6 +785,7 @@ impl BrowserWidget {
                 {
                     self.mask_image_arcs
                         .insert(resolved, std::sync::Arc::new(decoded.clone()));
+                    self.image_assign_pending = true;
                 }
             }
         }
@@ -806,6 +807,7 @@ impl BrowserWidget {
                 {
                     self.image_textures.insert(resolved.clone(), tex);
                 }
+                self.image_assign_pending = true;
             }
         }
 
@@ -816,16 +818,21 @@ impl BrowserWidget {
                     backend.load_texture(decoded.width, decoded.height, &decoded.pixels)
             {
                 self.image_textures.insert(resolved.clone(), tex);
+                self.image_assign_pending = true;
             }
         }
 
         // Upload any dirty atlas pages to the GPU.
         self.image_atlas.upload_dirty(backend);
 
-        // Walk layout tree and assign textures.
+        // Walk layout tree and assign textures. Debug builds always walk,
+        // to check that nothing needed assigning when none was pending.
         self.refresh_image_info();
-        if let Some(layout) = &mut self.layout_root {
-            Self::assign_textures_recursive(
+        let pending = std::mem::take(&mut self.image_assign_pending);
+        if (pending || cfg!(debug_assertions))
+            && let Some(layout) = &mut self.layout_root
+        {
+            let assigned = Self::assign_textures_recursive(
                 layout,
                 &self.document,
                 &base_url,
@@ -836,6 +843,10 @@ impl BrowserWidget {
                 &self.mask_image_arcs,
                 &self.broken_image_urls,
             );
+            debug_assert!(
+                pending || !assigned,
+                "image assigned without a pending flag"
+            );
         }
     }
 
@@ -844,6 +855,8 @@ impl BrowserWidget {
     ///
     /// For images packed into the atlas, the atlas texture ID and
     /// source region are assigned so the paint layer can use `blit_sub`.
+    ///
+    /// Returns whether anything was assigned.
     #[allow(clippy::too_many_arguments)]
     fn assign_textures_recursive(
         layout_box: &mut layout::box_model::LayoutBox,
@@ -855,7 +868,8 @@ impl BrowserWidget {
         image_info: &HashMap<String, (u32, u32)>,
         mask_arcs: &HashMap<String, std::sync::Arc<image::DecodedImage>>,
         broken_urls: &std::collections::HashSet<String>,
-    ) {
+    ) -> bool {
+        let mut assigned = false;
         if let layout::box_model::BoxType::Replaced(layout::box_model::ReplacedContent::Image {
             ref mut texture,
             ref mut atlas_region,
@@ -874,8 +888,10 @@ impl BrowserWidget {
                 if let Some((atlas_tex, region)) = atlas.get(&resolved) {
                     *texture = Some(atlas_tex);
                     *atlas_region = Some(region);
+                    assigned = true;
                 } else if let Some(&tex) = textures.get(&resolved) {
                     *texture = Some(tex);
+                    assigned = true;
                 }
             }
         }
@@ -896,6 +912,7 @@ impl BrowserWidget {
                 && let Some(&tex) = textures.get(&resolved)
             {
                 layout_box.background_texture = Some(tex);
+                assigned = true;
                 if let Some(&dims) = image_info.get(&resolved) {
                     layout_box.background_texture_size = Some(dims);
                 }
@@ -912,11 +929,12 @@ impl BrowserWidget {
             let resolved = Self::resolve_src(base_url, url);
             if let Some(arc) = mask_arcs.get(&resolved) {
                 layout_box.mask_image_data = Some(std::sync::Arc::clone(arc));
+                assigned = true;
             }
         }
 
         for child in &mut layout_box.children {
-            Self::assign_textures_recursive(
+            assigned |= Self::assign_textures_recursive(
                 child,
                 doc,
                 base_url,
@@ -928,6 +946,7 @@ impl BrowserWidget {
                 broken_urls,
             );
         }
+        assigned
     }
 
     /// Rebuild the layout tree with image dimensions after images have
@@ -956,6 +975,9 @@ impl BrowserWidget {
             if updated {
                 layout_measurer!(self, measurer);
                 layout::block::relayout_tree(layout_root, measurer, viewport_w, viewport_h);
+                // Line fragments were rebuilt from the inline source, which
+                // carries no textures.
+                self.image_assign_pending = true;
                 self.link_map.clear();
             }
             return;
@@ -979,6 +1001,7 @@ impl BrowserWidget {
         }
 
         self.layout_root = Some(layout_root);
+        self.image_assign_pending = true;
         self.link_map.clear();
     }
 

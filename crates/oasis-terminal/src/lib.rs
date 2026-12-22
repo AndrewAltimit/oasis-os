@@ -20,6 +20,7 @@ pub(crate) mod expander;
 mod expansion;
 mod file_commands;
 mod fun_commands;
+mod heredoc;
 pub mod highlight;
 mod interpreter;
 pub mod jobs;
@@ -109,4 +110,4 @@ pub use jobs::parse_job_spec;
 /// Readline-style line editing: actions, results, and the editor state machine.
 pub use line_edit::{EditAction, EditResult, LineEditor};
 /// Interactive shell session (line editor + history + completion) for hosts.
-pub use session::{SessionEvent, ShellSession};
+pub use session::{CONTINUATION_PROMPT, PROMPT, SessionEvent, ShellSession};

@@ -135,6 +135,34 @@ impl Ue5Backend {
         self.dirty = true;
     }
 
+    /// Replace the pixels of texture `tex` in place (its size must be
+    /// `width` x `height`), for content that changes every few frames.
+    pub fn update_texture(
+        &mut self,
+        tex: TextureId,
+        width: u32,
+        height: u32,
+        rgba_data: &[u8],
+    ) -> Result<()> {
+        validate_rgba_data(width, height, rgba_data)?;
+        let texture = usize::try_from(tex.0)
+            .ok()
+            .and_then(|idx| self.textures.get_mut(idx))
+            .and_then(Option::as_mut)
+            .ok_or_else(|| texture_not_found(tex))?;
+        if (texture.width, texture.height) != (width, height) {
+            return Err(OasisError::Backend(
+                format!(
+                    "update_texture: size mismatch (texture is {}x{}, data is {width}x{height})",
+                    texture.width, texture.height
+                )
+                .into(),
+            ));
+        }
+        Rc::make_mut(&mut texture.data).copy_from_slice(rgba_data);
+        Ok(())
+    }
+
     /// Number of live textures (loaded and not yet destroyed).
     pub fn live_textures(&self) -> usize {
         self.textures.iter().filter(|t| t.is_some()).count()
@@ -1742,6 +1770,22 @@ mod tests {
         b.blit(tex, 15, 11, 1, 1).unwrap();
         assert_eq!(px(&b, 15, 11), [1, 2, 3, 255]);
         assert_eq!(b.live_textures(), 1);
+    }
+
+    #[test]
+    fn update_texture_replaces_pixels_in_place() {
+        let mut b = Ue5Backend::new(4, 4);
+        let tex = b.load_texture(2, 1, &[9; 8]).unwrap();
+        b.update_texture(tex, 2, 1, &[1, 2, 3, 255, 4, 5, 6, 255])
+            .unwrap();
+        b.blit(tex, 0, 0, 2, 1).unwrap();
+        assert_eq!(px(&b, 0, 0), [1, 2, 3, 255]);
+        assert_eq!(px(&b, 1, 0), [4, 5, 6, 255]);
+        assert_eq!(b.live_textures(), 1);
+        assert!(b.update_texture(tex, 1, 2, &[0; 8]).is_err(), "other size");
+        assert!(b.update_texture(tex, 2, 1, &[0; 4]).is_err(), "short data");
+        b.destroy_texture(tex).unwrap();
+        assert!(b.update_texture(tex, 2, 1, &[0; 8]).is_err(), "destroyed");
     }
 
     #[test]

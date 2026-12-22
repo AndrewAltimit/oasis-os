@@ -5,6 +5,7 @@
 //! the windowed renderer and the click hit-test both derive their
 //! rectangles from it so they can never drift apart.
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 
@@ -82,24 +83,31 @@ struct DialogText {
 
 fn dialog_text(dialog: &Dialog, status: Option<&str>) -> DialogText {
     match dialog {
-        Dialog::ConfirmDelete { path } => DialogText {
-            title: "Confirm Delete",
-            msg: format!("Delete \"{}\"?  (Y/N)", file_name(path)),
+        Dialog::ConfirmDelete { paths } => DialogText {
+            title: tr!("files.delete_title"),
+            msg: match paths.as_slice() {
+                [path] => tr!("files.delete_one", name = file_name(path)),
+                _ => tr!("files.delete_many", n = paths.len()),
+            },
             field: None,
-            ok: "Yes",
-            cancel: "No",
+            ok: tr!("ui.yes"),
+            cancel: tr!("ui.no"),
         },
         Dialog::NameEntry { purpose, text } => DialogText {
             title: match purpose {
-                NamePurpose::NewFolder { .. } => "New Folder",
-                NamePurpose::Rename { .. } => "Rename",
+                NamePurpose::NewFolder { .. } => tr!("files.new_folder"),
+                NamePurpose::Rename { .. } => tr!("files.rename"),
+                NamePurpose::Filter => tr!("files.filter"),
             },
             msg: status
-                .unwrap_or("Type a name, Enter to accept:")
+                .unwrap_or(match purpose {
+                    NamePurpose::Filter => tr!("files.type_filter"),
+                    _ => tr!("files.type_name"),
+                })
                 .to_string(),
             field: Some(format!("{text}_")),
-            ok: "OK",
-            cancel: "Cancel",
+            ok: tr!("ui.ok"),
+            cancel: tr!("ui.cancel"),
         },
     }
 }
@@ -165,12 +173,13 @@ impl FileManagerApp {
             at.font_hint,
             colors.status_text,
         )?;
+        let invalid = t.field.is_some() && self.status_is_error && self.status.is_some();
         backend.draw_text_ellipsis(
             &t.msg,
             f.x + 8,
             g.msg_y,
             at.font_hint,
-            colors.text,
+            if invalid { colors.error } else { colors.text },
             f.w.saturating_sub(16),
         )?;
         if let Some(field) = &t.field {
@@ -187,13 +196,15 @@ impl FileManagerApp {
         }
         for (b, label, primary) in [(g.ok, t.ok, true), (g.cancel, t.cancel, false)] {
             let (bg, fg) = if primary {
-                (colors.selected_bg, colors.selected_text)
+                (colors.selected_bg, colors.button_text)
             } else {
                 (colors.status_bg, colors.status_text)
             };
             backend.fill_rect(b.x, b.y, b.w, b.h, bg)?;
             draw_outline(backend, b.x, b.y, b.w, b.h, colors.divider)?;
-            backend.draw_text(label, b.x + 6, b.y + 3, at.font_hint, fg)?;
+            let label_w = backend.measure_text(label, at.font_hint) as i32;
+            let label_x = b.x + (b.w as i32 - label_w).max(0) / 2;
+            backend.draw_text(label, label_x, b.y + 3, at.font_hint, fg)?;
         }
         Ok(())
     }

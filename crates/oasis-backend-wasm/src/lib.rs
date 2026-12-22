@@ -39,6 +39,7 @@ use web_sys::HtmlCanvasElement;
 
 use oasis_apps::TvGuideRunnerExt as _;
 use oasis_core::active_theme::ActiveTheme;
+use oasis_core::apps::content_scale::content_size;
 use oasis_core::apps::{AppRegistry, AppRunner, default_window_size, window_id};
 use oasis_core::backend::{AudioBackend, Color, InputBackend, SdiCore, TextureId};
 use oasis_core::bottombar::{BottomBar, MediaTab};
@@ -331,7 +332,7 @@ impl OasisWasm {
         );
 
         // Window manager.
-        let mut wm = WindowManager::with_theme(width, height, skin.theme.build_wm_theme());
+        let mut wm = WindowManager::with_theme(width, height, skin.wm_theme(&active_theme));
         let (top, bottom) = oasis_core::apps::chrome_insets(&active_theme, &skin.features);
         wm.set_placement_insets(top, bottom);
 
@@ -739,7 +740,12 @@ impl OasisWasm {
                 terminal_sdi::setup_terminal_objects_with_cursor(
                     &mut self.sdi,
                     &self.output_lines,
-                    &self.cwd,
+                    // Further lines of a multi-line command.
+                    if self.shell.block_lines() > 0 {
+                        "..."
+                    } else {
+                        &self.cwd
+                    },
                     &input_text,
                     cursor_col,
                     self.terminal_scroll_offset,
@@ -760,7 +766,7 @@ impl OasisWasm {
                     .find(|(id, _)| id == "terminal")
                 {
                     let (input_text, cursor_col) = self.shell.display();
-                    let prompt = format!("> {input_text}");
+                    let prompt = format!("{}{input_text}", self.shell.prompt());
                     runner.sync_terminal_lines(
                         &self.output_lines,
                         &prompt,
@@ -870,7 +876,7 @@ impl OasisWasm {
             let _ = self.wm.focus_window(id, &mut self.sdi);
             return true;
         }
-        let (width, height) = default_window_size(self.width, self.height);
+        let (width, height) = default_window_size(&self.active_theme);
         let wc = WindowConfig {
             id: id.to_string(),
             title: title.to_string(),
@@ -896,7 +902,8 @@ impl OasisWasm {
 
         if app.title == oasis_apps::titles::BROWSER {
             if !self.open_or_raise_window("browser", oasis_apps::titles::BROWSER) {
-                let (win_w, win_h) = default_window_size(self.width, self.height);
+                let (win_w, win_h) = default_window_size(&self.active_theme);
+                let (win_w, win_h) = content_size(win_w, win_h, self.active_theme.ui_scale);
                 let mut bw = BrowserWidget::new(self.browser_config.clone());
                 bw.set_window(0, 0, win_w, win_h);
                 let home = bw.config.features.home_url.clone();
@@ -1117,10 +1124,13 @@ impl OasisWasm {
                     Skin::swap_scaled(&self.skin, new_skin, &mut self.sdi, self.width, self.height);
                 self.active_theme = swapped.active_theme(self.width, self.height);
                 self.browser_config = BrowserConfig::from_skin_theme(&swapped.theme);
-                self.wm.set_theme(swapped.theme.build_wm_theme());
+                self.wm.set_theme(swapped.wm_theme(&self.active_theme));
                 let (top, bottom) =
                     oasis_core::apps::chrome_insets(&self.active_theme, &swapped.features);
                 self.wm.set_placement_insets(top, bottom);
+                // Open windows take the new skin's chrome (and its scale).
+                self.wm.restyle_windows(&mut self.sdi);
+                self.wm.fit_to_screen(&mut self.sdi);
                 let dash_config =
                     DashboardConfig::from_features(&swapped.features, &self.active_theme);
                 self.dashboard =

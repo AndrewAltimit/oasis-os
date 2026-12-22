@@ -317,8 +317,9 @@ fn dual_view_gamepad_session() {
     h.press(Button::Down); // skip ".."
     h.press(Button::Confirm); // user/
     assert_eq!(cwd(&h), "/home/user");
-    // Square = new folder with the default name.
+    // Square opens the menus at New Folder.
     h.press(Button::Square);
+    h.press(Button::Confirm);
     h.press(Button::Confirm);
     h.frame(16);
     assert!(h.vfs().exists("/home/user/new_folder"));
@@ -445,4 +446,114 @@ fn space_activating_a_menu_item_does_not_type_into_its_dialog() {
         panic!("dialog closed");
     };
     assert_eq!(*text, format!("{before} x"));
+}
+
+/// The list view ignored the mouse.
+#[test]
+fn list_view_works_with_the_mouse_alone() {
+    let mut h = fm(tree());
+    menu(&mut h, "View", "List");
+    // The right panel is drawn last. A click picks the panel and the entry,
+    // a second one opens it.
+    h.click_text_last("home");
+    assert_eq!(app(&h).active_panel, 1);
+    h.click_text_last("home");
+    assert_eq!(cwd(&h), "/home");
+    assert_eq!(app(&h).panels[0].browse_dir, "/");
+    h.click_text_last("user");
+    h.click_text_last("user");
+    assert_eq!(cwd(&h), "/home/user");
+    // The heading's order label cycles name -> size.
+    h.click_text_last("By name ^");
+    assert!(h.screen_text().contains("By size ^"));
+    // Two checkboxes (rows are 16 px tall below menu and heading), then
+    // Delete from the menu.
+    let (w, _) = h.size();
+    for name in ["song.mp3", "blob.bin"] {
+        let row = 1 + listing(&h).iter().position(|l| l == name).unwrap() as i32;
+        h.click(w as i32 / 2 + 8, 36 + row * 16 + 8);
+    }
+    assert!(h.screen_text().contains("2 marked"));
+    menu(&mut h, "Edit", "Delete");
+    assert!(h.screen_text().contains("Delete 2 marked items?"));
+    h.click_text("Yes");
+    h.frame(16);
+    assert!(!h.vfs().exists("/home/user/song.mp3"));
+    assert!(!h.vfs().exists("/home/user/blob.bin"));
+    assert!(h.vfs().exists("/home/user/notes.txt"));
+    assert!(h.screen_text().contains("Deleted 2 items"));
+}
+
+#[test]
+fn marked_entries_copy_and_move_together_from_the_keyboard() {
+    let mut h = fm(tree());
+    go_home(&mut h);
+    select_tile(&mut h, "blob.bin");
+    h.key(Key::Space);
+    h.key(Key::Space);
+    assert_eq!(app(&h).panels[0].marked.len(), 2, "blob.bin, notes.txt");
+    h.ctrl('x');
+    open_tile(&mut h, "empty");
+    h.ctrl('v');
+    h.frame(16);
+    assert_eq!(listing(&h), ["blob.bin", "notes.txt"]);
+    assert!(!h.vfs().exists("/home/user/notes.txt"));
+    assert!(h.screen_text().contains("Moved 2 items"));
+    // Escape drops the marks first, Backspace goes up.
+    h.ctrl('a');
+    assert_eq!(app(&h).panels[0].marked.len(), 2);
+    assert_eq!(h.key(Key::Escape), AppAction::None);
+    assert!(app(&h).panels[0].marked.is_empty());
+    assert_eq!(cwd(&h), "/home/user/empty");
+    h.key(Key::Backspace);
+    assert_eq!(cwd(&h), "/home/user");
+}
+
+/// Everything in the menus is reachable with the d-pad and four buttons.
+#[test]
+fn sort_and_filter_from_the_gamepad() {
+    let mut h = fm(tree());
+    go_home(&mut h);
+    h.press(Button::Square);
+    h.press(Button::Right); // View
+    for _ in 0..3 {
+        h.press(Button::Down); // Grid, List, By name, By size
+    }
+    h.press(Button::Confirm);
+    assert_eq!(
+        listing(&h),
+        [
+            "docs/",
+            "empty/",
+            "song.mp3",
+            "blob.bin",
+            "notes.txt",
+            "photo.png"
+        ]
+    );
+    h.ctrl('f');
+    h.type_text("NO");
+    h.key(Key::Enter);
+    assert_eq!(listing(&h), ["notes.txt"]);
+    assert!(h.screen_text().contains("Filter: NO"));
+    // The menu closes without leaving the folder.
+    h.press(Button::Square);
+    h.press(Button::Cancel);
+    assert_eq!(cwd(&h), "/home/user");
+}
+
+/// One failure among several operations is reported, as an error.
+#[test]
+fn a_partly_failed_paste_says_so() {
+    let mut h = fm(tree());
+    go_home(&mut h);
+    h.ctrl('a');
+    h.ctrl('c');
+    open_tile(&mut h, "docs");
+    h.ctrl('v');
+    h.frame(16);
+    assert!(app(&h).status_is_error);
+    let text = h.screen_text();
+    assert!(text.contains("into itself"), "{text}");
+    assert!(h.vfs().exists("/home/user/docs/notes.txt"));
 }

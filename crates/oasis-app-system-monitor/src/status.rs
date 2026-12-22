@@ -17,9 +17,23 @@
 //! battery_percent: 80
 //! battery_state: discharging
 //! uptime_secs: 3661
+//! frame_ms: 1.4
+//! frame_max_ms: 6.2
+//! cpu_history: 10 12 11
+//! mem_history: 25 25 26
+//! frame_history: 1.4 1.5 6.2
 //! ```
+//!
+//! The `*_history` lines hold up to [`HISTORY_LEN`] samples, oldest first
+//! (percent, percent and milliseconds). The host collects them, so the
+//! monitor shows the past two minutes as soon as it opens.
 
 use std::fmt::Write as _;
+
+use oasis_i18n::tr;
+
+/// Samples kept per history graph (one a second).
+pub const HISTORY_LEN: usize = 120;
 
 /// VFS path the host publishes the system status to.
 pub const STATUS_PATH: &str = "/var/sysmon/status";
@@ -83,6 +97,29 @@ pub struct SysStatus {
     pub battery_state: Option<BatteryStatus>,
     /// Seconds since start-up.
     pub uptime_secs: Option<u64>,
+    /// Mean time to draw a frame over the last sample, in milliseconds
+    /// (without waiting for the display).
+    pub frame_ms: Option<f32>,
+    /// Slowest frame of the last sample, in milliseconds.
+    pub frame_max_ms: Option<f32>,
+    /// Past CPU loads in percent, oldest first.
+    pub cpu_history: Vec<f32>,
+    /// Past memory use in percent, oldest first.
+    pub mem_history: Vec<f32>,
+    /// Past slowest frames in milliseconds, oldest first.
+    pub frame_history: Vec<f32>,
+}
+
+/// Parse a history line: finite, non-negative numbers, the newest
+/// [`HISTORY_LEN`] of them.
+fn history(v: &str) -> Vec<f32> {
+    let mut out: Vec<f32> = v
+        .split_whitespace()
+        .filter_map(|n| n.parse::<f32>().ok())
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .collect();
+    out.drain(..out.len().saturating_sub(HISTORY_LEN));
+    out
 }
 
 /// Parse a value, treating empty / `N/A` / `--` / unparsable as missing.
@@ -118,6 +155,11 @@ impl SysStatus {
                 "battery_percent" => s.battery_percent = value(v),
                 "battery_state" => s.battery_state = BatteryStatus::parse(v.trim()),
                 "uptime_secs" => s.uptime_secs = value(v),
+                "frame_ms" => s.frame_ms = value::<f32>(v).filter(|p| p.is_finite()),
+                "frame_max_ms" => s.frame_max_ms = value::<f32>(v).filter(|p| p.is_finite()),
+                "cpu_history" => s.cpu_history = history(v),
+                "mem_history" => s.mem_history = history(v),
+                "frame_history" => s.frame_history = history(v),
                 _ => {},
             }
         }
@@ -155,6 +197,29 @@ impl SysStatus {
             self.battery_state.map(BatteryStatus::as_str),
         );
         put(&mut out, "uptime_secs", self.uptime_secs);
+        put(
+            &mut out,
+            "frame_ms",
+            self.frame_ms.map(|v| format!("{v:.1}")),
+        );
+        put(
+            &mut out,
+            "frame_max_ms",
+            self.frame_max_ms.map(|v| format!("{v:.1}")),
+        );
+        for (key, digits, samples) in [
+            ("cpu_history", 0, &self.cpu_history),
+            ("mem_history", 0, &self.mem_history),
+            ("frame_history", 1, &self.frame_history),
+        ] {
+            if !samples.is_empty() {
+                let _ = write!(out, "{key}:");
+                for v in samples {
+                    let _ = write!(out, " {v:.digits$}");
+                }
+                out.push('\n');
+            }
+        }
         out
     }
 }
@@ -205,8 +270,8 @@ pub enum Level {
 /// One gauge row: label, fill level (`None` = N/A) and value text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gauge {
-    /// Row label ("CPU", "Memory", ...).
-    pub label: &'static str,
+    /// Row label ("CPU", "Memory", ...), in the UI language.
+    pub label: String,
     /// Fill level in `0.0..=1.0`, or `None` when not available.
     pub fraction: Option<f32>,
     /// Value text drawn beside the bar ("N/A ..." when unavailable).
@@ -216,16 +281,11 @@ pub struct Gauge {
 }
 
 impl Gauge {
-    fn unavailable(label: &'static str, why: &str) -> Self {
-        let text = if why.is_empty() {
-            "N/A".to_string()
-        } else {
-            format!("N/A ({why})")
-        };
+    fn unavailable(label: String, text: &str) -> Self {
         Self {
             label,
             fraction: None,
-            text,
+            text: text.to_string(),
             level: Level::Unavailable,
         }
     }
@@ -233,6 +293,35 @@ impl Gauge {
     /// Whether this gauge has data.
     pub fn is_available(&self) -> bool {
         self.fraction.is_some()
+    }
+}
+
+/// Time a frame may take at 60 Hz, in milliseconds.
+pub const FRAME_BUDGET_MS: f32 = 1000.0 / 60.0;
+
+/// Vertical scale of a history graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    /// 0 to 100.
+    Percent,
+    /// 0 to the 60 Hz frame budget, doubled until the slowest frame fits.
+    Millis,
+}
+
+impl Scale {
+    /// The value at the top of the graph.
+    pub fn top(self, samples: &[f32]) -> f32 {
+        match self {
+            Scale::Percent => 100.0,
+            Scale::Millis => {
+                let max = samples.iter().fold(0.0f32, |a, b| a.max(*b)).min(1.0e6);
+                let mut top = FRAME_BUDGET_MS;
+                while top < max {
+                    top *= 2.0;
+                }
+                top
+            },
+        }
     }
 }
 
@@ -255,7 +344,7 @@ impl SysStatus {
                 _ => Level::Normal,
             };
             return Gauge {
-                label: "CPU",
+                label: tr!("sysmon.cpu").to_string(),
                 fraction: Some(fraction),
                 text,
                 level,
@@ -263,18 +352,18 @@ impl SysStatus {
         }
         match (self.cpu_mhz, self.cpu_max_mhz) {
             (Some(cur), Some(max)) if cur > 0 && max > 0 => Gauge {
-                label: "CPU",
+                label: tr!("sysmon.cpu").to_string(),
                 fraction: ratio_fraction(cur as u64, max as u64),
                 text: format!("{cur} / {max} MHz"),
                 level: Level::Normal,
             },
             (Some(cur), _) if cur > 0 => Gauge {
-                label: "CPU",
+                label: tr!("sysmon.cpu").to_string(),
                 fraction: Some(1.0),
                 text: format!("{cur} MHz"),
                 level: Level::Normal,
             },
-            _ => Gauge::unavailable("CPU", ""),
+            _ => Gauge::unavailable(tr!("sysmon.cpu").to_string(), tr!("sysmon.na")),
         }
     }
 
@@ -290,7 +379,7 @@ impl SysStatus {
                     _ => Level::Normal,
                 };
                 Gauge {
-                    label: "Memory",
+                    label: tr!("sysmon.memory").to_string(),
                     fraction,
                     text: format!(
                         "{} / {} ({pct:.0}%)",
@@ -300,23 +389,23 @@ impl SysStatus {
                     level,
                 }
             },
-            _ => Gauge::unavailable("Memory", ""),
+            _ => Gauge::unavailable(tr!("sysmon.memory").to_string(), tr!("sysmon.na")),
         }
     }
 
     /// Battery gauge: charge percentage plus state.
     pub fn battery_gauge(&self) -> Gauge {
         if self.battery_state == Some(BatteryStatus::NoBattery) {
-            return Gauge::unavailable("Battery", "no battery");
+            return Gauge::unavailable(tr!("sysmon.battery").to_string(), tr!("sysmon.no_battery"));
         }
         let Some(pct) = self.battery_percent else {
-            return Gauge::unavailable("Battery", "");
+            return Gauge::unavailable(tr!("sysmon.battery").to_string(), tr!("sysmon.na"));
         };
         let pct = pct.min(100);
-        let state = match self.battery_state {
-            Some(BatteryStatus::Charging) => " charging",
-            Some(BatteryStatus::Full) => " full",
-            _ => "",
+        let text = match self.battery_state {
+            Some(BatteryStatus::Charging) => tr!("sysmon.charging", pct = pct),
+            Some(BatteryStatus::Full) => tr!("sysmon.full", pct = pct),
+            _ => format!("{pct}%"),
         };
         let charging = matches!(
             self.battery_state,
@@ -329,9 +418,9 @@ impl SysStatus {
             _ => Level::Normal,
         };
         Gauge {
-            label: "Battery",
+            label: tr!("sysmon.battery").to_string(),
             fraction: percent_fraction(pct as f32),
-            text: format!("{pct}%{state}"),
+            text,
             level,
         }
     }
@@ -340,20 +429,55 @@ impl SysStatus {
     pub fn uptime_gauge(&self) -> Gauge {
         match self.uptime_secs {
             Some(secs) => Gauge {
-                label: "Uptime",
+                label: tr!("sysmon.uptime").to_string(),
                 fraction: ratio_fraction(secs.min(UPTIME_SCALE_SECS), UPTIME_SCALE_SECS),
                 text: format_uptime(secs),
                 level: Level::Normal,
             },
-            None => Gauge::unavailable("Uptime", ""),
+            None => Gauge::unavailable(tr!("sysmon.uptime").to_string(), tr!("sysmon.na")),
         }
     }
 
+    /// Frame-time gauge: the mean drawing time and the slowest frame of
+    /// the last second, relative to the 60 Hz budget ([`FRAME_BUDGET_MS`]).
+    pub fn frame_gauge(&self) -> Gauge {
+        let label = tr!("sysmon.frame").to_string();
+        let Some(ms) = self.frame_ms.filter(|ms| *ms >= 0.0) else {
+            return Gauge::unavailable(label, tr!("sysmon.na"));
+        };
+        let max = self.frame_max_ms.unwrap_or(ms).max(ms);
+        let level = match max {
+            m if m >= 2.0 * FRAME_BUDGET_MS => Level::Critical,
+            m if m >= FRAME_BUDGET_MS => Level::Warning,
+            _ => Level::Normal,
+        };
+        Gauge {
+            label,
+            fraction: Some((ms / FRAME_BUDGET_MS).min(1.0)),
+            text: tr!(
+                "sysmon.frame_value",
+                ms = format!("{ms:.1}"),
+                max = format!("{max:.1}")
+            ),
+            level,
+        }
+    }
+
+    /// The gauges with a history graph.
+    pub fn graphs(&self) -> [(Gauge, &[f32], Scale); 3] {
+        [
+            (self.cpu_gauge(), &self.cpu_history, Scale::Percent),
+            (self.memory_gauge(), &self.mem_history, Scale::Percent),
+            (self.frame_gauge(), &self.frame_history, Scale::Millis),
+        ]
+    }
+
     /// All gauges in display order.
-    pub fn gauges(&self) -> [Gauge; 4] {
+    pub fn gauges(&self) -> [Gauge; 5] {
         [
             self.cpu_gauge(),
             self.memory_gauge(),
+            self.frame_gauge(),
             self.battery_gauge(),
             self.uptime_gauge(),
         ]
@@ -417,6 +541,11 @@ mod tests {
             battery_percent: None,
             battery_state: Some(BatteryStatus::NoBattery),
             uptime_secs: Some(5),
+            frame_ms: Some(1.5),
+            frame_max_ms: Some(9.0),
+            cpu_history: vec![1.0, 55.0],
+            mem_history: vec![25.0],
+            frame_history: vec![0.3, 16.5],
         };
         let text = s.to_text();
         assert!(text.contains("battery_percent: N/A"));
@@ -442,6 +571,7 @@ mod tests {
             mem_total_kb: Some(4096),
             battery_percent: Some(250),
             uptime_secs: Some(10 * 24 * 3600),
+            frame_ms: Some(90.0),
             ..SysStatus::default()
         };
         for g in s.gauges() {
@@ -519,5 +649,34 @@ mod tests {
         assert_eq!(format_uptime(3661), "1:01:01");
         assert_eq!(format_uptime(0), "0:00:00");
         assert_eq!(format_uptime(100 * 3600), "100:00:00");
+    }
+
+    #[test]
+    fn history_drops_garbage_and_keeps_the_newest_samples() {
+        let s = SysStatus::parse("cpu_history: 1 x -4 NaN 2\nmem_history:\n");
+        assert_eq!(s.cpu_history, [1.0, 2.0]);
+        assert!(s.mem_history.is_empty());
+        let long: String = (0..HISTORY_LEN + 5).map(|i| format!(" {i}")).collect();
+        let s = SysStatus::parse(&format!("frame_history:{long}"));
+        assert_eq!(s.frame_history.len(), HISTORY_LEN);
+        assert_eq!(s.frame_history[0], 5.0);
+    }
+
+    #[test]
+    fn frame_gauge_flags_frames_over_budget() {
+        let at = |ms, max| {
+            SysStatus {
+                frame_ms: Some(ms),
+                frame_max_ms: Some(max),
+                ..SysStatus::default()
+            }
+            .frame_gauge()
+        };
+        assert_eq!(at(2.0, 5.0).text, "2.0 ms (max 5.0)");
+        assert_eq!(at(2.0, 5.0).level, Level::Normal);
+        assert_eq!(at(2.0, 20.0).level, Level::Warning);
+        assert_eq!(at(2.0, 40.0).level, Level::Critical);
+        assert_eq!(Scale::Millis.top(&[1.0]), FRAME_BUDGET_MS);
+        assert_eq!(Scale::Millis.top(&[1.0, 20.0]), 2.0 * FRAME_BUDGET_MS);
     }
 }

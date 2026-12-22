@@ -10,6 +10,7 @@
 //! application implements. `oasis-core` itself knows no concrete app
 //! except the Terminal delegate and the placeholder, both [`SimpleApp`].
 
+pub mod content_scale;
 mod input;
 mod registry;
 mod runner;
@@ -27,15 +28,19 @@ pub fn window_id(title: &str) -> String {
     title.to_lowercase().replace(' ', "_")
 }
 
-/// Size of a newly opened app window on a `screen_w` x `screen_h` screen:
-/// 380x220 (the PSP-native size, which is what small screens get), growing
-/// with the resolution to 40% x 45% of the screen so windows don't open as
-/// postage stamps on large screens while several still fit side by side
-/// over the dashboard. Never larger than the screen.
-pub fn default_window_size(screen_w: u32, screen_h: u32) -> (u32, u32) {
-    let w = (screen_w * 2 / 5).max(380).min(screen_w);
-    let h = (screen_h * 9 / 20).max(220).min(screen_h);
-    (w, h)
+/// Content size of a newly opened app window: 380x220 pixels at the shell
+/// chrome's scale ([`ActiveTheme::ui_scale`]), so an app shows as much on a
+/// large screen as on a skin's 480x272 native one, growing with the
+/// resolution to 40% x 45% of the screen on skins authored for a large
+/// screen. A whole number of scaled pixels, never larger than the screen.
+///
+/// [`ActiveTheme::ui_scale`]: crate::active_theme::ActiveTheme::ui_scale
+pub fn default_window_size(at: &crate::active_theme::ActiveTheme) -> (u32, u32) {
+    let k = at.ui_scale.max(1);
+    let (screen_w, screen_h) = (at.screen_w, at.screen_h);
+    let w = (screen_w * 2 / 5).max(380 * k).min(screen_w);
+    let h = (screen_h * 9 / 20).max(220 * k).min(screen_h);
+    (w / k * k, h / k * k)
 }
 
 /// `(top, bottom)` screen rows the shell chrome keeps on a skin: the
@@ -67,11 +72,18 @@ mod tests {
 
     #[test]
     fn default_window_size_scales_with_the_screen() {
-        assert_eq!(default_window_size(480, 272), (380, 220));
-        assert_eq!(default_window_size(1280, 720), (512, 324));
-        assert_eq!(default_window_size(1920, 1080), (768, 486));
+        let size = |skin: &str, w, h| {
+            default_window_size(&crate::skin::resolve_skin(skin).unwrap().active_theme(w, h))
+        };
+        assert_eq!(size("classic", 480, 272), (380, 220));
+        // The same 380x220 of content at the chrome's 2x and 3x.
+        assert_eq!(size("classic", 1280, 720), (760, 440));
+        assert_eq!(size("classic", 1920, 1080), (1140, 660));
+        // A skin authored for a large screen: 40% x 45% of it.
+        assert_eq!(size("xp", 1024, 768), (409, 345));
+        assert_eq!(size("xp", 1920, 1080), (768, 486));
         // Never larger than the screen.
-        assert_eq!(default_window_size(320, 200), (320, 200));
+        assert_eq!(size("classic", 320, 200), (320, 200));
     }
 
     #[test]

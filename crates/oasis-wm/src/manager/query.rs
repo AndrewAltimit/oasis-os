@@ -77,7 +77,19 @@ impl WindowManager {
     }
 
     /// Replace the visual theme at runtime.
+    ///
+    /// When the new theme has another [`WmTheme::scale`], floating windows
+    /// (and the geometries windows are restored to) are resized so their
+    /// content area keeps its size in unscaled pixels, i.e. goes on showing
+    /// as much as before. As with any theme change the caller then runs
+    /// [`WindowManager::restyle_windows`] and, since windows may have grown
+    /// past the screen, [`WindowManager::fit_to_screen`].
     pub fn set_theme(&mut self, theme: WmTheme) {
+        if theme.scale != self.theme.scale {
+            for window in &mut self.windows {
+                window.rescale(&self.theme, &theme);
+            }
+        }
         self.theme = theme;
     }
 

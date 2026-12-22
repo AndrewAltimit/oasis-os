@@ -181,6 +181,14 @@ fn ocean_wave_height(
 /// Ocean wave layer shading for a pixel below/above the wave height.
 fn ocean_wave_shade(y: f32, uv_y: f32) -> f32 {
     let blur: f32 = 0.025;
+    // Both smoothsteps are exactly 0 or 1 outside their ramps; most pixels
+    // are, and skip the divisions.
+    if uv_y >= y + blur || uv_y <= y - 1.0 {
+        return 0.0;
+    }
+    if uv_y <= y {
+        return smoothstep(y - 1.0, y, uv_y) * 0.4;
+    }
     let top = smoothstep(y + blur, y, uv_y);
     let bot = smoothstep(y - 1.0, y, uv_y) * 0.4;
     top * bot

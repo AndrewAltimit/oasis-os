@@ -8,6 +8,7 @@
 
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::Color;
+use oasis_types::color::{legible, over};
 
 /// Color roles drawn by the File Manager, overridable per skin.
 #[derive(Debug, Clone)]
@@ -42,6 +43,17 @@ pub struct FileManagerColors {
     pub file_icon: Color,
     /// File icon page-fold accent.
     pub file_icon_fold: Color,
+    /// Selected entry's text on a pane, readable on `selected_bg` there.
+    pub pane_selected_text: Color,
+    /// Secondary text on a pane (sizes).
+    pub pane_dim_text: Color,
+    /// Outline of icons on a pane, visible against it.
+    pub icon_outline: Color,
+    /// Text of the accepting dialog button.
+    pub button_text: Color,
+    /// Error text in dialogs / in the status strip.
+    pub error: Color,
+    pub status_error: Color,
 }
 
 impl FileManagerColors {
@@ -54,22 +66,40 @@ impl FileManagerColors {
         let c = |key: &str, default: Color| -> Color {
             at.app_color("file_manager", key).unwrap_or(default)
         };
+        let bg = c("bg", at.app.bg);
+        let pane_bg = c("pane_bg", Color::WHITE);
+        let pane_text = c("pane_text", Color::BLACK);
+        let selected_bg = c("selected_bg", at.app.selected_bg);
+        let selected_text = c("selected_text", at.app.selected_text);
+        let status_bg = c("status_bg", at.app.title_bar_bg);
+        let divider = c("divider", at.app.divider);
+        let error = c("error", at.ui_theme.error);
         Self {
-            bg: c("bg", at.app.bg),
+            bg,
             title_text: c("title_text", at.app.title_bar_text),
             text: c("text", at.app.text),
             dim_text: c("dim_text", at.app.dim_text),
-            selected_bg: c("selected_bg", at.app.selected_bg),
-            selected_text: c("selected_text", at.app.selected_text),
-            divider: c("divider", at.app.divider),
-            status_bg: c("status_bg", at.app.title_bar_bg),
-            status_text: c("status_text", at.app.title_bar_text),
-            pane_bg: c("pane_bg", Color::WHITE),
-            pane_text: c("pane_text", Color::BLACK),
+            selected_bg,
+            selected_text,
+            divider,
+            status_bg,
+            status_text: legible(
+                c("status_text", at.app.title_bar_text),
+                over(status_bg, bg),
+                3.0,
+            ),
+            pane_bg,
+            pane_text,
             folder_icon: c("folder_icon", Color::rgb(255, 207, 87)),
             folder_icon_tab: c("folder_icon_tab", Color::rgb(220, 170, 50)),
             file_icon: c("file_icon", Color::WHITE),
             file_icon_fold: c("file_icon_fold", Color::rgb(220, 220, 220)),
+            pane_selected_text: legible(selected_text, over(selected_bg, pane_bg), 4.5),
+            pane_dim_text: legible(at.app.dim_text, pane_bg, 3.0),
+            icon_outline: legible(over(divider, pane_bg), pane_bg, 2.0),
+            button_text: legible(selected_text, over(selected_bg, bg), 4.5),
+            error: legible(error, bg, 3.0),
+            status_error: legible(error, over(status_bg, bg), 3.0),
         }
     }
 }
@@ -123,5 +153,30 @@ mod tests {
         assert_eq!(colors.file_icon, Color::WHITE);
         assert_eq!(colors.folder_icon_tab, Color::rgb(220, 170, 50));
         assert_eq!(colors.text, at.app.text);
+    }
+
+    #[test]
+    fn selection_and_status_are_readable_on_every_builtin_skin() {
+        use oasis_types::color::contrast_ratio;
+        for name in oasis_skin::builtin::builtin_names() {
+            let skin = oasis_skin::resolve_skin(name).expect("builtin");
+            let c = FileManagerColors::from_theme(&ActiveTheme::from_skin(&skin.theme));
+            for (what, fg, bg) in [
+                (
+                    "selection",
+                    c.pane_selected_text,
+                    over(c.selected_bg, c.pane_bg),
+                ),
+                ("status", c.status_text, over(c.status_bg, c.bg)),
+                ("error", c.status_error, over(c.status_bg, c.bg)),
+                ("size", c.pane_dim_text, c.pane_bg),
+            ] {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= 3.0, "{name}: {what} has contrast {ratio:.1}");
+            }
+            // White file icons vanished into the white panes of `paper`.
+            let ratio = contrast_ratio(c.icon_outline, c.pane_bg);
+            assert!(ratio >= 1.9, "{name}: icon outline has contrast {ratio:.1}");
+        }
     }
 }

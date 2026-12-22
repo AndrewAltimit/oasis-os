@@ -671,10 +671,8 @@ fn generate_gradient_config(
     let cos_a = angle_rad.cos();
     let sin_a = angle_rad.sin();
 
-    for y in 0..h {
-        for x in 0..w {
-            let offset = ((y * w + x) * 4) as usize;
-
+    let shade_row = |y: u32, row: &mut [u8]| {
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let nx = x as f32 / w as f32;
             let ny = y as f32 / h as f32;
 
@@ -702,14 +700,52 @@ fn generate_gradient_config(
             };
 
             let scale = vert * wave_factor;
-            buf[offset] = (c.r as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 1] = (c.g as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 2] = (c.b as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 3] = 255;
+            px[0] = (c.r as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[1] = (c.g as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[2] = (c.b as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[3] = 255;
         }
-    }
+    };
+    for_each_row(&mut buf, w, shade_row);
 
     buf
+}
+
+/// Pixels below which [`for_each_row`] stays on the calling thread.
+const PARALLEL_MIN_PIXELS: usize = 64 * 1024;
+
+/// Run `shade(y, row)` over every `w`-pixel RGBA row of `buf`, split into
+/// bands across threads where the target has them. A wave gradient costs
+/// three sines per pixel, so a large screen would otherwise stall boot and
+/// every skin change for hundreds of milliseconds.
+fn for_each_row(buf: &mut [u8], w: u32, shade: impl Fn(u32, &mut [u8]) + Sync) {
+    let row_bytes = w as usize * 4;
+    if row_bytes == 0 {
+        return;
+    }
+    let single =
+        cfg!(any(target_arch = "wasm32", target_os = "psp")) || buf.len() / 4 < PARALLEL_MIN_PIXELS;
+    let threads = if single {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+    };
+    let shade_band = |first: usize, band: &mut [u8]| {
+        for (i, row) in band.chunks_exact_mut(row_bytes).enumerate() {
+            shade((first + i) as u32, row);
+        }
+    };
+    if threads == 1 {
+        shade_band(0, buf);
+        return;
+    }
+    let band_rows = (buf.len() / row_bytes).div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (i, band) in buf.chunks_mut(band_rows * row_bytes).enumerate() {
+            let shade_band = &shade_band;
+            scope.spawn(move || shade_band(i * band_rows, band));
+        }
+    });
 }
 
 /// Interpolate between multiple color stops.
@@ -731,6 +767,23 @@ fn multi_stop_lerp(stops: &[Color], t: f32) -> Color {
 mod tests {
     use super::*;
     use crate::active_theme::ActiveTheme;
+
+    /// Splitting the rows across threads shades each row once, with its
+    /// own index, for heights that do and do not divide evenly.
+    #[test]
+    fn rows_are_shaded_once_with_their_index() {
+        for (w, h) in [(7u32, 3u32), (512, 128), (512, 131), (70_000, 3)] {
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            for_each_row(&mut buf, w, |y, row| {
+                assert_eq!(row.len(), w as usize * 4);
+                row.iter_mut().for_each(|b| *b += y as u8 + 1);
+            });
+            for (y, row) in buf.chunks_exact(w as usize * 4).enumerate() {
+                assert!(row.iter().all(|&b| b == y as u8 + 1), "{w}x{h} row {y}");
+            }
+        }
+        for_each_row(&mut [], 0, |_, _| unreachable!());
+    }
 
     #[test]
     fn gradient_correct_size() {
