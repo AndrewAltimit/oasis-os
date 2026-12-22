@@ -191,6 +191,13 @@ which returns the display rows plus the entry (name, kind) behind each;
 act on the entry, never on a name parsed back out of a row
 (`song  (live).mp3` contains the row's size separator).
 
+Lay out in fixed small pixels without thinking about large screens: when
+the shell chrome is scaled (`ActiveTheme::ui_scale`), `AppRunner` gives the
+app a logical content area and click positions, and draws it enlarged. Do
+not multiply by `ui_scale` yourself. Bar fields of the theme are already
+scaled for the shell; for `font_small` use `at.content_font_small()`. See
+[window-manager.md](window-manager.md#scaled-windows).
+
 Take every color from the `ActiveTheme`; per-app overrides go under
 `[app_themes.<app>]` in the skin (see
 [skin-authoring.md](skin-authoring.md)).

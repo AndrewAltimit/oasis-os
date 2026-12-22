@@ -12,6 +12,7 @@
 //! backend appears with the same pattern, consider a shared
 //! `InputDispatcher` trait in `oasis-types`.
 
+use oasis_core::apps::content_scale::content_point;
 use oasis_core::apps::{AppAction, OwnedMedia};
 use oasis_core::bottombar::MediaTab;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
@@ -250,6 +251,8 @@ impl OasisWasm {
                             // only forward clicks in the URL bar area to
                             // the browser widget — the iframe handles its
                             // own content input natively.
+                            let scale = self.active_theme.ui_scale;
+                            let (lx, ly) = content_point(lx, ly, scale);
                             let in_url_bar = ly < bw.config.url_bar_height as i32;
                             if in_url_bar || !self.iframe.is_visible() {
                                 let abs_x = bw.window_x() + lx;

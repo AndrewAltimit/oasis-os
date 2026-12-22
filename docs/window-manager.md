@@ -24,7 +24,7 @@ This guide is the practical API summary. The design rationale lives in
   (`draw_with_clips*`).
 - **Behavior is uniform, appearance is skin data.** Colors, titlebar
   height, radii, glyphs, button side and title alignment come from
-  `WmTheme`, built from the skin with `SkinTheme::build_wm_theme()`
+  `WmTheme`, built from the skin with `Skin::wm_theme()`
   (`[wm_theme]` overrides, see [skin-authoring.md](skin-authoring.md)).
 
 ## Types
@@ -194,6 +194,46 @@ to keep drawing (see [writing-apps.md](writing-apps.md#frames-and-idle-elision))
 Motion is off by default so tests, the screenshot tool and other
 headless hosts stay instant; the desktop app enables it unless the skin
 sets `reduced_motion`.
+
+## Scaled windows
+
+A 480x272 skin on a 1280x720 desktop draws its bars, labels and menus at 2x
+(`ActiveTheme::ui_scale`, see
+[skin-authoring.md](skin-authoring.md#geometry-overrides)). Windows follow, in two parts:
+
+- **Chrome:** hosts build the theme with `Skin::wm_theme(&active_theme)`,
+  which is `build_wm_theme().scaled(ui_scale)`. `WmTheme::scaled` multiplies
+  the pixel sizes (titlebar, buttons, borders, radii, title text), and the WM
+  applies `WmTheme::scale` to its own distances: cascade step, minimum size,
+  separator. `maximize_top_inset` / `maximize_bottom_inset` stay as authored.
+- **Content:** `oasis_core::apps::content_scale` lays content out in *logical*
+  pixels (content size / scale) and draws it through
+  `oasis_types::backend::ScaledBackend`, which forwards every draw call with
+  its coordinates, sizes and font size multiplied. Pointer positions are
+  divided by the scale. `AppRunner::draw_windowed` / `handle_click` do this
+  for apps, hosts do it for the browser.
+
+`default_window_size` is 380x220 logical pixels at every scale, so an app
+opens showing what it shows at 480x272. When a skin or resolution change
+brings another scale, `set_theme` resizes open windows to keep their logical
+content size; call `restyle_windows` and `fit_to_screen` after it. At scale 1
+(PSP, native-size skins, FFI) no wrapper is involved.
+
+Why this design:
+
+- *Scaling theme tokens for app content too* would leave apps half scaled:
+  many hard-code 8 px text and 10-12 px rows, and every new app would have to
+  remember the factor.
+- *Rendering each window at 1x into a target and enlarging it* blurs or
+  blocks text, throws away the detail of photos, video frames and web images,
+  and copies whole windows every frame.
+- *Forwarding scaled draw calls* needs one wrapper and no app changes. Text is
+  rasterized at its final size (the bitmap font is exact at whole multiples,
+  skin TTFs use their real outlines), textures are sampled once into their
+  final rectangle, and there is no offscreen surface.
+
+The factor is always a whole number, for the bitmap font. The user's font
+scale is independent: it changes the logical font sizes before scaling.
 
 ## Decorations
 

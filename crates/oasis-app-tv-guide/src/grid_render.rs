@@ -67,7 +67,7 @@ impl TvGuideState {
         // header, so a skin with large chrome text cannot push the title
         // into the time row.
         let spare = header_h.saturating_sub(2 * u32::from(at.font_hint) + 8);
-        let channel_font = at.font_small.min(spare.max(8) as u16);
+        let channel_font = at.content_font_small().min(spare.max(8) as u16);
         let ch_info = self.build_channel_info();
         backend.draw_text_ellipsis(
             &ch_info,

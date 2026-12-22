@@ -1,5 +1,6 @@
 //! Desktop (window manager) mode input.
 
+use oasis_core::apps::content_scale::content_point;
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::startmenu::StartMenuAction;
@@ -198,6 +199,7 @@ fn window_content_click(
     if id == BROWSER_WIN
         && let Some(ref mut bw) = state.content.browser
     {
+        let (lx, ly) = content_point(lx, ly, state.active_theme.ui_scale);
         let abs_x = bw.window_x() + lx;
         let abs_y = bw.window_y() + ly;
         bw.handle_input(&InputEvent::PointerClick { x: abs_x, y: abs_y }, vfs);
@@ -243,8 +245,12 @@ fn desktop_cursor_move(
     // nested scroll containers need the pointer.
     if !state.wm.is_dragging()
         && state.wm.window_at(x, y) == Some(BROWSER_WIN)
+        && let Some(win) = state.wm.get_window(BROWSER_WIN)
         && let Some(ref mut bw) = state.content.browser
     {
+        let (cx, cy, _, _) = win.content_rect(state.wm.theme());
+        let (lx, ly) = content_point(x - cx, y - cy, state.active_theme.ui_scale);
+        let (x, y) = (bw.window_x() + lx, bw.window_y() + ly);
         bw.handle_input(&InputEvent::CursorMove { x, y }, vfs);
     }
 }

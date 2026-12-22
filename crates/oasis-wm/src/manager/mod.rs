@@ -53,7 +53,7 @@ pub enum WmEvent {
     None,
 }
 
-/// Cascade offset between newly created windows.
+/// Cascade offset between newly created windows, in unscaled theme pixels.
 pub(crate) const CASCADE_OFFSET: i32 = 24;
 
 /// SDI object name for the semi-transparent modal backdrop.
@@ -85,7 +85,8 @@ pub struct WindowManager {
     pub(crate) windows: Vec<Window>,
     /// Visual theme.
     pub(crate) theme: WmTheme,
-    /// Cascade position for the next window.
+    /// Cascade position for the next window, in unscaled theme pixels
+    /// ([`WmTheme::scale`] is applied when a window is placed).
     pub(crate) next_cascade_x: i32,
     pub(crate) next_cascade_y: i32,
     /// Screen dimensions (for maximize and cascade wrapping).

@@ -65,6 +65,7 @@ impl ActiveTheme {
         if k == 1 {
             return self;
         }
+        self.ui_scale = k;
         let ki = k as i32;
         self.statusbar_height *= k;
         self.bottombar_height *= k;
@@ -88,6 +89,13 @@ impl ActiveTheme {
         menu.item_row_height *= ki;
         menu.pad_inner *= ki;
         self
+    }
+
+    /// [`font_small`](Self::font_small) for text inside a window, where the
+    /// host applies [`ui_scale`](Self::ui_scale) itself.
+    pub fn content_font_small(&self) -> u16 {
+        let k = u16::try_from(self.ui_scale.max(1)).unwrap_or(u16::MAX);
+        (self.font_small / k).max(1)
     }
 
     /// Apply skin feature flags (builder pattern).

@@ -21,7 +21,10 @@ use oasis_shader::software::SoftwareShaderRenderer;
 use oasis_test_backend::conformance::{
     self, CANVAS_H, CANVAS_W, Frame, SCENARIOS, Tolerance, stride_pattern,
 };
-use oasis_types::backend::{Color, SdiBackend, SdiCore};
+use oasis_types::backend::{
+    Color, ScaledBackend, SdiBackend, SdiClipTransform, SdiCore, SdiRenderTarget, SdiText,
+};
+use oasis_types::geometry::ClipRect;
 
 use common::{diff_frame, dump_dir, save_png, with_sdl};
 
@@ -94,6 +97,75 @@ fn scenarios_match_software_rasterizer() {
         dump_dir("backend-parity").display(),
         failures.join("\n")
     );
+}
+
+/// Drawn through a [`ScaledBackend`] placed inside a larger canvas, every
+/// scenario still meets its absolute expectations in logical pixels.
+#[test]
+fn scenarios_hold_through_the_scaling_wrapper() {
+    const X: i32 = 17;
+    const Y: i32 = 11;
+    let mut failures = Vec::new();
+    for scale in [1u32, 2, 3] {
+        for s in SCENARIOS {
+            // Its billion-pixel coordinates only fit an i32 twice.
+            if s.name == "shapes_far_offscreen" && scale > 2 {
+                continue;
+            }
+            let (w, h) = (CANVAS_W * scale, CANVAS_H * scale);
+            let mut ue5 = Ue5Backend::new(w + 40, h + 40);
+            let mut scaled = ScaledBackend::new(&mut ue5, X, Y, scale);
+            let frame = match conformance::render(&mut scaled, s) {
+                Ok(f) => f,
+                Err(e) => {
+                    failures.push(format!("{} at {scale}x: {e:?}", s.name));
+                    continue;
+                },
+            };
+            if let Some(Err(e)) = s.check.map(|check| check(&frame)) {
+                dump(&format!("{}-{scale}x", s.name), None, Some(&frame), 0);
+                failures.push(format!("{} at {scale}x: {e}", s.name));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What content reads back through a [`ScaledBackend`] is logical too:
+/// text metrics (exact at whole multiples of the bitmap font), the visible
+/// area, clip, translate and a render target's pixels.
+#[test]
+fn scaling_wrapper_answers_in_logical_pixels() {
+    let plain = Ue5Backend::new(300, 200);
+    let mut ue5 = Ue5Backend::new(300, 200);
+    ue5.push_clip_rect(30, 20, 201, 100).expect("clip");
+    let mut b = ScaledBackend::new(&mut ue5, 30, 20, 2);
+    assert_eq!(
+        b.measure_text("Hello, 1x", 8),
+        plain.measure_text("Hello, 1x", 8)
+    );
+    assert_eq!(b.measure_text_height(8), plain.measure_text_height(8));
+
+    let area = |x, y, w, h| ClipRect { x, y, w, h };
+    // The whole surface, seen from the origin.
+    assert_eq!(b.draw_bounds(), area(-15, -10, 150, 100));
+    // A half-covered last column still counts as visible.
+    assert_eq!(b.current_clip_rect(), Some(area(0, 0, 101, 50)));
+    b.push_translate(7, -3).expect("translate");
+    assert_eq!(b.current_translate(), (7, -3));
+    b.pop_translate().expect("translate");
+
+    let id = b.create_render_target(3, 2).expect("target");
+    b.bind_render_target(id).expect("bind");
+    b.clear(Color::BLACK).expect("clear");
+    b.fill_rect(1, 1, 1, 1, Color::WHITE).expect("fill");
+    b.unbind_render_target().expect("unbind");
+    let mut px = [0; 3 * 2 * 4];
+    b.read_render_target(id, &mut px).expect("read");
+    let white: Vec<bool> = px.as_chunks::<4>().0.iter().map(|p| p[0] == 255).collect();
+    assert_eq!(white, [false, false, false, false, true, false]);
+    assert!(b.read_render_target(id, &mut px[4..]).is_err(), "short");
+    b.destroy_render_target(id).expect("destroy");
 }
 
 #[test]

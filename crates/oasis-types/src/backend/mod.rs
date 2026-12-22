@@ -15,6 +15,7 @@ mod extensions;
 mod input;
 mod macros;
 mod network;
+mod scaled;
 mod sdi_backend;
 mod sdi_core;
 pub mod stacks;
@@ -39,6 +40,9 @@ pub use sdi_core::SdiCore;
 
 // -- extended backend trait --
 pub use sdi_backend::SdiBackend;
+
+// -- whole-number scaling wrapper --
+pub use scaled::ScaledBackend;
 
 // -- extension traits --
 pub use extensions::{

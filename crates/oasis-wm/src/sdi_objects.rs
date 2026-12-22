@@ -62,7 +62,7 @@ impl<'a> ButtonStyle<'a> {
 
 /// Font size of the titlebar button glyphs.
 fn glyph_font_size(theme: &WmTheme) -> u16 {
-    theme.button_size.min(12) as u16
+    theme.button_size.min(12 * theme.scale) as u16
 }
 
 /// `pos + (span - size) / 2`, saturating (positions near the ends of the
@@ -81,12 +81,13 @@ fn glyph_origin(rect: (i32, i32, u32, u32), size: u16) -> (i32, i32) {
 
 /// Y of the title text in a titlebar at `ty` of height `th`.
 fn title_text_y(ty: i32, th: u32, theme: &WmTheme) -> i32 {
-    centered(ty, th, u32::from(theme.titlebar_font_size)).saturating_sub(1)
+    centered(ty, th, u32::from(theme.titlebar_font_size)).saturating_sub(theme.px(1))
 }
 
-/// Y of the 1px separator along the bottom edge of a titlebar.
-fn separator_y(ty: i32, th: u32) -> i32 {
-    (i64::from(ty) + i64::from(th) - 1).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+/// Y of the separator (1 unscaled px) along the bottom edge of a titlebar.
+fn separator_y(ty: i32, th: u32, theme: &WmTheme) -> i32 {
+    (i64::from(ty) + i64::from(th) - i64::from(theme.scale)).clamp(i32::MIN.into(), i32::MAX.into())
+        as i32
 }
 
 impl WindowManager {
@@ -161,8 +162,8 @@ impl WindowManager {
                 // Title text shadow (Tier 3): created first, so it stacks below the text.
                 if theme.title_text_shadow {
                     let sobj = sdi.create(window.sdi_name("title_shadow"));
-                    sobj.x = text_x.saturating_add(1);
-                    sobj.y = text_y.saturating_add(1);
+                    sobj.x = text_x.saturating_add(theme.px(1));
+                    sobj.y = text_y.saturating_add(theme.px(1));
                     sobj.w = avail_w;
                     sobj.h = th;
                     sobj.text = Some(layout.text.clone());
@@ -185,9 +186,9 @@ impl WindowManager {
             if theme.separator_enabled {
                 let obj = sdi.create(window.sdi_name("separator"));
                 obj.x = tx;
-                obj.y = separator_y(ty, th);
+                obj.y = separator_y(ty, th, theme);
                 obj.w = tw;
-                obj.h = 1;
+                obj.h = theme.scale;
                 obj.color = theme.separator_color;
             }
         }
@@ -332,7 +333,7 @@ impl WindowManager {
             // centered position and the ellipsis truncation.
             if let Some(layout) = window.title_layout(theme) {
                 let text_y = title_text_y(ty, th, theme);
-                for (suffix, off) in [("title_text", 0), ("title_shadow", 1)] {
+                for (suffix, off) in [("title_text", 0), ("title_shadow", theme.px(1))] {
                     if let Ok(obj) = sdi.get_mut(&window.sdi_name(suffix)) {
                         obj.x = layout.x.saturating_add(off);
                         obj.y = text_y.saturating_add(off);
@@ -347,9 +348,9 @@ impl WindowManager {
             // Separator.
             if let Ok(obj) = sdi.get_mut(&window.sdi_name("separator")) {
                 obj.x = tx;
-                obj.y = separator_y(ty, th);
+                obj.y = separator_y(ty, th, theme);
                 obj.w = tw;
-                obj.h = 1;
+                obj.h = theme.scale;
             }
         }
 

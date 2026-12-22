@@ -462,6 +462,7 @@ impl ActiveTheme {
             tab_start_x_override: geo.and_then(|g| g.tab_start_x),
             screen_w: 480,
             screen_h: 272,
+            ui_scale: 1,
             clear_color: darken(skin.background_color(), 0.5),
             terminal_line_height: geo!(terminal_line_height, 16),
 

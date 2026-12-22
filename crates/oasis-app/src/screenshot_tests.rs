@@ -808,7 +808,7 @@ fn run_skin_scenario(
             hide_terminal_objects(&mut sdi);
 
             // The skin's own window chrome, as the shell builds it.
-            let mut wm_theme = skin.theme.build_wm_theme();
+            let mut wm_theme = skin.wm_theme(&active_theme);
             capture_assets::resolve_wm_patches(&skin, &mut wm_theme, backend);
             let mut wm = WindowManager::with_theme(w, h, wm_theme);
             // Positions and sizes are authored for 480x272.

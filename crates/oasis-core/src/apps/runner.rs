@@ -13,6 +13,7 @@ use crate::backend::SdiBackend;
 use crate::dashboard::AppEntry;
 use crate::vfs::Vfs;
 
+use super::content_scale::draw_scaled;
 use super::registry::AppRegistry;
 use super::{App, AppAction, AppRequest};
 
@@ -214,6 +215,10 @@ impl AppRunner {
     /// Draw the app into its window's content area (inside the clip region
     /// the window manager's `draw_with_clips` callback provides). Calls
     /// [`App::layout`] with the content size first.
+    ///
+    /// The rectangle is in screen pixels. When the theme's chrome is scaled
+    /// (`at.ui_scale`), the app is laid out and drawn at the logical size,
+    /// scaled up as it draws (see [`content_scale`](super::content_scale)).
     pub fn draw_windowed(
         &mut self,
         cx: i32,
@@ -223,8 +228,11 @@ impl AppRunner {
         backend: &mut dyn SdiBackend,
         at: &ActiveTheme,
     ) -> crate::error::Result<()> {
-        self.delegate.layout(cw, ch, at);
-        self.delegate.draw_windowed(cx, cy, cw, ch, backend, at)
+        let delegate = &mut self.delegate;
+        draw_scaled(backend, (cx, cy, cw, ch), at.ui_scale, |be, x, y, w, h| {
+            delegate.layout(w, h, at);
+            delegate.draw_windowed(x, y, w, h, be, at)
+        })
     }
 
     /// Get a reference to the delegate app, downcasting with `as_any()`.
