@@ -50,7 +50,6 @@ pub(super) fn record_background(
                         (p3.0 as i32, p3.1 as i32),
                     ],
                     color: bg,
-                    node_id: ctx.current_node,
                 });
             }
         } else if square && !ctx.transform.is_translation_only() {
@@ -58,11 +57,7 @@ pub(super) fn record_background(
             let points =
                 ctx.transform
                     .transform_rect_to_quad(sx, sy, padding.width, padding.height);
-            dl.push(DisplayItem::FillPolygon {
-                points,
-                color: bg,
-                node_id: ctx.current_node,
-            });
+            dl.push(DisplayItem::FillPolygon { points, color: bg });
         } else if !square {
             dl.push(DisplayItem::FillRoundedRect {
                 x,
@@ -71,7 +66,6 @@ pub(super) fn record_background(
                 h,
                 radius: layout_box.style.border_radius.max_radius() as u16,
                 color: bg,
-                node_id: ctx.current_node,
             });
         } else {
             dl.push(DisplayItem::FillRect {
@@ -80,7 +74,6 @@ pub(super) fn record_background(
                 w,
                 h,
                 color: bg,
-                node_id: ctx.current_node,
             });
         }
     }
@@ -349,7 +342,6 @@ pub(super) fn record_radial_gradient(
             h: bh,
             radius: r,
             color,
-            node_id: None,
         });
     }
 }
@@ -530,7 +522,6 @@ pub(super) fn record_box_shadow(
                     w: sw,
                     h: thickness,
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Bottom strip
                 dl.push(DisplayItem::FillRect {
@@ -539,7 +530,6 @@ pub(super) fn record_box_shadow(
                     w: sw,
                     h: thickness,
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Left strip
                 dl.push(DisplayItem::FillRect {
@@ -548,7 +538,6 @@ pub(super) fn record_box_shadow(
                     w: thickness,
                     h: sh.saturating_sub(thickness * 2),
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Right strip
                 dl.push(DisplayItem::FillRect {
@@ -557,7 +546,6 @@ pub(super) fn record_box_shadow(
                     w: thickness,
                     h: sh.saturating_sub(thickness * 2),
                     color,
-                    node_id: ctx.current_node,
                 });
             }
         } else {

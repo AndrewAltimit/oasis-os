@@ -1,17 +1,9 @@
 //! Display-list replay against an `SdiBackend`.
 //!
-//! One walk serves both entry points:
-//!
-//! - [`DisplayList::replay`] draws every item in order, applying scroll
-//!   translation, opacity stacks, clip stacks, sticky offset
-//!   re-computation, and compositing-layer offscreen render-target
-//!   management.
-//! - [`DisplayList::replay_dirty`] additionally culls drawables whose
-//!   bounds don't intersect a supplied dirty rectangle, and composites
-//!   layers by opacity stacking plus the per-color filter approximation
-//!   (no offscreen targets: a partial redraw can't rebuild a whole layer).
-//!
-//! Both batch consecutive `FillRect` items into [`SdiBatch::submit_rect_batch`]
+//! [`DisplayList::replay`] draws every item in order, applying scroll
+//! translation, opacity stacks, clip stacks, sticky offset
+//! re-computation, and compositing-layer offscreen render-target
+//! management. It batches consecutive `FillRect` items into [`SdiBatch::submit_rect_batch`]
 //! and consecutive same-style `DrawText` items into
 //! [`SdiBatch::submit_text_batch`] so backends can emit a single GPU
 //! draw call per batch.
@@ -31,7 +23,6 @@ use super::mask::{MaskParams, apply_mask};
 use super::{DisplayItem, DisplayList};
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
-use crate::layout::box_model::Rect;
 
 /// Span of surface coordinates (from 0) an oversized offscreen layer
 /// is clipped to. Covers a 4K framebuffer or a maximal parent layer.
@@ -100,7 +91,7 @@ fn css_blend_to_backend(m: CssBlendMode) -> BackendBlendMode {
 /// Entry in the compositor layer stack kept during a replay.
 struct ActiveLayer<'a> {
     /// Allocated render target id. `None` when the backend has no
-    /// render targets (or this is a dirty replay) and the layer fell
+    /// render targets and the layer fell
     /// through to the opacity-only fast path.
     id: Option<RenderTargetId>,
     /// Destination rect on the parent surface.
@@ -161,26 +152,22 @@ struct ReplayState<'a> {
 }
 
 impl DisplayList {
-    /// The one replay walk behind [`replay`](Self::replay),
-    /// [`replay_dirty`](Self::replay_dirty) and their `_with_fonts`
-    /// variants. `dirty = Some(rect)` culls drawables outside `rect`
-    /// and never allocates offscreen layers.
+    /// The one replay walk behind [`replay`](Self::replay) and
+    /// `replay_with_fonts`.
     pub(super) fn replay_inner(
         &self,
         backend: &mut dyn SdiBackend,
-        dirty: Option<&Rect>,
         scroll_dx: i32,
         scroll_dy: i32,
         base_clip: Option<ClipBox>,
         mut fonts: Fonts<'_>,
     ) -> Result<()> {
-        let supports_rt = dirty.is_none() && backend.supports_render_targets();
+        let supports_rt = backend.supports_render_targets();
         let mut st = ReplayState::new(base_clip);
 
         let walked = self.walk(
             &mut st,
             backend,
-            dirty,
             scroll_dx,
             scroll_dy,
             supports_rt,
@@ -208,15 +195,13 @@ impl DisplayList {
         &'a self,
         st: &mut ReplayState<'a>,
         backend: &mut dyn SdiBackend,
-        dirty: Option<&Rect>,
         scroll_dx: i32,
         scroll_dy: i32,
         supports_rt: bool,
         fonts: &mut Fonts<'_>,
     ) -> Result<()> {
         for item in &self.items {
-            // State items: always replayed (dirty culling included), and
-            // each one ends the current batches.
+            // State items: each one ends the current batches.
             match item {
                 DisplayItem::PushLayer { opacity } => {
                     st.flush(backend)?;
@@ -291,19 +276,6 @@ impl DisplayList {
             let sticky = st.sticky();
             let dx = scroll_dx + st.compositor_dx + sticky.0;
             let dy = scroll_dy + st.compositor_dy + sticky.1;
-            if let Some(dirty) = dirty
-                && let Some(bounds) = item.bounds()
-            {
-                let shifted = Rect {
-                    x: bounds.x + dx as f32,
-                    y: bounds.y + dy as f32,
-                    width: bounds.width,
-                    height: bounds.height,
-                };
-                if !rects_intersect(&shifted, dirty) {
-                    continue;
-                }
-            }
             st.draw(backend, item, dx, dy, fonts)?;
         }
 
@@ -896,11 +868,6 @@ fn layer_gradient(
     }
 }
 
-/// Test whether two rectangles overlap.
-fn rects_intersect(a: &Rect, b: &Rect) -> bool {
-    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
-}
-
 /// Replay a border edge using the correct style (solid, dashed, dotted, double).
 #[allow(clippy::too_many_arguments)]
 fn replay_border_edge(
@@ -1015,7 +982,7 @@ mod tests {
     use oasis_types::backend::Color;
 
     use super::super::{DisplayItem, DisplayList};
-    use super::{intersect_clip, rects_intersect};
+    use super::intersect_clip;
     use crate::css::values::types::BlendMode as CssBlendMode;
     use crate::layout::box_model::Rect;
     use crate::test_utils::{DrawCall, MockBackend};
@@ -1058,40 +1025,6 @@ mod tests {
     }
 
     #[test]
-    fn rects_intersect_overlapping() {
-        let a = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        };
-        let b = Rect {
-            x: 50.0,
-            y: 50.0,
-            width: 100.0,
-            height: 100.0,
-        };
-        assert!(rects_intersect(&a, &b));
-    }
-
-    #[test]
-    fn rects_intersect_non_overlapping() {
-        let a = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        };
-        let b = Rect {
-            x: 200.0,
-            y: 200.0,
-            width: 100.0,
-            height: 100.0,
-        };
-        assert!(!rects_intersect(&a, &b));
-    }
-
-    #[test]
     fn intersect_clip_overlapping() {
         let result = intersect_clip((10, 10, 100, 100), (50, 50, 100, 100));
         assert_eq!(result, (50, 50, 60, 60));
@@ -1110,39 +1043,6 @@ mod tests {
     }
 
     #[test]
-    fn replay_dirty_culls_offscreen_items() {
-        let mut dl = DisplayList::new();
-        dl.push(DisplayItem::FillRect {
-            x: 50,
-            y: 50,
-            w: 20,
-            h: 20,
-            color: Color::rgb(255, 0, 0),
-            node_id: None,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: 500,
-            y: 500,
-            w: 20,
-            h: 20,
-            color: Color::rgb(0, 255, 0),
-            node_id: None,
-        });
-
-        let dirty = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        };
-
-        let mut backend = MockBackend::new();
-        dl.replay_dirty(&mut backend, &dirty, 0, 0, None).unwrap();
-
-        assert_eq!(backend.fill_rect_count(), 1);
-    }
-
-    #[test]
     fn replay_applies_layer_opacity_to_fill_rect() {
         let mut dl = DisplayList::new();
         dl.push(DisplayItem::PushLayer { opacity: 0.5 });
@@ -1152,7 +1052,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgba(255, 0, 0, 200),
-            node_id: None,
         });
         dl.push(DisplayItem::PopLayer);
 
@@ -1179,7 +1078,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgba(255, 0, 0, 200),
-            node_id: None,
         });
         dl.push(DisplayItem::PopLayer);
         dl.push(DisplayItem::PopLayer);
@@ -1205,7 +1103,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgba(255, 0, 0, 200),
-            node_id: None,
         });
 
         let mut backend = MockBackend::new();
@@ -1231,7 +1128,6 @@ mod tests {
             bold: false,
             italic: false,
             width: 0,
-            node_id: None,
             #[cfg(feature = "web-fonts")]
             web_font_id: None,
         });
@@ -1249,38 +1145,6 @@ mod tests {
     }
 
     #[test]
-    fn replay_dirty_applies_layer_opacity() {
-        let mut dl = DisplayList::new();
-        dl.push(DisplayItem::PushLayer { opacity: 0.5 });
-        dl.push(DisplayItem::FillRect {
-            x: 10,
-            y: 10,
-            w: 20,
-            h: 20,
-            color: Color::rgba(0, 255, 0, 100),
-            node_id: None,
-        });
-        dl.push(DisplayItem::PopLayer);
-
-        let dirty = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        };
-
-        let mut backend = MockBackend::new();
-        dl.replay_dirty(&mut backend, &dirty, 0, 0, None).unwrap();
-
-        assert_eq!(backend.fill_rect_count(), 1);
-        if let DrawCall::FillRect { color, .. } = &backend.calls[0] {
-            assert_eq!(color.a, 50);
-        } else {
-            panic!("expected FillRect");
-        }
-    }
-
-    #[test]
     fn replay_batches_consecutive_fill_rects() {
         let mut dl = DisplayList::new();
         for i in 0..3 {
@@ -1290,7 +1154,6 @@ mod tests {
                 w: 10,
                 h: 10,
                 color: Color::rgb(255, 0, 0),
-                node_id: None,
             });
         }
 
@@ -1309,7 +1172,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::DrawText {
             text: "hi".into(),
@@ -1320,7 +1182,6 @@ mod tests {
             bold: false,
             italic: false,
             width: 1,
-            node_id: None,
             #[cfg(feature = "web-fonts")]
             web_font_id: None,
         });
@@ -1330,7 +1191,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(0, 255, 0),
-            node_id: None,
         });
 
         let mut backend = MockBackend::new();
@@ -1353,7 +1213,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgba(100, 100, 100, 200),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
 
@@ -1383,7 +1242,6 @@ mod tests {
             w: 40,
             h: 30,
             color: Color::rgba(100, 150, 200, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
 
@@ -1453,7 +1311,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgba(0, 0, 0, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
 
@@ -1499,7 +1356,6 @@ mod tests {
             w: 1,
             h: 1,
             color: Color::rgba(255, 0, 0, 255),
-            node_id: None,
         });
         dl.push(push_cl(layer_rect(50.0, 60.0, 100.0, 100.0), 1.0));
         dl.push(DisplayItem::FillRect {
@@ -1508,7 +1364,6 @@ mod tests {
             w: 2,
             h: 2,
             color: Color::rgba(0, 255, 0, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
         dl.push(DisplayItem::FillRect {
@@ -1517,7 +1372,6 @@ mod tests {
             w: 3,
             h: 3,
             color: Color::rgba(0, 0, 255, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
 
@@ -1562,7 +1416,6 @@ mod tests {
             w: 4,
             h: 4,
             color: Color::rgba(0, 0, 0, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
 
@@ -1610,7 +1463,6 @@ mod tests {
             w: 50,
             h: 50,
             color: Color::rgba(0, 0, 0, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopClip);
         dl.push(DisplayItem::PopCompositingLayer);
@@ -1643,7 +1495,6 @@ mod tests {
             w: 5,
             h: 5,
             color: Color::rgba(0, 0, 0, 255),
-            node_id: None,
         });
         let mut backend = RecordingBackend::new(480, 272);
         dl.replay(&mut backend, 0, 0, None).unwrap();
@@ -1658,41 +1509,5 @@ mod tests {
             count(&|c| matches!(c, DrawCommand::DestroyRenderTarget { .. })),
             1
         );
-    }
-
-    /// The dirty path shares the full walk: clips, sticky offsets and
-    /// culling agree with `replay` for items inside the dirty rect.
-    #[test]
-    fn replay_dirty_draws_what_replay_draws_inside_the_rect() {
-        let mut dl = DisplayList::new();
-        dl.push(DisplayItem::PushClip {
-            x: 0,
-            y: 0,
-            w: 40,
-            h: 40,
-        });
-        for i in 0..4 {
-            dl.push(DisplayItem::FillRect {
-                x: i * 30,
-                y: 0,
-                w: 10,
-                h: 10,
-                color: Color::rgb(255, 0, 0),
-                node_id: None,
-            });
-        }
-        dl.push(DisplayItem::PopClip);
-        let dirty = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 45.0,
-            height: 45.0,
-        };
-        let mut full = MockBackend::new();
-        dl.replay(&mut full, 0, 0, None).unwrap();
-        let mut part = MockBackend::new();
-        dl.replay_dirty(&mut part, &dirty, 0, 0, None).unwrap();
-        assert_eq!(full.fill_rect_count(), 4);
-        assert_eq!(part.fill_rect_count(), 2, "items at x=60/90 culled");
     }
 }

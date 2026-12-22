@@ -663,14 +663,8 @@ pub struct BrowserWidget {
     /// box dimensions get an entry here, keyed by DOM node ID.
     nested_scroll_offsets: HashMap<NodeId, (f32, f32)>,
 
-    /// Dirty rectangles that need repainting (e.g. hover/focus changes).
-    /// When non-empty and no layout change occurred, only these regions
-    /// are replayed via `replay_dirty()` instead of a full `replay()`.
-    dirty_rects: Vec<layout::box_model::Rect>,
-
     /// When true, the entire viewport needs repainting even though
-    /// the layout may not have changed (e.g. visual-only style change
-    /// without known dirty rects).
+    /// the layout may not have changed (e.g. a hover colour).
     full_repaint_needed: bool,
 
     /// Optional diagnostic log hook. When set, the browser fires it
@@ -812,7 +806,6 @@ impl BrowserWidget {
             link_map_scroll_y: 0,
             link_map_scroll_x: 0,
             nested_scroll_offsets: HashMap::new(),
-            dirty_rects: Vec::new(),
             full_repaint_needed: true,
             diag_log: None,
         }
@@ -918,7 +911,6 @@ impl BrowserWidget {
     pub fn wants_frame(&self) -> bool {
         let repaint_pending = self.layout_dirty
             || self.full_repaint_needed
-            || !self.dirty_rects.is_empty()
             || self.image_info_dirty
             || (self.layout_root.is_some() && self.display_list_stale)
             // Scroll not yet painted (`paint` syncs the link-map offset
@@ -941,15 +933,6 @@ impl BrowserWidget {
         #[cfg(feature = "javascript")]
         let animating = animating || !self.deferred_scripts.is_empty();
         repaint_pending || loading || animating
-    }
-
-    /// Mark a screen-space rectangle as needing repaint.
-    ///
-    /// On the next `paint()` call, only display items intersecting
-    /// dirty rectangles will be replayed (via `replay_dirty()`),
-    /// skipping items outside the dirty region.
-    pub fn mark_dirty(&mut self, rect: layout::box_model::Rect) {
-        self.dirty_rects.push(rect);
     }
 
     /// Rebuild layout from cached DOM/styles if the viewport changed.

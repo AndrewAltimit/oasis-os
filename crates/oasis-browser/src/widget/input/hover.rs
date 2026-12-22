@@ -107,7 +107,6 @@ impl BrowserWidget {
 
         let mut any_changed = false;
         let mut geometry_changed = false;
-        let mut needs_full_repaint = false;
         let mut tag_cache = FxHashMap::<String, String>::default();
         for &nid in &affected {
             let node = &doc.nodes[nid];
@@ -131,22 +130,6 @@ impl BrowserWidget {
                     if !styles_geometry_equal(old_style, &new_style) {
                         geometry_changed = true;
                     }
-                    // Check if non-patchable visual properties changed
-                    // (border colors, opacity, box-shadow, outline, etc.).
-                    // patch_node_colors only handles color + background_color,
-                    // so other visual changes need a full display list rebuild.
-                    if !needs_full_repaint
-                        && (old_style.border_top_color != new_style.border_top_color
-                            || old_style.border_right_color != new_style.border_right_color
-                            || old_style.border_bottom_color != new_style.border_bottom_color
-                            || old_style.border_left_color != new_style.border_left_color
-                            || old_style.opacity != new_style.opacity
-                            || old_style.outline_color != new_style.outline_color
-                            || old_style.box_shadow != new_style.box_shadow)
-                    {
-                        needs_full_repaint = true;
-                    }
-
                     // Start CSS transitions for numeric properties that
                     // changed, if the element declares transitions.
                     start_transitions_for_change(
@@ -166,59 +149,31 @@ impl BrowserWidget {
         if any_changed && geometry_changed {
             // Geometry changed: need full relayout.
             self.layout_dirty = true;
-        } else if any_changed && needs_full_repaint {
-            // Non-patchable visual properties changed (border color,
-            // opacity, etc.) — need full display list rebuild.
-            self.full_repaint_needed = true;
         } else if any_changed {
-            // Only color/background changed — patchable in-place.
-            self.mark_hover_focus_dirty(&affected);
+            self.refresh_paint_styles();
         }
     }
 
-    /// Push dirty rectangles for a set of affected DOM nodes.
-    ///
-    /// Looks up each node's border-box in the layout tree and adds it
-    /// to `dirty_rects`. If any node's rect cannot be found, falls back
-    /// to a full repaint.
-    pub(super) fn mark_hover_focus_dirty(&mut self, affected: &[NodeId]) {
-        let Some(layout) = &self.layout_root else {
-            self.full_repaint_needed = true;
-            return;
-        };
-
-        for &nid in affected {
-            // If the affected node has CSS transforms or sticky positioning,
-            // the static layout rect doesn't reflect its actual screen position.
-            // Fall back to full repaint since computing the transformed rect
-            // would require replicating the full transform/sticky offset chain.
-            if nid < self.styles.len()
-                && let Some(ref style) = self.styles[nid]
-                && (!style.transforms.is_empty()
-                    || style.position == crate::css::values::Position::Sticky)
-            {
-                self.full_repaint_needed = true;
-                return;
+    /// Bring the layout tree's copies of the paint-only properties up to
+    /// date with the styles and repaint, without laying out again.
+    pub(crate) fn refresh_paint_styles(&mut self) {
+        fn refresh(b: &mut LayoutBox, doc: &html::dom::Document, styles: &[Option<ComputedStyle>]) {
+            if let Some(node) = b.node.and_then(|id| doc.nodes.get(id)) {
+                // A text box has the style of the element it is in.
+                let element = matches!(node.kind, html::dom::NodeKind::Element(_));
+                let id = if element { b.node } else { node.parent };
+                if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
+                    copy_paint_style(&mut b.style, new);
+                }
             }
-
-            if let Some(rect) = Self::find_node_rect(layout, nid) {
-                // Convert layout-space rect to screen-space by applying
-                // scroll offset and window position.
-                let content_y = self.window_y + self.config.url_bar_height as i32;
-                let screen_rect = crate::layout::box_model::Rect {
-                    x: rect.x - self.scroll.scroll_x as f32 + self.window_x as f32,
-                    y: rect.y - self.scroll.scroll_y as f32 + content_y as f32,
-                    width: rect.width,
-                    height: rect.height,
-                };
-                self.dirty_rects.push(screen_rect);
+            for child in &mut b.children {
+                refresh(child, doc, styles);
             }
         }
-
-        if self.dirty_rects.is_empty() {
-            // Could not find rects for any affected node — force full repaint.
-            self.full_repaint_needed = true;
+        if let (Some(doc), Some(root)) = (&self.document, &mut self.layout_root) {
+            refresh(root, doc, &self.styles);
         }
+        self.full_repaint_needed = true;
     }
 
     /// Re-run the CSS cascade and rebuild layout after a JS event
@@ -505,4 +460,25 @@ pub(super) fn start_transitions_for_change(
             try_start_property_transition(engine, nid, prop_name, old_style, new_style, trans);
         }
     }
+}
+
+/// Copy the properties that change how a box looks but not where it is.
+/// (`styles_geometry_equal` compares the others.)
+fn copy_paint_style(to: &mut ComputedStyle, from: &ComputedStyle) {
+    to.color = from.color;
+    to.text_decoration = from.text_decoration;
+    to.background_color = from.background_color;
+    to.border_top_color = from.border_top_color;
+    to.border_right_color = from.border_right_color;
+    to.border_bottom_color = from.border_bottom_color;
+    to.border_left_color = from.border_left_color;
+    to.border_radius = from.border_radius;
+    to.outline_color = from.outline_color;
+    to.outline_style = from.outline_style;
+    to.outline_width = from.outline_width;
+    to.outline_offset = from.outline_offset;
+    to.box_shadow.clone_from(&from.box_shadow);
+    to.opacity = from.opacity;
+    to.filters.clone_from(&from.filters);
+    to.transforms.clone_from(&from.transforms);
 }

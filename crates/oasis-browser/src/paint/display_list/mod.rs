@@ -7,7 +7,6 @@
 //! - Compacted (horizontal strip merging, zero-size removal)
 //! - Optimized (vertical strip merging, occluded rect elimination)
 //! - Replayed with batched rect submission (`SdiBatch::submit_rect_batch`)
-//! - Filtered by dirty rectangles (only replay items that intersect)
 //! - Scrolled by adjusting offsets without rebuilding
 //!
 //! Nested clip rectangles are intersected during replay to minimize
@@ -21,7 +20,7 @@
 //!   pass invoked by the compositor pop.
 //! - [`optimize`] — `compact()` / `optimize()` passes (run after
 //!   recording, before replay).
-//! - [`replay`] — `replay()` / `replay_dirty()` walkers and their
+//! - [`replay`] — the `replay()` walker and its
 //!   per-item helpers (clip intersection, opacity stack, sticky offset
 //!   recompute, border-edge styling).
 
@@ -77,8 +76,6 @@ pub enum DisplayItem {
         w: u32,
         h: u32,
         color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
     },
     /// Filled rectangle with rounded corners.
     FillRoundedRect {
@@ -88,8 +85,6 @@ pub enum DisplayItem {
         h: u32,
         radius: u16,
         color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
     },
     /// Filled quadrilateral defined by four corners (screen-space).
     ///
@@ -100,8 +95,6 @@ pub enum DisplayItem {
     FillPolygon {
         points: [(i32, i32); 4],
         color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
     },
     /// Text rendering.
     DrawText {
@@ -115,8 +108,6 @@ pub enum DisplayItem {
         /// Pre-computed width in pixels (includes letter-spacing).
         /// Used for dirty-rect culling to avoid expensive re-measurement.
         width: u32,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
         /// Web font ID from the [`FontRegistry`]. When `Some`, the text
         /// is rendered using the web font's rasterized glyphs instead of
         /// the backend's bitmap font.
@@ -445,35 +436,6 @@ impl DisplayList {
         &self.items
     }
 
-    /// Patch colors for all display items tagged with `target_node_id`.
-    ///
-    /// `bg` replaces the color of `FillRect`/`FillRoundedRect` items
-    /// tagged with the node. `fg` replaces the color of `DrawText`
-    /// items tagged with the node. Returns the number of items patched.
-    pub fn patch_node_colors(&mut self, target_node_id: usize, bg: Color, fg: Color) -> usize {
-        let mut count = 0;
-        for item in &mut self.items {
-            match item {
-                DisplayItem::FillRect { color, node_id, .. }
-                | DisplayItem::FillRoundedRect { color, node_id, .. }
-                | DisplayItem::FillPolygon { color, node_id, .. }
-                    if *node_id == Some(target_node_id) =>
-                {
-                    *color = bg;
-                    count += 1;
-                },
-                DisplayItem::DrawText { color, node_id, .. }
-                    if *node_id == Some(target_node_id) =>
-                {
-                    *color = fg;
-                    count += 1;
-                },
-                _ => {},
-            }
-        }
-        count
-    }
-
     /// Replay all display items against the backend.
     ///
     /// `base_clip` is the outer clip rectangle (browser window content area)
@@ -493,7 +455,7 @@ impl DisplayList {
         scroll_dy: i32,
         base_clip: Option<(i32, i32, u32, u32)>,
     ) -> Result<()> {
-        self.replay_inner(backend, None, scroll_dx, scroll_dy, base_clip, None)
+        self.replay_inner(backend, scroll_dx, scroll_dy, base_clip, None)
     }
 
     /// Replay with a web font renderer for glyph-level rendering.
@@ -510,52 +472,7 @@ impl DisplayList {
         base_clip: Option<(i32, i32, u32, u32)>,
         renderer: &mut dyn WebFontRenderer,
     ) -> Result<()> {
-        self.replay_inner(
-            backend,
-            None,
-            scroll_dx,
-            scroll_dy,
-            base_clip,
-            Some(renderer),
-        )
-    }
-
-    /// Replay only items that intersect the given dirty rectangle.
-    ///
-    /// `dirty` is in screen coordinates. Items fully outside `dirty`
-    /// are skipped. Clip push/pop and layer push/pop items are always
-    /// replayed to maintain correct compositing and clip state.
-    /// Consecutive `FillRect` items are batched like in [`replay`](Self::replay).
-    pub fn replay_dirty(
-        &self,
-        backend: &mut dyn SdiBackend,
-        dirty: &Rect,
-        scroll_dx: i32,
-        scroll_dy: i32,
-        base_clip: Option<(i32, i32, u32, u32)>,
-    ) -> Result<()> {
-        self.replay_inner(backend, Some(dirty), scroll_dx, scroll_dy, base_clip, None)
-    }
-
-    /// Replay dirty items with a web font renderer for glyph-level rendering.
-    #[cfg(feature = "web-fonts")]
-    pub fn replay_dirty_with_fonts(
-        &self,
-        backend: &mut dyn SdiBackend,
-        dirty: &Rect,
-        scroll_dx: i32,
-        scroll_dy: i32,
-        base_clip: Option<(i32, i32, u32, u32)>,
-        renderer: &mut dyn WebFontRenderer,
-    ) -> Result<()> {
-        self.replay_inner(
-            backend,
-            Some(dirty),
-            scroll_dx,
-            scroll_dy,
-            base_clip,
-            Some(renderer),
-        )
+        self.replay_inner(backend, scroll_dx, scroll_dy, base_clip, Some(renderer))
     }
 }
 
@@ -588,7 +505,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         assert_eq!(dl.len(), 1);
 
@@ -605,7 +521,6 @@ mod tests {
             w: 100,
             h: 50,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
 
         let mut backend = MockBackend::new();

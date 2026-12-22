@@ -90,10 +90,6 @@ impl DisplayList {
                 ) = (&current, &next)
             {
                 // Same color, same y, same height, horizontally abutting?
-                // Note: node_id is intentionally NOT compared here so that
-                // adjacent rects from different DOM nodes still merge.
-                // This keeps the display list compact, which is critical on
-                // PSP where the GU command buffer is limited.
                 if cc == nc && cy == ny && ch == nh && cx + *cw as i32 == *nx {
                     current = DisplayItem::FillRect {
                         x: *cx,
@@ -101,9 +97,6 @@ impl DisplayList {
                         w: cw + nw,
                         h: *ch,
                         color: *cc,
-                        // Merged rects lose their node association since they
-                        // span multiple nodes. patch_node_colors will skip them.
-                        node_id: None,
                     };
                     continue;
                 }
@@ -177,7 +170,6 @@ impl DisplayList {
                         w: *cw,
                         h: ch + nh,
                         color: *cc,
-                        node_id: None,
                     };
                     continue;
                 }
@@ -341,7 +333,6 @@ mod tests {
             w: 0,
             h: 10,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 0,
@@ -349,7 +340,6 @@ mod tests {
             w: 10,
             h: 0,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 0,
@@ -357,7 +347,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(0, 255, 0),
-            node_id: None,
         });
         assert_eq!(dl.len(), 3);
         dl.compact();
@@ -379,7 +368,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 10,
@@ -387,7 +375,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 20,
@@ -395,7 +382,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.compact();
         assert_eq!(dl.len(), 1);
@@ -418,7 +404,6 @@ mod tests {
             w: 10,
             h: 5,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 10,
@@ -426,7 +411,6 @@ mod tests {
             w: 10,
             h: 5,
             color: Color::rgb(0, 255, 0),
-            node_id: None,
         });
         dl.compact();
         assert_eq!(dl.len(), 2);
@@ -442,7 +426,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 15,
@@ -450,7 +433,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.compact();
         assert_eq!(dl.len(), 2);
@@ -474,7 +456,6 @@ mod tests {
             bold: false,
             italic: false,
             width: 1,
-            node_id: None,
             #[cfg(feature = "web-fonts")]
             web_font_id: None,
         });
@@ -493,7 +474,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::PopLayer);
         dl.compact();
@@ -510,7 +490,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 5,
@@ -518,7 +497,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 5,
@@ -526,7 +504,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.optimize();
         assert_eq!(dl.len(), 1);
@@ -550,7 +527,6 @@ mod tests {
             w: 10,
             h: 5,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 0,
@@ -558,7 +534,6 @@ mod tests {
             w: 20,
             h: 5,
             color,
-            node_id: None,
         });
         dl.optimize();
         assert_eq!(dl.len(), 2);
@@ -573,7 +548,6 @@ mod tests {
             w: 20,
             h: 20,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 0,
@@ -581,7 +555,6 @@ mod tests {
             w: 100,
             h: 100,
             color: Color::rgb(0, 255, 0),
-            node_id: None,
         });
         dl.optimize();
         assert_eq!(dl.len(), 1);
@@ -604,7 +577,6 @@ mod tests {
             w,
             h,
             color: Color::rgb(0, g, 0),
-            node_id: None,
         };
         let mut dl = DisplayList::new();
         dl.push(DisplayItem::PushClip {
@@ -644,7 +616,6 @@ mod tests {
             w: 20,
             h: 20,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: 0,
@@ -652,7 +623,6 @@ mod tests {
             w: 100,
             h: 100,
             color: Color::rgba(0, 255, 0, 128),
-            node_id: None,
         });
         dl.optimize();
         assert_eq!(dl.len(), 2);
@@ -667,7 +637,6 @@ mod tests {
             w: 20,
             h: 20,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::PushClip {
             x: 0,
@@ -681,7 +650,6 @@ mod tests {
             w: 100,
             h: 100,
             color: Color::rgb(0, 255, 0),
-            node_id: None,
         });
         dl.push(DisplayItem::PopClip);
         dl.optimize();
@@ -699,7 +667,6 @@ mod tests {
             w: 10,
             h: 10,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
         dl.push(DisplayItem::FillRect {
@@ -708,7 +675,6 @@ mod tests {
             w: 10,
             h: 10,
             color,
-            node_id: None,
         });
 
         dl.compact();
@@ -736,7 +702,6 @@ mod tests {
             w: 10,
             h: 10,
             color,
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
         dl.push(DisplayItem::FillRect {
@@ -745,7 +710,6 @@ mod tests {
             w: 10,
             h: 10,
             color,
-            node_id: None,
         });
         dl.optimize();
         let fill_count = dl
@@ -766,7 +730,6 @@ mod tests {
             w: 50,
             h: 50,
             color: Color::rgba(255, 0, 0, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::PopCompositingLayer);
         dl.push(DisplayItem::FillRect {
@@ -775,7 +738,6 @@ mod tests {
             w: 100,
             h: 100,
             color: Color::rgba(0, 255, 0, 255),
-            node_id: None,
         });
         let before = dl.len();
         dl.optimize();

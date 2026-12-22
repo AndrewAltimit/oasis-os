@@ -67,8 +67,6 @@ struct RecordContext<'a> {
     clip_rect: Option<Rect>,
     /// When true, text overflowing the clip rect gets "..." appended.
     text_overflow_ellipsis: bool,
-    /// Current DOM node being recorded (for hover color patching).
-    current_node: Option<NodeId>,
     /// DOM node id with keyboard focus, used to draw a caret in
     /// focused `<input>` / `<textarea>` form controls.
     focused_node: Option<NodeId>,
@@ -144,7 +142,6 @@ pub fn record(
         sticky: None,
         clip_rect: None,
         text_overflow_ellipsis: false,
-        current_node: None,
         focused_node: viewport.focused_node,
         counter_styles: viewport.counter_styles.clone(),
         transform: AffineTransform2D::identity(),
@@ -285,12 +282,6 @@ fn record_box(
     // An off-screen box that survived culling is only visited for its
     // overflowing descendants; it paints nothing of its own.
     let is_visible = layout_box.style.visibility == Visibility::Visible && !offscreen;
-
-    // Track the current DOM node for hover color patching.
-    let prev_node = ctx.current_node;
-    if layout_box.node.is_some() {
-        ctx.current_node = layout_box.node;
-    }
 
     // Track link entry.
     let entered_link = if let Some(node_id) = layout_box.node {
@@ -594,9 +585,6 @@ fn record_box(
     if is_sticky {
         dl.push(DisplayItem::PopSticky);
     }
-
-    // Restore the previous DOM node context.
-    ctx.current_node = prev_node;
 
     // Record link hit region.
     if let Some((ref href, link_node)) = ctx.current_link {

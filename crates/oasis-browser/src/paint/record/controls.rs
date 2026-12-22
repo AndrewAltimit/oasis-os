@@ -30,7 +30,6 @@ pub(super) fn record_text_input(
             h,
             radius: style.border_radius.max_radius() as u16,
             color: bg,
-            node_id: None,
         });
     } else {
         dl.push(DisplayItem::FillRect {
@@ -39,7 +38,6 @@ pub(super) fn record_text_input(
             w,
             h,
             color: bg,
-            node_id: None,
         });
     }
     let has_css_border = style.border_top_style != BorderStyle::None;
@@ -51,7 +49,6 @@ pub(super) fn record_text_input(
             w,
             h: bw,
             color: style.border_top_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -59,7 +56,6 @@ pub(super) fn record_text_input(
             w,
             h: bw,
             color: style.border_bottom_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -67,7 +63,6 @@ pub(super) fn record_text_input(
             w: bw,
             h,
             color: style.border_left_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: x + w as i32 - bw as i32,
@@ -75,7 +70,6 @@ pub(super) fn record_text_input(
             w: bw,
             h,
             color: style.border_right_color,
-            node_id: None,
         });
     } else {
         let dark = Color::rgb(118, 118, 118);
@@ -86,7 +80,6 @@ pub(super) fn record_text_input(
             w,
             h: 1,
             color: dark,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -94,7 +87,6 @@ pub(super) fn record_text_input(
             w: 1,
             h,
             color: dark,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -102,7 +94,6 @@ pub(super) fn record_text_input(
             w,
             h: 1,
             color: light,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: x + w as i32 - 1,
@@ -110,7 +101,6 @@ pub(super) fn record_text_input(
             w: 1,
             h,
             color: light,
-            node_id: None,
         });
     }
     let font_size = style.font_size as u16;
@@ -136,7 +126,6 @@ pub(super) fn record_text_input(
             bold: false,
             italic: false,
             width: value_w,
-            node_id: None,
             #[cfg(feature = "web-fonts")]
             web_font_id: None,
         });
@@ -151,7 +140,6 @@ pub(super) fn record_text_input(
             bold: false,
             italic: false,
             width: ph_w,
-            node_id: None,
             #[cfg(feature = "web-fonts")]
             web_font_id: None,
         });
@@ -171,7 +159,6 @@ pub(super) fn record_text_input(
                 w: 1,
                 h: caret_h,
                 color: caret_color,
-                node_id: None,
             });
         }
     }
@@ -200,7 +187,6 @@ pub(super) fn record_checkbox(
         w,
         h,
         color: bg,
-        node_id: None,
     });
     // Border
     let bc = Color::rgb(118, 118, 118);
@@ -210,7 +196,6 @@ pub(super) fn record_checkbox(
         w,
         h: 1,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -218,7 +203,6 @@ pub(super) fn record_checkbox(
         w,
         h: 1,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -226,7 +210,6 @@ pub(super) fn record_checkbox(
         w: 1,
         h,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x: x + w as i32 - 1,
@@ -234,7 +217,6 @@ pub(super) fn record_checkbox(
         w: 1,
         h,
         color: bc,
-        node_id: None,
     });
     // Checkmark when checked. If the box is filled with `accent-color`
     // we draw the check in white for contrast; otherwise the check
@@ -253,7 +235,6 @@ pub(super) fn record_checkbox(
                 w: 1,
                 h: 1,
                 color: ck,
-                node_id: None,
             });
         }
         // Long leg of checkmark
@@ -264,7 +245,6 @@ pub(super) fn record_checkbox(
                 w: 1,
                 h: 1,
                 color: ck,
-                node_id: None,
             });
         }
     }
@@ -288,7 +268,6 @@ pub(super) fn record_radio_button(
         h,
         radius,
         color: Color::rgb(255, 255, 255),
-        node_id: None,
     });
     // Border edges for circle approximation
     let bc = Color::rgb(118, 118, 118);
@@ -298,7 +277,6 @@ pub(super) fn record_radio_button(
         w: w - 4,
         h: 1,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x: x + 2,
@@ -306,7 +284,6 @@ pub(super) fn record_radio_button(
         w: w - 4,
         h: 1,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -314,7 +291,6 @@ pub(super) fn record_radio_button(
         w: 1,
         h: h - 4,
         color: bc,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x: x + w as i32 - 1,
@@ -322,7 +298,6 @@ pub(super) fn record_radio_button(
         w: 1,
         h: h - 4,
         color: bc,
-        node_id: None,
     });
     // Corner pixels
     for &(dx, dy) in &[
@@ -337,7 +312,6 @@ pub(super) fn record_radio_button(
             w: 1,
             h: 1,
             color: bc,
-            node_id: None,
         });
     }
     // Inner dot when checked. Take `accent-color` if the author set it,
@@ -354,7 +328,6 @@ pub(super) fn record_radio_button(
                 w: dw,
                 h: dh,
                 color: dot,
-                node_id: None,
             });
         }
     }
@@ -384,7 +357,6 @@ pub(super) fn record_textarea(
         w,
         h,
         color: bg,
-        node_id: None,
     });
     // Border: 3D inset
     let dark = Color::rgb(118, 118, 118);
@@ -395,7 +367,6 @@ pub(super) fn record_textarea(
         w,
         h: 1,
         color: dark,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -403,7 +374,6 @@ pub(super) fn record_textarea(
         w: 1,
         h,
         color: dark,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -411,7 +381,6 @@ pub(super) fn record_textarea(
         w,
         h: 1,
         color: light,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x: x + w as i32 - 1,
@@ -419,7 +388,6 @@ pub(super) fn record_textarea(
         w: 1,
         h,
         color: light,
-        node_id: None,
     });
     // Text content
     let font_size = style.font_size as u16;
@@ -458,7 +426,6 @@ pub(super) fn record_textarea(
                     bold: false,
                     italic: false,
                     width: lw,
-                    node_id: None,
                     #[cfg(feature = "web-fonts")]
                     web_font_id: None,
                 });
@@ -489,7 +456,6 @@ pub(super) fn record_textarea(
                 w: 1,
                 h: caret_h,
                 color: caret_color,
-                node_id: None,
             });
         }
     }
@@ -519,7 +485,6 @@ pub(super) fn record_select_box(
         w,
         h,
         color: bg,
-        node_id: None,
     });
     let border_color = Color::rgb(118, 118, 118);
     dl.push(DisplayItem::FillRect {
@@ -528,7 +493,6 @@ pub(super) fn record_select_box(
         w,
         h: 1,
         color: border_color,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -536,7 +500,6 @@ pub(super) fn record_select_box(
         w,
         h: 1,
         color: border_color,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x,
@@ -544,7 +507,6 @@ pub(super) fn record_select_box(
         w: 1,
         h,
         color: border_color,
-        node_id: None,
     });
     dl.push(DisplayItem::FillRect {
         x: x + w as i32 - 1,
@@ -552,7 +514,6 @@ pub(super) fn record_select_box(
         w: 1,
         h,
         color: border_color,
-        node_id: None,
     });
     let font_size = style.font_size as u16;
     let pad_top = ((h as i32 - font_size as i32) / 2).max(1);
@@ -566,7 +527,6 @@ pub(super) fn record_select_box(
         bold: false,
         italic: false,
         width: label_w,
-        node_id: None,
         #[cfg(feature = "web-fonts")]
         web_font_id: None,
     });
@@ -580,7 +540,6 @@ pub(super) fn record_select_box(
         bold: false,
         italic: false,
         width: arrow_w,
-        node_id: None,
         #[cfg(feature = "web-fonts")]
         web_font_id: None,
     });
@@ -594,7 +553,6 @@ pub(super) fn record_select_box(
             w,
             h: dropdown_h,
             color: Color::rgb(255, 255, 255),
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -602,7 +560,6 @@ pub(super) fn record_select_box(
             w,
             h: 1,
             color: border_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -610,7 +567,6 @@ pub(super) fn record_select_box(
             w,
             h: 1,
             color: border_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -618,7 +574,6 @@ pub(super) fn record_select_box(
             w: 1,
             h: dropdown_h,
             color: border_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: x + w as i32 - 1,
@@ -626,7 +581,6 @@ pub(super) fn record_select_box(
             w: 1,
             h: dropdown_h,
             color: border_color,
-            node_id: None,
         });
         for (i, opt_label) in options.iter().enumerate() {
             let oy = dy + i as i32 * line_h as i32;
@@ -638,7 +592,6 @@ pub(super) fn record_select_box(
                     w: w.saturating_sub(2),
                     h: line_h,
                     color: Color::rgb(51, 122, 183),
-                    node_id: None,
                 });
             }
             let text_color = if is_selected {
@@ -656,7 +609,6 @@ pub(super) fn record_select_box(
                 bold: false,
                 italic: false,
                 width: opt_w,
-                node_id: None,
                 #[cfg(feature = "web-fonts")]
                 web_font_id: None,
             });
@@ -687,7 +639,6 @@ pub(super) fn record_submit_button(
             h,
             radius: style.border_radius.max_radius() as u16,
             color: bg,
-            node_id: None,
         });
     } else {
         dl.push(DisplayItem::FillRect {
@@ -696,7 +647,6 @@ pub(super) fn record_submit_button(
             w,
             h,
             color: bg,
-            node_id: None,
         });
     }
     let has_css_border = style.border_top_style != BorderStyle::None;
@@ -708,7 +658,6 @@ pub(super) fn record_submit_button(
             w,
             h: bw,
             color: style.border_top_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -716,7 +665,6 @@ pub(super) fn record_submit_button(
             w,
             h: bw,
             color: style.border_bottom_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -724,7 +672,6 @@ pub(super) fn record_submit_button(
             w: bw,
             h,
             color: style.border_left_color,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: x + w as i32 - bw as i32,
@@ -732,7 +679,6 @@ pub(super) fn record_submit_button(
             w: bw,
             h,
             color: style.border_right_color,
-            node_id: None,
         });
     } else {
         let light = Color::rgb(255, 255, 255);
@@ -743,7 +689,6 @@ pub(super) fn record_submit_button(
             w,
             h: 1,
             color: light,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -751,7 +696,6 @@ pub(super) fn record_submit_button(
             w: 1,
             h,
             color: light,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x,
@@ -759,7 +703,6 @@ pub(super) fn record_submit_button(
             w,
             h: 1,
             color: dark,
-            node_id: None,
         });
         dl.push(DisplayItem::FillRect {
             x: x + w as i32 - 1,
@@ -767,7 +710,6 @@ pub(super) fn record_submit_button(
             w: 1,
             h,
             color: dark,
-            node_id: None,
         });
     }
     let font_size = style.font_size as u16;
@@ -783,7 +725,6 @@ pub(super) fn record_submit_button(
         bold: false,
         italic: false,
         width: text_w,
-        node_id: None,
         #[cfg(feature = "web-fonts")]
         web_font_id: None,
     });

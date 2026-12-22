@@ -61,6 +61,13 @@ impl Screen {
             .unwrap_or_else(|| panic!("no box for #{id}"))
     }
 
+    fn hover(&mut self, x: i32, y: i32) {
+        let y = y + self.browser.config.url_bar_height as i32;
+        let hover = InputEvent::CursorMove { x, y };
+        self.browser.handle_input(&hover, &self.vfs);
+        self.paint();
+    }
+
     fn click(&mut self, x: i32, y: i32) {
         let y = y + self.browser.config.url_bar_height as i32;
         let click = InputEvent::PointerClick { x, y };
@@ -247,4 +254,22 @@ fn clicks_follow_sticky_boxes_and_nested_scrolling() {
         .insert(scroller, (0.0, 90.0));
     s.click(20, 48);
     assert_eq!(s.browser.focused_node, id_of(&s, "r"));
+}
+/// Hovering a link used to redraw the page without anything around it,
+/// and in the old colours.
+#[test]
+fn hover_repaints_the_page_in_the_new_colours() {
+    let mut s = screen(
+        "<style>body{margin:0} p{height:40px;margin:0} a{display:block;height:40px} \
+         p{background:#0f0} a{background:#00f} a:hover{background:#f00}\
+         .t{outline:0 solid;border:4px solid #0f0} .t:hover{border-color:#0ff}</style>\
+         <p>x</p><a href=1>y</a><p>z</p><a class=t href=2>w</a>",
+    );
+    let shown = |s: &Screen| [10, 50, 100, 122].map(|y| s.at(200, y));
+    assert_eq!(shown(&s), [GREEN, BLUE, GREEN, GREEN]);
+    s.hover(200, 50);
+    assert_eq!(shown(&s), [GREEN, RED, GREEN, GREEN]);
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    s.hover(200, 130);
+    assert_eq!(shown(&s), [GREEN, BLUE, GREEN, CYAN]);
 }

@@ -67,7 +67,6 @@ pub(super) fn record_replaced(
                 w,
                 h: 1,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x,
@@ -75,7 +74,6 @@ pub(super) fn record_replaced(
                 w,
                 h: 1,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x,
@@ -83,7 +81,6 @@ pub(super) fn record_replaced(
                 w: 1,
                 h,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x: x + w as i32 - 1,
@@ -91,7 +88,6 @@ pub(super) fn record_replaced(
                 w: 1,
                 h,
                 color,
-                node_id: ctx.current_node,
             });
             // `×` is an icon: small, in the corner like real browsers'
             // broken-image chip. Alt text is meant to be read, so it
@@ -117,7 +113,6 @@ pub(super) fn record_replaced(
                 bold: false,
                 italic: false,
                 width: label_w,
-                node_id: ctx.current_node,
                 #[cfg(feature = "web-fonts")]
                 web_font_id: None,
             });
@@ -143,7 +138,6 @@ pub(super) fn record_replaced(
                     w,
                     h: 1,
                     color: Color::rgb(128, 128, 128),
-                    node_id: ctx.current_node,
                 });
             }
         },
