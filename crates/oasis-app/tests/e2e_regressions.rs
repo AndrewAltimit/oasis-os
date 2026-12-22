@@ -820,10 +820,19 @@ fn default_windows_fit_the_screen() {
                 w.frame
             );
             let (_, _, cw, ch) = w.content;
-            // Full default size, or shortened to fill the screen below
-            // the skin's top chrome (WindowManager::set_placement_insets).
+            // Clear of the bottom bar, which draws over windows and hid
+            // the terminal prompt and the apps' status lines.
+            let bar = h.state().active_theme.bottombar_height as i32;
             assert!(
-                cw >= 380 && (ch >= 220 || y + fh as i32 == sh as i32),
+                y + fh as i32 <= sh as i32 - bar,
+                "{skin}: {} frame {:?} under the bottom bar",
+                w.id,
+                w.frame
+            );
+            // Full default size, or shortened to fill the space between
+            // the bars (WindowManager::set_placement_insets).
+            assert!(
+                cw >= 380 && (ch >= 220 || y + fh as i32 == sh as i32 - bar),
                 "{skin}: {} content {:?}",
                 w.id,
                 w.content

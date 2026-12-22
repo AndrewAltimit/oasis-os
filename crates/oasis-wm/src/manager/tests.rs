@@ -874,8 +874,8 @@ fn cascaded_windows_stay_on_screen() {
 }
 
 /// With placement insets (status bar + tab row, bottom bar), cascaded
-/// windows open below the top chrome: above the bottom bar when they fit
-/// there, shortened when taller than the screen below the top chrome.
+/// windows open between the two, shortened when taller than that band. They
+/// run under the bottom bar only when the band is too small to be useful.
 #[test]
 fn cascaded_windows_respect_placement_insets() {
     let mut sdi = SdiRegistry::new();
@@ -900,12 +900,16 @@ fn cascaded_windows_respect_placement_insets() {
         assert!(win.y >= 42, "s{i} y={}", win.y);
         assert!(win.y + win.outer_h as i32 <= 272 - 24, "s{i} y={}", win.y);
     }
-    // Taller than 272 - 42: shortened to fit between the top chrome and
-    // the screen bottom.
+    // Taller than the band: shortened to fill it.
     wm.create_window(&cfg("tall", 260), &mut sdi).unwrap();
     let win = wm.get_window("tall").unwrap();
     assert_eq!(win.y, 42);
-    assert_eq!(win.y + win.outer_h as i32, 272);
+    assert_eq!(win.y + win.outer_h as i32, 272 - 24);
+    // No useful height above a huge bottom bar: under it instead.
+    wm.set_placement_insets(42, 120);
+    wm.create_window(&cfg("under", 260), &mut sdi).unwrap();
+    let win = wm.get_window("under").unwrap();
+    assert_eq!((win.y, win.y + win.outer_h as i32), (42, 272));
     // Explicit positions are left alone.
     let mut explicit = cfg("explicit", 100);
     explicit.x = Some(5);

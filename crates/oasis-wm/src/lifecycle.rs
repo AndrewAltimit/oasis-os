@@ -377,19 +377,24 @@ impl WindowManager {
     /// not push the frame past the right edge: pull it back, or to the
     /// left edge when it is wider than the screen. Vertically the window
     /// opens below the host's top chrome ([`Self::placement_insets`]: the
-    /// status bar and a skin's tab row) and, when it fits, above the bottom
-    /// bar; one taller than the screen below the top chrome is shortened
-    /// to fit (at 480x272 a default-size window is nearly as tall as the
-    /// screen). Without room for even [`MIN_PLACED_CONTENT_H`] it falls
-    /// back to the whole screen.
+    /// status bar and a skin's tab row) and above the bottom bar, which
+    /// draws over windows; a taller one is shortened to fit between them
+    /// (at 480x272 a default-size window is nearly as tall as the screen).
+    /// Where that leaves less than [`MIN_PLACED_CONTENT_H`] the window may
+    /// run under the bottom bar, and failing that use the whole screen.
     fn place_cascaded(&self, mut window: Window, config: &WindowConfig) -> Window {
         let (top, bottom) = self.placement_insets();
         let screen_h = self.screen_h;
         let room = screen_h.saturating_sub(top);
-        if window.outer_h > room {
+        let band = room.saturating_sub(bottom);
+        if window.outer_h > band {
             let chrome = window.outer_h.saturating_sub(config.height);
-            let fitted_h = room.saturating_sub(chrome);
-            if fitted_h >= MIN_PLACED_CONTENT_H.min(config.height) {
+            let min_h = MIN_PLACED_CONTENT_H.min(config.height);
+            let fitted_h = [band, room]
+                .map(|space| space.saturating_sub(chrome).min(config.height))
+                .into_iter()
+                .find(|&h| h >= min_h);
+            if let Some(fitted_h) = fitted_h {
                 let fitted = WindowConfig {
                     height: fitted_h,
                     ..config.clone()
@@ -399,9 +404,7 @@ impl WindowManager {
         }
         window.x = fit_on_screen(window.x, window.outer_w, self.screen_w);
         window.y = if window.outer_h <= room {
-            // Above the bottom bar when the band holds the window, else
-            // overlapping it (the bars draw over windows).
-            let band_end = if window.outer_h <= room.saturating_sub(bottom) {
+            let band_end = if window.outer_h <= band {
                 screen_h - bottom
             } else {
                 screen_h
