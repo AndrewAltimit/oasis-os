@@ -100,7 +100,7 @@ impl ComputedStyle {
             // -- Display ------------------------------------------------
             "display" => {
                 if let Some(kw) = as_keyword(value) {
-                    self.display = match kw {
+                    let display = match kw {
                         "block" => Display::Block,
                         "inline" => Display::Inline,
                         "inline-block" => Display::InlineBlock,
@@ -113,10 +113,12 @@ impl ComputedStyle {
                         "grid" => Display::Grid,
                         "inline-grid" => Display::InlineGrid,
                         "none" => Display::None,
-                        // -webkit-box is used with -webkit-line-clamp
+                        // Only seen in the `-webkit-line-clamp` idiom.
                         "-webkit-box" => Display::Block,
                         _ => return,
                     };
+                    self.display = display;
+                    self.webkit_box = kw == "-webkit-box";
                 }
             },
             "visibility" => {
@@ -1313,12 +1315,14 @@ impl ComputedStyle {
                     self.line_clamp = *n as u32;
                 } else if let Some("none") = as_keyword(value) {
                     self.line_clamp = 0;
+                } else {
+                    return;
                 }
+                self.line_clamp_prefixed = property.starts_with('-');
             },
-            // Also recognize -webkit-box-orient for line-clamp compatibility
-            "-webkit-box-orient" => {
-                // Accepted but no separate field needed — line_clamp is sufficient.
-            },
+            // Accepted for the idiom's sake; a clamped box always stacks
+            // its content vertically.
+            "-webkit-box-orient" => {},
 
             // -- Accent color ---------------------------------------------
             "accent-color" => {

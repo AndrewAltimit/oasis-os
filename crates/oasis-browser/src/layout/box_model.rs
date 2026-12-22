@@ -3,8 +3,9 @@
 //! Defines rectangles, edge sizes, dimensions, box types, and the layout
 //! tree data structures used by block and inline layout algorithms.
 
-use super::block::{clamp_size, content_limit};
-use crate::css::values::{ComputedStyle, Dimension, Float, Overflow, Position};
+use super::block::{clamp_size, content_limit, is_out_of_flow};
+use super::float::FIT_EPSILON;
+use crate::css::values::{ComputedStyle, Dimension, Display, Float, Overflow, Position};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
 use oasis_types::backend::TextureId;
@@ -485,6 +486,21 @@ impl LayoutBox {
 
     /// Returns true if this box is a block-level box.
     pub fn is_block_level(&self) -> bool {
+        if let BoxType::Replaced(content) = &self.box_type {
+            // (`<br>` breaks a line whatever its `display`.)
+            return match content {
+                ReplacedContent::HorizontalRule => true,
+                ReplacedContent::LineBreak => false,
+                _ => matches!(
+                    self.style.display,
+                    Display::Block
+                        | Display::ListItem
+                        | Display::Flex
+                        | Display::Grid
+                        | Display::Table
+                ),
+            };
+        }
         matches!(
             self.box_type,
             BoxType::Block
@@ -493,8 +509,31 @@ impl LayoutBox {
                 | BoxType::ListItem { .. }
                 | BoxType::TableWrapper
                 | BoxType::Anonymous
-                | BoxType::Replaced(ReplacedContent::HorizontalRule)
         )
+    }
+
+    /// Whether the box lays its children out in lines. The tree builder
+    /// does not mix the two kinds: beside a block, inline content is
+    /// wrapped in an anonymous box, with the floats in the middle of it.
+    pub(crate) fn holds_inline_content(&self) -> bool {
+        // (After a layout the children are line fragments, or nothing.)
+        self.inline_source.is_some()
+            || self
+                .children
+                .iter()
+                .any(|c| !c.is_block_level() && c.style.float == Float::None)
+    }
+
+    /// Whether the box is a block that takes part in normal flow: neither
+    /// a float nor absolutely positioned.
+    pub(crate) fn is_in_flow_block(&self) -> bool {
+        self.is_block_level() && !self.takes_no_space()
+    }
+
+    /// Whether the box takes no height in its parent: floats and
+    /// absolutely positioned blocks.
+    pub(crate) fn takes_no_space(&self) -> bool {
+        self.style.float != Float::None || is_out_of_flow(self)
     }
 
     /// Returns true if this box is inline-level.
@@ -727,17 +766,22 @@ impl LineBox {
     /// room, so a line exactly as wide as its text holds it. (Asked for
     /// only when that decides.)
     pub fn fits(&mut self, fragment: &InlineFragment, spaces: impl FnOnce() -> (f32, f32)) -> bool {
-        // Slack for a width that went through a few f32 roundings since
-        // it was measured from the same fragments (shrink-to-fit).
-        const EPSILON: f32 = 0.05;
         let end = self.filled - self.lead + fragment.width();
-        let limit = self.width + EPSILON;
+        // (Slack for a width that went through a few f32 roundings since
+        // it was measured from the same fragments: shrink-to-fit.)
+        let limit = self.width + FIT_EPSILON;
         if self.fragments.is_empty() {
             self.lead = spaces().0;
         } else if end > limit && end - spaces().1 > limit {
             return false;
         }
         true
+    }
+
+    /// Whether a float `width` wide fits beside what the line holds, less
+    /// the collapsible space `trail` it ends in.
+    pub(super) fn has_room(&self, width: f32, trail: f32) -> bool {
+        self.filled - self.lead - trail + width <= self.width + FIT_EPSILON
     }
 
     /// Add a fragment at the end of the line.
@@ -771,6 +815,11 @@ pub enum InlineFragment {
         style: ComputedStyle,
         node: Option<NodeId>,
     },
+    /// A float or an absolutely positioned block among the inline
+    /// content. It is never put on a line: line breaking places it.
+    OutOfFlow {
+        layout_box: Box<LayoutBox>,
+    },
 }
 
 impl InlineFragment {
@@ -782,6 +831,7 @@ impl InlineFragment {
             InlineFragment::ReplacedInline { width, style, .. } => {
                 *width + super::inline::inline_margins(style).horizontal()
             },
+            InlineFragment::OutOfFlow { .. } => 0.0,
         }
     }
 
@@ -794,6 +844,7 @@ impl InlineFragment {
             InlineFragment::ReplacedInline { height, style, .. } => {
                 *height + super::inline::inline_margins(style).vertical()
             },
+            InlineFragment::OutOfFlow { .. } => 0.0,
         }
     }
 }

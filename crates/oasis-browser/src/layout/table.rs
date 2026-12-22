@@ -10,7 +10,6 @@ use std::borrow::BorrowMut;
 
 use super::block::{TextMeasurer, make_anonymous_block};
 use super::box_model::*;
-use super::float::FloatContext;
 use super::intrinsic;
 use crate::css::values::{
     BorderCollapse, BoxSizing, ComputedStyle, Dimension, Display, Float, VerticalAlign,
@@ -795,9 +794,8 @@ fn layout_cell_content(
     cell_box.dimensions.content.x = 0.0;
     cell_box.dimensions.content.y = 0.0;
     cell_box.dimensions.content.height = 0.0;
-    let mut floats = FloatContext::new();
-    super::block::layout_block_children(cell_box, &mut floats, true, measurer);
-    super::block::calculate_auto_height(cell_box, floats.bottom());
+    let extent = super::block::layout_own_flow(cell_box, true, measurer);
+    super::block::calculate_auto_height(cell_box, extent);
     let content_height = cell_box.dimensions.content.height;
 
     // Use explicit height if specified and larger.

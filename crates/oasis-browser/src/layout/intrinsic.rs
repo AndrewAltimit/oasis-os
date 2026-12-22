@@ -146,7 +146,7 @@ pub(crate) fn fit_content(b: &mut LayoutBox, available: f32, measurer: &dyn Text
 fn compute_content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> IntrinsicWidths {
     match &b.box_type {
         BoxType::Replaced(r) => {
-            let w = replaced_used_size(r, &b.style, None, None, None).0;
+            let w = replaced_used_size(r, &b.style, None, (None, None), (0.0, 0.0)).0;
             return IntrinsicWidths { min: w, max: w };
         },
         BoxType::Grid => return super::grid::intrinsic_widths(b, measurer),
@@ -165,11 +165,7 @@ fn compute_content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> Int
         add_text(&mut lines, text, &b.style, mode, measurer);
         return lines.finish(mode);
     }
-    let w = if b.inline_source.is_none()
-        && b.children
-            .iter()
-            .any(|c| c.is_block_level() || c.style.float != Float::None)
-    {
+    let w = if !b.holds_inline_content() {
         block_flow_widths(b, measurer)
     } else {
         // Measure the original inline content, not the line fragments an
@@ -381,6 +377,15 @@ fn add_inline_children(
     measurer: &dyn TextMeasurer,
 ) {
     for c in children {
+        if c.is_block_level() && is_out_of_flow(c) {
+            continue;
+        }
+        if c.style.float != Float::None {
+            // Sits beside the line it occurs in.
+            let w = contribution(c, measurer);
+            lines.push(w.max, w.min, lines.trailing_space);
+            continue;
+        }
         match &c.box_type {
             BoxType::Inline => {
                 if let Some(text) = &c.text {

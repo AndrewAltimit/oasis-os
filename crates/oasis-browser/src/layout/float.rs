@@ -84,6 +84,39 @@ pub struct FloatContext {
     last_top: Option<f32>,
     /// Bottom edge of the lowest float.
     bottom: Option<f32>,
+    /// The line limit of the box that establishes the context, when it
+    /// has one.
+    pub(super) clamp: Option<LineClamp>,
+}
+
+/// Progress of a `line-clamp` through the lines of its box, which may be
+/// spread over nested blocks.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LineClamp {
+    /// Lines that may still be shown.
+    pub left: u32,
+    /// Whether the last line shown ends in an ellipsis although its own
+    /// paragraph ends there: found out by an earlier layout that ran into
+    /// more lines after it.
+    pub force_ellipsis: bool,
+    /// Bottom edge of the last line shown, once `left` is 0.
+    pub bottom: f32,
+    /// Whether lines were left out.
+    pub overflowed: bool,
+    /// Whether the ellipsis is in place.
+    pub ellipsized: bool,
+}
+
+impl LineClamp {
+    pub fn new(lines: u32) -> Self {
+        Self {
+            left: lines,
+            force_ellipsis: false,
+            bottom: 0.0,
+            overflowed: false,
+            ellipsized: false,
+        }
+    }
 }
 
 /// Slack when testing whether a box fits beside floats, for widths that

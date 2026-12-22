@@ -34,7 +34,7 @@
 //! as wide as the container, not as their line.
 
 use super::block::{
-    TextMeasurer, calculate_block_height, clamp_size, content_limit, is_out_of_flow,
+    ContentExtent, TextMeasurer, calculate_block_height, clamp_size, content_limit, is_out_of_flow,
     layout_contained, layout_out_of_flow, offset_descendant, resolve_edge_sizes,
 };
 use super::box_model::*;
@@ -83,7 +83,7 @@ pub(super) fn layout_item(
     if same_content && !height_affects_content(child) {
         // Same lines, same children: only the box itself changes height.
         if height.is_some() {
-            calculate_block_height(child, None, None);
+            calculate_block_height(child, None, ContentExtent::default());
             return;
         }
         if let Some(auto) = child.sizing.auto_height

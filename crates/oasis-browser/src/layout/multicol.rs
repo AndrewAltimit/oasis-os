@@ -15,7 +15,7 @@ use crate::css::values::Dimension;
 /// columns to balance total height.
 ///
 /// Returns `false`, laying nothing out, when the box resolves to a
-/// single column (or has no children): the caller then runs normal
+/// single column (or holds text): the caller then runs normal
 /// block layout. (It used to return without laying out the children at
 /// all, so a one-column multicol box rendered empty at 0 px tall.)
 pub fn layout_multicol(
@@ -34,16 +34,22 @@ pub fn layout_multicol(
         container.style.column_gap,
     );
 
-    // An earlier layout in a single column left line fragments in
-    // `children`; distribute the original boxes.
+    // An earlier layout in lines left line fragments in `children`;
+    // distribute the original boxes.
     if num_cols > 1
         && let Some(source) = container.inline_source.take()
     {
         container.children = *source;
     }
 
-    if num_cols <= 1 || container.children.is_empty() {
-        // Fall back to normal block layout.
+    // Only whole boxes are distributed (blocks, inline-blocks). Lines are
+    // not: a box of text keeps one column of full width (as a box of its
+    // own, each text run would be one overflowing line of no height).
+    let is_text = |c: &LayoutBox| {
+        matches!(c.box_type, BoxType::Inline)
+            && c.text.as_deref().is_none_or(|t| !t.trim().is_empty())
+    };
+    if num_cols <= 1 || container.children.is_empty() || container.children.iter().any(is_text) {
         return false;
     }
 

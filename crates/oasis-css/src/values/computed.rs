@@ -268,8 +268,14 @@ pub struct ComputedStyle {
     pub appearance: Appearance,
 
     // -- Line clamp ----------------------------------------------------
-    /// Number of lines to clamp to, or 0 for no clamping.
+    /// Number of lines to clamp to, or 0 for no clamping. Layout asks
+    /// [`clamped_lines`](Self::clamped_lines).
     pub line_clamp: u32,
+    /// Whether `line_clamp` came from `-webkit-line-clamp`, which only
+    /// applies to a `display: -webkit-box`.
+    pub line_clamp_prefixed: bool,
+    /// Whether `display` is `-webkit-box` (laid out as a block).
+    pub webkit_box: bool,
 
     // -- Accent / caret colors -----------------------------------------
     pub accent_color: Option<Color>,
@@ -588,6 +594,8 @@ impl Default for ComputedStyle {
 
             appearance: Appearance::Auto,
             line_clamp: 0,
+            line_clamp_prefixed: false,
+            webkit_box: false,
             accent_color: None,
             caret_color: None,
             color_scheme: ColorScheme::Normal,
@@ -651,6 +659,13 @@ impl Default for ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// How many lines of its content the box shows (`line-clamp`), if it
+    /// is limited.
+    pub fn clamped_lines(&self) -> Option<u32> {
+        let applies = self.webkit_box || !self.line_clamp_prefixed;
+        (self.line_clamp > 0 && applies).then_some(self.line_clamp)
+    }
+
     /// Whether this element's `color-scheme` resolves to dark mode.
     /// Used by `light-dark()` to pick the dark argument.
     pub fn is_dark_scheme(&self) -> bool {

@@ -644,3 +644,234 @@ fn absolute_children_take_no_space() {
     assert_eq!(p.rect("flex")[0], 0);
     assert_eq!(p.rect("grid")[0], 0);
 }
+
+// -------------------------------------------------------------------
+// line-clamp
+// -------------------------------------------------------------------
+
+/// The lines of text under `#id`, words joined, top to bottom.
+fn lines(p: &Page, id: &str) -> Vec<String> {
+    let mut words = p.text(id);
+    words.sort_by(|(a, _), (b, _)| (a.y, a.x).partial_cmp(&(b.y, b.x)).expect("finite"));
+    let mut out: Vec<(f32, String)> = Vec::new();
+    for (r, t) in words {
+        match out.last_mut() {
+            Some((y, line)) if (*y - r.y).abs() < 1.0 => line.push_str(&t),
+            _ => out.push((r.y, t)),
+        }
+    }
+    out.into_iter()
+        .map(|(_, l)| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+const CLAMP2: &str = "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;\
+                      overflow:hidden";
+
+#[test]
+fn line_clamp_keeps_the_lines_and_ends_in_an_ellipsis() {
+    let p = page(&format!(
+        "<div id=free style='width:200px'>{WORDS}</div>\
+         <div id=clamped style='width:200px;{CLAMP2}'>{WORDS}</div>\
+         <div id=standard style='width:200px;line-clamp:2'>{WORDS}</div>\
+         <div id=short style='width:200px;{CLAMP2}'>one</div>"
+    ));
+    let free = lines(&p, "free");
+    assert!(free.len() > 3, "{free:?}");
+    let line_h = p.rect("short")[3];
+    for id in ["clamped", "standard"] {
+        let clamped = lines(&p, id);
+        assert_eq!(clamped.len(), 2, "#{id} {clamped:?}");
+        assert_eq!(clamped[0], free[0], "#{id}");
+        let kept = clamped[1].strip_suffix('\u{2026}').expect("ellipsis");
+        assert!(!kept.is_empty() && free[1].starts_with(kept), "{clamped:?}");
+        assert_eq!(p.rect(id)[3], 2 * line_h, "#{id} is two lines tall");
+        for (r, t) in p.text(id) {
+            assert!(r.x + r.width <= 200.5, "{t:?} {r:?} overflows");
+        }
+    }
+    assert_eq!(lines(&p, "short"), ["one"], "nothing hidden, no ellipsis");
+}
+
+/// `-webkit-line-clamp` does nothing without `display: -webkit-box`.
+#[test]
+fn prefixed_line_clamp_needs_the_webkit_box() {
+    let p = page(&format!(
+        "<div id=a style='width:200px;-webkit-line-clamp:2'>{WORDS}</div>\
+         <div id=b style='width:200px;{CLAMP2};display:block'>{WORDS}</div>"
+    ));
+    for id in ["a", "b"] {
+        let all = lines(&p, id);
+        assert!(all.len() > 3, "#{id} {all:?}");
+        assert!(all.iter().all(|l| !l.contains('\u{2026}')), "#{id} {all:?}");
+    }
+}
+
+/// Lines are counted across child blocks, and a clamp that falls at the
+/// end of a paragraph still shows that more follows.
+#[test]
+fn line_clamp_counts_across_blocks() {
+    let p = page(
+        "<div id=c style='width:200px;line-clamp:2'><p style='margin:0'>first</p>\
+         <p style='margin:0'>second</p><p id=hidden style='margin:0'>third</p></div>\
+         <div id=next>next</div>",
+    );
+    let c = p.rect("c");
+    assert_eq!(p.rect("next")[1], c[1] + c[3]);
+    let all = lines(&p, "c");
+    assert_eq!(all[..2], ["first", "second\u{2026}"], "{all:?}");
+    assert_eq!(c[3], 2 * p.rect("next")[3]);
+}
+
+// -------------------------------------------------------------------
+// Blocks inside inline content
+// -------------------------------------------------------------------
+
+/// CSS 2.1 9.2.1.1: the block takes its own lines, the inline content
+/// before and after it lays out above and below.
+#[test]
+fn block_in_inline_splits_the_inline() {
+    let p = page(
+        "<div id=all>AA <b>before <div id=block style='height:20px'>inside</div> after</b> \
+         tail</div>",
+    );
+    let block = p.rect("block");
+    assert_eq!((block[0], block[2], block[3]), (0, 480, 20), "full width");
+    let y = |word: &str| {
+        let all = p.text("all");
+        let (r, _) = all.iter().find(|(_, t)| t.trim() == word).expect(word);
+        r.y
+    };
+    assert_eq!(y("AA"), y("before"));
+    assert!(y("before") < block[1] as f32);
+    assert!(y("after") >= (block[1] + 20) as f32);
+    assert_eq!(y("after"), y("tail"));
+}
+
+#[test]
+fn table_in_inline_keeps_its_cells() {
+    let p = page("<u><i><table><tr><td id=a>one<td id=b>two<tr><td id=c>three</table></i></u>");
+    let (a, b, c) = (p.border("a"), p.border("b"), p.border("c"));
+    assert_eq!(a.y, b.y);
+    assert!(b.x >= a.x + a.width);
+    assert!(c.y >= a.y + a.height);
+}
+
+/// A block split out of a flex child's inline content stays in the item.
+#[test]
+fn block_in_an_inline_flex_child_stays_in_its_item() {
+    let p = page(
+        "<div style='display:flex'><span>top<div id=in>block</div></span>\
+         <span id=second>second</span></div>",
+    );
+    assert_eq!(p.rect("in")[0], 0);
+    assert!(p.rect("in")[1] > 0, "below the text before it");
+    assert_eq!(p.rect("second")[1], 0, "next item is beside, not below");
+}
+
+/// A block inside a link is still part of the link.
+#[test]
+fn block_in_a_link_is_clickable() {
+    let p = page("<a id=link href='vfs://next'>x<div id=card style='height:30px'>card</div></a>");
+    let link = p.node("link");
+    let card = p.text("card")[0].0;
+    let root = p.0.layout_root.as_ref().expect("laid out");
+    let hit = root.hit_test(card.x + 2.0, card.y + 2.0).expect("hit");
+    let doc = p.0.document.as_ref().expect("document");
+    let mut node = Some(hit);
+    while let Some(n) = node
+        && n != link
+    {
+        node = doc.get(n).parent;
+    }
+    assert_eq!(node, Some(link));
+}
+
+// -------------------------------------------------------------------
+// Floats inside a line, block-level replaced boxes
+// -------------------------------------------------------------------
+
+#[test]
+fn float_in_a_line_sits_beside_the_text_before_it() {
+    let p = page(
+        "<div id=box style='width:300px'>Title \
+         <span id=edit style='float:right;width:40px;height:10px'></span>more</div>",
+    );
+    assert_eq!(p.rect("edit"), [260, 0, 40, 10]);
+    assert!(
+        p.text("box")
+            .iter()
+            .all(|(r, _)| r.y == p.text("box")[0].0.y)
+    );
+}
+
+/// A left float moves the text that was already on its line.
+#[test]
+fn left_float_in_a_line_pushes_the_text_right() {
+    let p = page(
+        "<div id=box style='width:300px'>Title \
+         <span id=f style='float:left;width:40px;height:10px'></span>more</div>",
+    );
+    assert_eq!(p.rect("f")[..2], [0, 0]);
+    assert!(p.text("box").iter().all(|(r, _)| r.x >= 40.0));
+}
+
+#[test]
+fn float_that_does_not_fit_starts_below_the_line() {
+    let p = page(
+        "<div id=box style='width:100px'>Title \
+         <span id=f style='float:right;width:95px;height:10px'></span></div>",
+    );
+    let (title, f) = (p.text("box")[0].0, p.rect("f"));
+    assert_eq!(f[0], 5);
+    assert!(
+        f[1] as f32 >= title.y + title.height - 0.5,
+        "{f:?} {title:?}"
+    );
+}
+
+#[test]
+fn block_images_center_with_auto_margins() {
+    let p = page(
+        "<img id=c width=100 height=20 style='display:block;margin:0 auto'>\
+         <img id=l width=100 height=20 style='display:block;margin-left:auto'>\
+         <img id=pct height=20 style='display:block;width:50%;margin:5px auto'>\
+         <input id=i style='display:block;width:200px;margin:auto'>",
+    );
+    assert_eq!(p.rect("c"), [190, 0, 100, 20]);
+    assert_eq!(p.rect("l"), [380, 20, 100, 20]);
+    assert_eq!(p.rect("pct"), [120, 45, 240, 20]);
+    assert_eq!(p.rect("i")[0], 140);
+}
+
+#[test]
+fn block_image_sits_beside_a_float() {
+    let p = page(
+        "<div style='float:left;width:60px;height:50px'></div>\
+         <img id=i width=100 height=20 style='display:block'>",
+    );
+    assert_eq!(p.rect("i"), [60, 0, 100, 20]);
+}
+
+/// `box-sizing: border-box` sizes a block image or control edge to edge.
+#[test]
+fn block_replaced_border_box_width() {
+    let p = page(
+        "<div style='width:300px'><input id=i style='display:block;box-sizing:border-box;\
+         width:100%;padding:8px'><img id=m height=20 style='display:block;\
+         box-sizing:border-box;width:100px;padding:8px;border:2px solid'></div>",
+    );
+    assert_eq!(p.rect("i")[2], 300);
+    assert_eq!(p.rect("m")[2], 100);
+}
+
+/// Lines are not split over columns, but they wrap and take space.
+#[test]
+fn text_directly_in_a_multicol_box_wraps() {
+    let p = page(&format!(
+        "<div id=cols style='width:200px;columns:2'>{WORDS}</div>\
+         <div id=plain style='width:200px'>{WORDS}</div>"
+    ));
+    assert_eq!(p.rect("cols")[2..], p.rect("plain")[2..]);
+    assert_eq!(lines(&p, "cols"), lines(&p, "plain"));
+}
