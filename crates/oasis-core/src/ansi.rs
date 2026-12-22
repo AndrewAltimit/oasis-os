@@ -53,6 +53,20 @@ fn apply_sgr_param(param: &str) -> Option<Option<u8>> {
     }
 }
 
+/// The palette slot in effect after an SGR sequence with these `;`
+/// separated parameters.
+fn apply_sgr(params: &str, mut color: Option<u8>) -> Option<u8> {
+    if params.is_empty() {
+        return None; // ESC[m == full reset
+    }
+    for p in params.split(';') {
+        if let Some(new_state) = apply_sgr_param(p) {
+            color = new_state;
+        }
+    }
+    color
+}
+
 /// Parse a line into colored runs.
 ///
 /// Escape sequences are removed; the text between them is returned as
@@ -62,58 +76,22 @@ fn apply_sgr_param(param: &str) -> Option<Option<u8>> {
 pub fn parse_runs(line: &str) -> Vec<SgrRun<'_>> {
     let mut runs = Vec::new();
     let mut color: Option<u8> = None;
-    let bytes = line.as_bytes();
     let mut seg_start = 0usize;
-    let mut i = 0usize;
 
-    while i < bytes.len() {
-        if bytes[i] == 0x1b {
-            // Emit the text segment before this escape.
-            if i > seg_start {
-                runs.push(SgrRun {
-                    color,
-                    text: &line[seg_start..i],
-                });
-            }
-            // CSI sequence: ESC [ params 'm' (only SGR is recognized).
-            if i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-                let mut j = i + 2;
-                while j < bytes.len() && !bytes[j].is_ascii_alphabetic() {
-                    j += 1;
-                }
-                if j < bytes.len() {
-                    if bytes[j] == b'm' {
-                        let params = &line[i + 2..j];
-                        if params.is_empty() {
-                            color = None; // ESC[m == full reset
-                        } else {
-                            for p in params.split(';') {
-                                if let Some(new_state) = apply_sgr_param(p) {
-                                    color = new_state;
-                                }
-                            }
-                        }
-                    }
-                    // Skip the whole sequence (SGR or otherwise).
-                    i = j + 1;
-                } else {
-                    // Unterminated sequence: drop the rest of the line.
-                    i = bytes.len();
-                }
-            } else {
-                // Lone ESC (or ESC + non-'['): skip the ESC byte.
-                i += 1;
-                if i < bytes.len() {
-                    i += 1;
-                }
-            }
-            seg_start = i;
-        } else {
-            i += 1;
+    while let Some(n) = line[seg_start..].find('\u{1b}') {
+        let esc = seg_start + n;
+        if n > 0 {
+            runs.push(SgrRun {
+                color,
+                text: &line[seg_start..esc],
+            });
         }
+        let (len, next) = skip_escape(&line[esc..], color);
+        color = next;
+        seg_start = esc + len;
     }
 
-    if seg_start < bytes.len() {
+    if seg_start < line.len() {
         runs.push(SgrRun {
             color,
             text: &line[seg_start..],
@@ -138,6 +116,31 @@ pub fn strip_sgr(line: &str) -> String {
         out.push_str(run.text);
     }
     out
+}
+
+/// The SGR sequence selecting foreground palette slot `slot` (0-15).
+pub(crate) fn sgr(slot: u8) -> String {
+    let code = if slot < 8 { 30 + slot } else { 82 + slot };
+    format!("\u{1b}[{code}m")
+}
+
+/// Skip the escape sequence `text` starts with: its length in bytes and
+/// the palette slot in effect after it (`color` before it). Matches what
+/// [`parse_runs`] drops.
+pub(crate) fn skip_escape(text: &str, color: Option<u8>) -> (usize, Option<u8>) {
+    let Some(rest) = text.strip_prefix("\u{1b}[") else {
+        // A lone ESC swallows the character after it.
+        let next = text.chars().nth(1).map_or(0, char::len_utf8);
+        return (1 + next, color);
+    };
+    let Some(end) = rest.find(|c: char| c.is_ascii_alphabetic()) else {
+        return (text.len(), color);
+    };
+    let len = 2 + end + 1;
+    if rest.as_bytes()[end] != b'm' {
+        return (len, color);
+    }
+    (len, apply_sgr(&rest[..end], color))
 }
 
 /// Wrap `text` in the SGR sequence for a normal color code (30-37) or
@@ -238,6 +241,8 @@ mod tests {
         // ESC swallows the following byte (like a two-char sequence).
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "a");
+        // ... whole characters only (this used to panic).
+        assert_eq!(parse_runs("a\u{1b}\u{e9}b")[1].text, "b");
     }
 
     #[test]

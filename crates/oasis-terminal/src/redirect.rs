@@ -38,9 +38,6 @@ impl CommandRegistry {
         redirections: &Redirections<'_>,
         env: &mut Environment<'_>,
     ) -> Result<CommandOutput> {
-        if let Some(msg) = redirections.unsupported {
-            return Err(OasisError::Command(msg.into()));
-        }
         let targets = self.redirect_targets(redirections, env)?;
         env.stderr.clear();
         let result = self.run_with_stdin(cmd_part.trim(), targets.stdin, env);
@@ -115,6 +112,9 @@ impl CommandRegistry {
                 // No trailing newline, like every other text stream of
                 // this shell (`echo hi | cmd` reads "hi").
                 Some(self.redirect_target(raw, env)?)
+            },
+            Some(StdinSource::HereDoc(word)) => {
+                Some(self.expand_heredoc(&crate::heredoc::unquote(word), env)?)
             },
         };
         let files = redirections

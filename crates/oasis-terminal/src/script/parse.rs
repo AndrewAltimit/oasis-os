@@ -69,6 +69,9 @@ struct Parser {
     /// Suffix (and its line) found after the closing keyword of the
     /// compound command just parsed (see [`Node::Redirected`]).
     suffix: Option<(String, usize)>,
+    /// Parsing failed because the text ended inside a block: more lines
+    /// could complete it (see [`is_incomplete`]).
+    hit_end: bool,
 }
 
 impl Parser {
@@ -124,6 +127,7 @@ impl Parser {
         if self.take_keyword(kw) {
             Ok(())
         } else {
+            self.hit_end = self.pos >= self.stmts.len();
             Err(syntax_error(format_args!(
                 "{construct}: missing '{kw}' (line {})",
                 self.line()
@@ -197,6 +201,7 @@ impl Parser {
     fn parse_condition(&mut self, kw: &str, construct: &str) -> Result<Vec<Node>> {
         let cond = self.parse_block(&[kw])?;
         if cond.is_empty() {
+            self.hit_end = self.pos >= self.stmts.len();
             return Err(syntax_error(format_args!(
                 "{construct}: empty condition (line {})",
                 self.line()
@@ -295,6 +300,7 @@ impl Parser {
         let mut arms = Vec::new();
         loop {
             let Some(stmt) = self.stmts.get(self.pos) else {
+                self.hit_end = true;
                 return Err(syntax_error(format_args!(
                     "case: missing 'esac' (line {line})"
                 )));
@@ -338,6 +344,19 @@ fn stmt_line(stmts: &[Stmt], idx: usize) -> usize {
     stmts.get(idx).map_or(0, |s| s.line)
 }
 
+/// Whether `src` stops in the middle of an `if` / loop / `case` block, so
+/// that an interactive shell should ask for more lines.
+pub(crate) fn is_incomplete(src: &str) -> bool {
+    let mut parser = Parser {
+        stmts: super::split_statements(src),
+        pos: 0,
+        depth: 0,
+        suffix: None,
+        hit_end: false,
+    };
+    parser.parse_block(&[]).is_err() && parser.hit_end
+}
+
 /// Parse statements into a node tree.
 pub(crate) fn parse_script(stmts: Vec<Stmt>) -> Result<Vec<Node>> {
     let mut parser = Parser {
@@ -345,6 +364,7 @@ pub(crate) fn parse_script(stmts: Vec<Stmt>) -> Result<Vec<Node>> {
         pos: 0,
         depth: 0,
         suffix: None,
+        hit_end: false,
     };
     let nodes = parser.parse_block(&[])?;
     if let Some(word) = parser.peek_word() {

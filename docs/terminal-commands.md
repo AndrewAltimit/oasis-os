@@ -60,13 +60,20 @@ The terminal in `oasis-terminal/src/` supports:
 - redirection (`< file`, `<<< word`, `> file`, `>> file`, `1>`, `2>`,
   `2>>`, `2>&1`, `>&2`, `&> file`, `&>> file`), applied left to right
   (`cmd 2>&1 > f` leaves stderr on the terminal, `cmd > f 2>&1` sends
-  both to `f`; `<<` here-documents are not supported); the target is the
-  one word after the operator (`echo a > f b` writes `a b`), `/dev/null`
+  both to `f`); the target is the one word after the operator (`echo a > f b` writes `a b`), `/dev/null`
   discards, and
   operators inside quotes or `$( ... )` belong to the inner command.
   Text that reaches a pipe, a redirect or `$(...)` loses the shell's own
   colour codes (`for d in $(ls)` sees plain names); escape sequences in
   file contents pass through (`cat a.ans > b.ans` copies them)
+- here-documents: `cmd <<EOF` feeds the lines up to `EOF` to `cmd`,
+  expanding `$VAR` and `$(...)` in them; quoting the word (`<<'EOF'`) keeps
+  them as written and `<<-EOF` strips leading tabs. They work on typed
+  commands, in scripts and inside blocks and functions; one inside a
+  double-quoted `"$(...)"` is not recognised
+- commands over several lines: a typed line that leaves a here-document or
+  a block (`for ... do`, `if ... then`, `name() {`) open continues at a
+  `. ` prompt until it is complete; Ctrl+C gives the whole command up
 - command lists (`;`, `&&`, `||`, `&`) and pipeline negation (`! cmd`)
 - `#` comments, on typed lines as in scripts (`echo hi # note`; `a#b` and
   `$#` are not comments)

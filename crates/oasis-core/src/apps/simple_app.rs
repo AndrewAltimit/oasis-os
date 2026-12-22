@@ -14,7 +14,15 @@ use crate::vfs::Vfs;
 use super::App;
 use super::AppAction;
 use super::ContentState;
-use oasis_app_core::render::{WINDOWED_FONT_SIZE, draw_content_windowed, windowed_line_origin};
+use crate::term_wrap;
+use oasis_app_core::render::{WINDOWED_FONT_SIZE, WINDOWED_TOP_PAD, draw_content_windowed};
+use oasis_types::backend::Color;
+use oasis_types::bitmap_font::glyph_advance_scaled;
+use oasis_types::color::contrast_ratio;
+
+/// Side padding of the terminal window's text, and the scrollbar's width.
+const TERM_PAD: i32 = 4;
+const TERM_SCROLLBAR_W: u32 = 3;
 
 /// Candidate front-trim offsets [`sync_lines`] tries before falling back
 /// to a full rewrite.
@@ -92,7 +100,20 @@ pub struct SimpleApp {
     /// Text cursor column (in characters) within the trailing prompt line,
     /// drawn as an underline by `draw_windowed`. `None` = no cursor.
     prompt_cursor: Option<usize>,
+    /// `(text width, rows)` of the terminal view, from the last layout.
+    term_view: (u32, usize),
 }
+
+/// `(text width, rows)` of the terminal view in a `cw` x `ch` window.
+fn term_view_size(cw: u32, ch: u32, at: &ActiveTheme) -> (u32, usize) {
+    let width = cw.saturating_sub(2 * TERM_PAD as u32 + TERM_SCROLLBAR_W);
+    let rows = ch.saturating_sub(2 * WINDOWED_TOP_PAD) / at.terminal_line_height.max(12);
+    (width, rows as usize)
+}
+
+/// Lowest contrast at which a palette colour is used on the window
+/// background (the palette is tuned for the terminal's own background).
+const MIN_CONTRAST: f64 = 2.5;
 
 impl SimpleApp {
     /// Create a simple app with pre-set content lines.
@@ -104,6 +125,7 @@ impl SimpleApp {
             scroll_offset: 0,
             trailing_prompt: false,
             prompt_cursor: None,
+            term_view: (0, 0),
         }
     }
 
@@ -180,6 +202,117 @@ impl SimpleApp {
         cloned + usize::from(prompt_changed)
     }
 
+    /// The largest useful scroll offset of the terminal view: the one that
+    /// shows the oldest line at the top (lines wrap, so this is not the
+    /// line count minus the rows). 0 before the first layout.
+    pub fn max_scroll_offset(&self) -> usize {
+        let (width, rows) = self.term_view;
+        if rows == 0 {
+            return 0;
+        }
+        term_wrap::max_offset(&self.content.lines, rows, width, &|c| {
+            glyph_advance_scaled(c, WINDOWED_FONT_SIZE)
+        })
+    }
+
+    /// The from-the-bottom scroll offset of the last sync.
+    pub(crate) fn scroll_offset(&self) -> usize {
+        self.scroll_offset
+    }
+
+    /// Draw the terminal view: the scrollback wrapped to the window in its
+    /// SGR colours, the prompt with its cursor, and a scrollbar.
+    fn draw_terminal(
+        &self,
+        (cx, cy, cw, ch): (i32, i32, u32, u32),
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> crate::error::Result<()> {
+        let fs = WINDOWED_FONT_SIZE;
+        let lines = &self.content.lines;
+        let line_h = at.terminal_line_height.max(12) as i32;
+        let (width, rows) = term_view_size(cw, ch, at);
+        let (x0, y0) = (cx + TERM_PAD, cy + WINDOWED_TOP_PAD as i32);
+        let view = {
+            let advance = |c: char| backend.measure_text(c.encode_utf8(&mut [0u8; 4]), fs);
+            term_wrap::visible_rows(lines, self.scroll_offset, rows, width, &advance)
+        };
+        let color = |slot: Option<u8>| match slot.map(|s| at.ansi.color(s as usize)) {
+            Some(c) if contrast_ratio(c, at.app.bg) >= MIN_CONTRAST => c,
+            _ => at.app.text,
+        };
+        let prompt_line = lines.len().saturating_sub(1);
+        for (i, row) in view.iter().enumerate() {
+            let y = y0 + i as i32 * line_h;
+            let mut x = x0;
+            for run in crate::ansi::parse_runs(&row.text) {
+                if !run.text.is_empty() {
+                    backend.draw_text(run.text, x, y, fs, color(run.color))?;
+                    x += backend.measure_text(run.text, fs) as i32;
+                }
+            }
+            if row.line == prompt_line {
+                self.draw_prompt_cursor(row, view.get(i + 1), (x0, y), backend, at)?;
+            }
+        }
+        self.draw_term_scrollbar(&view, (cx, cy, cw, ch), backend, at)
+    }
+
+    /// The line-editor cursor: an underline below its character, when that
+    /// is on `row` of the prompt line (`next`: the row after it).
+    fn draw_prompt_cursor(
+        &self,
+        row: &term_wrap::WrappedRow<'_>,
+        next: Option<&term_wrap::WrappedRow<'_>>,
+        (x, y): (i32, i32),
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> crate::error::Result<()> {
+        let (Some(col), Some(prompt)) = (self.prompt_cursor, self.content.lines.last()) else {
+            return Ok(());
+        };
+        let byte = prompt
+            .char_indices()
+            .nth(col)
+            .map_or(prompt.len(), |(b, _)| b);
+        if byte < row.start || next.is_some_and(|n| byte >= n.start) {
+            return Ok(());
+        }
+        let fs = WINDOWED_FONT_SIZE;
+        let before = backend.measure_text(&prompt[row.start..byte], fs) as i32;
+        let glyph = prompt[byte..].chars().next().unwrap_or(' ');
+        let glyph_w = backend
+            .measure_text(glyph.encode_utf8(&mut [0u8; 4]), fs)
+            .max(4);
+        backend.fill_rect(x + before, y + fs as i32, glyph_w, 2, at.app.selected_text)
+    }
+
+    /// A thin scrollbar at the right edge when not every line is in view.
+    fn draw_term_scrollbar(
+        &self,
+        view: &[term_wrap::WrappedRow<'_>],
+        (cx, cy, cw, ch): (i32, i32, u32, u32),
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> crate::error::Result<()> {
+        let (Some(first), Some(last)) = (view.first(), view.last()) else {
+            return Ok(());
+        };
+        let total = self.content.lines.len();
+        let shown = last.line - first.line + 1;
+        if shown >= total && first.start == 0 {
+            return Ok(());
+        }
+        let x = cx + (cw - TERM_SCROLLBAR_W.min(cw)) as i32;
+        let thumb = ((ch as usize * shown / total) as u32).max(8).min(ch);
+        let above = first.line as u64;
+        let hidden = (total - shown).max(1) as u64;
+        let y = cy + ((ch - thumb) as u64 * above / hidden) as i32;
+        let track: Color = at.scrollbar.track_color;
+        backend.fill_rect(x, cy, TERM_SCROLLBAR_W, ch, track)?;
+        backend.fill_rect(x, y, TERM_SCROLLBAR_W, thumb, at.scrollbar.thumb_color)
+    }
+
     /// Map a from-the-bottom scroll offset onto `content.scroll`.
     fn apply_scroll_offset(&mut self, scroll_offset: usize) {
         self.scroll_offset = scroll_offset;
@@ -206,7 +339,8 @@ impl App for SimpleApp {
         self.content.handle_nav(button).unwrap_or(AppAction::None)
     }
 
-    fn layout(&mut self, _cw: u32, ch: u32, at: &ActiveTheme) {
+    fn layout(&mut self, cw: u32, ch: u32, at: &ActiveTheme) {
+        self.term_view = term_view_size(cw, ch, at);
         let rows = self.content.cached_max_visible;
         self.content.update_layout_windowed(ch, at);
         // The terminal scrolls from the bottom: keep the newest lines and
@@ -225,34 +359,10 @@ impl App for SimpleApp {
         backend: &mut dyn SdiBackend,
         at: &ActiveTheme,
     ) -> crate::error::Result<()> {
-        draw_content_windowed(&self.content, cx, cy, cw, ch, backend, at)?;
-        // Line-editor cursor: an underline below the character at the
-        // cursor column of the trailing prompt line.
-        if let (true, Some(col)) = (self.trailing_prompt, self.prompt_cursor)
-            && let Some(prompt) = self.content.lines.last()
-            && let Some((x, y, prefix)) =
-                windowed_line_origin(&self.content, cx, cy, ch, at, self.content.lines.len() - 1)
-        {
-            let byte = prompt
-                .char_indices()
-                .nth(col)
-                .map_or(prompt.len(), |(b, _)| b);
-            let fs = WINDOWED_FONT_SIZE;
-            let prefix_w =
-                backend.measure_text(prefix, fs) + backend.measure_text(&prompt[..byte], fs);
-            let glyph = prompt[byte..].chars().next().unwrap_or(' ');
-            let glyph_w = backend
-                .measure_text(glyph.encode_utf8(&mut [0u8; 4]), fs)
-                .max(4);
-            backend.fill_rect(
-                x + prefix_w as i32,
-                y + fs as i32,
-                glyph_w,
-                2,
-                at.app.selected_text,
-            )?;
+        if self.trailing_prompt {
+            return self.draw_terminal((cx, cy, cw, ch), backend, at);
         }
-        Ok(())
+        draw_content_windowed(&self.content, cx, cy, cw, ch, backend, at)
     }
 
     fn lines(&self) -> &[String] {

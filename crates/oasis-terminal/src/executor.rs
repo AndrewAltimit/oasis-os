@@ -11,6 +11,7 @@ use crate::pipeline::{
 use crate::types::{CommandOutput, Environment, MAX_EXEC_DEPTH};
 
 use crate::registry::CommandRegistry;
+use crate::script::{is_compound, split_statements};
 
 /// The error for exceeding [`MAX_EXEC_DEPTH`] (out of line: `execute`
 /// recurses and its frame should stay small).
@@ -95,7 +96,7 @@ impl CommandRegistry {
     /// Supports quoting, variable expansion, command substitution
     /// (`$(...)`), aliases, `#` comments, command chaining (`;`, `&&`,
     /// `||`), pipeline negation (`! cmd`), pipes (`|`), input redirection
-    /// (`<`), and output redirection (`>`, `>>`). Command names are
+    /// (`<`, `<<<`, `<<EOF` here-documents), and output redirection (`>`, `>>`). Command names are
     /// case-insensitive.
     ///
     /// Every command finishes with an exit status (0 = success; see
@@ -133,6 +134,8 @@ impl CommandRegistry {
             return Err(nesting_error());
         }
 
+        // Before anything splits the text: the bodies are not commands.
+        let line = crate::heredoc::inline_heredocs(&line)?;
         let line = strip_comments(&line);
         if line.trim().is_empty() {
             return Ok(CommandOutput::None);
@@ -141,10 +144,15 @@ impl CommandRegistry {
         // Update $CWD before variable expansion.
         self.set_variable("CWD", &env.cwd);
 
-        let compound = crate::script::is_compound(&line);
+        // Several lines (a function body, a pasted block) are a script too.
+        let multiline = line.trim().contains('\n') && split_statements(&line).len() > 1;
+        let compound = multiline || is_compound(&line);
         // A compound line ending in `&` is one job (`for ...; done &`);
         // plain lists background per `&` in the chain executor.
-        if compound && let Some(cmd) = crate::pipeline::strip_background(&line) {
+        if compound
+            && !multiline
+            && let Some(cmd) = crate::pipeline::strip_background(&line)
+        {
             return self.queue_job(&self.freeze_parameters(cmd, &env.cwd));
         }
 
