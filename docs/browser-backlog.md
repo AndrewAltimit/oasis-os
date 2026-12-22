@@ -6,7 +6,7 @@ only: what ships is catalogued in [`browser-engine.md`](browser-engine.md),
 and the history of each epic lives in `git log` (search the commit
 subjects, e.g. `git log --oneline --grep=browser`).
 
-Last updated: 2026-10-31
+Last updated: 2026-12-22
 
 ## Missing CSS features
 
@@ -25,29 +25,25 @@ small enough for a focused PR.
 
 ### Layout and paint
 
-- **`line-clamp` is parsed but never applied.** `-webkit-line-clamp` /
-  `line-clamp` populate `ComputedStyle::line_clamp`
-  (`oasis-css/src/values/apply/mod.rs`), but nothing in `layout/` reads
-  it, so clamped text renders every line and no ellipsis is drawn.
-- **`position: sticky` never releases at its containing block.**
-  `sticky_offset` (`paint/display_list/mod.rs`, used by both the
-  recorder and replay) pins against the viewport `top` / `bottom` only;
-  a sticky header keeps sticking after its parent has scrolled away.
-- **Rotated boxes rotate only their background.** Under a rotate /
-  scale / skew / 3D transform the recorder emits the background as a
-  `FillPolygon` quad, but borders, outlines, text and images keep
-  following the translation only (`paint/record/`).
+- **Text under a rotation uses the bitmap font.** No backend can draw
+  rotated text, so glyphs are drawn pixel by pixel from the bitmap font
+  (`paint/projected.rs`), also under a skin with a TTF font. SVG and
+  canvas under a transform ignore a translucent `opacity` layer.
+- **Hit testing ignores an ancestor's `perspective`** and
+  `preserve-3d`: clicks use the element's own transform chain only
+  (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
+- **`clip-path` clips to the bounding box** of its shape.
+- **`position: fixed` boxes scroll with the page**: they are laid out
+  against the viewport but recorded like any other box.
+- **Images inside `<a>` get no link region**; only the link's text does.
+- **`z-index` works within the parent only.** A positioned box is sorted
+  among its siblings, not in its nearest stacking context, so
+  `<section><div style="position:relative;z-index:5">` is painted below a
+  later sibling of the section with `z-index: 1`.
+- **`counter()` in `::before` content draws nothing** when the counter
+  comes from `counter-reset` / `counter-increment`.
 - **`backdrop-filter` is not sampled.** It only isolates the element into
   a compositing layer; the backdrop is never read or filtered.
-- **`rowspan="0"` spans to the end of the table**, not the end of its row
-  group (`layout/table.rs` has no row-group boundaries).
-- **Blocks inside inline content are flattened.** A `<table>` or `<div>`
-  inside a `<span>` / `<u>` is not split out onto its own lines (CSS 2.1
-  §9.2.1.1): `collect_inline_fragments` walks into it, so a table's cells
-  run together as one line of text (`adversarial_malformed` fixture).
-- **A float inside a line of text starts below it.** `wrap_anonymous`
-  splits the text at the float, so `Title <span style="float:right">edit
-  </span>` puts the float one line down instead of beside the title.
 - **Formatting contexts beside floats look at one line only.** The band
   a table or `overflow: hidden` box gets is measured at its top edge
   (`slot_beside_floats`), so a box taller than the float it starts beside
@@ -63,8 +59,6 @@ small enough for a focused PR.
   can reach the surface (`bound_layer_axis` in
   `paint/display_list/replay.rs`); a `mask-image` on such a layer is
   positioned against the clipped rect.
-- **SVG `currentColor` paints black.** `svg::parse_svg_color` has no
-  inherited CSS `color` to resolve against.
 
 ### Parsers
 
@@ -101,7 +95,7 @@ small enough for a focused PR.
 ## Follow-ups
 
 - **PSP GU perspective.** 3D transforms are projected on the CPU
-  (`FillPolygon` quads with the full 4x4 screen matrix); the
+  (`paint/projected.rs`, one polygon per fill); the
   `sceGumPerspective` hardware path is not wired.
 - **GPU-side layer filters.** Filter / mask / non-Normal blend layers are
   read back and composited on the CPU (`filter_chain::cpu_blend_composite`);

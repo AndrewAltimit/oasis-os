@@ -17,8 +17,10 @@ src/layout/
 ├── block/            block / inline-block / list-item layout
 │   ├── mod.rs
 │   ├── tree_builder.rs  entry points: build_layout_tree, relayout_tree
-│   ├── float.rs      float context, BFC root tracking
 │   └── tests.rs
+├── float.rs          float context, one per block formatting context
+├── positioning.rs    relative / absolute / fixed offsets
+├── sticky.rs         where a sticky box shows at a scroll position
 ├── inline.rs         inline run building, line boxes
 ├── intrinsic.rs      min- / max-content widths without layout, per-pass cache
 ├── text.rs           word breaking, soft hyphen, bidi run detection
@@ -95,9 +97,12 @@ Block layout in `block/mod.rs` follows CSS 2.1:
 - `position: relative` shifts the painted box without affecting
   siblings; `position: absolute` and `position: fixed` are laid out
   against the nearest positioned ancestor (or the viewport).
-- `position: sticky` is implemented via a paint-time offset cache
-  (`PushSticky` / `PopSticky` display items) so the layout pass does
-  not need to know the current scroll position.
+- `position: sticky` leaves the box where normal flow puts it.
+  `sticky.rs` computes the shift for a scroll position from the nearest
+  scroll container and the containing block; the recorder, replay
+  (`PushSticky` / `PopSticky` display items) and hit testing share it.
+- `line-clamp` drops the lines past the limit, counted across child
+  blocks, and marks the last one for an ellipsis.
 
 ## Inline layout
 
@@ -109,6 +114,12 @@ breaking on:
 - Emergency breaks inside long words when `overflow-wrap: break-word`
   or `word-break: break-all` is set.
 - Soft hyphens (U+00AD) — the line break renders a visible `-` glyph.
+
+A block inside inline content splits it (CSS 2.1 §9.2.1.1): the tree
+builder puts the inline content before and after the block into anonymous
+blocks around it. A float met in the middle of a line is placed beside
+that line when it fits next to the text already on it, and below it
+otherwise.
 
 The line breaker is bidi-aware to the level needed for Hebrew / Arabic
 / Syriac runs (it detects the predominant direction and reverses run
@@ -194,6 +205,8 @@ one that existed skipped repositioning clean subtrees, floats and
   block, table, list, and gradient pages.
 - `src/sizing_tests.rs` — flex / grid sizing and alignment, named
   lines, floats and `clear`, by element id.
+- `src/pixel_tests.rs` — rendered pages at several scroll positions:
+  sticky boxes, hover, transforms, clicks, cached vs fresh recording.
 - `src/relayout_tests.rs` — relayout vs fresh layout over the corpus.
 - `tests/pipeline_fuzz.rs` — random pages: no panic, finite geometry,
   relayout matches the first layout.

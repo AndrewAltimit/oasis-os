@@ -52,8 +52,7 @@ own clones).
      there is no partial subtree relayout.
    - Records a fresh `DisplayList` if anything changed, otherwise replays
      the cached one with adjusted scroll offsets.
-   - Replays the display list to the `SdiBackend`, intersecting against
-     dirty rects so the painter only touches changed pixels.
+   - Replays the display list to the `SdiBackend`.
 
 The pipeline is intentionally one-shot: a navigation kicks off
 `navigate_url(url)` which produces a fresh `Document` and `LayoutBox`

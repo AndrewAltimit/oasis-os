@@ -16,7 +16,7 @@ new to the crate.
 | [`css-pipeline.md`](css-pipeline.md) | CSS tokenizer, parser, selector matching, cascade, specificity, `@media` / `@supports` / `var()` / `calc()`. |
 | [`css-coverage.md`](css-coverage.md) | The authoritative list of supported CSS properties + known gaps. **Update on every CSS change.** |
 | [`layout.md`](layout.md) | The layout engine: block / inline / flex / grid / table, text shaping, relayout. |
-| [`paint.md`](paint.md) | Display list recording, replay, dirty rect tracking, how the painter talks to `SdiBackend`. |
+| [`paint.md`](paint.md) | Display list recording, replay, transforms, how the painter talks to `SdiBackend`. |
 | [`loading-and-navigation.md`](loading-and-navigation.md) | Resource loader, IO thread, cache, cookies, CSP, navigation history, forms. |
 | [`javascript.md`](javascript.md) | The QuickJS-NG runtime, DOM bindings, event dispatch, `localStorage`, Canvas 2D. |
 | [`gemini.md`](gemini.md) | Gemini protocol support and how it shares the HTML pipeline. |
@@ -42,8 +42,7 @@ new to the crate.
   tree, and look at the first stage where the wrong value appears.
 - The painter never calls platform APIs directly — every draw goes through
   `SdiBackend`. If something does not appear on screen, check whether the
-  display item was recorded *and* whether it was replayed (dirty rects can
-  filter it out).
+  display item was recorded *and* whether a clip hides it at replay.
 - Many properties in `ComputedStyle` are parsed but not yet honored by the
   painter. See the **Storage vs. rendering** section of
   [`css-coverage.md`](css-coverage.md) before assuming a property is "broken".
