@@ -390,6 +390,7 @@ fn ellipsize_line(line: &mut LineBox, style: &ComputedStyle, measurer: &dyn Text
             ..ComputedStyle::inherit(style)
         },
         node: None,
+        style_node: None,
         soft_hyphen: false,
     });
 }
@@ -767,7 +768,15 @@ fn text_fragments_for_inline(
     // If this is a leaf inline box with stored text content, produce
     // properly measured word fragments for line breaking.
     if let Some(ref text) = layout_box.text {
-        return make_text_fragments(text, style, layout_box.node, measurer);
+        let mut fragments = make_text_fragments(text, style, layout_box.node, measurer);
+        if layout_box.style_node != layout_box.node {
+            for fragment in &mut fragments {
+                if let InlineFragment::Text { style_node, .. } = fragment {
+                    *style_node = layout_box.style_node;
+                }
+            }
+        }
+        return fragments;
     }
 
     if layout_box.children.is_empty() {
@@ -818,6 +827,7 @@ fn empty_inline_placeholder(layout_box: &LayoutBox) -> Vec<InlineFragment> {
         width: 0.0,
         style: layout_box.style.clone(),
         node: layout_box.node,
+        style_node: layout_box.style_node,
         soft_hyphen: false,
     }]
 }
@@ -1013,6 +1023,7 @@ pub fn make_text_fragments(
             width,
             style: style.clone(),
             node,
+            style_node: node,
             soft_hyphen,
         });
     });
@@ -1144,7 +1155,11 @@ fn break_word_fragment(
     measurer: &dyn TextMeasurer,
 ) -> Vec<InlineFragment> {
     if let InlineFragment::Text {
-        text, style, node, ..
+        text,
+        style,
+        node,
+        style_node,
+        ..
     } = fragment
     {
         let chars: Vec<char> = text.chars().collect();
@@ -1193,6 +1208,7 @@ fn break_word_fragment(
                 width: piece_width,
                 style: style.clone(),
                 node: *node,
+                style_node: *style_node,
                 soft_hyphen: false,
             });
             start = end;
@@ -1425,9 +1441,11 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     width,
                     style,
                     node,
+                    style_node,
                     ..
                 } => {
                     let mut lb = LayoutBox::new(BoxType::Inline, style, node);
+                    lb.style_node = style_node;
                     lb.text = Some(text);
                     lb.dimensions.content.x = x;
                     lb.dimensions.content.y = line_y;
@@ -1528,6 +1546,7 @@ mod tests {
             width: 0.0,
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         let pieces = break_word_fragment(&frag("abcdefghij".repeat(4), &style), 100.0, &m);
@@ -1853,6 +1872,7 @@ mod tests {
             width: 999.0, // will be recomputed by break_word_fragment
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
 

@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use crate::css;
 use crate::css::transition::TransitionEngine;
 use crate::css::values::types::Transition;
-use crate::css::values::{ComputedStyle, Display};
+use crate::css::values::{ComputedStyle, Display, Float};
 use crate::html;
 use crate::html::dom::NodeId;
 use crate::layout::box_model::LayoutBox;

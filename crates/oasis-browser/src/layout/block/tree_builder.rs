@@ -797,6 +797,7 @@ fn split_inline(doc: &Document, mut inline: LayoutBox, out: &mut Vec<LayoutBox>)
                 let mut style = ComputedStyle::inherit(&inline.style);
                 style.display = Display::Block;
                 let mut part = LayoutBox::new(BoxType::Block, style, node);
+                part.style_node = None;
                 part.children = run;
                 out.push(part);
             } else {
@@ -955,9 +956,11 @@ fn blockified_flex_item(doc: &Document, mut child: LayoutBox) -> LayoutBox {
     let mut inner = ComputedStyle::inherit(&child.style);
     copy_inline_formatting(&mut inner, &child.style);
     child.style = inner;
+    let style_node = child.style_node.take();
     let content = split_inlines(doc, vec![child]);
     let mut item = make_anonymous_block(wrap_anonymous(content, &item_style), &item_style);
     item.style = item_style;
+    item.style_node = style_node;
     item
 }
 
@@ -990,6 +993,7 @@ pub(crate) fn make_anonymous_block(
         dimensions: Dimensions::default(),
         children,
         node: None,
+        style_node: None,
         style,
         text: None,
         dirty: true,

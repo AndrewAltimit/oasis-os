@@ -310,6 +310,11 @@ pub struct LayoutBox {
     pub dimensions: Dimensions,
     pub children: Vec<LayoutBox>,
     pub node: Option<NodeId>,
+    /// The element or text node `style` is from, where the box has the
+    /// whole of it. Not always `node`: that of a text fragment is the
+    /// outermost inline element around it, whatever is in between, and
+    /// anonymous boxes have none.
+    pub style_node: Option<NodeId>,
     pub style: ComputedStyle,
     /// Text content for inline leaf boxes representing DOM text nodes.
     pub text: Option<String>,
@@ -410,6 +415,7 @@ impl LayoutBox {
             dimensions: Dimensions::default(),
             children: Vec::new(),
             node,
+            style_node: node,
             style,
             text: None,
             dirty: true,
@@ -828,6 +834,8 @@ pub enum InlineFragment {
         width: f32,
         style: ComputedStyle,
         node: Option<NodeId>,
+        /// See [`LayoutBox::style_node`].
+        style_node: Option<NodeId>,
         /// When true, this fragment originated from a soft-hyphen split
         /// and a visible "-" should be appended when it ends a line.
         soft_hyphen: bool,
@@ -1013,6 +1021,7 @@ mod tests {
             width: 40.0,
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag1, || (0.0, 0.0)));
@@ -1025,6 +1034,7 @@ mod tests {
             width: 40.0,
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag2, || (0.0, 0.0)));
@@ -1038,6 +1048,7 @@ mod tests {
             width: 30.0,
             style,
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(!line.fits(&frag3, || (0.0, 0.0)));
@@ -1055,6 +1066,7 @@ mod tests {
             width: 200.0,
             style,
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag, || (0.0, 0.0)));
