@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 834, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 480, 272, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 480, 46, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "altimit", 24, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text " / ", 66, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }

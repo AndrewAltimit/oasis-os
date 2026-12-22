@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 1316, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 0, 0, 480, 272, Color { r: 240, g: 240, b: 240, a: 255 }
 fill_rect 0, 0, 480, 132, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 132, 480, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "Anyone ", 32, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }

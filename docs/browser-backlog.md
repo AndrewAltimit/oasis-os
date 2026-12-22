@@ -42,6 +42,10 @@ small enough for a focused PR.
   later sibling of the section with `z-index: 1`.
 - **`counter()` in `::before` content draws nothing** when the counter
   comes from `counter-reset` / `counter-increment`.
+- **The `background` shorthand keeps only the colour and the image.**
+  `no-repeat`, a position or a size in it is dropped, so the image tiles;
+  the longhands work (`oasis-css/src/shorthand/mod.rs`).
+- **`background-attachment` is not parsed**: backgrounds always scroll.
 - **`backdrop-filter` is not sampled.** It only isolates the element into
   a compositing layer; the backdrop is never read or filtered.
 - **Formatting contexts beside floats look at one line only.** The band

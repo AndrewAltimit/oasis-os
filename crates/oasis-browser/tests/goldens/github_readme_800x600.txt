@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 738, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 800, 46, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "altimit", 24, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text " / ", 66, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -251,10 +251,10 @@ fill_rect 61, 511, 488, 1, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 60, 443, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 60, 510, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 58, 448, 494, 59, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 57, 440, 496, 1, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 552, 440, 1, 74, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 57, 513, 496, 1, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 57, 440, 1, 74, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 57, 440, 496, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 552, 440, 1, 74, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 57, 513, 496, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 57, 440, 1, 74, Color { r: 128, g: 128, b: 128, a: 51 }
 set_clip_rect 74, 457, 462, 40
 draw_text "git clone https://github.com/altimit/oasis-os.git", 74, 457, 6, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "cd oasis-os", 74, 467, 6, Color { r: 36, g: 41, b: 47, a: 255 }

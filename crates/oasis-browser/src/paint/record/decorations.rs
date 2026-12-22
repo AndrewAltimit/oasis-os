@@ -2,6 +2,88 @@
 //! box shadows.
 
 use super::*;
+use crate::css::values::{BackgroundImage, BackgroundSize, ComputedStyle};
+use crate::paint::background::tiles_over;
+
+/// Whether the element has a background to give to the canvas.
+fn has_background(style: &ComputedStyle) -> bool {
+    style.background_color.a > 0 || !matches!(style.background_image, BackgroundImage::None)
+}
+
+/// Paint the background of the canvas (CSS Backgrounds 3, 2.11.2): the one
+/// of `<html>`, or of `<body>` when that has none, over all of `area` (in
+/// screen coordinates). Returns whether it was the body's, which is then
+/// not painted again on the body.
+pub(super) fn record_canvas_background(
+    body: &LayoutBox,
+    dl: &mut DisplayList,
+    offset: (i32, i32),
+    area: (i32, i32, u32, u32),
+    ctx: &RecordContext,
+) -> bool {
+    let Some(html) = body.html.as_deref() else {
+        return false;
+    };
+    let from_body = !has_background(&html.style);
+    let source = if from_body { body } else { html };
+    let style = &source.style;
+    if !has_background(style) {
+        return false;
+    }
+    if style.background_color.a > 0 {
+        dl.push(DisplayItem::FillRect {
+            x: area.0,
+            y: area.1,
+            w: area.2,
+            h: area.3,
+            color: style.background_color,
+        });
+    }
+
+    // An image is placed by the box of `<html>`, whichever it is from, and
+    // repeats from there.
+    let content = &html.dimensions.content;
+    let placed_by = (
+        (content.x - ctx.scroll_x).floor() as i32 + offset.0,
+        (content.y - ctx.scroll_y).floor() as i32 + offset.1,
+        content.width as u32,
+        content.height as u32,
+    );
+    // (Like on any other box, a gradient ignores `background-size`.)
+    let (size, auto) = ((placed_by.2, placed_by.3), BackgroundSize::Auto);
+    let tiles = |image: (u32, u32), size: &BackgroundSize| {
+        let (position, repeat) = (&style.background_position, style.background_repeat);
+        tiles_over(placed_by, area, image, size, position, repeat)
+    };
+    match &style.background_image {
+        BackgroundImage::Gradient(grad) => {
+            for t in tiles(size, &auto) {
+                record_linear_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
+            }
+        },
+        BackgroundImage::RadialGradient(grad) => {
+            for t in tiles(size, &auto) {
+                record_radial_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
+            }
+        },
+        _ => {
+            if let Some(texture) = source.background_texture {
+                let texture_size = source.background_texture_size.unwrap_or(size);
+                for t in tiles(texture_size, &style.background_size) {
+                    dl.push(DisplayItem::Blit {
+                        texture,
+                        x: t.x,
+                        y: t.y,
+                        w: t.w,
+                        h: t.h,
+                        texture_size,
+                    });
+                }
+            }
+        },
+    }
+    from_body
+}
 
 pub(super) fn record_background(
     layout_box: &LayoutBox,

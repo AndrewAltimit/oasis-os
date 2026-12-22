@@ -432,6 +432,14 @@ directly.
   whole parse → style → layout → paint pipeline with generated hostile
   markup and CSS (raise `PROPTEST_CASES` for a longer run).
 
+## Page background
+
+The background of `<html>`, or of `<body>` when that has none, covers the
+whole canvas (CSS Backgrounds 3 §2.11.2): around the body's margins, below
+a short page, and at every scroll position. An image or gradient is placed
+by the box of `<html>` (viewport wide, as tall as the page or its own
+`height`) and repeats from there.
+
 ## 2D + 3D transforms
 
 - Full 2D CSS transforms plus 3D transform functions (`rotateX/Y/Z`,

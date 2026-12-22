@@ -84,6 +84,12 @@ record their marker right-aligned against the content edge; replaced
 boxes record images (object-fit), form controls, `<hr>`, and SVG /
 canvas items.
 
+The first item is the background of the canvas
+(`record_canvas_background`): the one of `<html>`, else of `<body>`, which
+then paints none itself. It covers the viewport and the buffer zone around
+it. `<html>` has no box in the tree; `LayoutBox::html` on the root box
+holds its style and size.
+
 Per box the recorder also:
 
 - culls boxes outside the (scroll-buffered) viewport unless their

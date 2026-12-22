@@ -148,19 +148,19 @@ pre {
     padding-bottom: 6px;
     padding-left: 8px;
     padding-right: 8px;
-    background-color: rgba(128, 128, 128, 25);
+    background-color: rgba(128, 128, 128, 0.1);
     border-width: 1px;
     border-style: solid;
-    border-color: rgba(128, 128, 128, 50);
+    border-color: rgba(128, 128, 128, 0.2);
 }
 code, kbd, samp, var {
     font-family: monospace;
-    background-color: rgba(128, 128, 128, 25);
+    background-color: rgba(128, 128, 128, 0.1);
 }
 
 /* -- Inline text semantics ------------------------------------------ */
 mark {
-    background-color: rgba(255, 255, 0, 128);
+    background-color: #ffff00;
     color: #000000;
 }
 small { font-size: 0.83em; }
@@ -407,5 +407,16 @@ mod tests {
             })
         });
         assert!(table_rule.is_some(), "UA stylesheet should have table rule");
+    }
+
+    /// Alphas are 0-1: `rgba(128, 128, 128, 25)` is opaque grey and hid
+    /// the page behind every `<pre>` and `<code>`.
+    #[test]
+    fn ua_stylesheet_alphas_are_fractions() {
+        for (at, _) in UA_CSS.match_indices("rgba(") {
+            let args = UA_CSS[at + 5..].split(')').next().expect("closed");
+            let alpha = args.rsplit(',').next().expect("alpha").trim();
+            assert!(alpha.parse::<f32>().is_ok_and(|a| a <= 1.0), "rgba({args})");
+        }
     }
 }

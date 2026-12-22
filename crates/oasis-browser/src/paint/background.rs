@@ -39,6 +39,20 @@ pub(crate) fn background_image_tiles(
     position: &BackgroundPosition,
     repeat: BackgroundRepeat,
 ) -> Vec<BgTile> {
+    let container = (container_x, container_y, container_w, container_h);
+    tiles_over(container, container, intrinsic_size, size, position, repeat)
+}
+
+/// [`background_image_tiles`] for a background sized and placed by
+/// `container` that repeats over `area` (both `(x, y, w, h)`).
+pub(crate) fn tiles_over(
+    (container_x, container_y, container_w, container_h): (i32, i32, u32, u32),
+    area: (i32, i32, u32, u32),
+    intrinsic_size: (u32, u32),
+    size: &BackgroundSize,
+    position: &BackgroundPosition,
+    repeat: BackgroundRepeat,
+) -> Vec<BgTile> {
     let (tex_w, tex_h) = intrinsic_size;
     if tex_w == 0 || tex_h == 0 {
         return Vec::new();
@@ -123,15 +137,14 @@ pub(crate) fn background_image_tiles(
     // `MAX_BG_TILES`, grow the tile by a common factor instead: the box
     // stays covered and the item count stays bounded.
     // Upper bound on the tiles a `k`-times-larger tile emits per axis.
-    let span = |container: u32, side: u32, repeat: bool, k: u64| {
+    let span = |length: u32, side: u32, repeat: bool, k: u64| {
         if repeat {
-            u64::from(container) / (u64::from(side) * k) + 2
+            u64::from(length) / (u64::from(side) * k) + 2
         } else {
             1
         }
     };
-    let count =
-        |k: u64| span(container_w, img_w, repeat_x, k) * span(container_h, img_h, repeat_y, k);
+    let count = |k: u64| span(area.2, img_w, repeat_x, k) * span(area.3, img_h, repeat_y, k);
     let (img_w, img_h) = if count(1) > MAX_BG_TILES {
         let mut k = (count(1) as f64 / MAX_BG_TILES as f64).sqrt().ceil() as u64;
         while count(k) > MAX_BG_TILES {
@@ -146,39 +159,36 @@ pub(crate) fn background_image_tiles(
     // to a negative step and the tiling loop below never ended.
     let (img_w, img_h) = (img_w.min(MAX_TILE_SIDE), img_h.min(MAX_TILE_SIDE));
 
-    let start_x = if repeat_x {
-        pos_x.rem_euclid(img_w as i32) - img_w as i32
-    } else {
-        pos_x
+    // From the last tile that starts at or before the area.
+    let first = |pos: i32, from: i32, side: u32, repeat: bool| {
+        if repeat {
+            from + (pos - from).rem_euclid(side as i32) - side as i32
+        } else {
+            pos
+        }
     };
-    let start_y = if repeat_y {
-        pos_y.rem_euclid(img_h as i32) - img_h as i32
-    } else {
-        pos_y
-    };
+    let start_x = first(container_x + pos_x, area.0, img_w, repeat_x);
+    let start_y = first(container_y + pos_y, area.1, img_h, repeat_y);
 
-    let mut ty = start_y;
-    while ty < container_h as i32 {
-        let mut tx = start_x;
-        loop {
-            if tx >= container_w as i32 {
-                break;
-            }
+    let mut y = start_y;
+    while y < area.1 + area.3 as i32 {
+        let mut x = start_x;
+        while x < area.0 + area.2 as i32 {
             tiles.push(BgTile {
-                x: container_x + tx,
-                y: container_y + ty,
+                x,
+                y,
                 w: img_w,
                 h: img_h,
             });
             if !repeat_x {
                 break;
             }
-            tx += img_w as i32;
+            x += img_w as i32;
         }
         if !repeat_y {
             break;
         }
-        ty += img_h as i32;
+        y += img_h as i32;
     }
 
     tiles
@@ -278,5 +288,40 @@ mod tests {
             BackgroundRepeat::Repeat,
         );
         assert!(!tiles.is_empty() && tiles.len() <= 4);
+    }
+
+    /// Tiles over a larger area stay in step with the box they are placed
+    /// by.
+    #[test]
+    fn tiles_over_an_area_keep_the_phase_of_the_box() {
+        let position = BackgroundPosition {
+            x: 5.0,
+            x_is_px: true,
+            y: 0.0,
+            y_is_px: true,
+        };
+        let tiles = |repeat| {
+            let (container, area) = ((8, -100, 50, 30), (0, 0, 90, 60));
+            tiles_over(
+                container,
+                area,
+                (20, 20),
+                &BackgroundSize::Auto,
+                &position,
+                repeat,
+            )
+        };
+        let all = tiles(BackgroundRepeat::Repeat);
+        assert!(all.iter().all(|t| (t.x - 13) % 20 == 0 && t.y % 20 == 0));
+        let covers = |x: i32, y: i32| {
+            let inside = |t: &BgTile| {
+                (t.x..t.x + t.w as i32).contains(&x) && (t.y..t.y + t.h as i32).contains(&y)
+            };
+            all.iter().any(inside)
+        };
+        assert!(covers(0, 0) && covers(89, 0) && covers(0, 59) && covers(89, 59));
+        assert!(all.len() <= 6 * 4, "{} tiles", all.len());
+        let once = tiles(BackgroundRepeat::NoRepeat);
+        assert_eq!((once.len(), once[0].x, once[0].y), (1, 13, -100));
     }
 }

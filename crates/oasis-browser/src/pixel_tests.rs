@@ -393,3 +393,58 @@ fn filters_of_a_stylesheet_are_applied() {
     assert_eq!(s.at(100, 20), CYAN);
     assert_eq!((s.at(100, 100), s.at(250, 100)), (RED, [255; 3]));
 }
+
+/// The background of `<html>`, or else of `<body>`, covers the canvas:
+/// around the body's margins and below a short page.
+#[test]
+fn page_background_covers_the_canvas() {
+    const WHITE: [u8; 3] = [255; 3];
+    let ends = |s: &Screen| [s.at(1, 1), s.at(20, 12), s.at(W - 1, 200)];
+    let page = |css: &str| screen(&format!("<html><style>{css}</style><body><p>hi</p>"));
+    assert_eq!(ends(&page("body{background-color:#00f}")), [BLUE; 3]);
+    assert_eq!(ends(&page("html{background:#0f0}")), [GREEN; 3]);
+    // The body keeps its own when `<html>` has one.
+    let both = page("html{background:#0f0} body{background:#00f;margin:8px;height:50px}");
+    assert_eq!(ends(&both), [GREEN, BLUE, GREEN]);
+    assert_eq!(ends(&page("p{color:#000}")), [WHITE; 3]);
+    // A translucent one is painted once, whatever the body's own opacity.
+    let s = page("body{background:rgba(0,0,255,.5);opacity:.5;height:100px}");
+    assert_eq!(ends(&s)[1], ends(&s)[0]);
+    assert!(s.at(1, 1)[0].abs_diff(127) < 3, "{:?}", s.at(1, 1));
+}
+
+#[test]
+fn page_background_holds_while_scrolling() {
+    let html = "<style>body{background:#00f;margin:8px}</style><div style='height:1500px'>";
+    let mut s = screen(html);
+    for y in [40, 130, 700, 640, 1300, 0] {
+        s.scroll_to(y);
+        assert_eq!(
+            [s.at(1, 1), s.at(1, 200), s.at(100, 100)],
+            [BLUE; 3],
+            "at {y}"
+        );
+    }
+}
+
+/// A gradient spans the page and repeats below it, unless told not to.
+#[test]
+fn page_gradient_is_sized_by_the_html_element() {
+    let page = |rest: &str| {
+        screen(&format!(
+            "<style>body{{margin:0;height:80px;background-image:linear-gradient(#f00,#00f);\
+             {rest}}}</style>"
+        ))
+    };
+    let s = page("");
+    assert_eq!(s.at(5, 0), s.at(5, 80));
+    assert!(s.at(5, 2)[0] > 200 && s.at(5, 77)[2] > 200);
+    let s = page("background-repeat:no-repeat;background-color:#0f0");
+    assert!(s.at(5, 77)[2] > 200);
+    assert_eq!(s.at(5, 81), GREEN);
+    // One gradient over the window when `<html>` fills it.
+    let s = screen(
+        "<style>html{height:100%} body{margin:0;background:linear-gradient(#f00,#00f)}</style>x",
+    );
+    assert!(s.at(5, 1)[0] > 240 && s.at(5, 100)[0] < 200);
+}

@@ -85,6 +85,8 @@ struct RecordContext<'a> {
     /// the innermost open transform. Its children are drawn through it
     /// one by one instead of flattened into its plane.
     preserved_3d: Option<Matrix3d>,
+    /// The canvas has the background of the root box, which paints none.
+    root_background_moved: bool,
 }
 
 /// A perspective frustum inherited from a `perspective:` parent.
@@ -142,7 +144,20 @@ pub fn record(
         projection: None,
         perspective_context: None,
         preserved_3d: None,
+        root_background_moved: false,
     };
+
+    // The buffer zone reaches above the viewport as well as below it. (The
+    // page does not scroll sideways.)
+    let buffer = (viewport.height - viewport.visible_height).max(0.0);
+    let area = (
+        viewport.x,
+        viewport.y - buffer as i32,
+        viewport.width.max(0.0) as u32,
+        (viewport.height + buffer).max(0.0) as u32,
+    );
+    ctx.root_background_moved =
+        record_canvas_background(layout, display_list, (viewport.x, viewport.y), area, &ctx);
 
     record_box(
         layout,
@@ -328,7 +343,10 @@ fn record_box(
         record_box_shadow(layout_box, dl, offset_x, offset_y, ctx, effective_opacity);
 
         // 1. Background.
-        record_background(layout_box, dl, offset_x, offset_y, ctx, effective_opacity);
+        // (Only the root box has no sticky frame.)
+        if frame.is_some() || !ctx.root_background_moved {
+            record_background(layout_box, dl, offset_x, offset_y, ctx, effective_opacity);
+        }
 
         // 2. Borders.
         record_borders(layout_box, dl, offset_x, offset_y, ctx);

@@ -8,7 +8,7 @@
 use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_descendant};
 use crate::css::values::types::{BlendMode, Isolation};
 use crate::css::values::{
-    BackgroundImage, Clear, ComputedStyle, Display, Float, ListStyleType, Position,
+    BackgroundImage, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType, Position,
 };
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
@@ -52,6 +52,14 @@ pub fn build_layout_tree(
     let child_boxes = build_children(doc, &children, styles, base_url, image_info);
     root.children = wrap_anonymous(split_inlines(doc, child_boxes), &root.style);
 
+    root.html = doc
+        .body()
+        .and_then(|body| doc.get(body).parent)
+        .and_then(|html| {
+            let style = styles.get(html)?.clone()?;
+            Some(Box::new(LayoutBox::new(BoxType::Block, style, Some(html))))
+        });
+
     relayout_tree(&mut root, measurer, viewport_width, viewport_height);
     root
 }
@@ -85,6 +93,21 @@ pub fn relayout_tree(
     // Apply CSS positioning (relative/absolute/fixed) as a post-pass.
     let viewport_rect = Rect::new(0.0, 0.0, viewport_width, viewport_height);
     apply_positioning(root, viewport_rect);
+
+    // `<html>` is as wide as the viewport and as tall as the body with its
+    // margins, unless it has a height.
+    let body = root.dimensions.margin_box();
+    if let Some(html) = &mut root.html {
+        let resolve = |d: Dimension| match d {
+            Dimension::Px(px) => Some(px),
+            Dimension::Percent(p) => Some(viewport_height * p / 100.0),
+            _ => None,
+        };
+        let height = resolve(html.style.height).unwrap_or(body.y + body.height);
+        let height = height.max(resolve(html.style.min_height).unwrap_or(0.0));
+        html.dimensions.content = Rect::new(0.0, 0.0, viewport_width, height);
+        html.clamp_geometry();
+    }
     root.clamp_geometry();
 }
 
@@ -976,5 +999,6 @@ pub(crate) fn make_anonymous_block(
         cell_span: CellSpan::default(),
         sizing: SizingState::default(),
         inline_source: None,
+        html: None,
     }
 }

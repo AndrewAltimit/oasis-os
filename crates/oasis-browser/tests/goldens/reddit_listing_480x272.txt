@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 2184, Color { r: 218, g: 224, b: 230, a: 255 }
+fill_rect 0, 0, 480, 272, Color { r: 218, g: 224, b: 230, a: 255 }
 fill_rect 11, 93, 133, 36, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 10, 92, 135, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 144, 92, 1, 38, Color { r: 199, g: 199, b: 199, a: 255 }

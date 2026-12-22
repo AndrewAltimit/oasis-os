@@ -933,7 +933,8 @@ impl BrowserWidget {
             }
         }
 
-        for child in &mut layout_box.children {
+        let html = layout_box.html.as_deref_mut();
+        for child in layout_box.children.iter_mut().chain(html) {
             assigned |= Self::assign_textures_recursive(
                 child,
                 doc,

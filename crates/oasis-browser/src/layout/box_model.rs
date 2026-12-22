@@ -339,6 +339,9 @@ pub struct LayoutBox {
     /// column flex item at its flexed height, a relayout after images
     /// load) matches the first instead of gluing words together.
     pub inline_source: Option<Box<Vec<LayoutBox>>>,
+    /// On the root box, which is `<body>`: the box of `<html>`, for the
+    /// background of the canvas. It has no children.
+    pub html: Option<Box<LayoutBox>>,
 }
 
 /// Layout-time sizing state of a box that is not part of its style.
@@ -416,6 +419,7 @@ impl LayoutBox {
             cell_span: CellSpan::default(),
             sizing: SizingState::default(),
             inline_source: None,
+            html: None,
         }
     }
 

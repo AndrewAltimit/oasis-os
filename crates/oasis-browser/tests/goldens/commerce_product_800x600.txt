@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 837, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 800, 43, Color { r: 19, g: 25, b: 33, a: 255 }
 draw_text "RetroConsoles", 16, 8, 18, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "RetroConsoles", 17, 8, 18, Color { r: 255, g: 255, b: 255, a: 255 }

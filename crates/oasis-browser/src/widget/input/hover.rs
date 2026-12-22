@@ -172,7 +172,7 @@ impl BrowserWidget {
                     }
                 }
             }
-            for child in &mut b.children {
+            for child in b.children.iter_mut().chain(b.html.as_deref_mut()) {
                 refresh(child, doc, styles);
             }
         }
