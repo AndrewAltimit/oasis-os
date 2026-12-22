@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 36247,
-   "files": 66,
+   "loc": 36707,
+   "files": 67,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -151,7 +151,7 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 4527,
+   "loc": 4581,
    "files": 13,
    "deps": [
     {
@@ -290,8 +290,8 @@
     "skin-ttf",
     "tls-rustls"
    ],
-   "loc": 25805,
-   "files": 72,
+   "loc": 26601,
+   "files": 73,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -373,8 +373,8 @@
    "features": [
     "testing"
    ],
-   "loc": 3131,
-   "files": 8,
+   "loc": 3625,
+   "files": 9,
    "deps": [
     {
      "name": "oasis-skin",
@@ -409,7 +409,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4638,
+   "loc": 4643,
    "files": 11,
    "deps": [
     {
@@ -446,7 +446,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 1624,
+   "loc": 1677,
    "files": 4,
    "deps": [
     {
@@ -491,11 +491,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3011,
+   "loc": 3674,
    "files": 8,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -528,11 +532,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4198,
+   "loc": 5073,
    "files": 10,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -643,7 +651,7 @@
    "name": "oasis-app-games",
    "dir": "crates/oasis-app-games",
    "layer": "apps",
-   "description": "Games application for OASIS_OS: Snake, Memory Match, Sliding Puzzle",
+   "description": "Games application for OASIS_OS: Snake, Memory Match, Sliding Puzzle, Brickfall, Minefield",
    "target": "workspace",
    "membership": "member",
    "version": null,
@@ -651,15 +659,23 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3103,
-   "files": 7,
+   "loc": 5661,
+   "files": 11,
    "deps": [
     {
      "name": "oasis-app-core",
      "kind": "normal"
     },
     {
+     "name": "oasis-i18n",
+     "kind": "normal"
+    },
+    {
      "name": "oasis-platform",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-skin",
      "kind": "normal"
     },
     {
@@ -684,7 +700,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3144,
+   "loc": 3192,
    "files": 7,
    "deps": [
     {
@@ -725,7 +741,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3439,
+   "loc": 3478,
    "files": 11,
    "deps": [
     {
@@ -770,11 +786,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 2118,
-   "files": 9,
+   "loc": 2848,
+   "files": 10,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -822,8 +842,8 @@
     "web-fonts",
     "webp"
    ],
-   "loc": 62882,
-   "files": 111,
+   "loc": 65532,
+   "files": 113,
    "deps": [
     {
      "name": "oasis-css",
@@ -878,7 +898,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 11672,
+   "loc": 11729,
    "files": 22,
    "deps": []
   },
@@ -898,7 +918,7 @@
     "scripting",
     "web-fonts"
    ],
-   "loc": 30683,
+   "loc": 31202,
    "files": 47,
    "deps": [
     {
@@ -925,8 +945,8 @@
    "features": [
     "psp"
    ],
-   "loc": 10765,
-   "files": 15,
+   "loc": 12026,
+   "files": 17,
    "deps": [
     {
      "name": "oasis-net",
@@ -956,7 +976,7 @@
    "features": [
     "psp-bindgen"
    ],
-   "loc": 3194,
+   "loc": 3321,
    "files": 7,
    "deps": []
   },
@@ -972,8 +992,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 22925,
-   "files": 69,
+   "loc": 23528,
+   "files": 70,
    "deps": [
     {
      "name": "oasis-net",
@@ -1107,7 +1127,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12948,
+   "loc": 12974,
    "files": 26,
    "deps": [
     {
@@ -1139,7 +1159,7 @@
     "serialize",
     "ttf"
    ],
-   "loc": 15557,
+   "loc": 15880,
    "files": 34,
    "deps": [
     {
@@ -1208,7 +1228,7 @@
     "gl-native",
     "parallel"
    ],
-   "loc": 2508,
+   "loc": 2528,
    "files": 13,
    "deps": [
     {
@@ -1231,7 +1251,7 @@
    "features": [
     "ttf"
    ],
-   "loc": 2756,
+   "loc": 2867,
    "files": 4,
    "deps": [
     {
@@ -1297,7 +1317,7 @@
     "tls-rustls",
     "vfs"
    ],
-   "loc": 7352,
+   "loc": 7377,
    "files": 16,
    "deps": [
     {
@@ -1371,7 +1391,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12037,
+   "loc": 12402,
    "files": 40,
    "deps": []
   },
@@ -1462,7 +1482,7 @@
    "features": [
     "wasm-youtube"
    ],
-   "loc": 9592,
+   "loc": 9593,
    "files": 26,
    "deps": [
     {
@@ -1515,7 +1535,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 2769,
+   "loc": 2813,
    "files": 5,
    "deps": [
     {
@@ -1558,7 +1578,7 @@
     "kernel-mode",
     "kernel-volatile"
    ],
-   "loc": 21759,
+   "loc": 21797,
    "files": 68,
    "deps": [
     {
