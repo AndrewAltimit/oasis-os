@@ -316,13 +316,13 @@ fn begin_box_for_node(
                 return BoxStart::Leaf(Box::new(lb));
             }
 
-            let mut lb = LayoutBox::new(box_type, style.clone(), Some(node_id));
-
             // Generate ::before pseudo-element content.
             let before_box = make_pseudo_box(&style.before_style);
 
             // Generate ::after pseudo-element content.
             let after_box = make_pseudo_box(&style.after_style);
+
+            let mut lb = LayoutBox::new(box_type, style, Some(node_id));
 
             if matches!(lb.box_type, BoxType::TableCell) {
                 lb.cell_span = CellSpan::from_attrs(
@@ -359,6 +359,9 @@ fn begin_box_for_node(
                 inline_style.position = Position::Static;
             }
             inline_style.display = Display::Inline;
+            // (Every word of the text gets a copy of this style.)
+            inline_style.before_style = None;
+            inline_style.after_style = None;
             let mut lb = LayoutBox::new(BoxType::Inline, inline_style, Some(node_id));
             lb.text = Some(text.clone());
             BoxStart::Leaf(Box::new(lb))

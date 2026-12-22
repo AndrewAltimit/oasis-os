@@ -77,10 +77,14 @@ pub fn layout_inline(
     let break_word = parent.style.overflow_wrap == OverflowWrap::BreakWord
         || parent.style.overflow_wrap == OverflowWrap::Anywhere;
 
+    // Balancing breaks the same fragments again.
+    let unbroken = (parent.style.text_wrap == TextWrap::Balance && !nowrap)
+        .then(|| fragments.clone())
+        .unwrap_or_default();
     let mut breaker = LineBreaker::new(parent, floats, estimated_lines, measurer);
-    for fragment in &fragments {
+    for fragment in fragments {
         // Check for line break fragments (<br> or "\n" in pre mode).
-        if is_forced_break(fragment) {
+        if is_forced_break(&fragment) {
             // Push current line (even if empty, to create blank lines
             // for consecutive <br>s).
             breaker.break_line();
@@ -92,14 +96,14 @@ pub fn layout_inline(
 
         // white-space: nowrap -- force-add without breaking.
         if nowrap {
-            breaker.make_room(fragment);
-            breaker.line.fragments.push(fragment.clone());
+            breaker.make_room(&fragment);
+            breaker.line.push(fragment);
             continue;
         }
 
         // word-break: break-all — always break at character boundaries.
         if break_all {
-            breaker.add_pieces(fragment);
+            breaker.add_pieces(&fragment);
             continue;
         }
 
@@ -109,14 +113,11 @@ pub fn layout_inline(
             if !breaker.line.is_empty() {
                 breaker.break_line();
             }
-            breaker.add_pieces(fragment);
+            breaker.add_pieces(&fragment);
             continue;
         }
 
-        if !breaker.try_add(fragment) {
-            breaker.break_line();
-            breaker.try_add(fragment);
-        }
+        breaker.add(fragment);
     }
     let beside_floats = breaker.beside_floats;
     let mut lines = breaker.finish();
@@ -169,7 +170,7 @@ pub fn layout_inline(
             let mut hi = available_width;
             for _ in 0..10 {
                 let mid = (lo + hi) / 2.0;
-                let test_lines = rebreak_fragments(&fragments, mid, measurer).len();
+                let test_lines = rebreak_fragments(&unbroken, mid, measurer).len();
                 if test_lines <= target_count {
                     hi = mid;
                 } else {
@@ -179,7 +180,7 @@ pub fn layout_inline(
             // Re-break at the found width.
             let balanced_w = hi;
             if balanced_w < available_width * 0.99 {
-                let mut new_lines = rebreak_fragments(&fragments, balanced_w, measurer);
+                let mut new_lines = rebreak_fragments(&unbroken, balanced_w, measurer);
                 for line in &mut new_lines {
                     trim_line_boundary_spaces(line, measurer);
                 }
@@ -406,10 +407,20 @@ impl<'a> LineBreaker<'a> {
         }
     }
 
-    fn try_add(&mut self, fragment: &InlineFragment) -> bool {
+    fn fits(&mut self, fragment: &InlineFragment) -> bool {
         self.make_room(fragment);
         self.line
-            .try_add(fragment, || edge_spaces(fragment, self.measurer))
+            .fits(fragment, || edge_spaces(fragment, self.measurer))
+    }
+
+    /// Add `fragment` to the current line, or to the next one when it
+    /// does not fit.
+    fn add(&mut self, fragment: InlineFragment) {
+        if !self.fits(&fragment) {
+            self.break_line();
+            self.fits(&fragment);
+        }
+        self.line.push(fragment);
     }
 
     /// Add `fragment` split between characters into pieces that each fit
@@ -420,11 +431,8 @@ impl<'a> LineBreaker<'a> {
         } else {
             self.width
         };
-        for piece in &break_word_fragment(fragment, width, self.measurer) {
-            if !self.try_add(piece) {
-                self.break_line();
-                self.try_add(piece);
-            }
+        for piece in break_word_fragment(fragment, width, self.measurer) {
+            self.add(piece);
         }
     }
 
@@ -818,6 +826,29 @@ pub fn make_text_fragments(
     node: Option<NodeId>,
     measurer: &dyn TextMeasurer,
 ) -> Vec<InlineFragment> {
+    let mut fragments = Vec::new();
+    for_each_word(text, style, measurer, |text, width, soft_hyphen| {
+        fragments.push(InlineFragment::Text {
+            text,
+            x: 0.0,
+            width,
+            style: style.clone(),
+            node,
+            soft_hyphen,
+        });
+    });
+    fragments
+}
+
+/// Call `word(text, width, soft_hyphen)` for each word-level fragment of
+/// a text run, in order: the words with the collapsed spaces around them
+/// and their width, and an empty-width `"\n"` for a forced break.
+pub(super) fn for_each_word(
+    text: &str,
+    style: &ComputedStyle,
+    measurer: &dyn TextMeasurer,
+    mut word: impl FnMut(String, f32, bool),
+) {
     let transformed = apply_text_transform(text, style.text_transform);
     // Expand tabs with custom tab-size before whitespace collapsing.
     let tab_expanded = if style.tab_size != 8
@@ -859,58 +890,40 @@ pub fn make_text_fragments(
         super::text::web_font_of(style),
         measurer,
     );
-    let mut fragments = Vec::with_capacity(words.len());
-
-    for word in &words {
-        if word.text == "\n" {
+    for w in words {
+        if w.text == "\n" {
             // Line break: represented as a zero-width fragment that
             // forces a new line.
-            fragments.push(InlineFragment::Text {
-                text: "\n".to_string(),
-                x: 0.0,
-                width: 0.0,
-                style: style.clone(),
-                node,
-                soft_hyphen: false,
-            });
+            word(w.text, 0.0, false);
             continue;
         }
 
         let word_width = measure_word(
-            &word.text,
+            &w.text,
             font_size,
             letter_spacing,
             super::text::web_font_of(style),
             measurer,
         );
         let mut total_width = word_width;
-        let mut display_text = word.text.clone();
+        let mut display_text = w.text;
 
         // Prepend space when the source text had whitespace before
         // this word (inter-element whitespace preservation).
-        if word.leading_space {
+        if w.leading_space {
             display_text.insert(0, ' ');
             total_width += space_width;
         }
 
         // Append space when the source text had whitespace after
         // this word.
-        if word.trailing_space {
+        if w.trailing_space {
             display_text.push(' ');
             total_width += space_width;
         }
 
-        fragments.push(InlineFragment::Text {
-            text: display_text,
-            x: 0.0,
-            width: total_width,
-            style: style.clone(),
-            node,
-            soft_hyphen: word.soft_hyphen,
-        });
+        word(display_text, total_width, w.soft_hyphen);
     }
-
-    fragments
 }
 
 // -------------------------------------------------------------------
@@ -932,10 +945,11 @@ fn rebreak_fragments(
             continue;
         }
         let spaces = || edge_spaces(fragment, measurer);
-        if !line.try_add(fragment, spaces) {
+        if !line.fits(fragment, spaces) {
             lines.push(std::mem::replace(&mut line, LineBox::new(width)));
-            line.try_add(fragment, spaces);
+            line.fits(fragment, spaces);
         }
+        line.push(fragment.clone());
     }
     if !line.is_empty() {
         lines.push(line);
@@ -1233,7 +1247,7 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     node,
                     ..
                 } => {
-                    let mut lb = LayoutBox::new(BoxType::Inline, style.clone(), node);
+                    let mut lb = LayoutBox::new(BoxType::Inline, style, node);
                     lb.text = Some(text);
                     lb.dimensions.content.x = x;
                     lb.dimensions.content.y = line_y;
@@ -1363,9 +1377,10 @@ mod tests {
         let mut line = LineBox::new(480.0);
         for f in &frags {
             assert!(
-                line.try_add(f, || (0.0, 0.0)),
+                line.fits(f, || (0.0, 0.0)),
                 "all fragments should fit on one line",
             );
+            line.push(f.clone());
         }
         assert_eq!(line.fragments.len(), 2); // "hello " + "world"
 
@@ -1410,11 +1425,11 @@ mod tests {
         let mut lines_used = 1;
 
         for f in &frags {
-            if !current.try_add(f, || (0.0, 0.0)) {
+            if !current.fits(f, || (0.0, 0.0)) {
                 current = &mut line2;
                 lines_used += 1;
-                current.try_add(f, || (0.0, 0.0));
             }
+            current.push(f.clone());
         }
 
         assert!(
@@ -1433,7 +1448,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(
@@ -1459,7 +1474,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(
@@ -1486,7 +1501,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(

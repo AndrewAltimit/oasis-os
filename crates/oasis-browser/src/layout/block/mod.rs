@@ -515,7 +515,7 @@ fn layout_table_children(layout_box: &mut LayoutBox, measurer: &dyn TextMeasurer
     // `layout_table` takes the table's own padding and border off the
     // width it is given.
     let result = layout_table(
-        &layout_box.children,
+        std::mem::take(&mut layout_box.children),
         &layout_box.style,
         content_width + super::table::table_edges(&layout_box.style),
         measurer,

@@ -154,13 +154,13 @@ pub const MAX_ROWSPAN: u16 = 65534;
 /// The HTML `colspan` / `rowspan` of a table cell box.
 ///
 /// Every other box carries the default `1 x 1`. `rows == 0` is HTML's
-/// "span to the end of the table" (`rowspan="0"`); table layout resolves
-/// it against the row count.
+/// "span to the end of the row group" (`rowspan="0"`); table layout
+/// replaces it with the number of rows that is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellSpan {
     /// Columns spanned, `1..=MAX_COLSPAN`.
     pub cols: u16,
-    /// Rows spanned, `0..=MAX_ROWSPAN` (`0` = to the last row).
+    /// Rows spanned, `0..=MAX_ROWSPAN` (`0` = to the row group's last).
     pub rows: u16,
 }
 
@@ -679,6 +679,9 @@ pub struct LineBox {
     /// Leading space of the first fragment, removed when the line is
     /// positioned, so it does not count against the width.
     lead: f32,
+    /// Total width of the fragments as they were added (summing them for
+    /// every fragment that joins made long lines quadratic).
+    filled: f32,
 }
 
 impl LineBox {
@@ -692,6 +695,7 @@ impl LineBox {
             offset: 0.0,
             min_y: f32::MIN,
             lead: 0.0,
+            filled: 0.0,
         }
     }
 
@@ -716,29 +720,30 @@ impl LineBox {
         self.fragments.is_empty()
     }
 
-    /// Try to add a fragment to this line. Returns `true` if it fits,
-    /// `false` if the line is full and a new line should be started.
+    /// Whether a fragment fits on this line, `false` if the line is full
+    /// and a new line should be started. (An empty line takes anything.)
     /// `spaces` gives the fragment's leading and trailing collapsible
     /// space: one at either end of the line is removed and takes no
     /// room, so a line exactly as wide as its text holds it. (Asked for
     /// only when that decides.)
-    pub fn try_add(
-        &mut self,
-        fragment: &InlineFragment,
-        spaces: impl FnOnce() -> (f32, f32),
-    ) -> bool {
+    pub fn fits(&mut self, fragment: &InlineFragment, spaces: impl FnOnce() -> (f32, f32)) -> bool {
         // Slack for a width that went through a few f32 roundings since
         // it was measured from the same fragments (shrink-to-fit).
         const EPSILON: f32 = 0.05;
-        let end = self.used_width() - self.lead + fragment.width();
+        let end = self.filled - self.lead + fragment.width();
         let limit = self.width + EPSILON;
         if self.fragments.is_empty() {
             self.lead = spaces().0;
         } else if end > limit && end - spaces().1 > limit {
             return false;
         }
-        self.fragments.push(fragment.clone());
         true
+    }
+
+    /// Add a fragment at the end of the line.
+    pub fn push(&mut self, fragment: InlineFragment) {
+        self.filled += fragment.width();
+        self.fragments.push(fragment);
     }
 }
 
@@ -931,7 +936,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag1, || (0.0, 0.0)));
+        assert!(line.fits(&frag1, || (0.0, 0.0)));
+        line.push(frag1);
         assert_eq!(line.used_width(), 40.0);
 
         let frag2 = InlineFragment::Text {
@@ -942,7 +948,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag2, || (0.0, 0.0)));
+        assert!(line.fits(&frag2, || (0.0, 0.0)));
+        line.push(frag2);
         assert_eq!(line.used_width(), 80.0);
 
         // This one should not fit (80 + 30 > 100).
@@ -954,7 +961,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(!line.try_add(&frag3, || (0.0, 0.0)));
+        assert!(!line.fits(&frag3, || (0.0, 0.0)));
     }
 
     #[test]
@@ -971,7 +978,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag, || (0.0, 0.0)));
+        assert!(line.fits(&frag, || (0.0, 0.0)));
+        line.push(frag);
     }
 
     mod prop {

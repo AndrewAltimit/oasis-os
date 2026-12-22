@@ -18,10 +18,8 @@
 use std::cell::Cell;
 
 use super::block::{TextMeasurer, clamp_size, content_limit, establishes_bfc, is_out_of_flow};
-use super::box_model::{
-    BoxType, InlineFragment, IntrinsicWidths, LayoutBox, MAX_LAYOUT_PX, ReplacedContent,
-};
-use super::inline::{inline_margins, make_text_fragments, replaced_used_size};
+use super::box_model::{BoxType, IntrinsicWidths, LayoutBox, MAX_LAYOUT_PX, ReplacedContent};
+use super::inline::{for_each_word, inline_margins, replaced_used_size};
 use super::text::{measure_space, web_font_of};
 use crate::css::values::{
     BorderStyle, BoxSizing, Clear, ComputedStyle, Dimension, FlexDirection, FlexWrap, Float,
@@ -329,13 +327,10 @@ fn add_text(
         web_font_of(style),
         measurer,
     );
-    for frag in make_text_fragments(text, style, None, measurer) {
-        let InlineFragment::Text { text, width, .. } = frag else {
-            continue;
-        };
+    for_each_word(text, style, measurer, |text, width, _| {
         if text == "\n" {
             lines.end_line();
-            continue;
+            return;
         }
         let blank = text.trim().is_empty();
         let edge = |has: bool| if collapsible && has { space } else { 0.0 };
@@ -343,7 +338,7 @@ fn add_text(
         let opens = lines.line == 0.0;
         let lead = edge(text.starts_with(' '));
         if opens && lead > 0.0 && blank {
-            continue;
+            return;
         }
         let trail = if blank {
             0.0
@@ -362,7 +357,7 @@ fn add_text(
         };
         let trimmed = if blank { edge(true) } else { trail };
         lines.push(w, word, trimmed);
-    }
+    });
 }
 
 fn widest_char(text: &str, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
