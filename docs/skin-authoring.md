@@ -140,7 +140,7 @@ software_cursor = false   # Draw a themed software cursor (hides host pointer)
 
 `icon_layout = "free"` turns the dashboard into a desktop: fixed-size icon
 cells (2x the theme's icon dimensions) auto-flow **top-to-bottom in
-columns** from the top-left, PSIX-style, instead of stretching to fill a
+columns** from the top-left (`xp`, `win95`, `psix-tribute`), instead of stretching to fill a
 centered grid. Pointer users can drag icons anywhere in the content area;
 drops snap to a virtual grid (unless `snap_to_grid = false`), are clamped
 away from the bars, and persist per skin (settings key
@@ -312,10 +312,15 @@ clock_offset_y = 6
 body_color = "#FAFAF8"
 fold_color = "#D2D2CD"
 label_color = "#FFFFFFE6"
-# 1 px drop shadow under the labels (default: translucent black under
+# Drop shadow (1 px at the 8 px font, 2 px at 16) under the labels (default: translucent black under
 # bright labels, none under dark ones). Set an opaque color when labels
 # sit on a bright or busy wallpaper / shader.
 label_shadow_color = "#000000"
+# Plate behind every label, for wallpapers no single text color suits, and
+# behind the selected icon's label (defaults to label_bg_color; set it alone
+# for a classic "selected desktop icon" highlight). Default: no plates.
+label_bg_color = "#0A0A14C0"
+label_selected_bg_color = "#000080"
 cursor_color = "#FFFFFF32"
 icon_border_radius = 6
 cursor_border_radius = 8
@@ -515,6 +520,38 @@ color_stops = ["#101018"]     # base color under transparent regions
 modes sample bilinearly. The image composites over a solid base from the
 first color stop, so a transparent PNG shows the base color through.
 
+#### Generated scenery (hills, ribbons, clouds)
+
+Any wallpaper `style` can carry a cloud layer and a stack of *ridges*:
+everything below a smooth wavy crest, filled with a vertical gradient.
+Ridges make rolling hills (`xp`), a mountain range (`desktop`) or the
+overlapping ribbons of a modern desktop (`macos`, `gnome`, `modern`).
+
+```toml
+[wallpaper]
+style = "gradient"
+color_stops = ["#2A62C8", "#DCEDFB"]
+angle = 90                    # top to bottom
+clouds = 0.5                  # cover 0.0-1.0 (default 0 = none)
+cloud_color = "#FFFFFFE6"     # default white; alpha caps the opacity
+
+[[wallpaper.ridges]]          # back to front
+color = "#9CCB4E"             # at the crest
+color_bottom = "#3F8A1E"      # `depth` below it (default: same as color)
+height = 0.31                 # mean crest height above the bottom edge
+amplitude = 0.07              # swing around it (default 0.05)
+frequency = 0.8               # waves across the screen (default 1)
+phase = 0.62                  # horizontal shift in turns (default 0)
+slope = 0.0                   # rise from left to right (default 0)
+depth = 0.3                   # gradient length (default: height)
+```
+
+Lengths are fractions of the screen height, so the picture is the same at
+every resolution. It is painted once, into the wallpaper texture, when the
+skin loads: unlike a shader or an animated layer it costs nothing per frame
+and lets an idle shell skip redraws. The wallpaper only shows where the
+layout leaves room: do not put an opaque `content_bg` over it.
+
 ### 3. Image background layers (watermark decals)
 
 ```toml
@@ -693,6 +730,15 @@ focus_ring_offset = 2           # gap from the widget edge in px
 # These style widget focus indicators only; the dashboard icon cursor
 # keeps its own [icon_overrides] focus_glow_* theming.
 ```
+
+`icon_width` / `icon_height` (and the grid padding) are in 480 px units and
+scale with the screen width, whatever the skin's native size: `icon_width =
+40` is 67 px on an 800 px wide skin. Bar heights, `font_small`, the tab row
+and the start menu are pixels at the skin's *native* resolution. On a
+larger screen they grow by the whole number of times that resolution fits
+(a 480x272 skin on a 1280x720 desktop: 2x), so a skin with an 800x600 or
+larger native size should ask for a larger `font_small`. The bitmap font is
+crispest at multiples of 8.
 
 ## Typography
 
@@ -1128,18 +1174,18 @@ a complete directory adds a built-in; a snapshot test
 | balatro | 800x600 | Dark neon, shader wallpaper | Dashboard + WM |
 | corrupted | 480x272 | Glitched terminal | Terminal + corruption effects |
 | desktop | 800x600 | Windowed desktop with taskbar | WM + terminal (no dashboard) |
-| gnome | 800x600 | Adwaita dark, top bar | Dashboard + WM |
+| gnome | 800x600 | Adwaita dark, blue folds, top bar | Dashboard + WM |
 | highcontrast | 480x272 | Black/white/yellow accessibility | Dashboard |
-| macos | 800x600 | Light, traffic-light buttons, dock | Dashboard + WM |
+| macos | 800x600 | Light, sunset ribbons, traffic-light buttons, dock | Dashboard + WM |
 | modern | 480x272 | Purple accent, rounded, gradients | Dashboard + WM + browser |
 | paper | 480x272 | Cream e-reader, shader wallpaper | Dashboard |
 | psix-hifi | 480x272 | High-fidelity PSIX tribute | Dashboard + WM |
 | psix-tribute | 480x272 | PSIX homage | Every theming capability (see below) |
 | retro-cga | 480x272 | 4-color CGA | Dashboard |
 | solarized | 800x600 | Solarized Dark | Dashboard + WM |
-| vaporwave | 480x272 | Purple/pink/cyan | Dashboard |
-| win95 | 640x480 | Raised 3D borders | Dashboard + WM |
-| xp | 1024x768 | Luna blue, start menu | Dashboard + WM + start menu |
+| vaporwave | 480x272 | Purple/pink/cyan, shader wallpaper | Dashboard |
+| win95 | 640x480 | Teal desktop icons, raised 3D borders | Dashboard + WM |
+| xp | 1024x768 | Luna blue, green hills, desktop icons | Dashboard + WM + start menu |
 
 ## Skin Resolution
 

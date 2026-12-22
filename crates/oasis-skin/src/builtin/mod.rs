@@ -137,17 +137,17 @@ mod tests {
 
     #[test]
     fn swap_between_builtin_skins() {
-        let modern = load_builtin("modern").unwrap();
+        let altimit = load_builtin("altimit").unwrap();
         let desktop = load_builtin("desktop").unwrap();
 
         let mut sdi = SdiRegistry::new();
-        modern.apply_layout(&mut sdi);
+        altimit.apply_layout(&mut sdi);
         assert!(sdi.contains("content_bg"));
 
-        let _new = Skin::swap(&modern, desktop, &mut sdi);
-        // Modern-only objects removed, desktop objects created.
+        let _new = Skin::swap(&altimit, desktop, &mut sdi);
+        // Altimit-only objects removed, desktop objects created.
         assert!(!sdi.contains("content_bg"));
-        assert!(sdi.contains("desktop_bg"));
+        assert!(sdi.contains("task_area"));
         assert!(sdi.contains("taskbar_bg"));
     }
 
@@ -206,22 +206,47 @@ mod tests {
         assert!(skin.theme.accent_hover.is_some());
     }
 
+    /// The wallpaper of xp, win95, macos, gnome, classic, modern and
+    /// desktop used to sit unseen under an opaque layout backdrop.
     #[test]
-    fn modern_skin_applies_layout() {
-        let skin = load_builtin("modern").unwrap();
-        let mut sdi = SdiRegistry::new();
-        skin.apply_layout(&mut sdi);
-        assert!(sdi.contains("content_bg"));
+    fn drawn_wallpapers_are_not_covered_by_the_layout() {
+        for name in builtin_names() {
+            let skin = load_builtin(name).unwrap();
+            let at = crate::ActiveTheme::from_skin(&skin.theme);
+            let style = at.wallpaper.style.as_str();
+            if at.wallpaper.ridges.is_empty() && !matches!(style, "gradient" | "image") {
+                continue;
+            }
+            let shader = skin
+                .theme
+                .background_layers
+                .iter()
+                .flatten()
+                .any(|l| l.kind == "shader");
+            let mut sdi = SdiRegistry::new();
+            skin.apply_layout(&mut sdi);
+            for backdrop in ["content_bg", "desktop_bg"] {
+                if let (false, Ok(obj)) = (shader, sdi.get(backdrop)) {
+                    assert!(obj.color.a < 128, "{name}: {backdrop} hides the wallpaper");
+                }
+            }
+        }
     }
 
+    /// Chrome text of the large skins used to be the same 8 px as on a
+    /// 480x272 screen.
     #[test]
-    fn modern_skin_content_bg_has_gradient() {
-        let skin = load_builtin("modern").unwrap();
-        let mut sdi = SdiRegistry::new();
-        skin.apply_layout(&mut sdi);
-        let obj = sdi.get("content_bg").unwrap();
-        assert!(obj.gradient_top.is_some());
-        assert!(obj.gradient_bottom.is_some());
+    fn chrome_text_grows_with_the_screen() {
+        for name in builtin_names() {
+            let skin = load_builtin(name).unwrap();
+            let native = (skin.manifest.screen_width, skin.manifest.screen_height);
+            // The size the desktop shell boots each skin at.
+            let (w, h) = if native.0 == 480 { (1280, 720) } else { native };
+            let at = skin.active_theme(w, h);
+            assert!(at.font_small >= 12, "{name} at {w}x{h}: {}", at.font_small);
+            assert!(at.statusbar_height > u32::from(at.font_small), "{name}");
+            assert!(at.bottombar_height > u32::from(at.font_small), "{name}");
+        }
     }
 
     #[test]

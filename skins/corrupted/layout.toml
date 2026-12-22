@@ -1,10 +1,4 @@
-[terminal_bg]
-x = 0
-y = 0
-w = 480
-h = 272
-z = -1
-color = "#050005"
+# The wallpaper (`[wallpaper]` in theme.toml) is the terminal backdrop.
 
 [glitch_overlay]
 x = 0

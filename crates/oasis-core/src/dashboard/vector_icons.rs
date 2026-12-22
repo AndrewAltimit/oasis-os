@@ -612,6 +612,7 @@ impl DashboardState {
             text_pad,
             left_align,
             lift,
+            selected,
         } = geo;
 
         // Hide all SDI sub-objects (vector rendering is done directly).
@@ -646,6 +647,7 @@ impl DashboardState {
             iy + lift + icon_h as i32 + text_pad + container_pad,
             &app.title,
             left_align.then_some(ix + icon_w as i32 / 2),
+            selected,
             &self.label_wrap_cache,
         );
 

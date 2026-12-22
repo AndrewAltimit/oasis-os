@@ -105,9 +105,7 @@ mod tests {
 
     fn psix_hifi() -> (Skin, ActiveTheme) {
         let skin = oasis_skin::resolve_skin("psix-hifi").unwrap();
-        let theme = ActiveTheme::from_skin(&skin.theme)
-            .with_screen_size(skin.manifest.screen_width, skin.manifest.screen_height)
-            .with_features(&skin.features);
+        let theme = skin.active_theme(skin.manifest.screen_width, skin.manifest.screen_height);
         (skin, theme)
     }
 

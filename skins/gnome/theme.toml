@@ -70,16 +70,45 @@ text_shadow = false
 
 [wallpaper]
 style = "gradient"
-color_stops = ["#1A5276", "#1E1E1E"]
+color_stops = ["#0B1F4B", "#1C4C93", "#3584E4"]
 wave_enabled = false
 angle = 90
+
+# Layered blue folds, back to front.
+[[wallpaper.ridges]]
+color = "#2A6BC4"
+color_bottom = "#17386F"
+height = 0.68
+amplitude = 0.12
+frequency = 0.6
+phase = 0.7
+slope = -0.3
+
+[[wallpaper.ridges]]
+color = "#1F4F9A"
+color_bottom = "#102A58"
+height = 0.46
+amplitude = 0.1
+frequency = 0.7
+phase = 0.3
+slope = 0.28
+
+[[wallpaper.ridges]]
+color = "#173C78"
+color_bottom = "#0A1A38"
+height = 0.24
+amplitude = 0.08
+frequency = 0.8
+phase = 0.9
+slope = -0.2
 
 [geometry]
 tab_row_height = 0
 statusbar_height = 28
 bottombar_height = 36
-icon_width = 48
-icon_height = 48
+font_small = 16
+icon_width = 44
+icon_height = 44
 font_body = 13
 font_hint = 11
 font_heading = 16
@@ -138,8 +167,8 @@ button_text = "#FFFFFF"
 panel_border_radius = 16
 panel_shadow_level = 3
 button_label = "Activities"
-button_width = 92
-button_height = 26
+button_width = 136
+button_height = 28
 button_shape = "round"
 button_x = 8
 panel_width = 360

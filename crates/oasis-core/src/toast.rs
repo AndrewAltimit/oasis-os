@@ -5,9 +5,10 @@
 
 use std::collections::VecDeque;
 
-use oasis_types::color::with_alpha;
+use oasis_types::color::{contrast_ratio, relative_luminance, with_alpha};
 
 use crate::active_theme::ActiveTheme;
+use crate::backend::Color;
 use crate::sdi::SdiRegistry;
 use oasis_types::easing::ease_out_cubic;
 
@@ -193,19 +194,24 @@ impl ToastManager {
                     obj.shadow_level = Some(at.toast.shadow_level);
                     obj.visible = true;
                 }
+                let text_color = text_on(at.toast.text_color, bg_color);
+                // A dark shadow lifts light text but smears dark text.
+                let shadow = at.toast.text_shadow
+                    && relative_luminance(text_color) > relative_luminance(bg_color);
                 if let Ok(obj) = sdi.get_mut(text_name) {
                     obj.x = x + 8;
                     obj.y = y + 4;
                     obj.w = toast_w.saturating_sub(16);
                     obj.h = toast_h.saturating_sub(8);
+                    // The rect only bounds the text: the default white fill
+                    // painted a white box over the toast.
+                    obj.color = Color::rgba(0, 0, 0, 0);
                     obj.font_size = at.font_body;
                     obj.set_text(&toast.message);
-                    obj.text_color = with_alpha(at.toast.text_color, alpha);
+                    obj.text_color = with_alpha(text_color, alpha);
                     obj.visible = true;
-                    if at.toast.text_shadow {
-                        obj.text_shadow_offset = Some((1, 1));
-                        obj.text_shadow_color = Some(at.bar.text_shadow_color);
-                    }
+                    obj.text_shadow_offset = shadow.then_some((1, 1));
+                    obj.text_shadow_color = shadow.then_some(at.bar.text_shadow_color);
                 }
             } else {
                 if let Ok(obj) = sdi.get_mut(bg_name) {
@@ -228,9 +234,37 @@ impl ToastManager {
     }
 }
 
+/// The skin's toast text color, or black / white where it would not read
+/// on `bg` (one color cannot suit all four level backgrounds).
+fn text_on(text: Color, bg: Color) -> Color {
+    let ratio = |c: Color| contrast_ratio(c, Color::rgb(bg.r, bg.g, bg.b));
+    if ratio(text) >= 3.0 {
+        text
+    } else if ratio(Color::BLACK) >= ratio(Color::WHITE) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_reads_on_every_level_background() {
+        for name in oasis_skin::builtin::builtin_names() {
+            let at = oasis_skin::resolve_skin(name)
+                .unwrap()
+                .active_theme(480, 272);
+            let t = &at.toast;
+            for bg in [t.info_bg, t.success_bg, t.warning_bg, t.error_bg] {
+                let bg = Color::rgb(bg.r, bg.g, bg.b);
+                let ratio = contrast_ratio(text_on(t.text_color, bg), bg);
+                assert!(ratio >= 3.0, "{name}: {ratio:.2} on {bg:?}");
+            }
+        }
+    }
 
     #[test]
     fn show_and_tick() {
@@ -302,6 +336,8 @@ mod tests {
         assert!(sdi.contains("toast_text_0"));
         let bg = sdi.get("toast_bg_0").unwrap();
         assert!(bg.visible);
+        // Only the background fills: an opaque text object hid the toast.
+        assert_eq!(sdi.get("toast_text_0").unwrap().color.a, 0);
     }
 
     #[test]

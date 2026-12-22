@@ -19,7 +19,7 @@ use oasis_types::backend::Color;
 use crate::loader::Skin;
 use crate::theme::{
     CursorConfig, GeometryOverrides, IconOverrides, SkinTheme, StartMenuOverrides,
-    TransitionOverrides, WmThemeOverrides,
+    TransitionOverrides, WallpaperConfig, WmThemeOverrides,
 };
 
 /// Prefix for skin-swap request names that ask for a derived variant of the
@@ -251,6 +251,8 @@ fn strip_icon_colors(icons: &IconOverrides) -> IconOverrides {
     out.shadow_color = None;
     out.label_color = None;
     out.label_shadow_color = None;
+    out.label_bg_color = None;
+    out.label_selected_bg_color = None;
     out.cursor_color = None;
     out.focus_glow_color = None;
     out.data_led_color = None;
@@ -431,7 +433,21 @@ impl SkinTheme {
                 },
             };
 
+        // A plain backdrop from the new palette: the parent's wallpaper is
+        // tuned for its own text colors, and the default one is PSIX orange.
+        let wallpaper = WallpaperConfig {
+            style: Some("gradient".to_string()),
+            color_stops: Some(match variant {
+                SkinVariant::HighContrast => vec![to_hex(bg)],
+                _ => vec![to_hex(bg.lerp(primary, 0.15)), to_hex(bg)],
+            }),
+            angle: Some(90.0),
+            wave_enabled: Some(false),
+            ..WallpaperConfig::default()
+        };
+
         SkinTheme {
+            wallpaper: Some(wallpaper),
             background: to_hex(bg),
             primary: to_hex(primary),
             secondary: to_hex(secondary),
@@ -486,6 +502,9 @@ impl Skin {
     pub fn derive_variant(&self, variant: SkinVariant) -> Skin {
         let mut out = self.clone();
         out.theme = self.theme.derive_variant(variant);
+        // The content backdrop has the parent's literal colors and would
+        // cover the variant's wallpaper.
+        out.layout.objects.remove("content_bg");
         // Avoid stacking suffixes when re-deriving from an existing variant.
         let base = SkinVariant::ALL
             .iter()
@@ -709,6 +728,8 @@ mod tests {
             "prompt",
             "output",
             "error",
+            // Rebuilt from the variant's own palette (checked below).
+            "wallpaper",
         ];
         fn walk(path: &str, v: &toml::Value, out: &mut Vec<String>) {
             match v {
@@ -733,6 +754,20 @@ mod tests {
             let skin = builtin::load_builtin(name).unwrap();
             for variant in SkinVariant::ALL {
                 let theme = skin.theme.derive_variant(variant);
+                let wallpaper = theme.wallpaper.as_ref().unwrap();
+                assert_eq!(
+                    wallpaper.color_stops.as_ref().unwrap().last(),
+                    Some(&theme.background)
+                );
+                assert!(wallpaper.ridges.is_none() && wallpaper.clouds.is_none());
+                assert!(
+                    !skin
+                        .derive_variant(variant)
+                        .layout
+                        .objects
+                        .contains_key("content_bg"),
+                    "{name}: the parent backdrop covers the variant"
+                );
                 let toml::Value::Table(doc) = toml::Value::try_from(&theme).unwrap() else {
                     panic!("theme serializes to a table");
                 };

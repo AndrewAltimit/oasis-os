@@ -37,7 +37,6 @@ use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
 use oasis_core::taskbar::Taskbar;
 use oasis_core::vfs::MemoryVfs;
-use oasis_core::wallpaper;
 use oasis_core::wm::{WindowConfig, WindowManager, WindowType};
 
 fn main() -> anyhow::Result<()> {
@@ -85,9 +84,7 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
     let mut vfs = MemoryVfs::new();
     populate_demo_vfs(&mut vfs);
 
-    let active_theme = ActiveTheme::from_skin(&skin.theme)
-        .with_screen_size(w, h)
-        .with_features(&skin.features);
+    let active_theme = skin.active_theme(w, h);
 
     // Themed discovery mirrors the real shell (main.rs): skins overriding
     // `icon_overrides.fallback_colors` get their emblem palette here too.
@@ -126,26 +123,7 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
         &mut status_bar,
     );
 
-    // Wallpaper — skip for shader skins (shader replaces the wallpaper).
-    // Also hide any opaque content_bg that the skin layout creates, since
-    // it would cover the shader output.
-    let has_shader = oasis_core::vector_overlay::get_shader_layer(&active_theme).is_some();
-    if has_shader && let Ok(obj) = sdi.get_mut("content_bg") {
-        obj.visible = false;
-    }
-    if !has_shader {
-        let wallpaper_tex = {
-            let wp_data = wallpaper::generate_with_assets(w, h, &active_theme, &skin.assets);
-            backend.load_texture(w, h, &wp_data)?
-        };
-        let obj = sdi.create("wallpaper");
-        obj.x = 0;
-        obj.y = 0;
-        obj.w = w;
-        obj.h = h;
-        obj.texture = Some(wallpaper_tex);
-        obj.z = -1000;
-    }
+    capture_assets::setup_wallpaper(&skin, &active_theme, &mut sdi, &mut backend)?;
 
     // Mouse cursor (position it near center for the screenshot). Skins
     // with a themed `[cursor]` texture show it instead of the procedural
@@ -232,17 +210,12 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
         populate_skin_terminal(&mut sdi, &DEMO_OUTPUT, "/home/user", "ls");
     }
     mouse_cursor.update_sdi(&mut sdi);
-    render_and_save_inner(
+    render_and_save(
         &mut backend,
         &mut sdi,
-        w,
-        h,
+        &active_theme,
+        has_dashboard.then_some(&dashboard),
         out_dir.join("01_dashboard.png"),
-        active_theme.clear_color,
-        Some(VectorCtx {
-            dashboard: &dashboard,
-            theme: &active_theme,
-        }),
     )?;
     log::info!("Saved {skin_name}/01_dashboard.png");
 
@@ -262,10 +235,9 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
     render_and_save(
         &mut backend,
         &mut sdi,
-        w,
-        h,
+        &active_theme,
+        None,
         out_dir.join("02_media_tab.png"),
-        active_theme.clear_color,
     )?;
     log::info!("Saved {skin_name}/02_media_tab.png");
 
@@ -282,23 +254,12 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
         }
     }
     mouse_cursor.update_sdi(&mut sdi);
-    // Vector-icon skins render glyphs outside SDI, so the dashboard view
-    // needs VectorCtx here just like screenshot 1.
-    render_and_save_inner(
+    render_and_save(
         &mut backend,
         &mut sdi,
-        w,
-        h,
+        &active_theme,
+        has_dashboard.then_some(&dashboard),
         out_dir.join("03_mods_tab.png"),
-        active_theme.clear_color,
-        if has_dashboard {
-            Some(VectorCtx {
-                dashboard: &dashboard,
-                theme: &active_theme,
-            })
-        } else {
-            None
-        },
     )?;
     log::info!("Saved {skin_name}/03_mods_tab.png");
 
@@ -381,13 +342,17 @@ fn capture_skin(skin_name: &str) -> anyhow::Result<()> {
         );
     }
     mouse_cursor.update_sdi(&mut sdi);
+    let scene_theme = if wm.is_some() {
+        capture_assets::behind_windows(&active_theme)
+    } else {
+        active_theme.clone()
+    };
     render_and_save(
         &mut backend,
         &mut sdi,
-        w,
-        h,
+        &scene_theme,
+        None,
         out_dir.join("04_terminal.png"),
-        active_theme.clear_color,
     )?;
     log::info!("Saved {skin_name}/04_terminal.png");
 
@@ -504,99 +469,16 @@ fn create_demo_windows_with_content(
     Ok(())
 }
 
-/// Render the current SDI scene and save a PNG screenshot.
+/// Render the scene (see [`capture_assets::render_scene`]) to a PNG.
 fn render_and_save(
     backend: &mut SdlBackend,
     sdi: &mut SdiRegistry,
-    w: u32,
-    h: u32,
+    at: &ActiveTheme,
+    dashboard: Option<&DashboardState>,
     path: std::path::PathBuf,
-    clear_color: Color,
 ) -> anyhow::Result<()> {
-    render_and_save_inner(backend, sdi, w, h, path, clear_color, None)
-}
-
-/// Vector-capable rendering context for screenshots.
-struct VectorCtx<'a> {
-    dashboard: &'a DashboardState,
-    theme: &'a ActiveTheme,
-}
-
-/// Draw `[[chrome_layers]]` in the overlay pass, mirroring the main loop.
-fn render_chrome(
-    b: &mut SdlBackend,
-    vector: Option<&VectorCtx<'_>>,
-    fixed_frame: u32,
-) -> anyhow::Result<()> {
-    if let Some(v) = vector
-        && !v.theme.chrome_layers.is_empty()
-    {
-        let mut cache = oasis_core::vector_overlay::LayerOpsCache::new();
-        oasis_core::vector_overlay::render_vector_chrome(b, v.theme, fixed_frame, &mut cache)?;
-        // The cache is per-screenshot but the backend lives on: free
-        // any baked layer textures before the cache drops.
-        cache.release_targets(b);
-    }
-    Ok(())
-}
-
-fn render_and_save_inner(
-    backend: &mut SdlBackend,
-    sdi: &mut SdiRegistry,
-    w: u32,
-    h: u32,
-    path: std::path::PathBuf,
-    clear_color: Color,
-    vector: Option<VectorCtx<'_>>,
-) -> anyhow::Result<()> {
-    // Create shader bridge if the theme has a shader background layer.
-    let shader_info = vector
-        .as_ref()
-        .and_then(|v| oasis_core::vector_overlay::get_shader_layer(v.theme));
-    let mut shader_bridge = shader_info
-        .as_ref()
-        .and_then(|_| oasis_backend_sdl::shader_bridge::SdlShaderBridge::new(w, h));
-
-    let render_once = |b: &mut SdlBackend,
-                       s: &mut SdiRegistry,
-                       bridge: &mut Option<oasis_backend_sdl::shader_bridge::SdlShaderBridge>|
-     -> anyhow::Result<()> {
-        b.clear(clear_color)?;
-        // Render shader wallpaper first if present (replaces bg clear).
-        // OASIS_FIXED_FRAME overrides the frame number for deterministic
-        // shader captures in CI screenshot regression tests.
-        let fixed_frame: u32 = std::env::var("OASIS_FIXED_FRAME")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(30);
-        if let (Some(br), Some(info)) = (bridge.as_mut(), shader_info.as_ref()) {
-            let time = f64::from(fixed_frame) / 60.0;
-            br.render_and_blit(b, &info.name, time, &info.params);
-        }
-        if let Some(ref v) = vector
-            && (v.theme.icon.style == "vector" || !v.theme.background_layers.is_empty())
-        {
-            s.draw_base_layer(b)?;
-            oasis_core::vector_overlay::render_vector_background(b, v.theme, fixed_frame)?;
-            v.dashboard.render_vector_icons(b, v.theme, fixed_frame)?;
-            s.draw_overlay_layer(b)?;
-            render_chrome(b, vector.as_ref(), fixed_frame)?;
-            oasis_core::statusbar::render_status_glyphs(b, s)?;
-            return Ok(());
-        }
-        s.draw(b)?;
-        render_chrome(b, vector.as_ref(), fixed_frame)?;
-        oasis_core::statusbar::render_status_glyphs(b, s)?;
-        Ok(())
-    };
-
-    render_once(backend, sdi, &mut shader_bridge)?;
-    backend.swap_buffers()?;
-    render_once(backend, sdi, &mut shader_bridge)?;
-
-    let pixels = backend.read_pixels(0, 0, w, h)?;
-    save_png(&path, w, h, &pixels)?;
-    Ok(())
+    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard)?;
+    save_png(&path, at.screen_w, at.screen_h, &pixels)
 }
 
 /// Save RGBA pixel data as a PNG file.

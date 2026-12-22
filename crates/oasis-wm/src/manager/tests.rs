@@ -48,6 +48,26 @@ fn create_window_adds_sdi_objects() {
 }
 
 #[test]
+fn title_shadow_stacks_below_the_title() {
+    let theme = WmTheme {
+        title_text_shadow: true,
+        ..WmTheme::default()
+    };
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::with_theme(800, 600, theme);
+    wm.create_window(&app_config("a"), &mut sdi).unwrap();
+    wm.create_window(&app_config("b"), &mut sdi).unwrap();
+    let below = |sdi: &SdiRegistry, id: &str| {
+        sdi.get(&format!("{id}.title_shadow")).unwrap().z
+            < sdi.get(&format!("{id}.title_text")).unwrap().z
+    };
+    assert!(below(&sdi, "a") && below(&sdi, "b"));
+    // Raising a window restacks its objects.
+    wm.focus_window("a", &mut sdi).unwrap();
+    assert!(below(&sdi, "a"));
+}
+
+#[test]
 fn create_duplicate_id_fails() {
     let mut sdi = SdiRegistry::new();
     let mut wm = WindowManager::new(800, 600);

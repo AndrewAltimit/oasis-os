@@ -1,10 +1,2 @@
-# XP Luna layout at the native 1024x768 desktop resolution.
-# content_bg fills the area between the 30 px status bar (top) and the
-# 40 px taskbar (bottom); see `[geometry]` in theme.toml.
-
-[content_bg]
-x = 0
-y = 30
-w = 1024
-h = 698
-color = "#ECE9D8"
+# No layout objects: the bars and icons are drawn by the shell and the
+# wallpaper (`[wallpaper]` in theme.toml) shows through everywhere else.
