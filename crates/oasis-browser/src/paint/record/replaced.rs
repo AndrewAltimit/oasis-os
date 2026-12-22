@@ -13,8 +13,8 @@ pub(super) fn record_replaced(
     use crate::layout::box_model::ReplacedContent;
 
     let content = &layout_box.dimensions.content;
-    let x = (content.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (content.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
     match replaced {
         ReplacedContent::Image {

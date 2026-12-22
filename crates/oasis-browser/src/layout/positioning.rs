@@ -42,12 +42,9 @@ fn apply_positioning_recursive(
         Position::Fixed => {
             apply_absolute_position(layout_box, viewport);
         },
-        Position::Sticky => {
-            // Sticky behaves like relative during layout; the scroll-based
-            // clamping is applied at paint time.
-            apply_relative_offset(layout_box, containing_block);
-        },
-        Position::Static => {},
+        // A sticky box stays in normal flow; `layout::sticky` shifts it by
+        // the scroll position at paint time.
+        Position::Sticky | Position::Static => {},
     }
 
     // Determine the containing block for positioned descendants.

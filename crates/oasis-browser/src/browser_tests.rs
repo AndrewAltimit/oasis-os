@@ -171,11 +171,13 @@ fn link_navigation_cycles() {
             rect: layout::box_model::Rect::new(10.0, 100.0, 80.0, 16.0),
             href: "page1.html".to_string(),
             node: 1,
+            sticky: None,
         },
         LinkRegion {
             rect: layout::box_model::Rect::new(10.0, 130.0, 80.0, 16.0),
             href: "page2.html".to_string(),
             node: 2,
+            sticky: None,
         },
     ];
 

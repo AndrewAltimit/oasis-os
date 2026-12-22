@@ -28,7 +28,7 @@ use oasis_types::error::Result;
 #[cfg(feature = "web-fonts")]
 use super::WebFontRenderer;
 use super::mask::{MaskParams, apply_mask};
-use super::{DisplayItem, DisplayList, sticky_offset};
+use super::{DisplayItem, DisplayList};
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
@@ -143,9 +143,9 @@ struct ReplayState<'a> {
     /// and outside an offscreen layer intersect in one coordinate space,
     /// and are translated into the bound surface only when applied.
     clip_stack: Vec<ClipBox>,
-    /// Sticky correction stack: Y offset adjustment for sticky elements
-    /// when replaying with a scroll delta different from recording time.
-    sticky_dy_stack: Vec<i32>,
+    /// How far each open sticky group has moved since recording (its own
+    /// and the enclosing groups' shifts).
+    sticky_stack: Vec<(i32, i32)>,
     layer_stack: Vec<ActiveLayer<'a>>,
     /// Translation from screen space into the bound offscreen layer
     /// (`-origin` of the innermost layer with a render target; zero on
@@ -239,8 +239,9 @@ impl DisplayList {
                     // `bounds` is screen space at recording time; where
                     // the layer lands now is shifted by the replay
                     // scroll delta and any enclosing sticky correction.
-                    let x = bounds.x as i32 + scroll_dx;
-                    let y = bounds.y as i32 + scroll_dy + st.sticky();
+                    let sticky = st.sticky();
+                    let x = bounds.x.floor() as i32 + scroll_dx + sticky.0;
+                    let y = bounds.y.floor() as i32 + scroll_dy + sticky.1;
                     let layer = PendingLayer {
                         x,
                         y,
@@ -259,39 +260,21 @@ impl DisplayList {
                     st.pop_compositing_layer(backend)?;
                     continue;
                 },
-                DisplayItem::PushSticky {
-                    natural_y,
-                    box_height,
-                    top_px,
-                    bottom_px,
-                    visible_viewport_h,
-                } => {
+                DisplayItem::PushSticky { index } => {
                     st.flush(backend)?;
-                    // Sticky offset at the replay scroll minus the one
-                    // baked in at recording time.
-                    let at = |scroll: f32| {
-                        sticky_offset(
-                            *natural_y,
-                            *box_height,
-                            *top_px,
-                            *bottom_px,
-                            *visible_viewport_h,
-                            scroll,
-                        )
-                    };
-                    let eff_scroll = self.recording_scroll_y - scroll_dy as f32;
-                    st.sticky_dy_stack
-                        .push(at(eff_scroll) - at(self.recording_scroll_y));
+                    st.sticky_stack
+                        .push(self.sticky_correction(*index, scroll_dx, scroll_dy));
                     continue;
                 },
                 DisplayItem::PopSticky => {
                     st.flush(backend)?;
-                    st.sticky_dy_stack.pop();
+                    st.sticky_stack.pop();
                     continue;
                 },
                 DisplayItem::PushClip { x, y, w, h } => {
                     st.flush(backend)?;
-                    let raw = (x + scroll_dx, y + scroll_dy + st.sticky(), *w, *h);
+                    let sticky = st.sticky();
+                    let raw = (x + scroll_dx + sticky.0, y + scroll_dy + sticky.1, *w, *h);
                     st.push_clip(backend, raw)?;
                     continue;
                 },
@@ -305,8 +288,9 @@ impl DisplayList {
 
             // Inside an offscreen layer items draw at target-local
             // coordinates: the compositor offset maps screen space there.
-            let dx = scroll_dx + st.compositor_dx;
-            let dy = scroll_dy + st.compositor_dy + st.sticky();
+            let sticky = st.sticky();
+            let dx = scroll_dx + st.compositor_dx + sticky.0;
+            let dy = scroll_dy + st.compositor_dy + sticky.1;
             if let Some(dirty) = dirty
                 && let Some(bounds) = item.bounds()
             {
@@ -346,7 +330,7 @@ impl<'a> ReplayState<'a> {
             opacity_stack: Vec::new(),
             filter_stack: Vec::new(),
             clip_stack: Vec::new(),
-            sticky_dy_stack: Vec::new(),
+            sticky_stack: Vec::new(),
             layer_stack: Vec::new(),
             compositor_dx: 0,
             compositor_dy: 0,
@@ -357,8 +341,8 @@ impl<'a> ReplayState<'a> {
     }
 
     /// The innermost sticky correction (0 outside sticky boxes).
-    fn sticky(&self) -> i32 {
-        self.sticky_dy_stack.last().copied().unwrap_or(0)
+    fn sticky(&self) -> (i32, i32) {
+        self.sticky_stack.last().copied().unwrap_or((0, 0))
     }
 
     /// Submit both pending batches.

@@ -86,6 +86,8 @@ pub struct LinkRegion {
     pub href: String,
     /// The DOM node this link originates from.
     pub node: NodeId,
+    /// The display list's sticky box the link moves with.
+    pub(crate) sticky: Option<usize>,
 }
 
 /// The result of a paint pass.

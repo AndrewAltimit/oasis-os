@@ -360,6 +360,7 @@ fn link_highlight_draws_border() {
         },
         href: "https://example.com".to_string(),
         node: 1,
+        sticky: None,
     };
 
     paint_link_highlight(&link, &mut backend, Color::rgb(255, 255, 0)).unwrap();

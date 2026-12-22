@@ -9,15 +9,17 @@ use std::collections::HashMap;
 
 use crate::css::values::types::{BackfaceVisibility, TransformStyle};
 use crate::css::values::{
-    BorderStyle, Dimension, Float, Overflow, Position, TextDecorationStyle, TextOverflow,
-    Visibility, WhiteSpace,
+    BorderStyle, Float, Overflow, Position, TextDecorationStyle, TextOverflow, Visibility,
+    WhiteSpace,
 };
 use crate::html::dom::NodeId;
 use crate::layout::box_model::{BoxType, LayoutBox, Rect};
 use crate::transform::{AffineTransform2D, Matrix3d};
 use oasis_types::backend::Color;
 
-use super::display_list::{DisplayItem, DisplayList, sticky_offset};
+use crate::layout::sticky::{ScrollView, StickyFrame};
+
+use super::display_list::{DisplayItem, DisplayList};
 use super::intersect_rects;
 use super::{LinkRegion, PaintViewport};
 
@@ -51,22 +53,22 @@ struct RecordContext<'a> {
     viewport_height: f32,
     /// Viewport width for offscreen culling.
     viewport_width: f32,
-    /// True visible viewport height (excludes buffer zone).
-    /// Used for sticky positioning so elements stick to the visible
-    /// area, not the extended culling boundary.
-    visible_viewport_height: f32,
-    /// Screen y of the viewport's top edge; sticky offsets are measured
-    /// from it, not from the top of the screen.
-    viewport_y: i32,
+    /// Screen position of the viewport.
+    viewport_pos: (i32, i32),
+    /// Page scroll, visible viewport size and per-element scroll offsets
+    /// of nested scroll containers.
+    view: ScrollView<'a>,
+    /// Containing block and scrollport of the current box, for sticky
+    /// positioning. `None` at the root.
+    sticky_frame: Option<StickyFrame>,
+    /// Index of the innermost open sticky group.
+    sticky: Option<usize>,
     /// Active clipping rectangle from ancestor `overflow: hidden` boxes.
     clip_rect: Option<Rect>,
     /// When true, text overflowing the clip rect gets "..." appended.
     text_overflow_ellipsis: bool,
     /// Current DOM node being recorded (for hover color patching).
     current_node: Option<NodeId>,
-    /// Per-element scroll offsets for nested scroll containers.
-    /// Maps DOM node IDs to `(scroll_x, scroll_y)` pixel offsets.
-    nested_scroll_offsets: &'a HashMap<NodeId, (f32, f32)>,
     /// DOM node id with keyboard focus, used to draw a caret in
     /// focused `<input>` / `<textarea>` form controls.
     focused_node: Option<NodeId>,
@@ -121,7 +123,8 @@ pub fn record(
     nested_scroll_offsets: &HashMap<NodeId, (f32, f32)>,
 ) -> Vec<LinkRegion> {
     display_list.clear();
-    display_list.set_recording_scroll_y(viewport.scroll_y);
+    let scroll = (viewport.scroll_x, viewport.scroll_y);
+    display_list.set_recording_scroll(scroll);
 
     let mut ctx = RecordContext {
         links: Vec::new(),
@@ -130,12 +133,18 @@ pub fn record(
         scroll_x: viewport.scroll_x,
         viewport_height: viewport.height,
         viewport_width: viewport.width,
-        visible_viewport_height: viewport.visible_height,
-        viewport_y: viewport.y,
+        viewport_pos: (viewport.x, viewport.y),
+        view: ScrollView {
+            scroll,
+            // (The buffer zone recorded past it is not visible.)
+            size: (viewport.width, viewport.visible_height),
+            nested: nested_scroll_offsets,
+        },
+        sticky_frame: None,
+        sticky: None,
         clip_rect: None,
         text_overflow_ellipsis: false,
         current_node: None,
-        nested_scroll_offsets,
         focused_node: viewport.focused_node,
         counter_styles: viewport.counter_styles.clone(),
         transform: AffineTransform2D::identity(),
@@ -181,13 +190,21 @@ fn record_box(
     ctx: &mut RecordContext,
     link_map: &HashMap<NodeId, String>,
 ) {
-    let is_sticky = layout_box.style.position == Position::Sticky;
-    let sticky_dy = if is_sticky {
-        push_sticky_group(layout_box, dl, offset_y, ctx)
-    } else {
-        0
-    };
-    let offset_y = offset_y + sticky_dy;
+    // A sticky group moves its contents by the shift at the recording
+    // scroll; replay corrects it for a scroll delta without re-recording.
+    let prev_sticky = ctx.sticky;
+    let mut sticky_shift = (0, 0);
+    let frame = ctx.sticky_frame;
+    let is_sticky = layout_box.style.position == Position::Sticky && frame.is_some();
+    if is_sticky && let Some(frame) = &frame {
+        let index = dl.push_sticky(frame.sticky_box(layout_box, prev_sticky));
+        let shift_of = |i| dl.sticky_shift(i, ctx.view.scroll);
+        let (own, outer) = (shift_of(index), prev_sticky.map_or((0, 0), shift_of));
+        sticky_shift = (own.0 - outer.0, own.1 - outer.1);
+        ctx.sticky = Some(index);
+    }
+    let offset_x = offset_x + sticky_shift.0;
+    let offset_y = offset_y + sticky_shift.1;
 
     // Translate-only transforms move the box itself, so culling must
     // account for them. Rotations/scales are not folded in: their
@@ -207,20 +224,24 @@ fn record_box(
         }
     };
 
-    // Screen-space culling (includes CSS transform translation). Runs
-    // BEFORE the 3D ambient context is mutated below — otherwise an early
-    // return here would leave `ctx.ambient_screen_matrix` set for siblings.
-    let screen_y = layout_box.dimensions.content.y - ctx.scroll_y
-        + sticky_dy as f32
-        + (tx_off_y - offset_y) as f32;
+    // Culling in viewport coordinates, with all the shifts the box and its
+    // ancestors have. Runs BEFORE the 3D ambient context is mutated below —
+    // otherwise an early return here would leave
+    // `ctx.ambient_screen_matrix` set for siblings.
+    let screen_y =
+        layout_box.dimensions.content.y - ctx.scroll_y + (tx_off_y - ctx.viewport_pos.1) as f32;
     let box_bottom = screen_y + layout_box.dimensions.margin_box().height;
-    let screen_x = layout_box.dimensions.content.x - ctx.scroll_x + (tx_off_x - offset_x) as f32;
+    let screen_x =
+        layout_box.dimensions.content.x - ctx.scroll_x + (tx_off_x - ctx.viewport_pos.0) as f32;
     let box_right = screen_x + layout_box.dimensions.margin_box().width;
 
     // A box that doesn't clip may have descendants overflowing into the
     // viewport even when its own box is off-screen (e.g. a `height: 100%`
     // body holding the whole page), so only cull it when it can't.
-    let offscreen = box_bottom < 0.0
+    // (The buffer zone is above the visible area as well as below it: the
+    // list is also replayed scrolled up.)
+    let buffer = (ctx.viewport_height - ctx.view.size.1).max(0.0);
+    let offscreen = box_bottom < -buffer
         || screen_y > ctx.viewport_height
         || box_right < 0.0
         || screen_x > ctx.viewport_width;
@@ -228,6 +249,7 @@ fn record_box(
         // Close the sticky group opened above to keep the stack balanced.
         if is_sticky {
             dl.push(DisplayItem::PopSticky);
+            ctx.sticky = prev_sticky;
         }
         return;
     }
@@ -254,6 +276,7 @@ fn record_box(
         if effective.front_face_normal_z(content.width, content.height) < 0.0 {
             if is_sticky {
                 dl.push(DisplayItem::PopSticky);
+                ctx.sticky = prev_sticky;
             }
             return;
         }
@@ -463,8 +486,8 @@ fn record_box(
     let pushed_clip = ctx.clip_rect != prev_clip;
     if pushed_clip && let Some(clipped) = ctx.clip_rect {
         dl.push(DisplayItem::PushClip {
-            x: clipped.x as i32,
-            y: clipped.y as i32,
+            x: clipped.x.floor() as i32,
+            y: clipped.y.floor() as i32,
             w: clipped.width.max(0.0) as u32,
             h: clipped.height.max(0.0) as u32,
         });
@@ -472,13 +495,13 @@ fn record_box(
     // Apply the nested scroll offset for this container AFTER pushing
     // the clip so the clip boundary uses the parent's scroll offset,
     // not this container's own scroll.
-    if has_overflow_clip
-        && let Some(nid) = layout_box.node
-        && let Some(&(sx, sy)) = ctx.nested_scroll_offsets.get(&nid)
-    {
-        ctx.scroll_x += sx;
-        ctx.scroll_y += sy;
-    }
+    let nested_scroll = ctx.view.offset_of(layout_box);
+    ctx.scroll_x += nested_scroll.0;
+    ctx.scroll_y += nested_scroll.1;
+    ctx.sticky_frame = Some(match &frame {
+        Some(frame) => frame.enter(layout_box, &ctx.view),
+        None => StickyFrame::new(layout_box, &ctx.view),
+    });
 
     // A `perspective:` element establishes a frustum for its children,
     // centred at its `perspective-origin` (resolved against the border
@@ -565,6 +588,7 @@ fn record_box(
     ctx.text_overflow_ellipsis = prev_ellipsis;
     ctx.scroll_x = prev_scroll_x;
     ctx.scroll_y = prev_scroll_y;
+    ctx.sticky_frame = frame;
 
     // Close the sticky group (outermost, pushed before opacity).
     if is_sticky {
@@ -587,9 +611,11 @@ fn record_box(
                 },
                 href: href.clone(),
                 node: link_node,
+                sticky: ctx.sticky,
             });
         }
     }
+    ctx.sticky = prev_sticky;
 
     // Restore the transform context.
     ctx.transform = prev_transform;
@@ -609,41 +635,6 @@ fn record_box(
             }
         }
     }
-}
-
-/// Open a `position: sticky` group for `layout_box` so replay can
-/// re-evaluate the pin offset for a scroll delta without re-recording,
-/// and return the offset at the recording scroll.
-fn push_sticky_group(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
-    offset_y: i32,
-    ctx: &RecordContext,
-) -> i32 {
-    let px = |d: &Dimension| match d {
-        Dimension::Px(v) => Some(*v),
-        _ => None,
-    };
-    let natural_y = layout_box.dimensions.content.y + (offset_y - ctx.viewport_y) as f32;
-    let box_height = layout_box.dimensions.margin_box().height;
-    let top_px = px(&layout_box.style.top);
-    let bottom_px = px(&layout_box.style.bottom);
-    let visible_viewport_h = ctx.visible_viewport_height;
-    dl.push(DisplayItem::PushSticky {
-        natural_y,
-        box_height,
-        top_px,
-        bottom_px,
-        visible_viewport_h,
-    });
-    sticky_offset(
-        natural_y,
-        box_height,
-        top_px,
-        bottom_px,
-        visible_viewport_h,
-        ctx.scroll_y,
-    )
 }
 
 /// Open the compositing layer (if any) `layout_box` needs and return
@@ -720,6 +711,9 @@ fn push_layer(
 /// 4. positioned children with `z-index: auto` in tree order,
 /// 5. stacking-context children with z-index >= 0 (ascending).
 ///
+/// A sticky cell counts as a positioned child of the table, not of its
+/// row: it sticks over the rows that scroll past.
+///
 /// Inside a `preserve-3d` context (`preserve3d_parent`) the children
 /// without an explicit z-index are instead Z-sorted back to front.
 /// Children entirely outside the active clip are skipped.
@@ -738,7 +732,12 @@ fn record_block_children(
     let mut stacking_neg: Vec<(i32, usize, &LayoutBox)> = Vec::new();
     let mut stacking_pos: Vec<(i32, usize, &LayoutBox)> = Vec::new();
 
+    let is_row = matches!(layout_box.box_type, BoxType::TableRow);
     for (idx, child) in layout_box.children.iter().enumerate() {
+        if is_row && child.style.position == Position::Sticky {
+            // The table paints it, above the rows it sticks over.
+            continue;
+        }
         // Children with an explicit z-index opt out of the 3D context
         // (CSS Transforms 2 §6.1) and keep the CSS 2.1 stacking tiers.
         let stacking = super::creates_stacking_context(child);
@@ -780,15 +779,26 @@ fn record_block_children(
     stacking_neg.sort_by_key(|&(z, idx, _)| (z, idx));
     stacking_pos.sort_by_key(|&(z, idx, _)| (z, idx));
 
+    let sticky_cells = layout_box
+        .children
+        .iter()
+        .filter(|row| matches!(row.box_type, BoxType::TableRow))
+        .flat_map(|row| &row.children)
+        .filter(|cell| cell.style.position == Position::Sticky);
+
     let ordered = stacking_neg
         .iter()
         .map(|&(_, _, c)| c)
         .chain(normal_children)
         .chain(floats)
         .chain(positioned_auto)
+        .chain(sticky_cells)
         .chain(stacking_pos.iter().map(|&(_, _, c)| c));
     for child in ordered {
-        if let Some(clip) = &ctx.clip_rect {
+        // (A sticky child is not where normal flow put it.)
+        if let Some(clip) = &ctx.clip_rect
+            && child.style.position != Position::Sticky
+        {
             let cb = child.dimensions.border_box();
             let x = cb.x - ctx.scroll_x + offset_x as f32;
             let y = cb.y - ctx.scroll_y + offset_y as f32;

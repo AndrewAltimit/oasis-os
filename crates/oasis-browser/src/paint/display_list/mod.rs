@@ -38,6 +38,7 @@ use oasis_types::error::Result;
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
+use crate::layout::sticky::StickyBox;
 
 pub use mask::MaskParams;
 
@@ -228,17 +229,10 @@ pub enum DisplayItem {
     },
     /// End a [`PushCompositingLayer`](Self::PushCompositingLayer).
     PopCompositingLayer,
-    /// Begin a sticky-positioned element group.
-    ///
-    /// During scroll-delta replay, the sticky offset is recomputed from
-    /// these parameters so the display list can be reused without rebuild.
-    PushSticky {
-        natural_y: f32,
-        box_height: f32,
-        top_px: Option<f32>,
-        bottom_px: Option<f32>,
-        visible_viewport_h: f32,
-    },
+    /// Begin a sticky-positioned element group: the display list's sticky
+    /// box `index`. Replay at another scroll position moves the group by
+    /// what its shift changed since recording.
+    PushSticky { index: usize },
     /// End a sticky-positioned element group.
     PopSticky,
     /// Inline `<svg>` content, painted by [`crate::svg::paint_svg`] at
@@ -377,9 +371,10 @@ impl DisplayItem {
 pub struct DisplayList {
     /// The recorded items in paint order.
     items: Vec<DisplayItem>,
-    /// The scroll Y value at the time this display list was recorded.
-    /// Used by `PushSticky` to recompute sticky offsets during replay.
-    recording_scroll_y: f32,
+    /// Page scroll at the time this display list was recorded.
+    recording_scroll: (f32, f32),
+    /// The sticky boxes `PushSticky` items refer to.
+    stickies: Vec<StickyBox>,
 }
 
 impl DisplayList {
@@ -387,19 +382,44 @@ impl DisplayList {
     pub fn new() -> Self {
         Self {
             items: Vec::with_capacity(256),
-            recording_scroll_y: 0.0,
+            recording_scroll: (0.0, 0.0),
+            stickies: Vec::new(),
         }
     }
 
     /// Clear all items.
     pub fn clear(&mut self) {
         self.items.clear();
-        self.recording_scroll_y = 0.0;
+        self.recording_scroll = (0.0, 0.0);
+        self.stickies.clear();
     }
 
-    /// Set the scroll Y value at recording time.
-    pub fn set_recording_scroll_y(&mut self, scroll_y: f32) {
-        self.recording_scroll_y = scroll_y;
+    /// Set the page scroll at recording time.
+    pub fn set_recording_scroll(&mut self, scroll: (f32, f32)) {
+        self.recording_scroll = scroll;
+    }
+
+    /// Open the group of a sticky box and return its index.
+    pub(crate) fn push_sticky(&mut self, sticky: StickyBox) -> usize {
+        let index = self.stickies.len();
+        self.stickies.push(sticky);
+        self.push(DisplayItem::PushSticky { index });
+        index
+    }
+
+    /// How far sticky box `index` (and with it everything recorded in its
+    /// group) is shifted at the page scroll `scroll`.
+    pub(crate) fn sticky_shift(&self, index: usize, scroll: (f32, f32)) -> (i32, i32) {
+        StickyBox::total_shift(&self.stickies, index, scroll)
+    }
+
+    /// How far the group of sticky box `index` has moved on screen since
+    /// recording, beyond the scroll delta `(dx, dy)` of a replay.
+    pub(crate) fn sticky_correction(&self, index: usize, dx: i32, dy: i32) -> (i32, i32) {
+        let (x, y) = self.recording_scroll;
+        let then = self.sticky_shift(index, (x, y));
+        let now = self.sticky_shift(index, (x - dx as f32, y - dy as f32));
+        (now.0 - then.0, now.1 - then.1)
     }
 
     /// Push a display item onto the list.
@@ -536,42 +556,6 @@ impl DisplayList {
             base_clip,
             Some(renderer),
         )
-    }
-}
-
-/// The vertical offset that keeps a `position: sticky` box pinned.
-///
-/// `natural_y` is the box's content top relative to the top of the
-/// viewport at zero scroll (layout y plus any ancestor offsets, minus
-/// the viewport's screen y). With `top_px` the box is pushed down so it
-/// never scrolls above `top` px from the viewport top; with `bottom_px`
-/// it is pulled up so its margin box (`box_height`) never drops below
-/// `bottom` px from the visible bottom. Shared by the recorder and by
-/// replay, which re-evaluates it for a scroll delta.
-pub(crate) fn sticky_offset(
-    natural_y: f32,
-    box_height: f32,
-    top_px: Option<f32>,
-    bottom_px: Option<f32>,
-    visible_viewport_h: f32,
-    scroll_y: f32,
-) -> i32 {
-    let natural = natural_y - scroll_y;
-    if let Some(top) = top_px {
-        if natural < top {
-            (top - natural) as i32
-        } else {
-            0
-        }
-    } else if let Some(bottom) = bottom_px {
-        let threshold = visible_viewport_h - bottom - box_height;
-        if natural > threshold {
-            (threshold - natural) as i32
-        } else {
-            0
-        }
-    } else {
-        0
     }
 }
 

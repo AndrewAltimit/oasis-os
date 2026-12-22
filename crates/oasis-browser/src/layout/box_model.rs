@@ -5,6 +5,7 @@
 
 use super::block::{clamp_size, content_limit, is_out_of_flow};
 use super::float::FIT_EPSILON;
+use super::sticky::{ScrollView, StickyFrame};
 use crate::css::values::{ComputedStyle, Dimension, Display, Float, Overflow, Position};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
@@ -618,6 +619,34 @@ impl LayoutBox {
     /// if the point is outside the layout tree or no box with a DOM
     /// node ID contains it.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_in(
+            x,
+            y,
+            &ScrollView {
+                scroll: (0.0, 0.0),
+                size: (f32::INFINITY, f32::INFINITY),
+                nested: &std::collections::HashMap::new(),
+            },
+        )
+    }
+
+    /// [`hit_test`](Self::hit_test) in a page scrolled as `view` says:
+    /// sticky boxes are found where they stick, and the content of scroll
+    /// containers where it is scrolled to. `(x, y)` counts from the top
+    /// left of the page, not of the viewport.
+    pub(crate) fn hit_test_in(&self, x: f32, y: f32, view: &ScrollView<'_>) -> Option<NodeId> {
+        self.hit_test_frame(x, y, None, view)
+    }
+
+    fn hit_test_frame(
+        &self,
+        x: f32,
+        y: f32,
+        frame: Option<&StickyFrame>,
+        view: &ScrollView<'_>,
+    ) -> Option<NodeId> {
+        let shift = frame.map_or((0.0, 0.0), |f| f.shift(self));
+        let (x, y) = (x - shift.0, y - shift.1);
         // If this box has CSS transforms, apply the inverse transform
         // to the test point so AABB check works in local coordinates.
         let (test_x, test_y) = if !self.style.transforms.is_empty() {
@@ -657,10 +686,16 @@ impl LayoutBox {
         // then in-flow boxes, later siblings first. Pass the (possibly
         // inverse-transformed) coordinates so children are tested in
         // local coordinate space.
+        let scrolled = view.offset_of(self);
+        let (cx, cy) = (test_x + scrolled.0, test_y + scrolled.1);
+        let inner = match frame {
+            Some(frame) => frame.enter(self, view),
+            None => StickyFrame::new(self, view),
+        };
         for tier in (0..=3).rev() {
             for child in self.children.iter().rev() {
                 if child.paint_tier() == tier
-                    && let Some(nid) = child.hit_test(test_x, test_y)
+                    && let Some(nid) = child.hit_test_frame(cx, cy, Some(&inner), view)
                 {
                     return Some(nid);
                 }

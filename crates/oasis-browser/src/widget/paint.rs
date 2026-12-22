@@ -347,9 +347,18 @@ impl BrowserWidget {
                         let link_dy = self.link_map_scroll_y - self.scroll.scroll_y;
                         let link_dx = self.link_map_scroll_x - self.scroll.scroll_x;
                         if link_dx != 0 || link_dy != 0 {
+                            let at = |x: i32, y: i32| (x as f32, y as f32);
+                            let from = at(self.link_map_scroll_x, self.link_map_scroll_y);
+                            let to = at(self.scroll.scroll_x, self.scroll.scroll_y);
                             for link in &mut self.link_map {
                                 link.rect.x += link_dx as f32;
                                 link.rect.y += link_dy as f32;
+                                if let Some(index) = link.sticky {
+                                    let then = self.display_list.sticky_shift(index, from);
+                                    let now = self.display_list.sticky_shift(index, to);
+                                    link.rect.x += (now.0 - then.0) as f32;
+                                    link.rect.y += (now.1 - then.1) as f32;
+                                }
                             }
                             self.link_map_scroll_y = self.scroll.scroll_y;
                             self.link_map_scroll_x = self.scroll.scroll_x;
@@ -827,7 +836,8 @@ impl BrowserWidget {
             Some(l) => l,
             None => return Ok(()),
         };
-        let Some(rect) = Self::find_node_rect(layout, node_id) else {
+        let view = self.scroll_view();
+        let Some(rect) = crate::layout::sticky::shown_rect(layout, node_id, &view) else {
             return Ok(());
         };
 

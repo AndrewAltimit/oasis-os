@@ -12,8 +12,8 @@ pub(super) fn record_background(
     effective_opacity: f32,
 ) {
     let padding = layout_box.dimensions.padding_box();
-    let x = (padding.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (padding.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (padding.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (padding.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let w = padding.width as u32;
     let h = padding.height as u32;
 
@@ -364,8 +364,8 @@ pub(super) fn record_borders(
     let d = &layout_box.dimensions;
     let style = &layout_box.style;
     let border = d.border_box();
-    let bx = (border.x - ctx.scroll_x + offset_x as f32) as i32;
-    let by = (border.y - ctx.scroll_y + offset_y as f32) as i32;
+    let bx = (border.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let by = (border.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let bw = border.width as u32;
     let bh = border.height as u32;
 
@@ -430,8 +430,8 @@ pub(super) fn record_outline(
     let border = layout_box.dimensions.border_box();
     let ow = style.outline_width;
     let oo = style.outline_offset;
-    let ox = (border.x - ctx.scroll_x + offset_x as f32 - oo - ow) as i32;
-    let oy = (border.y - ctx.scroll_y + offset_y as f32 - oo - ow) as i32;
+    let ox = (border.x - ctx.scroll_x + offset_x as f32 - oo - ow).floor() as i32;
+    let oy = (border.y - ctx.scroll_y + offset_y as f32 - oo - ow).floor() as i32;
     let total_w = (border.width + 2.0 * (oo + ow)).max(0.0) as u32;
     let total_h = (border.height + 2.0 * (oo + ow)).max(0.0) as u32;
     let thickness = ow as u32;
@@ -498,8 +498,8 @@ pub(super) fn record_box_shadow(
     for shadow in layout_box.style.box_shadow.iter().rev() {
         if shadow.inset {
             let padding = layout_box.dimensions.padding_box();
-            let px = (padding.x - ctx.scroll_x + offset_x as f32) as i32;
-            let py = (padding.y - ctx.scroll_y + offset_y as f32) as i32;
+            let px = (padding.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+            let py = (padding.y - ctx.scroll_y + offset_y as f32).floor() as i32;
             let pw = padding.width as u32;
             let ph = padding.height as u32;
 
@@ -563,8 +563,8 @@ pub(super) fn record_box_shadow(
         } else {
             // Emit a single Shadow display item — GPU backends can render
             // this with a Gaussian blur shader during replay.
-            let sx = (border.x - ctx.scroll_x + offset_x as f32) as i32;
-            let sy = (border.y - ctx.scroll_y + offset_y as f32) as i32;
+            let sx = (border.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+            let sy = (border.y - ctx.scroll_y + offset_y as f32).floor() as i32;
             let sw = border.width as u32;
             let sh = border.height as u32;
             dl.push(DisplayItem::Shadow {

@@ -51,8 +51,8 @@ pub(super) fn record_text(
     if text.is_empty() || text.chars().all(|c| c == '\n' || c == '\r') {
         return;
     }
-    let sx = (x - ctx.scroll_x + offset_x as f32) as i32;
-    let sy = (y - ctx.scroll_y + offset_y as f32) as i32;
+    let sx = (x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let sy = (y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
     // Opacity is handled by PushLayer/PopLayer during replay — use 1.0 here
     // to avoid doubling opacity (once in recording, once during replay).
@@ -230,8 +230,8 @@ pub(super) fn record_list_marker(
     use crate::layout::box_model::ListMarker;
 
     let content = &layout_box.dimensions.content;
-    let x = (content.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (content.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let font_size = layout_box.style.font_size as u16;
     let color = layout_box.style.color;
 
