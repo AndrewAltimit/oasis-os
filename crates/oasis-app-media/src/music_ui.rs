@@ -1,23 +1,61 @@
 //! Music Player PSP-style window rendering.
 //!
 //! The stock PSP Music app has three things on screen while a track
-//! plays: a big "album-art" region on the left, the track title +
-//! metadata on the right, and a transport row (▶ ⏸ ⏮ ⏭) along the
-//! bottom with a progress bar. We approximate that layout with plain
-//! `fill_rect` / `draw_text` calls — no album art in the VFS yet, so
-//! the art region is a coloured tile with a big musical-note glyph.
+//! plays: a big "album-art" region on the left, the track title, artist and
+//! album on the right, and a transport row along the bottom with a progress
+//! bar. There is no cover art, so the art region is a coloured tile with a
+//! big musical note.
 //!
 //! All colors come from [`MusicColors`] (skin + `[app_themes.music_player]`)
 //! and all font sizes from the active theme. The progress bar reflects
 //! the host-reported playback position ([`BrowsingApp::playback`]) and is
 //! hidden while no position is known.
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
-use oasis_types::backend::SdiBackend;
+use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::error::Result;
 
-use crate::BrowsingApp;
 use crate::palette::MusicColors;
+use crate::{BrowsingApp, Transport};
+
+const PAD: i32 = 12;
+const TRANSPORT_H: u32 = 48;
+
+/// Buttons of the transport row, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransportButton {
+    Previous,
+    PlayPause,
+    Next,
+    Shuffle,
+}
+
+const TRANSPORT: [TransportButton; 4] = [
+    TransportButton::Previous,
+    TransportButton::PlayPause,
+    TransportButton::Next,
+    TransportButton::Shuffle,
+];
+
+/// Content-local `(x, y, w)` of the transport row.
+fn transport_row(cw: u32, ch: u32) -> (i32, i32, u32) {
+    (
+        PAD,
+        ch as i32 - TRANSPORT_H as i32 - PAD,
+        cw.saturating_sub(PAD as u32 * 2),
+    )
+}
+
+/// The transport button at a content-local point.
+pub(crate) fn transport_button_at(cw: u32, ch: u32, lx: i32, ly: i32) -> Option<TransportButton> {
+    let (x, y, w) = transport_row(cw, ch);
+    if lx < x || !(y..y + TRANSPORT_H as i32).contains(&ly) {
+        return None;
+    }
+    let slot = (lx - x) as u32 / (w / TRANSPORT.len() as u32).max(1);
+    TRANSPORT.get(slot as usize).copied()
+}
 
 pub fn draw(
     app: &BrowsingApp,
@@ -36,12 +74,13 @@ pub fn draw(
     backend.fill_rect(cx, cy, cw, ch, colors.bg)?;
     backend.fill_rect(cx, cy, cw, 2, colors.header_rule)?;
 
-    let pad = 12i32;
-    let art_size = (ch.saturating_sub(80)).min(cw / 2).max(80);
+    let pad = PAD;
+    // Room for the progress bar and the transport row below.
+    let art_size = (ch.saturating_sub(TRANSPORT_H + 44)).min(cw / 2).max(80);
     let art_x = cx + pad;
     let art_y = cy + pad;
 
-    // Album-art placeholder: outer frame, accent ring, inner fill, ♫ glyph.
+    // Album-art placeholder: outer frame, accent ring, inner fill, a note.
     backend.fill_rect(art_x, art_y, art_size, art_size, colors.art_frame)?;
     backend.fill_rect(
         art_x + 2,
@@ -57,15 +96,13 @@ pub fn draw(
         art_size - 12,
         colors.art_fill,
     )?;
-    let note = "\u{266B}"; // ♫
-    // The glyph scales with the tile (it is artwork, not text), floored
-    // at the theme heading size.
-    let note_size = ((art_size / 3).min(u16::MAX as u32) as u16).max(font_heading);
-    let note_w = backend.measure_text(note, note_size) as i32;
-    let note_h = backend.measure_text_height(note_size) as i32;
-    let note_x = art_x + (art_size as i32 - note_w) / 2;
-    let note_y = art_y + (art_size as i32 - note_h) / 2;
-    backend.draw_text(note, note_x, note_y, note_size, colors.art_glyph)?;
+    draw_note(
+        backend,
+        art_x + art_size as i32 / 2,
+        art_y + art_size as i32 / 2,
+        art_size as i32 / 24,
+        colors.art_glyph,
+    )?;
 
     // Right column: title, filename, metadata.
     let info_x = art_x + art_size as i32 + 16;
@@ -74,9 +111,13 @@ pub fn draw(
     let line_gap = 4;
 
     let (title, duration, size_bytes) = app.track_info();
-    let title = title.unwrap_or("Unknown Track");
+    let title = title.unwrap_or(tr!("media.unknown_track"));
     backend.draw_text_ellipsis(
-        "Now Playing",
+        if app.transport == Transport::Paused {
+            tr!("media.paused")
+        } else {
+            tr!("media.now_playing")
+        },
         info_x,
         row_y,
         font_hint,
@@ -87,6 +128,14 @@ pub fn draw(
     backend.draw_text_ellipsis(title, info_x, row_y, font_heading, colors.title, info_w)?;
     row_y += backend.measure_text_height(font_heading) as i32 + line_gap;
 
+    let (artist, album) = app.track_credits();
+    for (credit, color) in [(artist, colors.title), (album, colors.meta)] {
+        if let Some(credit) = credit {
+            backend.draw_text_ellipsis(credit, info_x, row_y, font_body, color, info_w)?;
+            row_y += backend.measure_text_height(font_body) as i32 + line_gap;
+        }
+    }
+
     let file_path = app.content.viewing_file.as_deref().unwrap_or("");
     let file_name = file_path.rsplit('/').next().unwrap_or(file_path);
     let body_h = backend.measure_text_height(font_body) as i32 + line_gap;
@@ -94,18 +143,18 @@ pub fn draw(
     row_y += body_h + line_gap * 2;
 
     if let Some(d) = duration {
-        let line = format!("Duration: {d}");
+        let line = tr!("media.duration", time = d);
         backend.draw_text_ellipsis(&line, info_x, row_y, font_body, colors.meta, info_w)?;
         row_y += body_h;
     }
     if let Some(bytes) = size_bytes {
-        let line = format!("Size: {} KB", bytes / 1024);
+        let line = tr!("media.size", kb = bytes / 1024);
         backend.draw_text_ellipsis(&line, info_x, row_y, font_body, colors.meta, info_w)?;
         row_y += body_h;
     }
     if app.shuffle() {
         backend.draw_text_ellipsis(
-            "Shuffle: ON",
+            tr!("media.shuffle_on"),
             info_x,
             row_y,
             font_body,
@@ -115,18 +164,9 @@ pub fn draw(
     }
 
     // Transport row along the bottom.
-    let transport_h = 48u32;
-    let transport_y = cy + ch as i32 - transport_h as i32 - pad;
-    let inner_w = cw.saturating_sub(pad as u32 * 2);
-    draw_transport(
-        backend,
-        &colors,
-        at,
-        cx + pad,
-        transport_y,
-        inner_w,
-        transport_h,
-    )?;
+    let (row_x, row_y, inner_w) = transport_row(cw, ch);
+    let transport_y = cy + row_y;
+    draw_transport(app, backend, &colors, at, cx + row_x, transport_y, inner_w)?;
 
     // Progress bar just above transport — only when the host has
     // reported a real position for this track.
@@ -175,46 +215,77 @@ fn format_ms(ms: u64) -> String {
 }
 
 fn draw_transport(
+    app: &BrowsingApp,
     backend: &mut dyn SdiBackend,
     colors: &MusicColors,
     at: &ActiveTheme,
     x: i32,
     y: i32,
     w: u32,
-    h: u32,
 ) -> Result<()> {
+    let h = TRANSPORT_H;
     backend.fill_rect(x, y, w, h, colors.transport_bg)?;
     backend.fill_rect(x, y, w, 1, colors.transport_rule)?;
 
-    // Five transport buttons: prev, rewind, play/pause, ff, next.
-    let buttons = [
-        "\u{25C0}\u{25C0}",
-        "\u{25C0}",
-        "\u{25B6}",
-        "\u{25B6}",
-        "\u{25B6}\u{25B6}",
-    ];
-    let n = buttons.len() as u32;
-    let slot_w = w / n;
-    for (i, label) in buttons.iter().enumerate() {
+    let slot_w = w / TRANSPORT.len() as u32;
+    for (i, button) in TRANSPORT.iter().enumerate() {
         let bx = x + (i as u32 * slot_w) as i32;
-        // Play/Pause (center) gets highlighted.
-        let is_primary = i == 2;
-        let (bg, fg, text_size) = if is_primary {
-            (
-                colors.button_primary_bg,
-                colors.button_primary_text,
-                at.font_heading,
-            )
+        let (bg, fg) = if *button == TransportButton::PlayPause {
+            (colors.button_primary_bg, colors.button_primary_text)
         } else {
-            (colors.button_bg, colors.button_text, at.font_body)
+            (colors.button_bg, colors.button_text)
         };
-        backend.fill_rect(bx + 4, y + 8, slot_w.saturating_sub(8), h - 16, bg)?;
-        let tw = backend.measure_text(label, text_size) as i32;
-        let th = backend.measure_text_height(text_size) as i32;
-        let tx = bx + (slot_w as i32 - tw) / 2;
-        let ty = y + (h as i32 - th) / 2;
-        backend.draw_text(label, tx, ty, text_size, fg)?;
+        let button_w = slot_w.saturating_sub(8);
+        backend.fill_rect(bx + 4, y + 8, button_w, h - 16, bg)?;
+        let (mx, my) = (bx + slot_w as i32 / 2, y + h as i32 / 2);
+        match button {
+            TransportButton::Previous => draw_skip(backend, mx, my, -1, fg)?,
+            TransportButton::Next => draw_skip(backend, mx, my, 1, fg)?,
+            TransportButton::PlayPause if app.transport == Transport::Playing => {
+                backend.fill_rect(mx - 6, my - 8, 4, 16, fg)?;
+                backend.fill_rect(mx + 2, my - 8, 4, 16, fg)?;
+            },
+            TransportButton::PlayPause => {
+                backend.fill_triangle(mx - 5, my - 8, mx + 8, my, mx - 5, my + 8, fg)?;
+            },
+            TransportButton::Shuffle => {
+                let color = if app.shuffle() { colors.shuffle_on } else { fg };
+                let label = tr!("media.shuffle");
+                let tw = backend.measure_text(label, at.font_body).min(button_w) as i32;
+                let ty = my - backend.measure_text_height(at.font_body) as i32 / 2;
+                backend.draw_text_ellipsis(
+                    label,
+                    mx - tw / 2,
+                    ty,
+                    at.font_body,
+                    color,
+                    button_w,
+                )?;
+            },
+        }
     }
     Ok(())
+}
+
+/// Previous (`dir` -1) / next (1) symbol: two triangles and a bar.
+fn draw_skip(backend: &mut dyn SdiBackend, mx: i32, my: i32, dir: i32, fg: Color) -> Result<()> {
+    for start in [-10, -1] {
+        let (base, tip) = (mx + dir * start, mx + dir * (start + 9));
+        backend.fill_triangle(base, my - 6, tip, my, base, my + 6, fg)?;
+    }
+    let bar = mx + dir * 9 - i32::from(dir < 0);
+    backend.fill_rect(bar, my - 6, 2, 13, fg)
+}
+
+/// Two beamed eighth notes around `(mx, my)`, 10 `u` wide. Drawn from
+/// shapes because the bitmap font has no note glyph.
+fn draw_note(backend: &mut dyn SdiBackend, mx: i32, my: i32, u: i32, color: Color) -> Result<()> {
+    let u = u.max(1);
+    let (left, right) = (mx - 3 * u, mx + 4 * u);
+    let (top, bottom) = (my - 5 * u, my + 4 * u);
+    for stem in [left, right] {
+        backend.fill_rect(stem, top, u as u32, (bottom - top) as u32, color)?;
+        backend.fill_circle(stem - u, bottom, 2 * u as u16, color)?;
+    }
+    backend.fill_rect(left, top, (right + u - left) as u32, 2 * u as u32, color)
 }

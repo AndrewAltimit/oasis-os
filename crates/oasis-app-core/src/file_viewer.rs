@@ -163,21 +163,22 @@ pub fn view_audio_file(path: &str, data: &[u8]) -> Vec<String> {
         lines.push("  Format:       MP3 (MPEG audio)".to_string());
         lines.push(format!("  File Size:    {size_kb} KB"));
 
-        if data.len() > 10 && &data[..3] == b"ID3" {
-            let id3_info = crate::id3::read(data);
-            if let Some(title) = id3_info.title {
-                lines.push(format!("  Title:        {title}"));
-            }
-            if let Some(artist) = id3_info.artist {
-                lines.push(format!("  Artist:       {artist}"));
-            }
-        }
-
         let est_secs = (data.len() as f64) / (128.0 * 1024.0 / 8.0);
         lines.push(format!("  Duration:     ~{est_secs:.0}s (estimated)"));
     } else {
         lines.push(format!("  Format:       {ext} audio"));
         lines.push(format!("  File Size:    {size_kb} KB"));
+    }
+
+    let tags = crate::audio_tags::read(data);
+    for (label, value) in [
+        ("Title: ", tags.title),
+        ("Artist:", tags.artist),
+        ("Album: ", tags.album),
+    ] {
+        if let Some(value) = value {
+            lines.push(format!("  {label}       {value}"));
+        }
     }
 
     lines.push(String::new());

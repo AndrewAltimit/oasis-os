@@ -1,15 +1,12 @@
 //! End-to-end Music Player and Photo Viewer sessions driven through the
 //! `App` trait (gamepad / keyboard input, ticks, host VFS IPC), checked
 //! against app state, the rendered output and backend texture lifetime.
-//!
-//! Neither app implements `handle_click` yet, so these sessions use the
-//! d-pad / keyboard path every host supports.
 #![allow(clippy::unwrap_used)]
 
 use oasis_app_core::testing::{AppHarness, THEMES, fuzz_app, theme};
 use oasis_app_core::{App, AppAction};
 use oasis_app_media::{
-    BrowsingApp, MEDIA_POSITION_PATH, MEDIA_REQUEST_PATH, SLIDESHOW_INTERVAL_MS,
+    BrowsingApp, MEDIA_POSITION_PATH, MEDIA_REQUEST_PATH, MEDIA_STATUS_PATH, SLIDESHOW_INTERVAL_MS,
 };
 use oasis_test_backend::ClipAuditBackend;
 use oasis_types::input::{Button, Key};
@@ -315,6 +312,109 @@ fn music_player_at_opens_track_directly() {
     assert!(h.screen_text().contains("b_plain_track.mp3"));
 }
 
+/// An Ogg Vorbis header: identification and comment packet, no audio.
+fn tagged_ogg(entries: &[&str]) -> Vec<u8> {
+    let page = |body: &[u8]| {
+        let mut p = b"OggS".to_vec();
+        p.resize(26, 0);
+        p.extend_from_slice(&[1, body.len() as u8]);
+        p.extend_from_slice(body);
+        p
+    };
+    let mut comments = b"\x03vorbis\0\0\0\0".to_vec();
+    comments.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        comments.extend_from_slice(&(e.len() as u32).to_le_bytes());
+        comments.extend_from_slice(e.as_bytes());
+    }
+    [page(b"\x01vorbis\0\0\0\0\x02\x44\xAC\0\0"), page(&comments)].concat()
+}
+
+#[test]
+fn music_shows_title_artist_and_album() {
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, MUSIC);
+    let ogg = tagged_ogg(&["TITLE=Night Drive", "ARTIST=The Testers", "ALBUM=Fixtures"]);
+    vfs.write(&format!("{MUSIC}/x.ogg"), &ogg).unwrap();
+    // ID3v2 title only; artist and album come from the ID3v1 block.
+    let mut mp3 = tagged_mp3("Sunrise Song", 1000);
+    let mut v1 = b"TAG".to_vec();
+    for field in ["Sunrise So", "Old Artist", "Old Album"] {
+        v1.extend_from_slice(format!("{field:\0<30}").as_bytes());
+    }
+    v1.resize(128, 0);
+    mp3.extend_from_slice(&v1);
+    vfs.write(&format!("{MUSIC}/y.mp3"), &mp3).unwrap();
+
+    let mut h = music(vfs);
+    select_row(&mut h, "x.ogg");
+    h.press(Button::Confirm);
+    let screen = h.screen_text();
+    for text in ["Night Drive", "The Testers", "Fixtures"] {
+        assert!(screen.contains(text), "{text}:\n{screen}");
+    }
+    h.draw_all_sizes_and_themes();
+    // Without a playlist, Right goes on in the folder.
+    h.press(Button::Right);
+    let screen = h.screen_text();
+    for text in ["Sunrise Song", "Old Artist", "Old Album"] {
+        assert!(screen.contains(text), "{text}:\n{screen}");
+    }
+}
+
+#[test]
+fn music_pauses_and_resumes_and_the_transport_row_is_clickable() {
+    let mut vfs = music_vfs();
+    mkdirs(&mut vfs, "/var/audio");
+    let mut h = music(vfs);
+    select_row(&mut h, "a_tagged");
+    h.press(Button::Confirm);
+    let track = viewing(&h).unwrap();
+    let request = |h: &mut AppHarness| h.take_request().map(|r| r.1);
+    assert_eq!(request(&mut h), Some(format!("play_file {track}")));
+    let report = |h: &mut AppHarness, state: &str, path: &str| {
+        let status = format!("State: {state}\nVolume: 80%\nPath: {path}");
+        h.vfs_mut()
+            .write(MEDIA_STATUS_PATH, status.as_bytes())
+            .unwrap();
+        h.frame(16)
+    };
+
+    assert!(report(&mut h, "playing", &track));
+    assert!(!h.frame(16), "same state, no redraw");
+    h.press(Button::Confirm);
+    assert_eq!(request(&mut h), Some("pause".to_string()));
+    assert!(h.screen_text().contains("Paused"));
+    report(&mut h, "paused", &track);
+    h.press(Button::Confirm);
+    assert_eq!(request(&mut h), Some("resume".to_string()));
+    // Finished, or another track took over: Confirm plays it again.
+    for (state, path) in [("stopped", track.as_str()), ("playing", "/other.mp3")] {
+        report(&mut h, state, path);
+        h.press(Button::Confirm);
+        assert_eq!(request(&mut h), Some(format!("play_file {track}")));
+    }
+
+    // The row at the bottom: previous, play / pause, next, shuffle.
+    report(&mut h, "playing", &track);
+    let slot = |i: i32| 12 + 114 * i + 57;
+    h.click(slot(1), 236);
+    assert_eq!(request(&mut h), Some("pause".to_string()));
+    h.click(slot(2), 236);
+    assert!(viewing(&h).unwrap().ends_with("b_plain_track.mp3"));
+    h.click(slot(0), 236);
+    assert_eq!(viewing(&h), Some(track));
+    h.click_text("Shuffle");
+    assert!(browsing(&h).shuffle());
+    // Elsewhere: nothing.
+    while h.take_request().is_some() {}
+    h.click(200, 100);
+    h.click(4, 236);
+    h.click(478, 236);
+    assert_eq!(request(&mut h), None);
+    assert!(browsing(&h).shuffle());
+}
+
 // ── Photo viewer ──────────────────────────────────────────────────
 
 fn png(w: u32, h: u32) -> Vec<u8> {
@@ -523,6 +623,137 @@ fn photo_zoom_rotate_and_slideshow() {
     assert_eq!(browsing(&h).zoom_level(), 1);
     assert!(!browsing(&h).slideshow_active());
     assert_eq!(h.press(Button::Cancel), AppAction::Exit);
+}
+
+/// Where the photo is drawn, relative to the window.
+fn photo_rect(h: &mut AppHarness) -> (i32, i32, i32, i32) {
+    let b = h.draw();
+    let r = b.rects().iter().find(|r| r.color.is_none()).unwrap();
+    (r.x - 8, r.y - 20, r.w as i32, r.h as i32)
+}
+
+#[test]
+fn photo_zoomed_image_pans_to_its_edges_and_no_further() {
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, PHOTOS);
+    vfs.write(&format!("{PHOTOS}/a.png"), &png(960, 500))
+        .unwrap();
+    vfs.write(&format!("{PHOTOS}/b.png"), &png(20, 500))
+        .unwrap();
+    let mut h = photos(vfs);
+    select_row(&mut h, "a.png");
+    h.press(Button::Confirm);
+
+    // Fitted: the whole image is visible.
+    let (x, y, w, ih) = photo_rect(&mut h);
+    assert!(x >= 0 && y >= 0 && x + w <= 480);
+    let area_h = ih + 2 * y;
+
+    h.press(Button::Confirm); // Zoom 2x.
+    let (x, _, zw, zh) = photo_rect(&mut h);
+    assert!((zw - 2 * w).abs() <= 1 && (zh - 2 * ih).abs() <= 1);
+    assert!((x + zw / 2 - 240).abs() <= 1, "still centred");
+    // Right shows more of the right side, up to the edge.
+    h.press(Button::Right);
+    assert!(photo_rect(&mut h).0 < x);
+    assert!(
+        viewing(&h).unwrap().ends_with("a.png"),
+        "panned, not browsed"
+    );
+    for _ in 0..10 {
+        h.press(Button::Right);
+        h.press(Button::Down);
+    }
+    let (px, py, ..) = photo_rect(&mut h);
+    assert!((px + zw - 480).abs() <= 1, "right edge at {}", px + zw);
+    assert!((py + zh - area_h).abs() <= 1, "bottom edge at {}", py + zh);
+    for _ in 0..10 {
+        h.press(Button::Left);
+        h.press(Button::Up);
+    }
+    let (px, py, ..) = photo_rect(&mut h);
+    assert!(
+        (-1..=0).contains(&px) && (-1..=0).contains(&py),
+        "{px},{py}"
+    );
+
+    // A smaller window re-clamps the view.
+    h.set_size(300, 200);
+    let (px, py, pw, ph) = photo_rect(&mut h);
+    assert!(px <= 0 && py <= 0 && px + pw >= 299 && py + ph >= 180);
+    h.set_size(480, 272);
+    let _ = h.draw();
+
+    // Back at 1x, Right goes to the next image, which starts fitted.
+    h.key(Key::Char('0'));
+    assert_eq!(browsing(&h).zoom_level(), 1);
+    h.key(Key::Char('+'));
+    h.key(Key::Char('+'));
+    h.key(Key::Char('+'));
+    assert_eq!(browsing(&h).zoom_level(), 4);
+    h.key(Key::Char('-'));
+    assert_eq!(browsing(&h).zoom_level(), 2);
+    h.key(Key::Char('0'));
+    h.press(Button::Right);
+    assert!(viewing(&h).unwrap().ends_with("b.png"));
+    // Narrow image: zoomed, only up / down pan; left / right browse.
+    h.press(Button::Triangle);
+    let _ = h.draw();
+    h.press(Button::Down);
+    assert!(browsing(&h).pan().1 < 0);
+    h.press(Button::Right);
+    assert!(viewing(&h).unwrap().ends_with("a.png"));
+    assert_eq!(browsing(&h).zoom_level(), 1);
+    assert_eq!(browsing(&h).pan(), (0, 0));
+}
+
+#[test]
+fn photo_mouse_zooms_at_the_pointer_and_browses_at_the_edges() {
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, PHOTOS);
+    for name in ["a", "b", "c"] {
+        vfs.write(&format!("{PHOTOS}/{name}.png"), &png(960, 500))
+            .unwrap();
+    }
+    let mut h = photos(vfs);
+    select_row(&mut h, "a.png");
+    h.press(Button::Confirm);
+    // The image point under the click moves to the middle of the area.
+    let (x, _, w, _) = photo_rect(&mut h);
+    h.click(300, 120);
+    assert_eq!(browsing(&h).zoom_level(), 2);
+    let (zx, _, zw, _) = photo_rect(&mut h);
+    let point = f64::from(300 - x) / f64::from(w);
+    assert!((f64::from(zx) + point * f64::from(zw) - 240.0).abs() <= 2.0);
+    // The wheel zooms too, and reports whether anything changed.
+    assert!(h.scroll(-1));
+    assert!(!h.scroll(-1));
+    assert!(h.scroll(1) && h.scroll(1));
+    assert!(!h.scroll(1));
+    assert_eq!(browsing(&h).zoom_level(), 1);
+
+    h.click(470, 100);
+    assert!(viewing(&h).unwrap().ends_with("b.png"));
+    h.click(5, 100);
+    h.click(5, 100);
+    assert!(viewing(&h).unwrap().ends_with("c.png"), "wraps");
+    h.click(240, 268); // Footer.
+    assert_eq!(browsing(&h).zoom_level(), 1);
+    // In the listing the wheel moves the selection.
+    h.press(Button::Cancel);
+    let before = browsing(&h).content.selected();
+    assert!(h.scroll(-1));
+    assert_eq!(browsing(&h).content.selected(), before - 1);
+}
+
+#[test]
+fn photo_footer_marks_a_running_slideshow() {
+    let mut h = photos(photo_vfs());
+    select_row(&mut h, "a_small.png");
+    h.press(Button::Confirm);
+    assert!(!h.screen_text().contains("4x3  slideshow"));
+    h.press(Button::Start);
+    assert!(h.screen_text().contains("4x3  slideshow"));
 }
 
 #[test]

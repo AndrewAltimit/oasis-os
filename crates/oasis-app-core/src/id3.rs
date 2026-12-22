@@ -1,19 +1,17 @@
-//! Minimal ID3v2 tag reader (title / artist) shared by the file viewer
-//! and the Music Player.
+//! ID3 tag reader (title / artist / album) behind [`crate::audio_tags`].
 //!
 //! Handles v2.3 (plain big-endian frame sizes) and v2.4 (syncsafe frame
-//! sizes) tags and the four ID3 text encodings. v2.2 (3-byte frame ids)
-//! and anything malformed yield no tags. All size arithmetic is checked,
-//! so hostile sizes can't wrap `usize` on 32-bit targets.
+//! sizes) tags, unsynchronisation, the frame flags and the four ID3 text
+//! encodings, plus the fixed ID3v1 block at the end of a file. v2.2 (3-byte
+//! frame ids) and anything malformed yield no tags. All size arithmetic is
+//! checked, so hostile sizes can't wrap `usize` on 32-bit targets.
 
-/// Text frames read from an ID3v2 tag.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Id3Tags {
-    /// `TIT2` (title).
-    pub title: Option<String>,
-    /// `TPE1` (lead artist).
-    pub artist: Option<String>,
-}
+use std::borrow::Cow;
+
+use crate::audio_tags::{AudioTags, clean};
+
+/// Most bytes of a text frame decoded.
+const MAX_TEXT_BYTES: usize = 4096;
 
 /// Length of the ID3v2 tag at the start of `data` (header included), or
 /// 0 when `data` has no tag. Where the audio frames start.
@@ -50,19 +48,102 @@ fn ext_header_len(major: u8, flags: u8, body: &[u8]) -> usize {
     }
 }
 
-/// Read the title / artist frames of the ID3v2 tag at the start of `data`.
-pub fn read(data: &[u8]) -> Id3Tags {
-    let mut tags = Id3Tags::default();
+/// Undo unsynchronisation: every `FF 00` stands for `FF`.
+fn resync(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut after_ff = false;
+    for &b in data {
+        if !(after_ff && b == 0) {
+            out.push(b);
+        }
+        after_ff = b == 0xFF;
+    }
+    out
+}
+
+/// Whether a frame, the padding or the end of `tag` can be at `pos`.
+fn frame_can_start(tag: &[u8], pos: usize) -> bool {
+    match tag.get(pos..) {
+        None => false,
+        Some([] | [0, ..]) => true,
+        Some(rest) => rest.get(..4).is_some_and(|id| {
+            id.iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        }),
+    }
+}
+
+/// Size field of the frame whose body starts at `body`.
+fn frame_size(major: u8, bytes: [u8; 4], tag: &[u8], body: usize) -> usize {
+    let plain = u32::from_be_bytes(bytes) as usize;
+    if major != 4 {
+        return plain;
+    }
+    // Some writers put plain sizes into v2.4 tags. They only differ from
+    // 128 up; believe the reading that leads to another frame.
+    let safe = syncsafe(bytes);
+    let leads_on = |size: usize| {
+        body.checked_add(size)
+            .is_some_and(|p| frame_can_start(tag, p))
+    };
+    if leads_on(plain) && !leads_on(safe) {
+        plain
+    } else {
+        safe
+    }
+}
+
+/// The text body of a frame with its format flags undone, or `None` for
+/// compressed and encrypted frames.
+fn frame_body(major: u8, flags: u8, all_unsync: bool, mut body: &[u8]) -> Option<Cow<'_, [u8]>> {
+    let (opaque, grouped, unsync, has_length) = if major == 4 {
+        (
+            0x0C,
+            0x40,
+            flags & 0x02 != 0 || all_unsync,
+            flags & 0x01 != 0,
+        )
+    } else {
+        (0xC0, 0x20, false, false)
+    };
+    if flags & opaque != 0 {
+        return None;
+    }
+    if flags & grouped != 0 {
+        body = body.get(1..)?;
+    }
+    if has_length {
+        body = body.get(4..)?;
+    }
+    let body = &body[..body.len().min(MAX_TEXT_BYTES)];
+    Some(if unsync {
+        resync(body).into()
+    } else {
+        body.into()
+    })
+}
+
+/// Read the title / artist / album frames of the ID3v2 tag at the start of
+/// `data`.
+pub fn read(data: &[u8]) -> AudioTags {
+    let mut tags = AudioTags::default();
     if data.len() < 10 || &data[..3] != b"ID3" {
         return tags;
     }
-    let major = data[3];
+    let (major, flags) = (data[3], data[5]);
     if major != 3 && major != 4 {
         return tags;
     }
     let body = &data[10..(10 + body_len(data)).min(data.len())];
+    // v2.3 unsynchronises the tag as a whole, v2.4 each frame.
+    let unsync = flags & 0x80 != 0;
+    let body: Cow<'_, [u8]> = if unsync && major == 3 {
+        resync(body).into()
+    } else {
+        body.into()
+    };
     let tag = body
-        .get(ext_header_len(major, data[5], body)..)
+        .get(ext_header_len(major, flags, &body)..)
         .unwrap_or(&[]);
     let mut i = 0;
     while i + 10 <= tag.len() {
@@ -71,26 +152,24 @@ pub fn read(data: &[u8]) -> Id3Tags {
             break; // padding
         }
         let size_bytes = [tag[i + 4], tag[i + 5], tag[i + 6], tag[i + 7]];
-        let size = if major == 4 {
-            syncsafe(size_bytes)
-        } else {
-            u32::from_be_bytes(size_bytes) as usize
-        };
         let body_start = i + 10;
+        let size = frame_size(major, size_bytes, tag, body_start);
         let Some(body_end) = body_start.checked_add(size).filter(|&e| e <= tag.len()) else {
             break;
         };
         let slot = match id {
             b"TIT2" => Some(&mut tags.title),
             b"TPE1" => Some(&mut tags.artist),
+            b"TALB" => Some(&mut tags.album),
             _ => None,
         };
         if let Some(slot) = slot
             && slot.is_none()
         {
-            *slot = decode_text(&tag[body_start..body_end]);
+            *slot = frame_body(major, tag[i + 9], unsync, &tag[body_start..body_end])
+                .and_then(|text| decode_text(major, &text));
         }
-        if tags.title.is_some() && tags.artist.is_some() {
+        if tags.title.is_some() && tags.artist.is_some() && tags.album.is_some() {
             break;
         }
         i = body_end;
@@ -98,8 +177,26 @@ pub fn read(data: &[u8]) -> Id3Tags {
     tags
 }
 
+/// Read the ID3v1 block: the last 128 bytes, `TAG` and fixed 30-byte
+/// Latin-1 fields.
+pub fn read_v1(data: &[u8]) -> AudioTags {
+    let block = data.len().checked_sub(128).map(|at| &data[at..]);
+    let Some(block) = block.filter(|b| b.starts_with(b"TAG")) else {
+        return AudioTags::default();
+    };
+    let field = |at: usize| {
+        let text = block[at..at + 30].iter().map(|&b| char::from(b));
+        clean(&text.take_while(|c| *c != '\0').collect::<String>())
+    };
+    AudioTags {
+        title: field(3),
+        artist: field(33),
+        album: field(63),
+    }
+}
+
 /// Decode a text frame body (encoding byte + text); `None` when empty.
-fn decode_text(body: &[u8]) -> Option<String> {
+fn decode_text(major: u8, body: &[u8]) -> Option<String> {
     let (&encoding, text) = body.split_first()?;
     let s = match encoding {
         // ISO-8859-1: every byte is the code point.
@@ -126,10 +223,13 @@ fn decode_text(body: &[u8]) -> Option<String> {
         3 => String::from_utf8_lossy(text).into_owned(),
         _ => return None,
     };
-    // NULs (terminators, padding) and whitespace in any order: `" \0 "`
-    // is no title, not a NUL.
-    let trimmed = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    // NUL separates the values of a v2.4 frame; in v2.3 the text ends there.
+    let mut values = s.split('\0').filter_map(clean);
+    if major == 4 {
+        clean(&values.collect::<Vec<_>>().join(" / "))
+    } else {
+        values.next()
+    }
 }
 
 /// Decode a 4-byte syncsafe integer (7 bits per byte).
@@ -199,10 +299,10 @@ mod tests {
         let mut data = b"ID3\x03\x00\x00\x00\x00\x00\x14".to_vec();
         data.extend_from_slice(b"TIT2\xFF\xFF\xFF\xFF\x00\x00");
         data.extend_from_slice(&[0; 10]);
-        assert_eq!(read(&data), Id3Tags::default());
+        assert_eq!(read(&data), AudioTags::default());
         let v22 = tag(2, &[(b"TIT2", 3, b"x")]);
-        assert_eq!(read(&v22), Id3Tags::default());
-        assert_eq!(read(b"not a tag"), Id3Tags::default());
+        assert_eq!(read(&v22), AudioTags::default());
+        assert_eq!(read(b"not a tag"), AudioTags::default());
     }
 
     #[test]
@@ -299,5 +399,84 @@ mod tests {
             assert_eq!(read(&data).title.as_deref(), Some("Song"), "v2.{major}");
             assert_eq!(tag_len(&data), data.len(), "v2.{major}");
         }
+    }
+
+    #[test]
+    fn reads_album_and_v24_value_lists() {
+        for major in [3, 4] {
+            let data = tag(major, &[(b"TALB", 0, b"Disc"), (b"TPE1", 3, b"One\0Two\0")]);
+            let t = read(&data);
+            assert_eq!(t.album.as_deref(), Some("Disc"));
+            let artist = if major == 4 { "One / Two" } else { "One" };
+            assert_eq!(t.artist.as_deref(), Some(artist));
+        }
+    }
+
+    /// `tag` with the frame at `at` given `flags` and a body prefix.
+    fn with_frame_flags(major: u8, flags: u8, body: &[u8]) -> Vec<u8> {
+        let mut data = tag(major, &[(b"TIT2", body[0], &body[1..])]);
+        data[19] = flags;
+        data
+    }
+
+    #[test]
+    fn frame_flags_are_undone() {
+        // v2.4: group byte + data length + unsynchronised UTF-16.
+        let body = [9, 0, 0, 0, 7, 1, 0xFF, 0x00, 0xFE, b'H', 0, b'i', 0];
+        let data = with_frame_flags(4, 0x43, &body);
+        assert_eq!(read(&data).title.as_deref(), Some("Hi"));
+        // v2.3: group byte.
+        let data = with_frame_flags(3, 0x20, &[9, 3, b'O', b'K']);
+        assert_eq!(read(&data).title.as_deref(), Some("OK"));
+        // Compressed or encrypted: no text rather than garbage.
+        for (major, flags) in [(4, 0x08), (4, 0x04), (3, 0x80), (3, 0x40)] {
+            let data = with_frame_flags(major, flags, &[3, b'x', b'y']);
+            assert_eq!(read(&data).title, None, "v2.{major} {flags:#x}");
+        }
+        // Flags that eat more than the body.
+        assert_eq!(read(&with_frame_flags(4, 0x41, &[3, b'x'])).title, None);
+    }
+
+    #[test]
+    fn v23_tag_wide_unsynchronisation() {
+        // Sizes describe the original body: BOM FF FE, stored FF 00 FE.
+        let plain = tag(
+            3,
+            &[(b"TIT2", 1, &[0xFF, 0xFE, b'A', 0]), (b"TPE1", 3, b"B")],
+        );
+        let mut data = plain[..10].to_vec();
+        data[5] |= 0x80;
+        for &b in &plain[10..] {
+            data.push(b);
+            if b == 0xFF {
+                data.push(0);
+            }
+        }
+        data[9] += 1;
+        let t = read(&data);
+        assert_eq!(t.title.as_deref(), Some("A"));
+        assert_eq!(t.artist.as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn plain_sizes_in_v24_tags() {
+        let long = [b'x'; 200];
+        let mut data = tag(4, &[(b"TXXX", 3, &long), (b"TIT2", 3, b"Song")]);
+        assert_eq!(read(&data).title.as_deref(), Some("Song"));
+        data[14..18].copy_from_slice(&201u32.to_be_bytes());
+        assert_eq!(read(&data).title.as_deref(), Some("Song"));
+    }
+
+    #[test]
+    fn v1_block_needs_its_marker_and_full_length() {
+        let mut block = b"TAG".to_vec();
+        block.extend_from_slice(b"Caf\xE9\0junk after the end of tex");
+        block.resize(128, b' ');
+        assert_eq!(read_v1(&block).title.as_deref(), Some("Caf\u{e9}"));
+        assert_eq!(read_v1(&block).artist, None, "blank field");
+        assert_eq!(read_v1(&block[1..]), AudioTags::default());
+        assert_eq!(read_v1(b"TAG"), AudioTags::default());
+        block[0] = b'X';
+        assert_eq!(read_v1(&block), AudioTags::default());
     }
 }

@@ -141,10 +141,13 @@ The crate does ship two format helpers used by tests and a few backends:
 `Cargo.toml` enables `symphonia/ogg` and `symphonia/vorbis` only — `mp3` is
 deliberately not enabled because backends carry their own MP3 path.
 
-ID3 tag parsing is **not implemented**. `TrackInfo::from_path` falls back to
-the filename when no metadata is supplied (`types.rs`); populating tags is
-the caller's responsibility (often handled at the radio source layer for ICY
-metadata, or left blank for local files).
+`oasis-audio` itself reads no tags: `TrackInfo::from_path` names a track after
+its file (`types.rs`). Tags are read by `oasis_app_core::audio_tags`, used by
+the Music Player and the file viewer: title, artist and album from ID3v2.3 /
+v2.4 (unsynchronisation and frame flags included; compressed or encrypted
+frames are skipped), ID3v1 for fields the v2 tag lacks, and the Vorbis comments
+of Ogg Vorbis, Opus and FLAC files. ID3v2.2 and MP4 (`.m4a`) tags are not read.
+Reading a tag does not imply that the host can decode the format.
 
 ## Streaming and back-pressure
 

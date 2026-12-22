@@ -3,7 +3,7 @@
 //!
 //! The games are picked from a menu that shows each one's best result. All
 //! of them play with the D-pad and Confirm, the keyboard or the mouse, and
-//! draw their boards with fills in the skin's colors ([`view`]); `lines()`
+//! draw their boards with fills in the skin's colors (`view`); `lines()`
 //! mirrors the screen as plain text for tests and automation.
 //!
 //! Real-time games (Snake, Brickfall, Memory Match's reveal timer,

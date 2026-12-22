@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)] // Test code -- unwrap is acceptable.
 //! End-to-end media scenarios: TV Guide playback volume reaching the
-//! audio output, and the boot splash rendering.
+//! audio output, the Music Player and Games windows, and the boot splash
+//! rendering.
 
 use oasis_app::boot_splash::{BootSplash, SplashTheme};
 use oasis_app::harness::{Harness, HarnessOptions};
@@ -292,6 +293,69 @@ fn music_command_drives_playback_and_publishes_status() {
     h.terminal("music status");
     h.settle();
     assert!(term_shows(&h, "State: stopped"));
+}
+
+/// The Music Player's transport row in a real window: a click pauses and
+/// resumes the audio output, and the button follows the `music` command.
+#[test]
+fn music_player_play_button_pauses_and_resumes_the_output() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    h.open_app_with_file("Music Player", "/home/user/music/ambient_dawn.mp3");
+    h.settle();
+    assert!(h.state().audio_backend.is_playing());
+    h.render_now();
+    assert!(h.text_drawn_contains("Now Playing"));
+
+    let (cx, cy, cw, ch) = h.find_window("Music Player").unwrap().content;
+    // Second of the four buttons in the row at the bottom.
+    let button = (cx + cw as i32 * 3 / 8, cy + ch as i32 - 36);
+    h.click(button.0, button.1);
+    h.settle();
+    assert!(!h.state().audio_backend.is_playing(), "paused");
+    assert!(h.audio().playing.is_some(), "paused, not stopped");
+    h.render_now();
+    assert!(h.text_drawn_contains("Paused"), "{:?}", h.frame_text());
+    h.click(button.0, button.1);
+    h.settle();
+    assert!(h.state().audio_backend.is_playing(), "resumed");
+
+    h.terminal("music pause");
+    h.settle();
+    assert!(!h.state().audio_backend.is_playing());
+    assert!(h.open_app("Music Player"));
+    h.settle();
+    h.render_now();
+    assert!(h.text_drawn_contains("Paused"), "{:?}", h.frame_text());
+}
+
+/// Games by mouse in a real window: pick one from the menu, dig, close.
+#[test]
+fn games_are_played_with_the_mouse_in_a_window() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    assert!(h.open_app("Games"));
+    h.settle();
+    h.render_now();
+    let (x, y) = h
+        .frame_text_calls()
+        .iter()
+        .find(|t| t.text == "Minefield")
+        .map(|t| (t.x + 4, t.y + 4))
+        .unwrap_or_else(|| panic!("menu row: {:?}", h.frame_text()));
+    h.click(x, y);
+    h.settle();
+    h.render_now();
+    assert!(!h.text_drawn_contains("Snake"), "left the menu");
+    let before = h.screenshot();
+    let (cx, cy, _, ch) = h.find_window("Games").unwrap().content;
+    h.click(cx + ch as i32 / 2, cy + ch as i32 / 2);
+    h.settle();
+    h.render_now();
+    assert_ne!(before, h.screenshot(), "the dig opened cells");
+    assert!(h.close_window("Games"));
+    h.settle();
+    assert!(h.find_window("Games").is_none());
 }
 
 /// A two-track playlist (`ambient_dawn.mp3`, then `second.mp3`), playing

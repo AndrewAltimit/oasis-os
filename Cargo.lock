@@ -1044,6 +1044,7 @@ dependencies = [
  "jpeg-decoder",
  "log",
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",

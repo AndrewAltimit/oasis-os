@@ -7,12 +7,31 @@
 //! the previous texture in `stale_photo_texture` so we can destroy it
 //! here on the first render of the new image.
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::error::Result;
 
 use crate::BrowsingApp;
+use crate::image::DecodedImage;
 use crate::palette::PhotoColors;
+
+/// Height of the filename strip below the image.
+pub(crate) fn footer_height(at: &ActiveTheme) -> u32 {
+    oasis_types::bitmap_font::bitmap_line_height(at.font_hint) + 8
+}
+
+/// Drawn size of `img`: fitted (never enlarged) into `area`, then zoomed.
+pub(crate) fn zoomed_size(img: &DecodedImage, zoom: u32, area: (u32, u32)) -> (u32, u32) {
+    let scale = (area.0 as f32 / img.width as f32)
+        .min(area.1 as f32 / img.height as f32)
+        .min(1.0)
+        * zoom as f32;
+    (
+        (img.width as f32 * scale).max(1.0) as u32,
+        (img.height as f32 * scale).max(1.0) as u32,
+    )
+}
 
 pub fn draw(
     app: &BrowsingApp,
@@ -26,9 +45,7 @@ pub fn draw(
     let colors = PhotoColors::from_theme(at);
     backend.fill_rect(cx, cy, cw, ch, colors.bg)?;
 
-    // Reserve a footer strip for filename/dimensions, sized to the
-    // theme's hint font.
-    let footer_h: u32 = backend.measure_text_height(at.font_hint) + 8;
+    let footer_h = footer_height(at);
     let img_h = ch.saturating_sub(footer_h);
 
     // Destroy any textures left over from previous images. `open_file`
@@ -55,19 +72,12 @@ pub fn draw(
             },
         };
 
-        // Fit (aspect-preserving) into the available area, multiplied
-        // by the user's zoom level. Zoom > 1 may push the image off
-        // the edges — simple and expected behaviour for "zoom in".
-        let avail_w = cw as f32;
-        let avail_h = img_h as f32;
-        let scale = (avail_w / img.width as f32)
-            .min(avail_h / img.height as f32)
-            .min(1.0)
-            * app.zoom_level() as f32;
-        let draw_w = (img.width as f32 * scale).max(1.0) as u32;
-        let draw_h = (img.height as f32 * scale).max(1.0) as u32;
-        let draw_x = cx + ((cw as i32 - draw_w as i32) / 2);
-        let draw_y = cy + ((img_h as i32 - draw_h as i32) / 2);
+        // Zoomed in, the image overflows the area; the pan offset picks
+        // the visible part.
+        let (draw_w, draw_h) = zoomed_size(img, app.zoom_level(), (cw, img_h));
+        let (pan_x, pan_y) = app.pan();
+        let draw_x = cx + (cw as i32 - draw_w as i32) / 2 + pan_x;
+        let draw_y = cy + (img_h as i32 - draw_h as i32) / 2 + pan_y;
 
         let _ = backend.blit(tex, draw_x, draw_y, draw_w, draw_h);
     } else {
@@ -80,7 +90,7 @@ pub fn draw(
             img_h / 2,
             colors.placeholder_bg,
         )?;
-        let msg = "(preview not available)";
+        let msg = tr!("media.no_preview");
         let msg_w = backend.measure_text(msg, at.font_body) as i32;
         let msg_h = backend.measure_text_height(at.font_body) as i32;
         backend.draw_text(
@@ -124,11 +134,20 @@ fn draw_footer(
     } else {
         String::new()
     };
-    let line = format!("{name}{dim_text}{zoom_text}");
+    let slideshow = if app.slideshow_active() {
+        format!("  {}", tr!("media.slideshow"))
+    } else {
+        String::new()
+    };
+    let line = format!("{name}{dim_text}{zoom_text}{slideshow}");
 
     // Right-aligned key hint (measured), dropped when it would collide
     // with the filename on narrow windows.
-    let hint = "\u{25b3} zoom  \u{25a1} rotate  Cancel back";
+    let hint = if app.zoom_level() > 1 {
+        tr!("media.hint_zoomed")
+    } else {
+        tr!("media.hint_photo")
+    };
     let hint_w = backend.measure_text(hint, at.font_hint) as i32;
     let hint_x = cx + cw as i32 - hint_w - 8;
     let line_w = backend.measure_text(&line, at.font_hint) as i32;
