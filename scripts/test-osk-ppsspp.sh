@@ -182,6 +182,7 @@ docker run --rm -d \
     -v "$HOME/.Xauthority:/home/ppsspp/.Xauthority:ro" \
     -v "$ROM_DIR:/roms:ro" \
     --runtime=nvidia \
+    --shm-size=256m \
     --network=host \
     --device /dev/dri:/dev/dri \
     "oasis-os-ppsspp:latest" \

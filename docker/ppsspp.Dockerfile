@@ -7,7 +7,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Build PPSSPP from source
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS builder
+FROM debian:trixie-slim AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -17,25 +17,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
     git \
     pkg-config \
-    libsdl2-dev \
+    libsdl3-dev \
+    libsdl3-ttf-dev \
     libglew-dev \
     libegl-dev \
     libgles-dev \
     libcurl4-openssl-dev \
     libfontconfig1-dev \
-    libsdl2-ttf-dev \
+    libfribidi-dev \
     libzip-dev \
     zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Clone PPSSPP with submodules, pinned to a release tag.
 #
-# This must stay pinned: PPSSPP master has migrated to SDL3, which Debian
-# bookworm does not package, so an unpinned clone fails at cmake with
-# "SDL3 not found". v1.20.4 is the last SDL2-based release and builds against
-# the libsdl2-dev pulled in above. Bumping this past the SDL3 migration means
-# moving the base image to a release that ships libsdl3-dev.
-ARG PPSSPP_REF=v1.20.4
+# This must stay pinned: emulator behaviour, command line flags and build
+# dependencies all change between releases, and scripts/psp-smoke-test.sh
+# depends on the flags. PPSSPP 2.x needs SDL3, which Debian packages from
+# trixie on.
+ARG PPSSPP_REF=v2.0.2
 RUN git clone --depth=1 --branch "${PPSSPP_REF}" --recurse-submodules --shallow-submodules \
     https://github.com/hrydgard/ppsspp.git /ppsspp
 
@@ -50,34 +50,39 @@ RUN cd /ppsspp && \
         echo "No patches to apply"; \
     fi
 
-# Build both SDL frontend and headless binary
+# Build both SDL frontend and headless binary. MAKE_JOBS caps the parallel
+# compile jobs (each can need over 1 GB of RAM); empty means one per CPU:
+#   docker build --build-arg MAKE_JOBS=6 -f docker/ppsspp.Dockerfile .
+ARG MAKE_JOBS=
 WORKDIR /ppsspp/build
 RUN cmake .. \
     -DCMAKE_BUILD_TYPE=Release \
     -DHEADLESS=ON \
     -DUSE_SYSTEM_LIBZIP=ON \
     -DCMAKE_SKIP_RPATH=ON
-RUN make -j"$(nproc)"
+RUN make -j"${MAKE_JOBS:-$(nproc)}"
 
 # ---------------------------------------------------------------------------
 # Stage 2: Minimal runtime image
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Runtime dependencies only (no dev headers)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libsdl2-2.0-0 \
-    libsdl2-ttf-2.0-0 \
+    libsdl3-0 \
+    libsdl3-ttf0 \
     libglew2.2 \
-    libgl1-mesa-glx \
+    libgl1 \
+    libgl1-mesa-dri \
     libegl1 \
     libgles2 \
     libopengl0 \
     libfontconfig1 \
-    libcurl4 \
-    libzip4 \
+    libfribidi0 \
+    libcurl4t64 \
+    libzip5 \
     zlib1g \
     x11-utils \
     libx11-6 \
@@ -99,11 +104,9 @@ RUN groupadd -g ${GROUP_ID} ppsspp || true && \
     usermod -aG video ppsspp || true
 
 # Create PSP directory structure for the user.
-# PPSSPPSDL uses ~/.config/ppsspp/PSP/ while PPSSPPHeadless uses ~/.ppsspp/PSP/.
-# Symlink so both use the same path (docker-compose mounts to .config).
+# PPSSPPSDL and PPSSPPHeadless both use ~/.config/ppsspp/PSP/.
 RUN mkdir -p /home/ppsspp/.config/ppsspp/PSP/GAME && \
-    ln -sf /home/ppsspp/.config/ppsspp /home/ppsspp/.ppsspp && \
-    chown -R ${USER_ID}:${GROUP_ID} /home/ppsspp/.config /home/ppsspp/.ppsspp
+    chown -R ${USER_ID}:${GROUP_ID} /home/ppsspp/.config
 
 # Entrypoint selects headless vs GUI
 COPY docker/ppsspp-entrypoint.sh /usr/local/bin/ppsspp-entrypoint.sh
