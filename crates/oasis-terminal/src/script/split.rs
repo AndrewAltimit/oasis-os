@@ -16,7 +16,8 @@ pub(crate) struct Stmt {
 /// is emitted as its own `";;"` statement. Separators inside quotes,
 /// `{ ... }` bodies and `$( ... )` substitutions are kept verbatim. A `#`
 /// at the start of a word begins a comment that runs to end of line, and
-/// a backslash-newline joins two physical lines.
+/// a backslash-newline joins two physical lines, as does a newline after
+/// `&&`, `||` or `|`.
 pub(crate) fn split_statements(src: &str) -> Vec<Stmt> {
     fn flush(cur: &mut String, out: &mut Vec<Stmt>, line: usize) {
         let t = cur.trim();
@@ -118,6 +119,9 @@ pub(crate) fn split_statements(src: &str) -> Vec<Stmt> {
                 line += 1;
                 if nested {
                     cur.push(c);
+                } else if ends_with_operator(&cur) {
+                    // The right-hand side follows on a later line.
+                    cur.push(' ');
                 } else {
                     flush(&mut cur, &mut out, start_line);
                 }
@@ -146,6 +150,16 @@ pub(crate) fn split_statements(src: &str) -> Vec<Stmt> {
     }
     flush(&mut cur, &mut out, start_line);
     out
+}
+
+/// Whether `text` (outside quotes) ends with an unescaped `&&`, `||` or `|`.
+fn ends_with_operator(text: &str) -> bool {
+    let text = text.trim_end();
+    let Some(before) = text.strip_suffix("&&").or_else(|| text.strip_suffix('|')) else {
+        return false;
+    };
+    let backslashes = before.len() - before.trim_end_matches('\\').len();
+    backslashes % 2 == 0
 }
 
 /// First whitespace-delimited word of `s` (empty for blank input).

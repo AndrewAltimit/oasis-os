@@ -156,12 +156,23 @@ impl FileManagerApp {
             if lines == panel.lines {
                 continue;
             }
-            let selected = panel.lines.get(panel.scroll + panel.cursor).cloned();
+            // By name: the line of a file also shows its size.
+            let selected = panel.selected_entry().map(|e| e.name.clone());
             panel.refresh(vfs);
-            if let Some(i) = selected.and_then(|sel| panel.lines.iter().position(|l| *l == sel)) {
+            let at = |name: String| {
+                panel
+                    .entries
+                    .iter()
+                    .position(|e| e.as_ref().is_some_and(|e| e.name == name))
+            };
+            if let Some(i) = selected.and_then(at) {
                 panel.reveal(i, step, page);
             }
             changed = true;
+        }
+        if changed {
+            // Rows moved: the next click is a first one.
+            self.last_click_tile = None;
         }
         if changed && self.content.viewing_file.is_none() {
             self.content.browse_dir = Some(self.active().browse_dir.clone());

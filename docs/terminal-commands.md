@@ -221,7 +221,8 @@ case $X in start|go) echo run;; stop) echo halt;; *) echo "?";; esac
   collected script output, 64 KiB per variable value (4096 variables) and
   4096 words per brace expansion (beyond that the word stays literal).
 - Missing `fi` / `done` / `esac` or a stray keyword is a syntax error.
-- `#` comments and `\` line continuations are supported in scripts.
+- `#` comments and `\` line continuations are supported in scripts. A line
+  ending in `&&`, `||` or `|` also continues on the next one.
 
 ### Background jobs
 

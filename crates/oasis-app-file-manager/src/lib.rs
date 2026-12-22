@@ -57,6 +57,7 @@ impl App for FileManagerApp {
     }
 
     fn handle_input(&mut self, button: &Button, vfs: &dyn Vfs) -> AppAction {
+        self.last_click_tile = None;
         if self.content.viewing_file.is_some() {
             return self.handle_file_viewer_input(button, vfs);
         }

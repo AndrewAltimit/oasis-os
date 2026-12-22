@@ -1343,6 +1343,21 @@ fn here_documents_feed_stdin() {
     assert!(sh.ok("history").contains("cat <<E\n$V"));
 }
 
+/// A line ending in `&&`, `||` or `|` goes on at the next one, so a failed
+/// guard also guards a command on its own line.
+#[test]
+fn lines_ending_in_an_operator_continue() {
+    let mut sh = Shell::memory();
+    sh.ok("echo keep > /tmp/f");
+    let _ = sh.run("false &&\nrm /tmp/f\necho next");
+    assert_eq!(sh.ok("cat /tmp/f"), "keep");
+    let _ = sh.run("function guarded() {\n  false &&\n    rm /tmp/f\n}\nguarded");
+    assert_eq!(sh.ok("cat /tmp/f"), "keep");
+    assert_eq!(sh.ok("true ||\necho no\necho yes"), "yes");
+    assert_eq!(sh.ok("echo hi |\ncat"), "hi");
+    assert_eq!(sh.ok("cat <<EOF |\nb\na\nEOF\nsort"), "a\nb");
+}
+
 #[test]
 fn here_documents_in_scripts_loops_functions_and_jobs() {
     let mut sh = Shell::memory();
