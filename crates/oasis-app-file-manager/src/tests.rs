@@ -499,6 +499,23 @@ fn rescan_keeps_moved_selection_visible() {
     assert!(p.lines[p.scroll + p.cursor].starts_with("z.txt"));
 }
 
+/// With the Size sort a file that grows moves: the selection must follow the
+/// file, or Delete would act on the one that took its row.
+#[test]
+fn rescan_keeps_the_selection_on_a_file_that_changed_size() {
+    let mut vfs = setup_vfs();
+    vfs.mkdir("/s").unwrap();
+    for (name, len) in [("a", 1), ("b", 2), ("c", 3)] {
+        vfs.write(&format!("/s/{name}"), &vec![0; len]).unwrap();
+    }
+    let mut fm = FileManagerApp::new("/apps/fm", &vfs);
+    fm.panels[0].sort = SortKey::Size;
+    select(&mut fm, &vfs, 0, "/s", "a");
+    vfs.write("/s/a", &[0; 9]).unwrap();
+    assert!(fm.rescan(&vfs));
+    assert_eq!(fm.panels[0].selected_path().as_deref(), Some("/s/a"));
+}
+
 /// Explorer tile labels are cut to the tile in pixels: a character-count
 /// cut let wide names spill into the next tile.
 #[test]
