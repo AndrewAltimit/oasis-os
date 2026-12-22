@@ -33,13 +33,6 @@ small enough for a focused PR.
   `sticky_offset` (`paint/display_list/mod.rs`, used by both the
   recorder and replay) pins against the viewport `top` / `bottom` only;
   a sticky header keeps sticking after its parent has scrolled away.
-- **Grid line-name references.** `[name]` groups in track lists are
-  skipped by the tokenizer (`parse_plain_tracks`), so placements like
-  `grid-column: content-start / content-end` only resolve when the names
-  come from `grid-template-areas`.
-- **Grid `align-items` / `align-self`.** Items are stretched to the cell
-  width, but block-axis alignment is ignored: items are not stretched to
-  the row height and `align-items: center | end` has no effect.
 - **Rotated boxes rotate only their background.** Under a rotate /
   scale / skew / 3D transform the recorder emits the background as a
   `FillPolygon` quad, but borders, outlines, text and images keep
@@ -52,12 +45,19 @@ small enough for a focused PR.
   inside a `<span>` / `<u>` is not split out onto its own lines (CSS 2.1
   §9.2.1.1): `collect_inline_fragments` walks into it, so a table's cells
   run together as one line of text (`adversarial_malformed` fixture).
-- **No min-content sizing.** `layout/intrinsic.rs` measures max-content
-  only; flex items do not shrink below it to their min-content width
-  (the automatic minimum size), and intrinsic grid tracks use
-  max-content for both bounds.
-- **Flex items are not stretched on the cross axis.** `align-items:
-  stretch` (the default) positions items like `flex-start`.
+- **A float inside a line of text starts below it.** `wrap_anonymous`
+  splits the text at the float, so `Title <span style="float:right">edit
+  </span>` puts the float one line down instead of beside the title.
+- **Formatting contexts beside floats look at one line only.** The band
+  a table or `overflow: hidden` box gets is measured at its top edge
+  (`slot_beside_floats`), so a box taller than the float it starts beside
+  can overlap a wider float further down.
+- **Some block margins are lost.** A first child's top margin that
+  collapses through its parent does not move the parent, and text
+  directly after a paragraph ignores the paragraph's bottom margin
+  (`layout_block_children`).
+- **Multi-line flex columns do not size their lines.** Items are laid out
+  as wide as the container, whatever the other columns need.
 - **Oversized compositing layers are clipped.** A layer longer than
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in

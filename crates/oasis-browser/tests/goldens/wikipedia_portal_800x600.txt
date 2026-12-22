@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 4, 800, 3967, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 4, 800, 3821, Color { r: 255, g: 255, b: 255, a: 255 }
 set_clip_rect 312, 195, 176, 32
 set_clip_rect 0, 0, 800, 600
 draw_text "The ", 337, 235, 15, Color { r: 32, g: 33, b: 34, a: 255 }
@@ -14,32 +14,36 @@ draw_text "×", 302, 164, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 set_clip_rect 0, 0, 800, 600
 draw_text "English", 246, 364, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "English", 247, 364, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "7,166,000+ ", 220, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "articles", 286, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "7,166,000+ ", 210, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "articles", 276, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "日本語", 505, 364, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "日本語", 506, 364, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "1,497,000+ ", 495, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "記事", 561, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "1,497,000+ ", 481, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "記事", 547, 388, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "Deutsch", 191, 429, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "Deutsch", 192, 429, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "3.111.000+ ", 170, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "Artikel", 236, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "3.111.000+ ", 158, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "Artikel", 224, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "Русский", 545, 429, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "Русский", 546, 429, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "2\u{a0}094\u{a0}000+ ", 513, 474, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "статей", 591, 474, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "2\u{a0}094\u{a0}000+ ", 512, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "статей", 590, 453, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "Français", 174, 494, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "Français", 175, 494, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "2\u{202f}750\u{202f}000+ ", 137, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "articles", 227, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "2\u{202f}750\u{202f}000+ ", 132, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "articles", 222, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "Español", 574, 494, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "Español", 575, 494, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "2.106.000+ ", 542, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "artículos", 608, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "2.106.000+ ", 535, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "artículos", 601, 518, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "中文", 194, 559, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "中文", 195, 559, 16, Color { r: 51, g: 102, b: 204, a: 255 }
+draw_text "1,530,000+ ", 134, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "条目 ", 200, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "/ ", 242, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "條目", 254, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
 draw_text "Italiano", 563, 559, 16, Color { r: 51, g: 102, b: 204, a: 255 }
 draw_text "Italiano", 564, 559, 16, Color { r: 51, g: 102, b: 204, a: 255 }
-draw_text "1.964.000+ ", 558, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-draw_text "voci", 624, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
-# totals fill_rect=5 draw_text=34 other=4
+draw_text "1.964.000+ ", 542, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+draw_text "voci", 608, 583, 13, Color { r: 84, g: 89, b: 93, a: 255 }
+# totals fill_rect=5 draw_text=38 other=4

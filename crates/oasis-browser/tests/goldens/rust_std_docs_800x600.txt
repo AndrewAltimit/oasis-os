@@ -14,8 +14,8 @@ draw_text "test", 142, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 178, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 178, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "proc_macro", 184, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 0, 35, 232, 380, Color { r: 247, g: 247, b: 247, a: 255 }
-fill_rect 232, 35, 1, 380, Color { r: 224, g: 224, b: 224, a: 255 }
+fill_rect 0, 35, 232, 878, Color { r: 247, g: 247, b: 247, a: 255 }
+fill_rect 232, 35, 1, 878, Color { r: 224, g: 224, b: 224, a: 255 }
 draw_text "Struct ", 16, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "Struct ", 17, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "Vec", 58, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }

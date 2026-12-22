@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use crate::css::values::types::{BackfaceVisibility, TransformStyle};
 use crate::css::values::{
-    BorderStyle, Dimension, Overflow, Position, TextDecorationStyle, TextOverflow, Visibility,
-    WhiteSpace,
+    BorderStyle, Dimension, Float, Overflow, Position, TextDecorationStyle, TextOverflow,
+    Visibility, WhiteSpace,
 };
 use crate::html::dom::NodeId;
 use crate::layout::box_model::{BoxType, LayoutBox, Rect};
@@ -714,9 +714,11 @@ fn push_layer(
 /// order (appendix E), after the box's own background and borders:
 ///
 /// 1. stacking-context children with negative z-index (ascending),
-/// 2. non-positioned children in tree order,
-/// 3. positioned children with `z-index: auto` in tree order,
-/// 4. stacking-context children with z-index >= 0 (ascending).
+/// 2. in-flow, non-positioned children in tree order,
+/// 3. floats in tree order (over the backgrounds and borders of the
+///    in-flow blocks whose text wraps around them),
+/// 4. positioned children with `z-index: auto` in tree order,
+/// 5. stacking-context children with z-index >= 0 (ascending).
 ///
 /// Inside a `preserve-3d` context (`preserve3d_parent`) the children
 /// without an explicit z-index are instead Z-sorted back to front.
@@ -731,6 +733,7 @@ fn record_block_children(
     link_map: &HashMap<NodeId, String>,
 ) {
     let mut normal_children: Vec<&LayoutBox> = Vec::new();
+    let mut floats: Vec<&LayoutBox> = Vec::new();
     let mut positioned_auto: Vec<&LayoutBox> = Vec::new();
     let mut stacking_neg: Vec<(i32, usize, &LayoutBox)> = Vec::new();
     let mut stacking_pos: Vec<(i32, usize, &LayoutBox)> = Vec::new();
@@ -750,6 +753,8 @@ fn record_block_children(
             }
         } else if super::is_positioned(child) {
             positioned_auto.push(child);
+        } else if child.style.float != Float::None {
+            floats.push(child);
         } else {
             normal_children.push(child);
         }
@@ -779,6 +784,7 @@ fn record_block_children(
         .iter()
         .map(|&(_, _, c)| c)
         .chain(normal_children)
+        .chain(floats)
         .chain(positioned_auto)
         .chain(stacking_pos.iter().map(|&(_, _, c)| c));
     for child in ordered {

@@ -310,44 +310,54 @@ directly.
 
 ## Layout
 
-- **Block / inline / flex / grid / table.** Float `left` / `right` per
-  CSS 2.1 §10.3.5 — floats keep their declared width, auto margins
-  compute to 0, and float descendants shift with their parent
-  post-placement so `float: right` sidebars land on the right edge
-  with their children in the right place. `width: auto` floats use
-  one-pass shrink-to-fit (`min(max-content, available)`): children
-  lay out at the containing width, then `content.width` clamps down
-  to the rightmost child border-box edge. A float inside a padded
-  parent lands at the parent's content edge. A float never starts above
-  an earlier float's top (§9.5.1 rule 5).
+- **Intrinsic sizes** (`layout/intrinsic.rs`): min-content and
+  max-content widths are computed from the box tree without a layout and
+  cached per box for one layout pass. Floats, inline-blocks,
+  `width: min-content | max-content | fit-content` and absolutely
+  positioned boxes without a width shrink to fit
+  (`min(max-content, max(min-content, available))`).
+- **Floats** (`layout/float.rs`): one `FloatContext` per block formatting
+  context, shared by all blocks in it. Lines of any later paragraph are
+  shortened beside a float, or moved below it when their first word does
+  not fit; a sibling that starts its own formatting context (table, flex,
+  grid, multi-column, `overflow: hidden`) narrows to the space beside the
+  floats or drops below them. `clear` applies to blocks, floats and
+  `<br>`; only a formatting context root (or a `clear`ing `::after`)
+  contains its floats. A float never starts above an earlier one (CSS 2.1
+  §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
+  blocks that extend under them. A float in the middle of a line of text
+  starts below that line rather than beside it.
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
-  `align-items` / `align-self`, `align-content` and main-axis auto
-  margins. A definite basis (`px`, or `%` of the container's main size,
-  in the item's `box-sizing`) is the base size as is; a content-sized
-  item (`width: auto`, no basis) takes its max-content width clamped to
-  the space available (fit-content), measured from the box tree without
-  a layout (`layout/intrinsic.rs`, cached per box for one layout pass),
-  so block children no longer count as full width. Columns are as tall
-  as their items unless the container has a definite height, which
-  `flex-grow` then fills and against which a column's `flex-basis`
-  resolves; a single-line container gives its line the container's
-  cross size. Inline children (a bare text run, `<a>` / `<span>`) are
-  wrapped into anonymous items that carry their flex properties;
-  whitespace-only runs are dropped. A row item is laid out once, at its
-  resolved size (a column item again only when flexing changed its
-  height), then translated into place: nesting is linear in depth. The
-  resolved size reaches the item through `LayoutBox::sizing`, never its
-  style, so a relayout sees the author's sizes.
-- **CSS Grid.** Paren-aware track lists (`repeat(3, minmax(0, 1fr))`,
-  `repeat(2, 1fr 2fr)`, `%` / `em` / `min-content` / `max-content` /
-  `fit-content()` tracks), `repeat(auto-fill | auto-fit, ...)` resolved
-  from the container width (auto-fit collapses empty tracks), line
-  placement with `span`, negative lines and `a / b` syntax, named
-  areas, and row/column auto-flow including `dense`. Intrinsic column
-  tracks size from the items' max-content contributions (min-content is
-  not distinguished). Subgrid is not supported. See
+  `align-items` / `align-self` (with `stretch`; `baseline` aligns like
+  `flex-start`), `align-content`, `min-` / `max-` sizes and auto margins
+  on both axes. Free space is shared by the §9.7 loop, and items are not
+  shrunk below their min-content size unless they set `min-width: 0` or
+  clip their overflow (§4.5). Columns are as tall as their items unless
+  the container has a height or `min-height` to fill. Inline children (a
+  bare text run, `<a>` / `<span>`) are wrapped into anonymous items that
+  carry their flex properties; whitespace-only runs are dropped. Items of
+  a multi-line column are as wide as the container, not as their line.
+- **CSS Grid** (`layout/grid.rs`). Paren-aware track lists
+  (`repeat(3, minmax(0, 1fr))`, `repeat(2, 1fr 2fr)`, `%` / `em` /
+  `min-content` / `max-content` / `fit-content()` tracks),
+  `repeat(auto-fill | auto-fit, ...)` resolved from the container width
+  (auto-fit collapses empty tracks), line placement with `span`, negative
+  lines and `a / b` syntax, `[name]`d lines (also inside `repeat()`, with
+  `<name> <n>` and `span <name>`), named areas and the lines at their
+  edges, and row/column auto-flow including `dense`. Tracks size between
+  the items' min-content and max-content contributions, `fr` tracks
+  included (`minmax(0, 1fr)` opts out). `justify-` / `align-` `items` /
+  `self` / `content` apply on their axis; items with an `auto` size
+  stretch, images keep theirs. Subgrid is not supported. See
   `crates/oasis-browser/docs/layout.md`.
+- **Layout cost.** A flex or grid item may need its content height
+  before its final size is known. `flex::layout_item` skips a layout
+  repeated for the same sizes within a pass, and only containers are laid
+  out again for a new height, so nesting stays linear in depth
+  (`nested_flex_layout_count_is_linear_in_depth`). Sizes reach an item
+  through `LayoutBox::sizing`, never its style, so a relayout sees the
+  author's.
 - **Relayout.** `layout::block::relayout_tree` lays a built tree out
   again in place (after images decode, keeping canvas state and
   textures) with exactly the geometry of a fresh build: inline layout
@@ -355,7 +365,7 @@ directly.
   instead of re-reading its own line fragments, and a differential test
   (`src/relayout_tests.rs`) checks every corpus fixture after a
   same-width relayout, a detour through another width and an image-size
-  change. There is no partial (dirty-subtree) relayout.
+  change; `tests/pipeline_fuzz.rs` checks the first two on random pages. There is no partial (dirty-subtree) relayout.
 - **Inter-element whitespace.** A text node containing only whitespace
   between two inline siblings (`<a>x</a>\n<a>y</a>`) emits a single
   `space_width` fragment into the line flow, per CSS 2.1 §16.6.
@@ -370,10 +380,9 @@ directly.
   (pinned — not rescaled when the table has slack) and percent
   widths (`<td width="25%">`) via a pre-pass in `distribute_widths`
   that reserves each percent column's share before auto columns
-  fight over the remainder. Replaced children (`<input>`, `<img>`,
-  etc.) contribute their intrinsic dimensions to cell preferred
-  widths via `replaced_dimensions` instead of collapsing the cell
-  to 0 px. A cell's content is laid out as a block flow (children
+  fight over the remainder. Columns are sized from their cells'
+  min-content and max-content widths and never get narrower than the
+  former: the table overflows instead. A cell's content is laid out as a block flow (children
   stack, margins collapse, floats apply; its inline runs are wrapped in
   anonymous blocks that take no padding of their own). Whitespace-only
   text directly inside a table, row group or row is not rendered, even

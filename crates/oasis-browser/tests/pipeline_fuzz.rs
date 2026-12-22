@@ -7,15 +7,16 @@
 //! canvas) and decorate them with inline styles drawn from a palette of
 //! hostile values: huge and negative lengths, `NaN`-producing `calc()`,
 //! enormous `repeat()` counts, degenerate transforms, deep nesting. The
-//! only property checked is the one a browser must never violate on
-//! untrusted input: no panic, no hang, and every painted coordinate
-//! stays finite.
+//! properties checked are the ones a browser must never violate on
+//! untrusted input: no panic, no hang, every painted coordinate stays
+//! finite, and laying the tree out again (also after a detour through
+//! another width) gives the geometry of the first layout.
 
 use std::collections::HashMap;
 
 use oasis_browser::internals::{
     CascadeContext, LayoutBox, PaintViewport, Stylesheet, TextMeasurer, Tokenizer, TreeBuilder,
-    build_layout_tree, default_stylesheet, paint_page, style_tree,
+    build_layout_tree, default_stylesheet, paint_page, relayout_tree, style_tree,
 };
 use oasis_test_backend::MockSdiCore;
 use proptest::prelude::*;
@@ -139,6 +140,38 @@ const DECLS: &[&str] = &[
     "content:counter(c)",
     "--v:var(--v)",
     "width:var(--v, 1e30px)",
+    // Ordinary sizing, to reach the alignment and intrinsic size paths.
+    "width:50%",
+    "width:120px",
+    "height:40px",
+    "height:100%",
+    "min-width:0",
+    "min-height:100px",
+    "max-width:100%",
+    "max-width:80px;margin:0 auto",
+    "width:min-content",
+    "width:max-content",
+    "width:fit-content",
+    "box-sizing:border-box;padding:5%",
+    "flex:1",
+    "align-items:center",
+    "align-self:stretch",
+    "align-content:space-around",
+    "justify-self:end",
+    "place-items:center end",
+    "place-content:space-between",
+    "margin-left:auto",
+    "margin-top:auto",
+    "overflow-wrap:anywhere",
+    "clear:left",
+    "grid-template-columns:[a] auto [b] 1fr [a]",
+    "grid-template-columns:min-content minmax(min-content, 1fr) fit-content(40px)",
+    "grid-template-columns:[b] 20px repeat(auto-fill, [c] 40px [a]) [b]",
+    "grid-template-columns:repeat(auto-fit, minmax(60px, 1fr))",
+    "grid-template-rows:auto 1fr",
+    "grid-column:a 2 / span b",
+    "grid-column:span c 2 / b -1",
+    "grid-area:b",
 ];
 
 const ATTRS: &[&str] = &[
@@ -256,6 +289,43 @@ fn check_finite(b: &LayoutBox) -> Result<(), String> {
     b.children.iter().try_for_each(check_finite)
 }
 
+/// Every box's geometry, in tree order.
+fn geometry(b: &LayoutBox, out: &mut Vec<[f32; 4]>) {
+    let d = &b.dimensions.content;
+    out.push([d.x, d.y, d.width, d.height]);
+    b.children.iter().for_each(|c| geometry(c, out));
+}
+
+/// Lay `fresh` out again, directly and after another width, and compare.
+fn check_relayout(fresh: &LayoutBox, width: f32, height: f32) -> Result<(), String> {
+    let mut expected = Vec::new();
+    geometry(fresh, &mut expected);
+    for detour in [None, Some(width * 0.55 + 7.0)] {
+        let mut again = fresh.clone();
+        if let Some(w) = detour {
+            relayout_tree(&mut again, &FixedMeasurer, w, height);
+        }
+        relayout_tree(&mut again, &FixedMeasurer, width, height);
+        let mut actual = Vec::new();
+        geometry(&again, &mut actual);
+        if expected.len() != actual.len() {
+            return Err(format!(
+                "relayout (detour {detour:?}): {} boxes, was {}",
+                actual.len(),
+                expected.len()
+            ));
+        }
+        for (i, (e, a)) in expected.iter().zip(&actual).enumerate() {
+            if e.iter().zip(a).any(|(e, a)| (e - a).abs() > 0.01) {
+                return Err(format!(
+                    "relayout (detour {detour:?}): box {i} is {a:?}, was {e:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Run one document through the pipeline.
 ///
 /// With `PIPELINE_FUZZ_DUMP=<file>` set, each input is written to that
@@ -286,6 +356,7 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         &HashMap::new(),
     );
     check_finite(&layout)?;
+    check_relayout(&layout, width, height)?;
     let mut backend = MockSdiCore::new(width as u32, height as u32);
     let vp = PaintViewport {
         scroll_y: 0.0,

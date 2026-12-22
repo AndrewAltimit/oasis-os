@@ -6,7 +6,7 @@
 //! insignificant whitespace elimination.
 
 use super::{TextMeasurer, layout_block_with_height, offset_descendant};
-use crate::css::values::{ComputedStyle, Display, Float, ListStyleType};
+use crate::css::values::{Clear, ComputedStyle, Display, Float, ListStyleType, Position};
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
 use crate::layout::positioning::apply_positioning;
@@ -348,6 +348,16 @@ fn begin_box_for_node(
             }
             let style = find_inherited_style(doc, node_id, styles);
             let mut inline_style = style;
+            if inline_style.display != Display::Inline || inline_style.float != Float::None {
+                // The parent is a box of its own: its text is in that
+                // box's normal flow, and neither floats nor is
+                // positioned a second time. (An inline parent leaves no
+                // box behind, only its text's fragments, so those keep
+                // its `position`.)
+                inline_style.float = Float::None;
+                inline_style.clear = Clear::None;
+                inline_style.position = Position::Static;
+            }
             inline_style.display = Display::Inline;
             let mut lb = LayoutBox::new(BoxType::Inline, inline_style, Some(node_id));
             lb.text = Some(text.clone());
@@ -361,6 +371,8 @@ fn begin_box_for_node(
 /// computed style.
 fn box_type_for_element(_elem: &ElementData, style: &ComputedStyle) -> BoxType {
     match style.display {
+        // Floating blockifies (CSS 2.1 §9.7).
+        Display::Inline | Display::InlineBlock if style.float != Float::None => BoxType::Block,
         Display::Block => BoxType::Block,
         Display::Inline => BoxType::Inline,
         Display::InlineBlock => BoxType::InlineBlock,
@@ -404,8 +416,14 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
     let ps = pseudo_style.as_ref()?;
     let content_text = ps.content.as_ref()?;
     let box_type = match ps.display {
-        Display::Block => BoxType::Block,
         Display::None => return None,
+        // `display: table` / `block` with `clear: both` is the clearfix
+        // idiom: it must be a block for `clear` to apply. (The box holds
+        // only text, so the other block-level displays lay out the same.)
+        Display::Block | Display::Table | Display::Flex | Display::Grid | Display::ListItem => {
+            BoxType::Block
+        },
+        _ if ps.float != Float::None => BoxType::Block,
         _ => BoxType::Inline,
     };
     let mut pseudo = (**ps).clone();
@@ -805,7 +823,10 @@ fn copy_inline_formatting(style: &mut ComputedStyle, from: &ComputedStyle) {
 /// `opacity`, `transform`, `filter`, shadows, background image and
 /// overflow clip on every anonymous box (a `position: fixed` flex nav
 /// drew all its links on top of each other at 0,0).
-fn make_anonymous_block(children: Vec<LayoutBox>, parent_style: &ComputedStyle) -> LayoutBox {
+pub(crate) fn make_anonymous_block(
+    children: Vec<LayoutBox>,
+    parent_style: &ComputedStyle,
+) -> LayoutBox {
     let mut style = ComputedStyle::inherit(parent_style);
     copy_inline_formatting(&mut style, parent_style);
     style.display = Display::Block;

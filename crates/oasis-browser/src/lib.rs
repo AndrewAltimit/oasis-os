@@ -1172,5 +1172,8 @@ mod tests;
 #[cfg(test)]
 mod relayout_tests;
 
+#[cfg(test)]
+mod sizing_tests;
+
 #[cfg(all(test, native_net))]
 mod e2e_tests;

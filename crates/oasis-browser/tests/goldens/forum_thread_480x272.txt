@@ -130,25 +130,25 @@ draw_text "hit ", 275, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "a ", 299, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "wall ", 311, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "linking ", 341, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "QuickJS.", 389, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "The ", 77, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "C ", 101, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "code ", 113, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "compiles ", 143, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "fine ", 197, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 227, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 257, 244, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 257, 243, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 257, 261, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 258, 242, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 258, 262, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 257, 245, 42, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "psp-gcc", 257, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ", ", 299, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "but ", 311, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "linking ", 335, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "fails ", 383, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with", 419, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "QuickJS. ", 389, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "The", 443, 221, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "C ", 77, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "code ", 89, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "compiles ", 119, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "fine ", 173, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 203, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 233, 244, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 233, 243, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 233, 261, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 234, 242, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 234, 262, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 233, 245, 42, 16, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "psp-gcc", 233, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ", ", 275, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "but ", 287, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "linking ", 311, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "fails ", 359, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with", 395, 242, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 fill_rect 77, 265, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 77, 264, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 77, 282, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }

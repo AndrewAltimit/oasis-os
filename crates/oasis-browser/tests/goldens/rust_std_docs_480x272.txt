@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 1423, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 480, 1402, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 480, 35, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text "std", 16, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 46, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
@@ -14,8 +14,8 @@ draw_text "test", 142, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 178, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 178, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "proc_macro", 184, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 0, 35, 232, 380, Color { r: 247, g: 247, b: 247, a: 255 }
-fill_rect 232, 35, 1, 380, Color { r: 224, g: 224, b: 224, a: 255 }
+fill_rect 0, 35, 232, 1367, Color { r: 247, g: 247, b: 247, a: 255 }
+fill_rect 232, 35, 1, 1367, Color { r: 224, g: 224, b: 224, a: 255 }
 draw_text "Struct ", 16, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "Struct ", 17, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "Vec", 58, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
@@ -83,10 +83,10 @@ fill_rect 368, 144, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 368, 153, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 367, 147, 36, 5, Color { r: 245, g: 245, b: 245, a: 255 }
 draw_text "Vec<T>", 367, 143, 7, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text ",", 403, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "short ", 265, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "for ", 301, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "'vector'.", 325, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text ", ", 403, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "short", 415, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "for ", 265, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "'vector'.", 289, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "Vectors ", 265, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "are ", 313, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "a ", 337, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }

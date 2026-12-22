@@ -880,7 +880,7 @@ fn replaced_aspect_ratio_derives_height() {
     parent.dimensions.content.y = 0.0;
     parent.dimensions.content.width = 320.0;
     parent.children = vec![hr];
-    layout_block_children(&mut parent, &m);
+    layout_block_children(&mut parent, &mut FloatContext::new(), false, &m);
     // HorizontalRule is block-level, stretches to 320px, aspect-ratio
     // 2:1 should produce height = 160.
     let h = parent.children[0].dimensions.content.height;
@@ -953,27 +953,30 @@ fn float_auto_width_shrinks_to_child_extent() {
 
 #[test]
 fn float_auto_width_clamped_to_available() {
-    // A child that exceeds the container width (e.g. a 600px image
-    // inside a 480px body) must not blow the float past the container
-    // — shrink-to-fit = min(max-content, available).
+    // shrink-to-fit = min(max-content, max(min-content, available)):
+    // text wraps at the container's width, but the float never gets
+    // narrower than content that cannot (a 600px box).
     let m = FixedMeasurer;
     let mut style = block_style();
     style.float = Float::Right;
 
-    let mut child_style = block_style();
-    child_style.width = Dimension::Px(600.0);
-    let child = LayoutBox::new(BoxType::Block, child_style, None);
-
     let mut lb = LayoutBox::new(BoxType::Block, style, None);
-    lb.children = vec![child];
+    let mut text = LayoutBox::new(BoxType::Inline, ComputedStyle::default(), None);
+    text.text = Some("word ".repeat(200));
+    lb.children = vec![text];
     layout_block(&mut lb, 480.0, &m);
-
-    // Clamped to available (480) even though max-content is 600.
     assert!(
         (lb.dimensions.content.width - 480.0).abs() < 0.01,
         "float width should clamp to available (480), got {}",
         lb.dimensions.content.width,
     );
+
+    let mut child_style = block_style();
+    child_style.width = Dimension::Px(600.0);
+    lb.children = vec![LayoutBox::new(BoxType::Block, child_style, None)];
+    lb.inline_source = None;
+    layout_block(&mut lb, 480.0, &m);
+    assert!((lb.dimensions.content.width - 600.0).abs() < 0.01);
 }
 
 #[test]

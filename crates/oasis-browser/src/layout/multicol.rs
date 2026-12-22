@@ -34,6 +34,14 @@ pub fn layout_multicol(
         container.style.column_gap,
     );
 
+    // An earlier layout in a single column left line fragments in
+    // `children`; distribute the original boxes.
+    if num_cols > 1
+        && let Some(source) = container.inline_source.take()
+    {
+        container.children = *source;
+    }
+
     if num_cols <= 1 || container.children.is_empty() {
         // Fall back to normal block layout.
         return false;

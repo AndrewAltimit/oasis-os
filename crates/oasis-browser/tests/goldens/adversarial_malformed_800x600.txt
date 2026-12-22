@@ -99,16 +99,16 @@ draw_text "middle ", 662, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 662, 166, 43, 1, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "final ", 704, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 704, 166, 35, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para,", 740, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 740, 166, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "no ", 8, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 178, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 26, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 26, 178, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "html ", 74, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 74, 178, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "or ", 104, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 104, 178, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "body", 122, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 122, 178, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para, ", 740, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 740, 166, 36, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "no", 776, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 776, 166, 14, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 8, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 178, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "html ", 56, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 56, 178, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "or ", 86, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 86, 178, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "body", 104, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 104, 178, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
 # totals fill_rect=33 draw_text=79 other=0

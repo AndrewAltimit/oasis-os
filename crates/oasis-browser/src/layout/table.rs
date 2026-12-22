@@ -6,9 +6,13 @@
 //! each cell as a block formatting context. Supports `colspan`,
 //! `rowspan`, `border-collapse`, and `border-spacing`.
 
-use super::block::TextMeasurer;
+use super::block::{TextMeasurer, make_anonymous_block};
 use super::box_model::*;
-use crate::css::values::{BorderCollapse, ComputedStyle, Dimension, Display, VerticalAlign};
+use super::float::FloatContext;
+use super::intrinsic;
+use crate::css::values::{
+    BorderCollapse, BoxSizing, ComputedStyle, Dimension, Display, Float, VerticalAlign,
+};
 
 // -------------------------------------------------------------------
 // Table cell representation
@@ -55,6 +59,8 @@ struct TableLayout {
     cells: Vec<TableCell>,
     /// Resolved width for each column.
     col_widths: Vec<f32>,
+    /// Minimum width of each column: narrower, its content overflows.
+    col_min: Vec<f32>,
     /// Set to `true` for columns that have an explicit CSS pixel
     /// width on at least one single-column cell. These stay pinned
     /// when the table has slack and other columns should absorb the
@@ -77,6 +83,7 @@ impl TableLayout {
             num_rows: 0,
             cells: Vec::new(),
             col_widths: Vec::new(),
+            col_min: Vec::new(),
             col_explicit_px: Vec::new(),
             row_heights: Vec::new(),
             border_spacing,
@@ -113,7 +120,7 @@ pub fn layout_table(
     let mut tl = TableLayout::new(spacing, border_collapse);
 
     // Step 1: Parse table structure into cells.
-    parse_table_structure(children, &mut tl);
+    parse_table_structure(children, &mut tl, &LayoutBox::clone);
 
     if tl.num_cols == 0 || tl.num_rows == 0 {
         return make_empty_table(style);
@@ -236,7 +243,13 @@ fn count_rows(children: &[LayoutBox]) -> usize {
 /// cells. Handles implicit row/cell insertion for malformed tables:
 /// - A direct `TableCell` child of the table creates an implicit row.
 /// - A non-row, non-cell child of a row creates an implicit cell.
-fn parse_table_structure(children: &[LayoutBox], tl: &mut TableLayout) {
+///
+/// `copy` makes the box each cell is laid out (or only measured) in.
+fn parse_table_structure(
+    children: &[LayoutBox],
+    tl: &mut TableLayout,
+    copy: &dyn Fn(&LayoutBox) -> LayoutBox,
+) {
     let total_rows = count_rows(children);
     let mut slots = SlotTracker::default();
     let mut row_idx: usize = 0;
@@ -244,7 +257,7 @@ fn parse_table_structure(children: &[LayoutBox], tl: &mut TableLayout) {
     for child in children {
         match child.box_type {
             BoxType::TableRow => {
-                parse_row(&child.children, row_idx, total_rows, tl, &mut slots);
+                parse_row(&child.children, row_idx, total_rows, tl, &mut slots, copy);
                 row_idx += 1;
             },
             BoxType::TableCell => {
@@ -256,6 +269,7 @@ fn parse_table_structure(children: &[LayoutBox], tl: &mut TableLayout) {
                     total_rows,
                     tl,
                     &mut slots,
+                    copy,
                 );
                 row_idx += 1;
             },
@@ -264,7 +278,14 @@ fn parse_table_structure(children: &[LayoutBox], tl: &mut TableLayout) {
                 // recurse into their children looking for rows.
                 for grandchild in &child.children {
                     if matches!(grandchild.box_type, BoxType::TableRow) {
-                        parse_row(&grandchild.children, row_idx, total_rows, tl, &mut slots);
+                        parse_row(
+                            &grandchild.children,
+                            row_idx,
+                            total_rows,
+                            tl,
+                            &mut slots,
+                            copy,
+                        );
                         row_idx += 1;
                     }
                 }
@@ -274,6 +295,7 @@ fn parse_table_structure(children: &[LayoutBox], tl: &mut TableLayout) {
 
     tl.num_rows = row_idx;
     tl.col_widths = vec![0.0; tl.num_cols];
+    tl.col_min = vec![0.0; tl.num_cols];
     tl.row_heights = vec![0.0; tl.num_rows];
 }
 
@@ -284,6 +306,7 @@ fn parse_row(
     total_rows: usize,
     tl: &mut TableLayout,
     slots: &mut SlotTracker,
+    copy: &dyn Fn(&LayoutBox) -> LayoutBox,
 ) {
     let mut col_idx: usize = 0;
 
@@ -309,7 +332,7 @@ fn parse_row(
             pref_width: 0.0,
             explicit_px,
             explicit_pct,
-            layout_box: cell_box.clone(),
+            layout_box: copy(cell_box),
         });
 
         col_idx += colspan;
@@ -344,93 +367,98 @@ fn extract_explicit_width(cell_box: &LayoutBox) -> (Option<f32>, Option<f32>) {
 // Step 2 -- Measure cell content widths
 // -------------------------------------------------------------------
 
-/// Measure the minimum and preferred widths of every cell's content.
-///
-/// Minimum width = widest unbreakable run (approximated by measuring
-/// the entire content at a very narrow containing width).
-///
-/// Preferred width = content width when laid out without any line
-/// breaks (approximated by measuring at a very wide containing
-/// width).
+/// Measure the minimum and preferred widths of every cell: the min- and
+/// max-content widths of its content plus its padding and border. A
+/// `width` in px is the preferred one, but never squeezes the content
+/// below its minimum.
 fn measure_cell_widths(tl: &mut TableLayout, measurer: &dyn TextMeasurer) {
     for cell in &mut tl.cells {
-        let (min_w, pref_w) = measure_box_widths(&cell.layout_box, measurer);
-        cell.min_width = min_w;
-        cell.pref_width = pref_w;
+        wrap_inline_runs_in_cell(&mut cell.layout_box);
+        let content = intrinsic::content_widths(&mut cell.layout_box, measurer);
+        let edges = cell_edges(&cell.layout_box.style);
+        let pref = match (cell.explicit_px, cell.layout_box.style.box_sizing) {
+            (Some(px), BoxSizing::BorderBox) => (px - edges).max(content.min),
+            (Some(px), _) => px.max(content.min),
+            (None, _) => content.max,
+        };
+        cell.min_width = content.min + edges;
+        cell.pref_width = pref + edges;
     }
 }
 
-/// Measure the minimum and preferred content widths of a layout box.
-///
-/// The `measurer` is passed through to recursive child measurements;
-/// leaf nodes use explicit CSS widths directly.
-#[allow(clippy::only_used_in_recursion)]
-fn measure_box_widths(layout_box: &LayoutBox, measurer: &dyn TextMeasurer) -> (f32, f32) {
-    // Replaced leaves (inputs, images, buttons, svg, canvas) contribute
-    // their intrinsic dimensions so a table cell containing, for example,
-    // `<input size="57">` doesn't collapse to 0px. An explicit CSS width
-    // still wins.
-    if let BoxType::Replaced(replaced) = &layout_box.box_type {
-        let w = match layout_box.style.width {
-            Dimension::Px(w) => w,
-            _ => {
-                let (intrinsic_w, _) =
-                    crate::layout::inline::replaced_dimensions(replaced, &layout_box.style);
-                intrinsic_w
-            },
-        };
-        return (w, w);
+/// A cell's horizontal padding and border, as [`layout_cell_content`]
+/// resolves them.
+fn cell_edges(s: &ComputedStyle) -> f32 {
+    s.padding_left + s.padding_right + s.border_left_width + s.border_right_width
+}
+
+/// Horizontal padding and border [`layout_table`] takes off its
+/// containing width.
+pub(crate) fn table_edges(style: &ComputedStyle) -> f32 {
+    let border = if style.border_collapse == BorderCollapse::Collapse {
+        0.0
+    } else {
+        style.border_left_width + style.border_right_width
+    };
+    border + style.padding_left + style.padding_right
+}
+
+/// Min- and max-content width of a table's content box: its columns at
+/// their minimum / preferred widths, and the spacing between them.
+pub(crate) fn intrinsic_widths(
+    table: &mut LayoutBox,
+    measurer: &dyn TextMeasurer,
+) -> IntrinsicWidths {
+    // Measure the cells in place first, so the widths stay cached on
+    // them (and on everything below them) for the layout to come; the
+    // childless copies below then only carry them.
+    for_each_cell(&mut table.children, &mut |cell| {
+        wrap_inline_runs_in_cell(cell);
+        intrinsic::content_widths(cell, measurer);
+    });
+    let collapse = table.style.border_collapse == BorderCollapse::Collapse;
+    let spacing = if collapse {
+        0.0
+    } else {
+        table.style.border_spacing
+    };
+    let mut tl = TableLayout::new(spacing, collapse);
+    parse_table_structure(&table.children, &mut tl, &childless_copy);
+    if tl.num_cols == 0 || tl.num_rows == 0 {
+        return IntrinsicWidths::default();
     }
-
-    // Measure inline content as built, not the line fragments an
-    // earlier layout of this table left in `children`.
-    let children = layout_box
-        .inline_source
-        .as_deref()
-        .unwrap_or(&layout_box.children);
-
-    // Leaf cell with no children: use explicit width if set,
-    // otherwise zero.
-    if children.is_empty() {
-        let explicit = match layout_box.style.width {
-            Dimension::Px(w) => w,
-            _ => 0.0,
-        };
-        return (explicit, explicit);
+    measure_cell_widths(&mut tl, measurer);
+    compute_column_widths(&mut tl);
+    let spacing = spacing * (tl.num_cols as f32 + 1.0);
+    IntrinsicWidths {
+        min: tl.col_min.iter().sum::<f32>() + spacing,
+        max: tl.col_widths.iter().sum::<f32>() + spacing,
     }
+}
 
-    let mut total_min: f32 = 0.0;
-    let mut total_pref: f32 = 0.0;
-
+/// Visit every cell [`parse_table_structure`] finds.
+fn for_each_cell(children: &mut [LayoutBox], visit: &mut dyn FnMut(&mut LayoutBox)) {
     for child in children {
-        let (cmin, cpref) = measure_box_widths(child, measurer);
-        // For block children, take the maximum width (they stack
-        // vertically). For inline, we sum (they flow horizontally).
-        // Replaced elements participate in inline flow like Inline.
         match child.box_type {
-            BoxType::Inline | BoxType::InlineBlock | BoxType::Replaced(_) => {
-                total_min = total_min.max(cmin);
-                total_pref += cpref;
-            },
+            BoxType::TableRow => child.children.iter_mut().for_each(&mut *visit),
+            BoxType::TableCell => visit(child),
             _ => {
-                total_min = total_min.max(cmin);
-                total_pref = total_pref.max(cpref);
+                for row in &mut child.children {
+                    if matches!(row.box_type, BoxType::TableRow) {
+                        row.children.iter_mut().for_each(&mut *visit);
+                    }
+                }
             },
         }
     }
+}
 
-    // Account for cell padding and border. The anonymous wrapper a
-    // cell's inline run gets carries the cell's style but lays out
-    // without edges: counting them again widened every relaid table.
-    let extra = if matches!(layout_box.box_type, BoxType::Anonymous) {
-        0.0
-    } else {
-        let pad_h = layout_box.style.padding_left + layout_box.style.padding_right;
-        let bdr_h = layout_box.style.border_left_width + layout_box.style.border_right_width;
-        pad_h + bdr_h
-    };
-
-    (total_min + extra, total_pref + extra)
+/// A cell without its content, but with its cached intrinsic widths.
+fn childless_copy(cell: &LayoutBox) -> LayoutBox {
+    let mut copy = LayoutBox::new(cell.box_type.clone(), cell.style.clone(), cell.node);
+    copy.sizing = cell.sizing;
+    copy.cell_span = cell.cell_span;
+    copy
 }
 
 // -------------------------------------------------------------------
@@ -462,7 +490,6 @@ fn compute_column_widths(tl: &mut TableLayout) {
             && let Some(px) = cell.explicit_px
         {
             col_pref[cell.col] = col_pref[cell.col].max(px);
-            col_min[cell.col] = col_min[cell.col].max(px);
             col_explicit_px[cell.col] = true;
         }
     }
@@ -525,6 +552,7 @@ fn compute_column_widths(tl: &mut TableLayout) {
             tl.col_widths[i] = *min;
         }
     }
+    tl.col_min = col_min;
 }
 
 /// Aggregate per-column percentage constraints from cell widths.
@@ -568,14 +596,14 @@ fn distribute_widths(tl: &mut TableLayout, available: f32) {
     }
 
     // Pass A: honor explicit percentage widths. Each percent column
-    // claims max(pref_width, pct * available); we clamp the total so
+    // claims max(min_width, pct * available); we clamp the total so
     // over-subscribed tables (sum > 100 %) scale down together.
     let percent_constraints = collect_percent_constraints(tl);
     let mut percent_claim: Vec<f32> = vec![0.0; tl.num_cols];
     let mut percent_total = 0.0_f32;
     for (i, pct) in percent_constraints.iter().enumerate() {
         if let Some(p) = pct {
-            let claim = (available * p / 100.0).max(tl.col_widths[i]);
+            let claim = (available * p / 100.0).max(tl.col_min[i]);
             percent_claim[i] = claim;
             percent_total += claim;
         }
@@ -618,6 +646,7 @@ fn distribute_widths(tl: &mut TableLayout, available: f32) {
                 }
             }
         }
+        shrink_columns(tl, available);
         return;
     }
 
@@ -668,10 +697,34 @@ fn distribute_widths(tl: &mut TableLayout, available: f32) {
         return;
     }
 
-    // Expand or shrink proportionally to match the available width.
+    if total_pref > available {
+        shrink_columns(tl, available);
+        return;
+    }
+
+    // Expand proportionally to match the available width.
     let scale = available / total_pref;
     for w in &mut tl.col_widths {
         *w *= scale;
+    }
+}
+
+/// Bring the columns down to `available` in total, each giving up width
+/// in proportion to what it has above its minimum. Columns never go
+/// below that: the table overflows instead.
+fn shrink_columns(tl: &mut TableLayout, available: f32) {
+    for (w, min) in tl.col_widths.iter_mut().zip(&tl.col_min) {
+        *w = w.max(*min);
+    }
+    let total: f32 = tl.col_widths.iter().sum();
+    let min_total: f32 = tl.col_min.iter().sum();
+    let slack = total - min_total;
+    if total <= available || slack <= 0.0 {
+        return;
+    }
+    let keep = ((available - min_total) / slack).max(0.0);
+    for (w, min) in tl.col_widths.iter_mut().zip(&tl.col_min) {
+        *w = min + (*w - min) * keep;
     }
 }
 
@@ -731,14 +784,6 @@ fn layout_cell_content(
     let bdr_h = cell_box.dimensions.border.horizontal();
     cell_box.dimensions.content.width = (available_width - pad_h - bdr_h).max(0.0);
 
-    // Promote runs of inline / replaced children to anonymous block
-    // wrappers. Without this, inline children (such as an `<input>`
-    // inside a `<td>`) fall through the fast-path below and never
-    // receive a real layout — they paint at 0×0. The wrap means the
-    // cell's children become uniformly block-level and participate
-    // in normal inline-formatting-context layout inside the wrapper.
-    wrap_inline_runs_in_cell(cell_box);
-
     // Lay the content out as a block flow at the origin (the table
     // offsets it into place): children stack, margins collapse, floats
     // and `clear` apply. Laying each child out where it happened to be
@@ -747,10 +792,10 @@ fn layout_cell_content(
     cell_box.dimensions.content.x = 0.0;
     cell_box.dimensions.content.y = 0.0;
     cell_box.dimensions.content.height = 0.0;
-    super::block::layout_block_children(cell_box, measurer);
-    let flowed_height = cell_box.dimensions.content.height;
-    super::block::calculate_auto_height(cell_box);
-    let content_height = cell_box.dimensions.content.height.max(flowed_height);
+    let mut floats = FloatContext::new();
+    super::block::layout_block_children(cell_box, &mut floats, true, measurer);
+    super::block::calculate_auto_height(cell_box, floats.bottom());
+    let content_height = cell_box.dimensions.content.height;
 
     // Use explicit height if specified and larger.
     let explicit_h = match cell_box.style.height {
@@ -762,12 +807,17 @@ fn layout_cell_content(
 
 /// Wrap consecutive runs of inline / replaced children into anonymous
 /// block boxes so they receive a real inline-formatting-context layout
-/// when the cell is laid out as a block.
+/// when the cell is laid out as a block. (Without this, inline children
+/// such as an `<input>` inside a `<td>` paint at 0x0.) Done before the
+/// cell is measured, so a relayout measures the same boxes.
 fn wrap_inline_runs_in_cell(cell_box: &mut LayoutBox) {
     if cell_box.children.is_empty() {
         return;
     }
-    let any_inline_like = cell_box.children.iter().any(|c| !c.is_block_level());
+    // (Floats belong to the cell's block formatting context, as in
+    // `tree_builder::wrap_anonymous`.)
+    let is_block_level = |c: &LayoutBox| c.is_block_level() || c.style.float != Float::None;
+    let any_inline_like = cell_box.children.iter().any(|c| !is_block_level(c));
     if !any_inline_like {
         return;
     }
@@ -775,11 +825,12 @@ fn wrap_inline_runs_in_cell(cell_box: &mut LayoutBox) {
     let mut result: Vec<LayoutBox> = Vec::with_capacity(children.len());
     let mut run: Vec<LayoutBox> = Vec::new();
     for child in children {
-        if child.is_block_level() {
+        if is_block_level(&child) {
             if !run.is_empty() {
-                let mut anon = LayoutBox::new(BoxType::Anonymous, cell_box.style.clone(), None);
-                anon.children = std::mem::take(&mut run);
-                result.push(anon);
+                result.push(make_anonymous_block(
+                    std::mem::take(&mut run),
+                    &cell_box.style,
+                ));
             }
             result.push(child);
         } else {
@@ -787,9 +838,7 @@ fn wrap_inline_runs_in_cell(cell_box: &mut LayoutBox) {
         }
     }
     if !run.is_empty() {
-        let mut anon = LayoutBox::new(BoxType::Anonymous, cell_box.style.clone(), None);
-        anon.children = std::mem::take(&mut run);
-        result.push(anon);
+        result.push(make_anonymous_block(run, &cell_box.style));
     }
     cell_box.children = result;
 }
@@ -1180,7 +1229,11 @@ mod tests {
         };
         let row = make_row((0..50).map(|_| wide()).collect());
         let mut tl = TableLayout::new(0.0, false);
-        parse_table_structure(&[row, make_row(vec![make_cell(1.0)])], &mut tl);
+        parse_table_structure(
+            &[row, make_row(vec![make_cell(1.0)])],
+            &mut tl,
+            &LayoutBox::clone,
+        );
         assert_eq!(tl.num_cols, MAX_TABLE_COLS);
         assert!(tl.cells.len() <= 2);
     }
@@ -1576,7 +1629,11 @@ mod tests {
         };
         let cell = LayoutBox::new(BoxType::TableCell, wide_min, None);
         let mut tl = TableLayout::new(0.0, false);
-        parse_table_structure(&[make_row(vec![cell, make_cell(10.0)])], &mut tl);
+        parse_table_structure(
+            &[make_row(vec![cell, make_cell(10.0)])],
+            &mut tl,
+            &LayoutBox::clone,
+        );
         assert_eq!(tl.num_cols, 2, "min-width must not be read as a colspan");
         assert_eq!(tl.cells[0].colspan, 1);
     }
@@ -1589,7 +1646,7 @@ mod tests {
             make_row(vec![tall, make_cell(10.0)]),
             make_row(vec![make_cell(10.0), make_cell(10.0)]),
         ];
-        parse_table_structure(&rows, &mut tl);
+        parse_table_structure(&rows, &mut tl, &LayoutBox::clone);
         let cols: Vec<(usize, usize)> = tl.cells.iter().map(|c| (c.row, c.col)).collect();
         assert_eq!(cols, vec![(0, 0), (0, 1), (1, 1), (1, 2)]);
         assert_eq!(tl.num_cols, 3);

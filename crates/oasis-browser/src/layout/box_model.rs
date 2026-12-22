@@ -3,7 +3,8 @@
 //! Defines rectangles, edge sizes, dimensions, box types, and the layout
 //! tree data structures used by block and inline layout algorithms.
 
-use crate::css::values::{ComputedStyle, Overflow, Position};
+use super::block::{clamp_size, content_limit};
+use crate::css::values::{ComputedStyle, Dimension, Float, Overflow, Position};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
 use oasis_types::backend::TextureId;
@@ -352,9 +353,48 @@ pub struct SizingState {
     pub forced_width: Option<f32>,
     /// Content-box height the box must take, overriding `height`.
     pub forced_height: Option<f32>,
-    /// Cached max-content content-box width and the layout pass it was
-    /// measured in (`layout::intrinsic`); stale in any other pass.
-    pub max_content: Option<(u32, f32)>,
+    /// Cached intrinsic widths of the box's content and the layout pass
+    /// they were measured in (`layout::intrinsic`); stale in any other
+    /// pass.
+    pub intrinsic: Option<(u32, IntrinsicWidths)>,
+    /// Cached content-sized height of a flex item; see [`AutoHeight`].
+    pub auto_height: Option<AutoHeight>,
+    /// What the box was last laid out for as a flex / grid item, so an
+    /// identical layout can be skipped (the pass and [`ItemConstraint`]).
+    pub laid_out: Option<(u32, ItemConstraint)>,
+}
+
+/// Min-content and max-content width of a box's content, in CSS px.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct IntrinsicWidths {
+    /// Narrowest the content gets without overflowing: its widest
+    /// unbreakable run.
+    pub min: f32,
+    /// Width at which nothing wraps.
+    pub max: f32,
+}
+
+/// The sizes a flex / grid container lays an item out for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemConstraint {
+    /// Width percentages resolve against.
+    pub containing_width: f32,
+    /// Content-box width.
+    pub width: f32,
+    /// Content-box height, when stretched or flexed.
+    pub height: Option<f32>,
+}
+
+/// An item's content-box height when nothing forces one, valid for one
+/// layout pass and one [`ItemConstraint`] (with no height).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoHeight {
+    pub pass: u32,
+    pub constraint: ItemConstraint,
+    /// Used height (`height`, `min-height` and `max-height` applied).
+    pub used: f32,
+    /// Height of the content itself.
+    pub content: f32,
 }
 
 impl LayoutBox {
@@ -378,30 +418,30 @@ impl LayoutBox {
     }
 
     /// The box's definite content-box height, if it has one: a size its
-    /// flex container forced on it, or an explicit `px` height (resolved
-    /// for `box-sizing`; `dimensions` must already hold its edges).
+    /// flex or grid container forced on it, or an explicit `px` height
+    /// (within its limits, resolved for `box-sizing`; `dimensions` must already hold its edges).
     pub(crate) fn definite_content_height(&self) -> Option<f32> {
         if let Some(h) = self.sizing.forced_height {
             return Some(h);
         }
-        let crate::css::values::Dimension::Px(h) = self.style.height else {
-            return None;
-        };
         let d = &self.dimensions;
-        Some(
-            if self.style.box_sizing == crate::css::values::BoxSizing::BorderBox {
-                (h - d.padding.vertical() - d.border.vertical()).max(0.0)
-            } else {
-                h.max(0.0)
-            },
-        )
+        let edges = d.padding.vertical() + d.border.vertical();
+        let px = |size| match size {
+            Dimension::Px(_) => content_limit(size, None, edges, &self.style),
+            _ => None,
+        };
+        let height = px(self.style.height)?;
+        Some(clamp_size(
+            height,
+            px(self.style.min_height),
+            px(self.style.max_height),
+        ))
     }
 
     /// Whether the box's height is `auto` and not forced by its
     /// container.
     pub(crate) fn has_auto_height(&self) -> bool {
-        self.sizing.forced_height.is_none()
-            && matches!(self.style.height, crate::css::values::Dimension::Auto)
+        self.sizing.forced_height.is_none() && matches!(self.style.height, Dimension::Auto)
     }
 
     /// Saturate every box's geometry to `±MAX_LAYOUT_PX` (and `NaN` to
@@ -573,16 +613,38 @@ impl LayoutBox {
             return None;
         }
 
-        // Check children deepest-first (later children paint on top).
-        // Pass the (possibly inverse-transformed) coordinates so children
-        // are tested in local coordinate space.
-        for child in self.children.iter().rev() {
-            if let Some(nid) = child.hit_test(test_x, test_y) {
-                return Some(nid);
+        // Check children in reverse paint order: positioned ones on top,
+        // then floats (in-flow blocks beside a float extend under it),
+        // then in-flow boxes, later siblings first. Pass the (possibly
+        // inverse-transformed) coordinates so children are tested in
+        // local coordinate space.
+        for tier in (0..=3).rev() {
+            for child in self.children.iter().rev() {
+                if child.paint_tier() == tier
+                    && let Some(nid) = child.hit_test(test_x, test_y)
+                {
+                    return Some(nid);
+                }
             }
         }
 
         if inside { self.node } else { None }
+    }
+
+    /// Which of its parent's painting steps draws this box (CSS 2.1
+    /// appendix E): `0` behind the content (negative `z-index`), `1`
+    /// in-flow, `2` floats, `3` positioned.
+    pub(crate) fn paint_tier(&self) -> u8 {
+        let positioned = self.style.position != Position::Static;
+        if positioned && self.style.z_index < 0 {
+            0
+        } else if positioned {
+            3
+        } else if self.style.float != Float::None {
+            2
+        } else {
+            1
+        }
     }
 
     /// Mark a specific node and its ancestors as dirty.
@@ -608,6 +670,15 @@ pub struct LineBox {
     pub baseline: f32,
     pub height: f32,
     pub width: f32,
+    /// Distance of the line's start from the content box's left edge
+    /// (`text-indent`, left floats).
+    pub offset: f32,
+    /// Lowest y the line may start at: below the floats it did not fit
+    /// beside or a `<br clear>` cleared.
+    pub min_y: f32,
+    /// Leading space of the first fragment, removed when the line is
+    /// positioned, so it does not count against the width.
+    lead: f32,
 }
 
 impl LineBox {
@@ -618,7 +689,21 @@ impl LineBox {
             baseline: 0.0,
             height: 0.0,
             width: available_width,
+            offset: 0.0,
+            min_y: f32::MIN,
+            lead: 0.0,
         }
+    }
+
+    /// The line's height: its tallest fragment, or `strut` (the parent's
+    /// line height) when that is zero.
+    pub fn used_height(&self, strut: f32) -> f32 {
+        let tallest = self
+            .fragments
+            .iter()
+            .map(InlineFragment::height)
+            .fold(0.0_f32, f32::max);
+        if tallest > 0.0 { tallest } else { strut }
     }
 
     /// The current used width of this line (sum of fragment widths).
@@ -633,9 +718,23 @@ impl LineBox {
 
     /// Try to add a fragment to this line. Returns `true` if it fits,
     /// `false` if the line is full and a new line should be started.
-    pub fn try_add(&mut self, fragment: &InlineFragment) -> bool {
-        let frag_width = fragment.width();
-        if !self.fragments.is_empty() && self.used_width() + frag_width > self.width {
+    /// `spaces` gives the fragment's leading and trailing collapsible
+    /// space: one at either end of the line is removed and takes no
+    /// room, so a line exactly as wide as its text holds it. (Asked for
+    /// only when that decides.)
+    pub fn try_add(
+        &mut self,
+        fragment: &InlineFragment,
+        spaces: impl FnOnce() -> (f32, f32),
+    ) -> bool {
+        // Slack for a width that went through a few f32 roundings since
+        // it was measured from the same fragments (shrink-to-fit).
+        const EPSILON: f32 = 0.05;
+        let end = self.used_width() - self.lead + fragment.width();
+        let limit = self.width + EPSILON;
+        if self.fragments.is_empty() {
+            self.lead = spaces().0;
+        } else if end > limit && end - spaces().1 > limit {
             return false;
         }
         self.fragments.push(fragment.clone());
@@ -657,7 +756,7 @@ pub enum InlineFragment {
         soft_hyphen: bool,
     },
     InlineBox {
-        layout_box: LayoutBox,
+        layout_box: Box<LayoutBox>,
     },
     ReplacedInline {
         replaced: ReplacedContent,
@@ -675,17 +774,21 @@ impl InlineFragment {
         match self {
             InlineFragment::Text { width, .. } => *width,
             InlineFragment::InlineBox { layout_box } => layout_box.dimensions.margin_box().width,
-            InlineFragment::ReplacedInline { width, .. } => *width,
+            InlineFragment::ReplacedInline { width, style, .. } => {
+                *width + super::inline::inline_margins(style).horizontal()
+            },
         }
     }
 
     /// The height of this fragment (line-height for text, border-box
-    /// for inline boxes).
+    /// for inline boxes, margin box for replaced ones).
     pub fn height(&self) -> f32 {
         match self {
             InlineFragment::Text { style, .. } => style.line_height,
             InlineFragment::InlineBox { layout_box } => layout_box.dimensions.margin_box().height,
-            InlineFragment::ReplacedInline { height, .. } => *height,
+            InlineFragment::ReplacedInline { height, style, .. } => {
+                *height + super::inline::inline_margins(style).vertical()
+            },
         }
     }
 }
@@ -828,7 +931,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag1));
+        assert!(line.try_add(&frag1, || (0.0, 0.0)));
         assert_eq!(line.used_width(), 40.0);
 
         let frag2 = InlineFragment::Text {
@@ -839,7 +942,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag2));
+        assert!(line.try_add(&frag2, || (0.0, 0.0)));
         assert_eq!(line.used_width(), 80.0);
 
         // This one should not fit (80 + 30 > 100).
@@ -851,7 +954,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(!line.try_add(&frag3));
+        assert!(!line.try_add(&frag3, || (0.0, 0.0)));
     }
 
     #[test]
@@ -868,7 +971,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag));
+        assert!(line.try_add(&frag, || (0.0, 0.0)));
     }
 
     mod prop {

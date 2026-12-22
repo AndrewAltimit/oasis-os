@@ -163,33 +163,33 @@ draw_text "a ", 275, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "measurable ", 287, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "throughput ", 353, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "increase ", 419, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "on", 473, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "NUMA ", 17, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "systems ", 47, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "with ", 95, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "many ", 125, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cores.", 155, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Workload", 76, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Workload", 77, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Before", 248, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Before", 249, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "After", 418, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "After", 419, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "on ", 473, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "NUMA", 491, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "systems ", 17, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "with ", 65, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "many ", 95, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cores.", 125, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Workload", 71, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Workload", 72, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Before", 241, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Before", 242, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "After", 415, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "After", 416, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "OLTP", 22, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "42k ", 188, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tps", 212, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "47k ", 354, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tps", 378, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "42k ", 179, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tps", 203, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "47k ", 350, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tps", 374, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Analytical", 22, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "1.2M ", 188, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "rows/s", 218, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "1.4M ", 354, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "rows/s", 384, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 534, 134, 256, 156, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "1.2M ", 179, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "rows/s", 209, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "1.4M ", 350, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "rows/s", 380, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 534, 134, 256, 361, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 533, 133, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 790, 133, 1, 158, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 533, 290, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 533, 133, 1, 158, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 790, 133, 1, 363, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 533, 495, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 533, 133, 1, 363, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "Trending", 542, 153, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Trending", 543, 153, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "•", 573, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -227,12 +227,12 @@ fill_rect 542, 245, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
 fill_rect 542, 262, 168, 1, Color { r: 200, g: 200, b: 200, a: 255 }
 fill_rect 709, 245, 1, 18, Color { r: 200, g: 200, b: 200, a: 255 }
 draw_text "you@example.com", 545, 250, 8, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 542, 263, 86, 20, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 542, 263, 86, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 542, 263, 77, 20, Color { r: 239, g: 239, b: 239, a: 255 }
+fill_rect 542, 263, 77, 1, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 542, 263, 1, 20, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 542, 282, 86, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 627, 263, 1, 20, Color { r: 160, g: 160, b: 160, a: 255 }
-draw_text "Subscribe", 554, 269, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 542, 282, 77, 1, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 618, 263, 1, 20, Color { r: 160, g: 160, b: 160, a: 255 }
+draw_text "Subscribe", 550, 269, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 0, 504, 800, 23, Color { r: 34, g: 34, b: 34, a: 255 }
 fill_rect 265, 511, 18, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "© ", 265, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
