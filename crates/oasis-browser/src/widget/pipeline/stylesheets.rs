@@ -64,7 +64,7 @@ impl BrowserWidget {
     pub(super) fn collect_style_sheets(
         doc: &html::dom::Document,
         viewport: css::parser::MediaViewport,
-        csp: Option<&CspPolicy>,
+        csp: &PageCsp,
     ) -> (Vec<css::parser::Stylesheet>, Vec<html::dom::NodeId>) {
         let mut sheets = Vec::new();
         let mut positions = Vec::new();
@@ -74,7 +74,9 @@ impl BrowserWidget {
             {
                 let css_text = doc.text_content(id);
                 let nonce = elem.get_attribute("nonce");
-                if csp.is_some_and(|p| !p.allows_inline(InlineKind::StyleElement, nonce, &css_text))
+                if csp
+                    .at(doc, id)
+                    .is_some_and(|p| !p.allows_inline(InlineKind::StyleElement, nonce, &css_text))
                 {
                     log::warn!("CSP style-src blocked an inline <style> block");
                     continue;
@@ -141,7 +143,7 @@ impl BrowserWidget {
     pub(super) fn collect_linked_stylesheet_urls(
         doc: &html::dom::Document,
         base_url: &str,
-        csp: Option<&CspPolicy>,
+        csp: &PageCsp,
     ) -> (Vec<String>, Vec<html::dom::NodeId>) {
         const MAX_LINKED_STYLESHEETS: usize = 16;
         let mut urls = Vec::new();
@@ -212,7 +214,7 @@ impl BrowserWidget {
             if urls.iter().any(|u| u == &resolved) {
                 continue;
             }
-            if !Self::stylesheet_url_allowed(base_url, &resolved, csp) {
+            if !Self::stylesheet_url_allowed(base_url, &resolved, csp.at(doc, node_id)) {
                 continue;
             }
             urls.push(resolved);
@@ -349,7 +351,7 @@ impl BrowserWidget {
         for (idx, sheet_url, css_text) in arrived {
             let urls: Vec<String> = css_import_urls(&css_text, &sheet_url)
                 .into_iter()
-                .filter(|u| Self::stylesheet_url_allowed(&page_url, u, self.page_csp.as_ref()))
+                .filter(|u| Self::stylesheet_url_allowed(&page_url, u, self.csp.full()))
                 .filter(|u| {
                     self.imported_stylesheet_urls.len() < MAX_STYLESHEET_IMPORTS
                         && self.imported_stylesheet_urls.insert(u.clone())
@@ -437,7 +439,7 @@ impl BrowserWidget {
             hover: true,
             pointer: "fine",
         };
-        let (sheets, positions) = Self::collect_style_sheets(doc, viewport, self.page_csp.as_ref());
+        let (sheets, positions) = Self::collect_style_sheets(doc, viewport, &self.csp);
         self.cached_author_sheets = sheets;
         self.cached_author_sheet_positions = positions;
         for (slot, source) in self
@@ -589,27 +591,10 @@ impl BrowserWidget {
         true
     }
 
-    /// [`Self::collect_inline_styles`] for the parser-inserted
-    /// attributes of a freshly loaded page: empty when the page's CSP
-    /// (`style-src-attr` / `style-src`) lacks `'unsafe-inline'`.
-    ///
-    /// Re-collection after script DOM mutations
-    /// (`apply_js_dom_mutations`) is not filtered: script `element.style`
-    /// writes land in the `style` attribute, and CSSOM writes are exempt
-    /// from `style-src` in browsers too.
-    pub(super) fn collect_parser_inline_styles(
-        doc: &html::dom::Document,
-        csp: Option<&CspPolicy>,
-    ) -> Vec<(NodeId, Vec<css::parser::Declaration>)> {
-        if csp.is_some_and(|p| !p.allows_inline(InlineKind::StyleAttribute, None, "")) {
-            log::warn!("CSP style-src blocked inline style=\"\" attributes");
-            return Vec::new();
-        }
-        Self::collect_inline_styles(doc)
-    }
-
     /// Walk the DOM to collect inline `style=""` attributes and parse
-    /// each into a list of declarations keyed by NodeId.
+    /// each into a list of declarations keyed by NodeId. Attributes the
+    /// page's CSP refused ([`page_csp::refuse_style_attributes`], and the
+    /// script bindings that write attributes or markup) are left out.
     pub(crate) fn collect_inline_styles(
         doc: &html::dom::Document,
     ) -> Vec<(NodeId, Vec<css::parser::Declaration>)> {
@@ -617,6 +602,7 @@ impl BrowserWidget {
         for (id, node) in doc.nodes.iter().enumerate() {
             if let html::dom::NodeKind::Element(elem) = &node.kind
                 && let Some(style_attr) = elem.get_attribute("style")
+                && !doc.is_style_refused(id)
             {
                 let decls = css::parser::parse_inline_style(style_attr);
                 if !decls.is_empty() {

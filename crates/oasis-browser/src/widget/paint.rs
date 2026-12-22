@@ -191,7 +191,7 @@ impl BrowserWidget {
             for action in actions {
                 match action {
                     js_dom::JsNavAction::Navigate(url) => {
-                        self.navigate_to(&url, vfs);
+                        self.follow_link(&url, vfs);
                     },
                     js_dom::JsNavAction::Back => {
                         self.go_back(vfs);

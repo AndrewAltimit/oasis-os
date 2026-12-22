@@ -36,6 +36,8 @@ pub mod http2;
 pub mod http_psp;
 #[cfg(native_net)]
 pub mod io_thread;
+#[cfg(not(target_arch = "wasm32"))]
+mod pool;
 mod url;
 pub mod vfs;
 

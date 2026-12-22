@@ -531,55 +531,75 @@ fn redirect_307_keeps_the_post_body_and_303_drops_it() {
 
 #[test]
 fn same_site_cookies_are_withheld_from_cross_site_requests() {
-    // The "tracker" site sets one cookie of each SameSite flavour.
-    let tracker = TestServer::start_on("127.0.0.2", |req| match req.path() {
+    // The "bank" site sets one cookie of each SameSite flavour a plain
+    // HTTP site can have; the one without the attribute counts as Lax.
+    let bank = TestServer::start_on("127.0.0.2", |req| match req.path() {
         "/set" => Reply::with(
             200,
             &[
                 ("Content-Type", "text/html"),
                 ("Set-Cookie", "s=1; Path=/; SameSite=Strict"),
                 ("Set-Cookie", "l=1; Path=/; SameSite=Lax"),
-                ("Set-Cookie", "n=1; Path=/"),
+                ("Set-Cookie", "d=1; Path=/"),
             ],
             "<html><body><p>Set</p></body></html>",
         ),
+        "/pixel.png" => Reply::with(200, &[("Set-Cookie", "planted=1; Path=/")], ""),
         _ => cookie_echo(req),
     });
-    let px = tracker.url("/pixel.png");
-    let post = tracker.url("/post");
+    let (px, post, link) = (bank.url("/pixel.png"), bank.url("/post"), bank.url("/link"));
     let site = TestServer::start(move |_| {
         Reply::html(format!(
             "<html><body><p>Host</p><img src=\"{px}\" width=\"1\" height=\"1\">\
+             <p><a href=\"{link}\">BankLink</a></p>\
              <form action=\"{post}\" method=\"post\">\
              <p><input type=\"hidden\" name=\"a\" value=\"1\">\
-             <input type=\"submit\" id=\"send\" value=\"Send\"></p></form></body></html>"
+             <input type=\"submit\" id=\"send\" value=\"Send\"></p></form>\
+             <form action=\"{link}\"><p><input type=\"hidden\" name=\"q\" value=\"1\">\
+             <input type=\"submit\" id=\"get\" value=\"Get\"></p></form></body></html>"
         ))
     });
     let mut s = Session::new();
-    s.open(&tracker.url("/set"));
+    s.open(&bank.url("/set"));
     s.assert_shows("Set");
-    // Same-site (and user-typed) loads carry all three.
-    s.open(&tracker.url("/me"));
-    assert_eq!(
-        tracker.requests_to("/me")[0].header("cookie"),
-        Some("s=1; l=1; n=1")
-    );
+    s.open(&bank.url("/me"));
+    let sent = |path: &str| {
+        let last = bank.requests_to(path).pop().expect("requested");
+        last.header("cookie").map(String::from)
+    };
+    let all = Some("s=1; l=1; d=1".to_string());
+    assert_eq!(sent("/me"), all);
 
-    // A cross-site subresource gets only the unrestricted cookie.
+    // A cross-site subresource gets no cookie, and cannot set one.
     s.open(&site.url("/"));
     s.assert_shows("Host");
     s.settle();
-    let pixel = tracker.requests_to("/pixel.png");
+    let pixel = bank.requests_to("/pixel.png");
     assert_eq!(pixel.len(), 1, "image requested");
-    assert_eq!(pixel[0].header("cookie"), Some("n=1"));
+    assert_eq!(pixel[0].header("cookie"), None);
 
-    // A cross-site form POST (top-level, unsafe method): no Lax / Strict.
+    // A cross-site form POST (top-level, unsafe method): none either.
     s.click_element("send");
-    s.assert_shows("cookie=n=1");
-    assert_eq!(
-        tracker.requests_to("/post")[0].header("cookie"),
-        Some("n=1")
-    );
+    s.assert_shows("cookie=none");
+    assert_eq!(sent("/post"), None);
+
+    // A cross-site link click or GET form: Lax, not Strict; reloading the
+    // page repeats the request on the same terms.
+    let lax = Some("l=1; d=1".to_string());
+    s.open(&site.url("/"));
+    s.click_element("get");
+    assert_eq!(sent("/link"), lax);
+    s.open(&site.url("/"));
+    s.click_text("BankLink");
+    assert_eq!(sent("/link"), lax);
+    s.browser.reload(&s.vfs);
+    s.settle();
+    assert_eq!(sent("/link"), lax);
+    assert_eq!(bank.requests_to("/link").len(), 3);
+
+    // The user going there by address: everything.
+    s.open(&bank.url("/link"));
+    assert_eq!(sent("/link"), all);
 }
 
 #[test]
@@ -664,4 +684,82 @@ fn csp_style_src_blocks_inline_styles_but_allows_nonced_and_self() {
     s.assert_shows("StyleAttrIgnored");
     assert!(!s.shows("NoncedStyleHid"));
     assert!(!s.shows("LinkedSelfHid"));
+}
+
+#[test]
+fn csp_meta_applies_to_what_follows_it() {
+    let server = TestServer::start(|req| match req.path() {
+        "/early.css" => Reply::with(200, &[("Content-Type", "text/css")], ".e{display:none}"),
+        "/late.css" => Reply::with(200, &[("Content-Type", "text/css")], ".l{display:none}"),
+        _ => Reply::html(
+            "<html><head>\
+             <style>.a { display: none; }</style>\
+             <link rel=\"stylesheet\" href=\"/early.css\">\
+             <meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'none'\">\
+             <style>.b { display: none; }</style>\
+             <link rel=\"stylesheet\" href=\"/late.css\">\
+             </head><body>\
+             <p class=\"a\">EarlyStyleHid</p><p class=\"e\">EarlyLinkHid</p>\
+             <p class=\"b\">LateStyleBlocked</p><p class=\"l\">LateLinkBlocked</p>\
+             <p style=\"display:none\">AttrBlocked</p></body></html>",
+        ),
+    });
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    for shown in ["LateStyleBlocked", "LateLinkBlocked", "AttrBlocked"] {
+        s.assert_shows(shown);
+    }
+    assert!(!s.shows("EarlyStyleHid") && !s.shows("EarlyLinkHid"));
+    assert!(server.requests_to("/late.css").is_empty());
+}
+
+#[test]
+fn csp_meta_and_header_policies_must_both_pass() {
+    let server = TestServer::start(|_| {
+        Reply::with(
+            200,
+            &[
+                ("Content-Type", "text/html"),
+                ("Content-Security-Policy", "style-src 'nonce-a' 'nonce-b'"),
+            ],
+            "<html><head><meta http-equiv=\"Content-Security-Policy\" \
+             content=\"style-src 'nonce-b' 'nonce-c'\">\
+             <style nonce=\"a\">.a { display: none; }</style>\
+             <style nonce=\"b\">.b { display: none; }</style>\
+             <style nonce=\"c\">.c { display: none; }</style></head>\
+             <body><p class=\"a\">HeaderOnly</p><p class=\"b\">BothAllow</p>\
+             <p class=\"c\">MetaOnly</p></body></html>",
+        )
+    });
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    s.assert_shows("HeaderOnly");
+    s.assert_shows("MetaOnly");
+    assert!(!s.shows("BothAllow"));
+}
+
+/// Style attributes are judged one by one, so `'unsafe-hashes'` can allow
+/// some of them.
+#[test]
+fn csp_hashes_allow_single_style_attributes() {
+    // sha384 of `display:none`, base64.
+    const HASH: &str = "u8ch/UJ1l7jE2/osmfhApoIYga32uYWeJX8m5Os5nYguLfiXSRNz8UOXiDxceflP";
+    let server = TestServer::start(|_| {
+        Reply::with(
+            200,
+            &[
+                ("Content-Type", "text/html"),
+                (
+                    "Content-Security-Policy",
+                    &*format!("style-src-attr 'unsafe-hashes' 'sha384-{HASH}'"),
+                ),
+            ],
+            "<html><body><p style=\"display:none\">HashedHid</p>\
+             <p style=\"display: none\">OtherText</p></body></html>",
+        )
+    });
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    s.assert_shows("OtherText");
+    assert!(!s.shows("HashedHid"));
 }

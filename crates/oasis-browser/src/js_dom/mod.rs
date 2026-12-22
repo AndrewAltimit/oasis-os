@@ -84,6 +84,12 @@ fn mark_dirty(flag: &Option<SharedDirty>) {
     }
 }
 
+/// The policy the page's scripts currently run under (`connect-src` for
+/// `fetch()`, `style-src-attr` for `style` attributes they write). Shared
+/// so that the page loader can tighten it when script execution passes a
+/// CSP `<meta>`.
+pub type SharedCsp = Rc<RefCell<Option<crate::loader::csp::CspPolicy>>>;
+
 /// Sentinel returned when a DOM lookup produces no result.
 const NO_NODE: i32 = -1;
 
@@ -142,9 +148,8 @@ pub fn install_document_global_with_nav(
     install_document_global_full(ctx, doc, url, nav_actions, None, None, None, None, None)
 }
 
-/// Installs the document global with a navigation action queue, an
-/// optional CSP policy to enforce `connect-src` on `fetch()` calls,
-/// the TLS provider `fetch()` uses for `https:` URLs, and an optional
+/// Installs the document global with a navigation action queue, the
+/// page's (live) CSP, the TLS provider `fetch()` uses for `https:` URLs, and an optional
 /// persistent per-origin storage backing store.
 #[allow(clippy::too_many_arguments)]
 pub fn install_document_global_with_csp(
@@ -153,7 +158,7 @@ pub fn install_document_global_with_csp(
     url: &str,
     nav_actions: &SharedNavActions,
     styles: &SharedStyles,
-    csp: Option<&crate::loader::csp::CspPolicy>,
+    csp: &SharedCsp,
     tls: Option<Arc<dyn TlsProvider>>,
     persistent_local_storage: Option<&SharedLocalStorage>,
     dom_dirty: Option<&SharedDirty>,
@@ -164,7 +169,7 @@ pub fn install_document_global_with_csp(
         url,
         nav_actions,
         Some(styles),
-        csp,
+        Some(csp),
         tls,
         persistent_local_storage,
         dom_dirty,
@@ -180,7 +185,7 @@ fn install_document_global_full(
     url: &str,
     nav_actions: &SharedNavActions,
     styles: Option<&SharedStyles>,
-    csp: Option<&crate::loader::csp::CspPolicy>,
+    csp: Option<&SharedCsp>,
     tls: Option<Arc<dyn TlsProvider>>,
     persistent_local_storage: Option<&SharedLocalStorage>,
     dom_dirty: Option<&SharedDirty>,
@@ -191,8 +196,9 @@ fn install_document_global_full(
 
     let freed: node_api::FreedLog = Rc::new(RefCell::new(Vec::new()));
     let budget: node_api::ByteBudget = Rc::default();
-    bindings::install_dom_bindings(ctx, doc, &dirty, &freed, &budget)?;
-    node_api::install_node_bindings(ctx, doc, &dirty, &freed, &budget)?;
+    let csp = csp.map(Rc::clone).unwrap_or_default();
+    bindings::install_dom_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
+    node_api::install_node_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
     bindings::install_nav_bindings(ctx, nav_actions)?;
     fetch::install_fetch_binding(ctx, url, csp, tls)?;
     bindings::install_computed_style_binding(ctx, styles)?;
@@ -259,8 +265,8 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
 /// Walk the DOM and register inline event handler attributes
 /// (e.g. `onclick="..."`) as `addEventListener` calls on the JS side.
 ///
-/// `allowed` is asked about every handler's source text (CSP
-/// `script-src-attr`, incl. `'unsafe-hashes'` hashes of that text);
+/// `allowed` is asked about every handler, by element and source text
+/// (CSP `script-src-attr`, incl. `'unsafe-hashes'` hashes of that text);
 /// refused handlers are not registered.
 ///
 /// Call this after `engine.eval_all()` in `load_html()` so that inline
@@ -268,13 +274,13 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
 pub fn register_inline_handlers(
     engine: &oasis_js::JsEngine,
     doc: &Document,
-    allowed: &dyn Fn(&str) -> bool,
+    allowed: &dyn Fn(NodeId, &str) -> bool,
 ) {
     for id in active_elements(doc) {
         if let NodeKind::Element(elem) = &doc.nodes[id].kind {
             for &(attr_name, event_type) in INLINE_HANDLERS {
                 if let Some(handler_body) = elem.get_attribute(attr_name) {
-                    if !allowed(handler_body) {
+                    if !allowed(id, handler_body) {
                         log::warn!("CSP script-src blocked an inline {attr_name} handler");
                         continue;
                     }

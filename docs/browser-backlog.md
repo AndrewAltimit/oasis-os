@@ -88,25 +88,13 @@ small enough for a focused PR.
 
 ### Network and security
 
-- `<meta http-equiv="Content-Security-Policy">` is ignored.
-- `'sha384-…'` / `'sha512-…'` CSP hashes are recognised but never match.
-- Script-written `style=""` attributes bypass `style-src-attr`, and
-  `style=""` is checked as a whole (so `'unsafe-hashes'` style hashes
-  don't match).
-- `'unsafe-eval'` is not enforced (`eval` / `new Function` /
-  `setTimeout(string)` always work).
+- CSP `<meta>` policies come from the parsed document only: one that a
+  script inserts is not enforced, and a script that ran before a meta
+  forbidding `'unsafe-eval'` may keep using an `eval` it saved.
 - PSP has no cookie jar (`load_from_network` on PSP carries CSP but not
-  cookies).
-- HTTPS has no connection reuse (fresh TCP + TLS per request; h2 sends
-  GOAWAY after one stream).
-- `SameSite` leftovers: not applied when *storing*, a missing `SameSite`
-  is not defaulted to `Lax`, same-site is schemeless, and GET navigations
-  count as user-initiated (link clicks and typed URLs share
-  `navigate_vfs_inner`, so a cross-site link still sends `Strict`
-  cookies).
-- The global cookie cap evicts the oldest cookie of any site, so one
-  site with many subdomains can push out others' sessions.
-- Redirect chains A → B → A re-send `Authorization` on the return hop.
+  cookies) and no connection reuse (`Connection: close` per request).
+- HTTP/2 connections are reused for one request after another; there is
+  no multiplexing, and requests with a body always open a connection.
 - A stale JS wrapper whose freed slot was reused aliases the new node (no
   generation counter; the tree itself stays well-formed).
 

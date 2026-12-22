@@ -459,3 +459,129 @@ fn csp_without_script_src_keeps_inline_scripts_running() {
     s.open(&server.url("/"));
     s.assert_shows("ScriptRan");
 }
+
+/// A page served with `csp` as its policy header.
+fn with_csp(csp: &str, page: &str) -> Reply {
+    Reply::with(
+        200,
+        &[
+            ("Content-Type", "text/html"),
+            ("Content-Security-Policy", csp),
+        ],
+        page,
+    )
+}
+
+const EVAL_PAGE: &str = "<html><body><p id=\"o\">-</p><p id=\"t\">TimerPending</p><script>\
+     function t(f) { try { f(); return 'ran'; } catch (e) { return e.name; } }\
+     setTimeout(\"document.getElementById('t').textContent = 'TimerRan'\", 0);\
+     document.getElementById('o').textContent = 'eval:' + t(function() { eval('1'); }) + \
+       '|fn:' + t(function() { new Function('return 1')(); });\
+     </script></body></html>";
+
+#[test]
+fn csp_blocks_string_compilation_without_unsafe_eval() {
+    let server = TestServer::start(|req| {
+        if req.path() == "/allowed" {
+            with_csp("script-src 'unsafe-inline' 'unsafe-eval'", EVAL_PAGE)
+        } else {
+            with_csp("script-src 'unsafe-inline'", EVAL_PAGE)
+        }
+    });
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    s.run_for(50);
+    s.assert_shows("eval:EvalError|fn:EvalError");
+    s.assert_shows("TimerPending");
+    s.open(&server.url("/allowed"));
+    s.run_for(50);
+    s.assert_shows("eval:ran|fn:ran");
+    s.assert_shows("TimerRan");
+}
+
+/// A `<meta>` policy governs the scripts after it (eval, `fetch()`,
+/// whether they run at all), not the ones before.
+#[test]
+fn csp_meta_tightens_scripts_from_its_position_on() {
+    let server = TestServer::start(|req| {
+        if req.path().starts_with("/data") {
+            return Reply::with(200, &[("Content-Type", "text/plain")], "x");
+        }
+        Reply::html(
+            "<html><head><script>\
+             function t(f) { try { f(); return 'ran'; } catch (e) { return e.name; } }\
+             var log = []; var f1 = 'pending', f2 = 'pending';\
+             log.push(t(function() { eval('1'); }));\
+             fetch('/data1').then(function() { f1 = 'ok'; }, function() { f1 = 'no'; });\
+             </script>\
+             <meta http-equiv=\"Content-Security-Policy\" \
+             content=\"script-src 'nonce-n'; connect-src 'none'\">\
+             <script>log.push('unnonced');</script>\
+             <script nonce=\"n\">log.push(t(function() { eval('1'); }));\
+             fetch('/data2').then(function() { f2 = 'ok'; }, function() { f2 = 'no'; });\
+             </script></head><body><p id=\"o\">-</p>\
+             <script nonce=\"n\">document.getElementById('o').textContent = \
+             [log.join('+'), f1, f2].join('|');</script></body></html>",
+        )
+    });
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    s.assert_shows("ran+EvalError|ok|no");
+    assert_eq!(server.requests_to("/data1").len(), 1);
+    assert!(server.requests_to("/data2").is_empty());
+}
+
+/// `style-src` governs style attributes scripts write as markup or with
+/// `setAttribute`, but not the CSSOM.
+#[test]
+fn csp_style_attributes_written_by_scripts() {
+    let page = "<html><body>\
+         <p id=\"parsed\" style=\"display:none\">ParsedBlocked</p>\
+         <p id=\"set\">SetBlocked</p><div id=\"html\"></div>\
+         <p id=\"prop\">PropHid</p><p id=\"text\">TextHid</p>\
+         <p id=\"later\" style=\"display:none\">LaterHid</p>\
+         <p id=\"o\">-</p><script>\
+         function id(x) { return document.getElementById(x); }\
+         id('set').setAttribute('style', 'display:none');\
+         id('html').innerHTML = '<p style=\"display:none\">MarkupBlocked</p>';\
+         id('html').insertAdjacentHTML('beforeend', \
+           '<p style=\"display:none\">AdjacentBlocked</p>');\
+         id('prop').style.display = 'none';\
+         id('text').style.cssText = 'display: none';\
+         var p = id('parsed');\
+         id('o').textContent = 'css[' + p.style.cssText + p.style.display + ']attr[' + \
+           p.getAttribute('style') + ']';\
+         var copy = p.cloneNode(true); copy.textContent = 'CloneBlocked';\
+         document.body.appendChild(copy);\
+         var copy2 = id('prop').cloneNode(true); copy2.textContent = 'CloneHid';\
+         document.body.appendChild(copy2);\
+         id('later').style.color = 'red';\
+         window.hideLater = function() { id('later').style.display = 'none'; };\
+         </script><p><button id=\"b\">Go</button></p><script>\
+         id('b').addEventListener('click', window.hideLater);</script></body></html>";
+    let server = TestServer::start(move |_| with_csp("style-src 'self'", page));
+    let mut s = Session::new();
+    s.open(&server.url("/"));
+    let check = |s: &Session| {
+        for shown in [
+            "ParsedBlocked",
+            "SetBlocked",
+            "MarkupBlocked",
+            "AdjacentBlocked",
+            "CloneBlocked",
+            "css[]attr[display:none]",
+        ] {
+            s.assert_shows(shown);
+        }
+        for hidden in ["PropHid", "TextHid", "CloneHid"] {
+            assert!(!s.shows(hidden), "{hidden} is visible");
+        }
+    };
+    check(&s);
+    // A CSSOM write starts from an empty style, not from the refused text.
+    s.assert_shows("LaterHid");
+    // Restyling after a later mutation keeps the refusals.
+    s.click_element("b");
+    assert!(!s.shows("LaterHid"));
+    check(&s);
+}

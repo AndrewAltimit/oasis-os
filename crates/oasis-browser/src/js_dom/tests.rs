@@ -1061,13 +1061,18 @@ fn setup_page(
         .with_context(|ctx| {
             install_document_global_full(&ctx, &shared, url, &nav, None, None, None, store, None)?;
             if let Some(t) = transport {
-                let handler = fetch::BrowserFetchHandler::new(url, None, Box::new(t.clone()));
+                let handler =
+                    fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
                 oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))?;
             }
             Ok(())
         })
         .unwrap();
     engine
+}
+
+fn shared_csp(policy: &crate::loader::csp::CspPolicy) -> SharedCsp {
+    Rc::new(RefCell::new(Some(policy.clone())))
 }
 
 fn js_str(engine: &JsEngine, expr: &str) -> String {
@@ -1229,7 +1234,8 @@ fn page_with_a_private_dns_record_cannot_reach_the_private_network() {
     engine
         .with_context(|ctx| {
             install_document_global_full(&ctx, &shared, url, &nav, None, None, None, None, None)?;
-            let handler = fetch::BrowserFetchHandler::new(url, None, Box::new(t.clone()));
+            let handler =
+                fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
             oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))?;
             Ok(())
         })
@@ -1286,7 +1292,8 @@ fn rebinding_the_page_host_does_not_promote_the_page() {
     engine
         .with_context(|ctx| {
             install_document_global_full(&ctx, &shared, url, &nav, None, None, None, None, None)?;
-            let handler = fetch::BrowserFetchHandler::new(url, None, Box::new(t.clone()));
+            let handler =
+                fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
             oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))?;
             Ok(())
         })
@@ -1352,7 +1359,7 @@ fn fetch_redirect_hops_must_satisfy_connect_src() {
         engine
             .with_context(|ctx| {
                 let handler =
-                    fetch::BrowserFetchHandler::new(page, Some(csp.clone()), Box::new(probe));
+                    fetch::BrowserFetchHandler::new(page, shared_csp(&csp), Box::new(probe));
                 oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))
             })
             .unwrap();
@@ -1369,7 +1376,7 @@ fn fetch_data_url_is_subject_to_connect_src() {
         .with_context(|ctx| {
             let handler = fetch::BrowserFetchHandler::new(
                 "https://example.com/",
-                Some(csp),
+                shared_csp(&csp),
                 Box::new(MockTransport::default()),
             );
             oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))
@@ -2058,7 +2065,7 @@ fn body_onload_attribute_runs_on_window_load() {
     let (engine, shared) = setup_html(
         "<html><body onload=\"window.__loaded = (window.__loaded || 0) + 1\"></body></html>",
     );
-    register_inline_handlers(&engine, &shared.borrow(), &|_| true);
+    register_inline_handlers(&engine, &shared.borrow(), &|_, _| true);
     fire_document_lifecycle(&engine);
     check(&engine, "String(window.__loaded)", "1");
 }

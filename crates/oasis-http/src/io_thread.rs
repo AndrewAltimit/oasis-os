@@ -43,18 +43,38 @@ mod inner {
                 .cloned()
                 .collect();
             if !set_cookies.is_empty() {
-                self.jar.set_cookies(url, &set_cookies);
+                self.jar.set_cookies_in(url, &set_cookies, &self.ctx);
                 self.updates.push((url.to_string(), set_cookies));
             }
         }
     }
 
-    /// Return type for `execute_request`: the loaded resource and any
-    /// cookie updates that need replaying on the main-thread jar.
-    type RequestResult = (
-        oasis_types::error::Result<LoadedResource>,
-        Vec<(String, Vec<(String, String)>)>,
-    );
+    /// `Set-Cookie` headers received during one request, for replay on the
+    /// main-thread jar.
+    #[derive(Default)]
+    pub struct CookieUpdates {
+        /// `SameSite` context of the request that received them.
+        ctx: SameSiteContext,
+        /// One entry per response hop that set cookies: `(hop URL,
+        /// set-cookie headers)`. Redirect hops are included, each under
+        /// its own URL.
+        hops: Vec<(String, Vec<(String, String)>)>,
+    }
+
+    impl CookieUpdates {
+        /// Store the cookies in `jar`, under the same `SameSite` rules
+        /// the worker's own jar applied.
+        pub fn apply(&self, jar: &mut CookieJar) {
+            for (url, headers) in &self.hops {
+                if let Some(url) = Url::parse(url) {
+                    jar.set_cookies_in(&url, headers, &self.ctx);
+                }
+            }
+        }
+    }
+
+    /// Return type for `execute_request`.
+    type RequestResult = (oasis_types::error::Result<LoadedResource>, CookieUpdates);
 
     /// Unique identifier for an in-flight I/O request.
     pub type IoRequestId = u64;
@@ -90,10 +110,8 @@ mod inner {
         pub id: IoRequestId,
         pub kind: IoRequestKind,
         pub result: oasis_types::error::Result<LoadedResource>,
-        /// `Set-Cookie` updates to apply to the main-thread jar, one entry
-        /// per response hop that set cookies: `(hop URL, set-cookie
-        /// headers)`. Redirect hops are included, each under its own URL.
-        pub cookie_updates: Vec<(String, Vec<(String, String)>)>,
+        /// Cookies to apply to the main-thread jar.
+        pub cookie_updates: CookieUpdates,
         /// The resolved image URL key (only for `Image` kind).
         pub image_key: Option<String>,
     }
@@ -234,7 +252,19 @@ mod inner {
             mut cookie_jar: CookieJar,
             cancelled: &AtomicBool,
         ) {
-            while let Ok(work) = work_rx.recv() {
+            loop {
+                // Idle for longer than pooled connections live: drop them
+                // instead of holding sockets the server may be waiting on
+                // us to close. Then sleep until there is work.
+                let work = match work_rx.recv_timeout(crate::http::POOL_IDLE_TIMEOUT) {
+                    Ok(work) => work,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        crate::http::close_expired_connections();
+                        let Ok(work) = work_rx.recv() else { break };
+                        work
+                    },
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
                 // The owner is gone: drop the backlog (e.g. a closed
                 // browser's queued image fetches) instead of fetching it.
                 if cancelled.load(Ordering::SeqCst) {
@@ -274,7 +304,7 @@ mod inner {
                         Err(OasisError::Backend(
                             format!("invalid URL: {}", request.url).into(),
                         )),
-                        Vec::new(),
+                        CookieUpdates::default(),
                     );
                 },
             };
@@ -305,7 +335,10 @@ mod inner {
                         work.max_redirects,
                     );
                     // Cookies set by hops before a failure still count.
-                    let cookie_updates = recorder.updates;
+                    let cookie_updates = CookieUpdates {
+                        ctx: recorder.ctx,
+                        hops: recorder.updates,
+                    };
                     let loaded =
                         result.map(|(resp, headers)| LoadedResource::from_http(resp, &headers));
                     (loaded, cookie_updates)
@@ -313,13 +346,13 @@ mod inner {
                 "gemini" => {
                     let gemini_result = crate::gemini_fetch::gemini_get(&url, tls)
                         .map(LoadedResource::from_response);
-                    (gemini_result, Vec::new())
+                    (gemini_result, CookieUpdates::default())
                 },
                 scheme => (
                     Err(OasisError::Backend(
                         format!("unsupported network scheme: {scheme}").into(),
                     )),
-                    Vec::new(),
+                    CookieUpdates::default(),
                 ),
             }
         }

@@ -3,34 +3,42 @@
 //! ## Enforced by the browser
 //!
 //! - `script-src-elem` → `script-src` → `default-src`: inline `<script>`
-//!   (matching nonce, `'sha256-…'` hash, or `'unsafe-inline'`).
+//!   (matching nonce, `'sha256-…'` / `'sha384-…'` / `'sha512-…'` hash, or
+//!   `'unsafe-inline'`).
+//! - `script-src` → `default-src`: string compilation (`eval`,
+//!   `new Function`, `setTimeout("…")`) needs `'unsafe-eval'`.
 //! - `script-src-attr` → `script-src` → `default-src`: inline event
 //!   handlers (`onclick=…`), which run only under `'unsafe-inline'`.
 //! - `style-src-elem` → `style-src` → `default-src`: inline `<style>`
 //!   (nonce / hash / `'unsafe-inline'`), `<link rel=stylesheet>` and
 //!   `@import` URLs.
-//! - `style-src-attr` → `style-src` → `default-src`: parser-inserted
-//!   `style=""` attributes (`'unsafe-inline'`).
+//! - `style-src-attr` → `style-src` → `default-src`: `style=""`
+//!   attributes from markup (parser, `innerHTML`) or `setAttribute`
+//!   (`'unsafe-inline'`, or `'unsafe-hashes'` plus a hash). CSSOM writes
+//!   (`el.style.color = …`) are exempt, as in browsers.
 //! - `connect-src` → `default-src`: script `fetch()`.
 //!
 //! `img-src` is parsed but deliberately not enforced (images don't run
 //! code; see `widget/images.rs`). External `<script src>` is never
 //! loaded at all, so script URL checks have nothing to gate. Every
 //! header (and every comma-separated policy inside one) is enforced, and
-//! a load must pass all of them. `Content-Security-Policy-Report-Only`
-//! and `<meta http-equiv>` policies are ignored; violations are logged
-//! (`log::warn!`), never reported.
+//! a load must pass all of them, including policies the browser adds from
+//! `<meta http-equiv>` ([`parse_meta_csp`], [`CspPolicy::and`]).
+//! `Content-Security-Policy-Report-Only` is ignored; violations are
+//! logged (`log::warn!`), never reported.
 //!
 //! ## Source expressions
 //!
-//! `'self'`, `'none'`, `*`, `'unsafe-inline'`, `'nonce-…'`, `'sha256-…'`
-//! (base64 or base64url; `'sha384-…'` / `'sha512-…'` are recognised but
-//! never match), `'unsafe-hashes'`, `'strict-dynamic'`, scheme sources
+//! `'self'`, `'none'`, `*`, `'unsafe-inline'`, `'unsafe-eval'`,
+//! `'nonce-…'`, `'sha256-…'` / `'sha384-…'` / `'sha512-…'` (base64 or
+//! base64url), `'unsafe-hashes'`, `'strict-dynamic'`, scheme sources
 //! (`https:`, `data:`, `blob:`) and host sources
 //! (`[scheme://]host[:port][/path]`, `*.` subdomain wildcards, `:*`
 //! ports). As in CSP3, a nonce or hash in a list disables
 //! `'unsafe-inline'` for that list, `'self'` and `http:` also match the
 //! `https:` upgrade, and `*.example.com` does not match `example.com`.
+
+use oasis_types::crypto::{sha256, sha384, sha512};
 
 use super::{Url, default_port};
 
@@ -67,12 +75,41 @@ pub struct DirectiveSet {
 /// Supported hash algorithms of `'<alg>-<digest>'` sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HashAlg {
-    /// `'sha256-…'` (checked).
+    /// `'sha256-…'`.
     Sha256,
-    /// `'sha384-…'` (recognised, never matches).
+    /// `'sha384-…'`.
     Sha384,
-    /// `'sha512-…'` (recognised, never matches).
+    /// `'sha512-…'`.
     Sha512,
+}
+
+/// Digests of one inline block, each computed at most once however many
+/// policies and hash sources it is checked against.
+struct ContentDigests<'a> {
+    content: &'a [u8],
+    sha256: Option<[u8; 32]>,
+    sha384: Option<[u8; 48]>,
+    sha512: Option<[u8; 64]>,
+}
+
+impl<'a> ContentDigests<'a> {
+    fn new(content: &'a str) -> Self {
+        Self {
+            content: content.as_bytes(),
+            sha256: None,
+            sha384: None,
+            sha512: None,
+        }
+    }
+
+    fn matches(&mut self, alg: HashAlg, want: &[u8]) -> bool {
+        let content = self.content;
+        match alg {
+            HashAlg::Sha256 => want == self.sha256.get_or_insert_with(|| sha256(content)),
+            HashAlg::Sha384 => want == self.sha384.get_or_insert_with(|| sha384(content)),
+            HashAlg::Sha512 => want == self.sha512.get_or_insert_with(|| sha512(content)),
+        }
+    }
 }
 
 /// A single CSP source expression.
@@ -86,6 +123,8 @@ pub enum CspSource {
     Wildcard,
     /// `'unsafe-inline'`.
     UnsafeInline,
+    /// `'unsafe-eval'` (allows `eval` / `new Function`).
+    UnsafeEval,
     /// `'unsafe-hashes'` (lets hashes allow attribute handlers).
     UnsafeHashes,
     /// `'strict-dynamic'` (disables `'unsafe-inline'` for scripts).
@@ -100,7 +139,7 @@ pub enum CspSource {
     /// A host source such as `https://cdn.example.com:8443/static/`.
     Host(HostSource),
     /// A keyword we accept but that never matches a URL
-    /// (`'unsafe-eval'`, `'report-sample'`, ...), or an unparseable token.
+    /// (`'report-sample'`, ...), or an unparseable token.
     Other(String),
 }
 
@@ -167,6 +206,21 @@ pub fn parse_csp_headers(headers: &[(String, String)]) -> Option<CspPolicy> {
     (!policies.is_empty()).then_some(CspPolicy { policies })
 }
 
+/// Parse the `content` of a `<meta http-equiv="Content-Security-Policy">`.
+///
+/// Unlike a header the value is a single policy: a comma does not start
+/// another one (HTML §4.2.5.3 "parse a serialized CSP"). The directives
+/// that have no effect in a `<meta>` (`report-uri`, `frame-ancestors`,
+/// `sandbox`) are not implemented for headers either, so they are ignored
+/// here like any unknown directive. Returns `None` when nothing is left
+/// to enforce.
+pub fn parse_meta_csp(content: &str) -> Option<CspPolicy> {
+    let set = parse_directive_set(content);
+    set.is_active().then(|| CspPolicy {
+        policies: vec![set],
+    })
+}
+
 fn parse_directive_set(policy: &str) -> DirectiveSet {
     let mut set = DirectiveSet::default();
     for directive in policy.split(';') {
@@ -202,6 +256,7 @@ fn parse_source(token: &str) -> CspSource {
         "'none'" => return CspSource::None,
         "*" => return CspSource::Wildcard,
         "'unsafe-inline'" => return CspSource::UnsafeInline,
+        "'unsafe-eval'" => return CspSource::UnsafeEval,
         "'unsafe-hashes'" => return CspSource::UnsafeHashes,
         "'strict-dynamic'" => return CspSource::StrictDynamic,
         _ => {},
@@ -367,11 +422,30 @@ impl CspPolicy {
     /// `nonce` is the element's `nonce` attribute (ignored for attribute
     /// kinds), `content` its text (for hash sources).
     pub fn allows_inline(&self, kind: InlineKind, nonce: Option<&str>, content: &str) -> bool {
-        let mut digest: Option<[u8; 32]> = None;
+        let mut digests = ContentDigests::new(content);
         self.policies.iter().all(|p| {
             p.for_inline(kind)
-                .is_none_or(|list| inline_matches_list(kind, nonce, content, list, &mut digest))
+                .is_none_or(|list| inline_matches_list(kind, nonce, list, &mut digests))
         })
+    }
+
+    /// Whether scripts may compile strings to code (`eval`,
+    /// `new Function`, string timers): every policy's `script-src`
+    /// (falling back to `default-src`) must contain `'unsafe-eval'`
+    /// (CSP3 §4.4, "EnsureCSPDoesNotBlockStringCompilation").
+    pub fn allows_eval(&self) -> bool {
+        self.policies.iter().all(|p| {
+            p.script_src
+                .as_ref()
+                .or(p.default_src.as_ref())
+                .is_none_or(|list| list.contains(&CspSource::UnsafeEval))
+        })
+    }
+
+    /// This policy and `other` together: a load must pass both.
+    pub fn and(mut self, other: CspPolicy) -> CspPolicy {
+        self.policies.extend(other.policies);
+        self
     }
 
     /// Returns `true` if this policy has any directives set.
@@ -389,9 +463,8 @@ impl CspPolicy {
 fn inline_matches_list(
     kind: InlineKind,
     nonce: Option<&str>,
-    content: &str,
     list: &[CspSource],
-    digest: &mut Option<[u8; 32]>,
+    digests: &mut ContentDigests<'_>,
 ) -> bool {
     let is_script = matches!(
         kind,
@@ -419,13 +492,8 @@ fn inline_matches_list(
     if is_attr && !list.contains(&CspSource::UnsafeHashes) {
         return false;
     }
-    list.iter().any(|s| match s {
-        CspSource::Hash(HashAlg::Sha256, want) => {
-            let got = digest.get_or_insert_with(|| sha256(content.as_bytes()));
-            want.as_slice() == got.as_slice()
-        },
-        _ => false,
-    })
+    list.iter()
+        .any(|s| matches!(s, CspSource::Hash(alg, want) if digests.matches(*alg, want)))
 }
 
 /// CSP3 §6.7.2.5 "does url match source list".
@@ -498,7 +566,7 @@ fn host_source_matches(h: &HostSource, url: &Url, page: Option<&Url>) -> bool {
 }
 
 // -------------------------------------------------------------------
-// Base64 + SHA-256 (for hash sources)
+// Base64 (for hash sources)
 // -------------------------------------------------------------------
 
 /// Decode standard or URL-safe base64, padding optional.
@@ -508,77 +576,6 @@ fn base64_decode_any(input: &str) -> Option<Vec<u8>> {
     }
     let standard = input.replace('-', "+").replace('_', "/");
     oasis_types::util::base64::decode(&standard).ok()
-}
-
-/// SHA-256 (FIPS 180-4) of `data`.
-pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for block in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (slot, word) in w.iter_mut().zip(block.as_chunks::<4>().0) {
-            *slot = u32::from_be_bytes(*word);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, v) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *slot = slot.wrapping_add(v);
-        }
-    }
-    let mut out = [0u8; 32];
-    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
-        *chunk = word.to_be_bytes();
-    }
-    out
 }
 
 // -------------------------------------------------------------------
@@ -631,7 +628,7 @@ mod tests {
             matches!(&list[6], CspSource::Host(h) if h.scheme.as_deref() == Some("https")
             && h.path.as_deref() == Some("/static/"))
         );
-        assert!(matches!(&list[7], CspSource::Other(_)));
+        assert_eq!(list[7], CspSource::UnsafeEval);
     }
 
     #[test]
@@ -915,21 +912,55 @@ mod tests {
     }
 
     #[test]
-    fn sha256_known_vectors() {
-        let hex = |d: [u8; 32]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(
-            hex(sha256(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            hex(sha256(b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(
-            hex(sha256(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            )),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-        );
+    fn hash_sources_match_sha384_and_sha512() {
+        // Digests of `alert('Hello, world.');` (Python hashlib).
+        const SHA384: &str =
+            "sha384-H8BRh8j48O9oYatfu5AZzq6A9RINhZO5H16dQZngK7T62em8MUt1FLm52t+eX6xO";
+        const SHA512: &str = "sha512-\
+            Q2bFTOhEALkN8hOms2FKTDLy7eugP2zFZ1T8LCvX42Fp3WoNr3bjZSAHeOsHrbV1Fu9/A0EzCinRE7Af1ofPrw==";
+        let k = InlineKind::ScriptElement;
+        let (good, bad) = ("alert('Hello, world.');", "alert('Hello, world!');");
+        for hash in [SHA384, SHA512] {
+            let csp = parse_csp(&format!("script-src 'self' '{hash}'"));
+            assert!(csp.allows_inline(k, None, good), "{hash}");
+            assert!(!csp.allows_inline(k, None, bad), "{hash}");
+            // Two policies: both hashes are checked.
+            let both = parse_csp(&format!("script-src '{hash}', script-src 'self'"));
+            assert!(!both.allows_inline(k, None, good));
+        }
+        // A digest under the wrong algorithm label never matches.
+        let mislabeled = SHA384.replace("sha384", "sha512");
+        assert!(!parse_csp(&format!("script-src '{mislabeled}'")).allows_inline(k, None, good));
+    }
+
+    #[test]
+    fn eval_needs_unsafe_eval() {
+        assert!(parse_csp("img-src 'none'").allows_eval());
+        assert!(!parse_csp("script-src 'self' 'unsafe-inline'").allows_eval());
+        assert!(!parse_csp("default-src *").allows_eval());
+        assert!(parse_csp("script-src 'self' 'unsafe-eval'").allows_eval());
+        assert!(parse_csp("default-src 'none'; script-src 'UNSAFE-EVAL'").allows_eval());
+        // `script-src-elem` does not govern string compilation.
+        assert!(parse_csp("script-src-elem 'none'").allows_eval());
+        // Every policy must allow it.
+        assert!(!parse_csp("script-src 'unsafe-eval', script-src 'self'").allows_eval());
+    }
+
+    #[test]
+    fn meta_policies() {
+        // A comma does not split a meta policy into two.
+        let one = parse_meta_csp("connect-src http://a.test, script-src 'none'").unwrap();
+        assert_eq!(one.policies().len(), 1);
+        assert!(one.policies()[0].script_src.is_none());
+        // Only directives without effect in a meta: nothing to enforce.
+        assert!(parse_meta_csp("sandbox; report-uri /r; frame-ancestors 'none'").is_none());
+        assert!(parse_meta_csp("").is_none());
+        // Combined with the header policy, both must pass.
+        let both = parse_csp("connect-src http://a.test http://b.test")
+            .and(parse_meta_csp("connect-src http://b.test http://c.test").unwrap());
+        let ok = |u| both.allows(u, "http://p.test/", CspResourceType::Connect);
+        assert!(!ok("http://a.test/"));
+        assert!(ok("http://b.test/"));
+        assert!(!ok("http://c.test/"));
     }
 }

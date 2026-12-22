@@ -83,7 +83,7 @@ impl BrowserWidget {
             if (x as f32) >= lx && (x as f32) < lx + lw && (y as f32) >= ly && (y as f32) < ly + lh
             {
                 let href = link.href.clone();
-                self.navigate_to(&href, vfs);
+                self.follow_link(&href, vfs);
                 return;
             }
         }

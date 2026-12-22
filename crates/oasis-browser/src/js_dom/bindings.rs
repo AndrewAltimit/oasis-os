@@ -12,10 +12,12 @@ use super::node_api::{
 };
 use super::serialize::serialize_node;
 use super::{
-    JsNavAction, NO_NODE, SharedDirty, SharedDoc, SharedNavActions, SharedStyles, mark_dirty,
+    JsNavAction, NO_NODE, SharedCsp, SharedDirty, SharedDoc, SharedNavActions, SharedStyles,
+    mark_dirty,
 };
 use crate::css::values::ComputedStyle;
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
+use crate::widget::pipeline::page_csp::style_attribute_refused;
 
 /// Install the `__oasis_*` node-level helpers (tag name, attributes,
 /// text, tree walking/mutation, innerHTML, selectors, classList, inline
@@ -26,12 +28,13 @@ pub(super) fn install_dom_bindings(
     dirty: &Option<SharedDirty>,
     freed: &FreedLog,
     budget: &ByteBudget,
+    csp: &SharedCsp,
 ) -> JsResult<()> {
-    install_attribute_bindings(ctx, doc, dirty, budget)?;
+    install_attribute_bindings(ctx, doc, dirty, budget, csp)?;
     install_text_bindings(ctx, doc, dirty, freed, budget)?;
     install_tree_bindings(ctx, doc, dirty, budget)?;
     install_document_bindings(ctx, doc, dirty, freed, budget)?;
-    install_html_bindings(ctx, doc, dirty, freed, budget)?;
+    install_html_bindings(ctx, doc, dirty, freed, budget, csp)?;
     install_selector_and_style_bindings(ctx, doc, dirty, budget)
 }
 
@@ -41,6 +44,7 @@ fn install_attribute_bindings(
     doc: &SharedDoc,
     dirty: &Option<SharedDirty>,
     budget: &ByteBudget,
+    csp: &SharedCsp,
 ) -> JsResult<()> {
     let globals = ctx.globals();
 
@@ -91,6 +95,7 @@ fn install_attribute_bindings(
         let d = Rc::clone(doc);
         let dirty = dirty.clone();
         let budget = Rc::clone(budget);
+        let csp = Rc::clone(csp);
         globals.set(
             "__oasis_setattr",
             Function::new(ctx.clone(), move |nid: i32, name: String, value: String| {
@@ -103,7 +108,7 @@ fn install_attribute_bindings(
                     // Skip dirty mark when value is identical — pages
                     // that re-assert the same `aria-expanded="true"`
                     // every frame shouldn't trigger a relayout.
-                    let unchanged = e.get_attribute(&name) == Some(value.as_str());
+                    let mut unchanged = e.get_attribute(&name) == Some(value.as_str());
                     // Update the ID index when the `id` attribute changes.
                     if name == "id" {
                         let old_id = e.id().map(String::from);
@@ -111,6 +116,11 @@ fn install_attribute_bindings(
                         doc.update_id_index(id, old_id.as_deref(), Some(&value));
                     } else {
                         e.set_attribute(&name, &value);
+                    }
+                    if name == "style" {
+                        let refused = style_attribute_refused(csp.borrow().as_ref(), &value);
+                        unchanged &= doc.is_style_refused(id) == refused;
+                        doc.set_style_refused(id, refused);
                     }
                     if !unchanged {
                         mark_dirty(&dirty);
@@ -440,6 +450,7 @@ fn install_html_bindings(
     dirty: &Option<SharedDirty>,
     freed: &FreedLog,
     budget: &ByteBudget,
+    csp: &SharedCsp,
 ) -> JsResult<()> {
     let globals = ctx.globals();
 
@@ -469,6 +480,7 @@ fn install_html_bindings(
         let dirty = dirty.clone();
         let freed = Rc::clone(freed);
         let budget = Rc::clone(budget);
+        let csp = Rc::clone(csp);
         globals.set(
             "__oasis_set_inner_html",
             Function::new(ctx.clone(), move |nid: i32, html: String| {
@@ -509,7 +521,7 @@ fn install_html_bindings(
                 // to detect no-ops. The DOM is always updated to the parsed
                 // result; only mark_dirty (cascade + relayout) is skipped
                 // when old_html == new_html.
-                parse_into(&mut doc, id, &html);
+                parse_into(&mut doc, id, &html, csp.borrow().as_ref());
 
                 // Re-serialize the freshly-transplanted subtree and compare
                 // against the pre-mutation serialization. Only trigger a
@@ -594,12 +606,52 @@ fn install_selector_and_style_bindings(
                 if !doc.is_live(id) || !charge_bytes(&doc, &budget, prop.len() + value.len() + 3) {
                     return;
                 }
-                let e = match &mut doc.nodes[id].kind {
-                    NodeKind::Element(e) => e,
-                    _ => return,
-                };
-                if set_inline_style(e, &prop, &value) {
+                let mut decls = parse_style_attr(applied_style(&doc, id));
+                let prop = prop.to_ascii_lowercase();
+                match decls.iter_mut().find(|(p, _)| *p == prop) {
+                    Some(existing) => existing.1 = value,
+                    None => decls.push((prop, value)),
+                }
+                let decls: Vec<String> = decls.iter().map(|(p, v)| format!("{p}: {v}")).collect();
+                if write_applied_style(&mut doc, id, &decls.join("; ")) {
                     mark_dirty(&dirty);
+                }
+            })?,
+        )?;
+    }
+
+    // -- __oasis_style_set_text(nid, css) (the `cssText` setter) ------
+    {
+        let d = Rc::clone(doc);
+        let dirty = dirty.clone();
+        let budget = Rc::clone(budget);
+        globals.set(
+            "__oasis_style_set_text",
+            Function::new(ctx.clone(), move |nid: i32, css: String| {
+                let mut doc = d.borrow_mut();
+                let id = nid as NodeId;
+                if doc.is_live(id)
+                    && charge_bytes(&doc, &budget, css.len())
+                    && write_applied_style(&mut doc, id, &css)
+                {
+                    mark_dirty(&dirty);
+                }
+            })?,
+        )?;
+    }
+
+    // -- __oasis_style_text(nid) -> String (the `cssText` getter) -----
+    {
+        let d = Rc::clone(doc);
+        globals.set(
+            "__oasis_style_text",
+            Function::new(ctx.clone(), move |nid: i32| -> String {
+                let doc = d.borrow();
+                let id = nid as NodeId;
+                if doc.is_live(id) {
+                    applied_style(&doc, id).to_string()
+                } else {
+                    String::new()
                 }
             })?,
         )?;
@@ -616,11 +668,11 @@ fn install_selector_and_style_bindings(
                 if !doc.is_live(id) {
                     return String::new();
                 }
-                let e = match &doc.nodes[id].kind {
-                    NodeKind::Element(e) => e,
-                    _ => return String::new(),
-                };
-                get_inline_style(e, &prop)
+                let prop = prop.to_ascii_lowercase();
+                parse_style_attr(applied_style(&doc, id))
+                    .into_iter()
+                    .find_map(|(p, v)| (p == prop).then_some(v))
+                    .unwrap_or_default()
             })?,
         )?;
     }
@@ -804,43 +856,29 @@ fn find_matching(
 // Inline style helpers
 // ------------------------------------------------------------------
 
-/// Set a CSS property in the element's `style` attribute.
-///
-/// Returns `true` if the rebuilt `style` attribute differs from the
-/// previous value — animation loops that re-assign the same value
-/// (`element.style.opacity = element.style.opacity`) shouldn't cause
-/// a cascade + relayout on every tick.
-fn set_inline_style(elem: &mut ElementData, prop: &str, value: &str) -> bool {
-    let current = elem.get_attribute("style").unwrap_or("").to_string();
-    let mut decls: Vec<(String, String)> = parse_style_attr(&current);
-    let prop_lower = prop.to_ascii_lowercase();
-    if let Some(existing) = decls.iter_mut().find(|(p, _)| *p == prop_lower) {
-        existing.1 = value.to_string();
-    } else {
-        decls.push((prop_lower, value.to_string()));
+/// The text of element `id`'s `style` attribute as far as it is applied:
+/// empty when a CSP refused it.
+fn applied_style(doc: &Document, id: NodeId) -> &str {
+    if doc.is_style_refused(id) {
+        return "";
     }
-    let rebuilt: String = decls
-        .iter()
-        .map(|(p, v)| format!("{p}: {v}"))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let changed = rebuilt != current;
-    if changed {
-        elem.set_attribute("style", &rebuilt);
-    }
-    changed
+    doc.element(id)
+        .and_then(|e| e.get_attribute("style"))
+        .unwrap_or("")
 }
 
-/// Get a CSS property value from the element's `style` attribute.
-fn get_inline_style(elem: &ElementData, prop: &str) -> String {
-    let current = elem.get_attribute("style").unwrap_or("");
-    let prop_lower = prop.to_ascii_lowercase();
-    for (p, v) in parse_style_attr(current) {
-        if p == prop_lower {
-            return v;
-        }
+/// Replace element `id`'s inline style through the CSSOM, which
+/// `style-src` does not govern. Returns whether the applied style changed.
+fn write_applied_style(doc: &mut Document, id: NodeId, css: &str) -> bool {
+    if applied_style(doc, id) == css {
+        return false;
     }
-    String::new()
+    let NodeKind::Element(e) = &mut doc.nodes[id].kind else {
+        return false;
+    };
+    e.set_attribute("style", css);
+    doc.set_style_refused(id, false);
+    true
 }
 
 /// Parse an inline `style` attribute value into property/value pairs.

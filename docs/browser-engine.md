@@ -51,8 +51,8 @@ directly.
   DATA flow control via `WINDOW_UPDATE` (crediting padding too),
   PING/PONG, graceful GOAWAY, and `PUSH_PROMISE` refusal; request bodies
   (up to the 64 KiB default send window) go out as 16 KiB DATA frames.
-  One request per connection — no multiplexing, but unblocks every CDN
-  that hard-requires `h2` for the initial GET. DoS caps: frames over the
+  One request at a time per connection, each on a new stream
+  (`http2::H2Session`); no multiplexing. DoS caps: frames over the
   advertised 1 MiB `MAX_FRAME_SIZE` are refused (GOAWAY
   `FRAME_SIZE_ERROR`) before their payload is allocated, a HEADERS +
   CONTINUATION block over 64 KiB gets GOAWAY `ENHANCE_YOUR_CALM`, as do
@@ -68,6 +68,18 @@ directly.
   when they carry a `Content-Length`. The desktop client gives one
   response at most 60 s (each read 15 s), sets a write timeout, and
   tries every resolved address in turn.
+- **Connection reuse** (`oasis-http/src/pool.rs`, desktop) — one
+  process-wide pool of idle HTTP/1.1, HTTPS and HTTP/2 connections, keyed
+  by scheme, host, port and TLS settings (`TlsProvider::settings_id`; a
+  provider without one is never pooled). At most 2 per key and 8 in all,
+  closed after 30 s idle. A connection goes back only after a cleanly
+  delimited response that allows it (no `Connection: close`, no
+  conflicting lengths, no bytes past the end, no GOAWAY) and is checked
+  before reuse: closed, or holding unsolicited data, means discarded.
+  Only bodyless GET / HEAD / OPTIONS / TRACE requests use the pool; one
+  that got no response byte is sent again once, on a new connection.
+  `cargo test --release -p oasis-http --test connection_reuse --
+  --ignored --nocapture` measures the saving on loopback.
 - **URLs** — network-scheme URLs are normalized at parse time: host
   lower-cased, `user:pw@` split into `Url::userinfo` (never sent),
   default port elided, `\` treated as `/`. Relative and absolute-path
@@ -85,22 +97,24 @@ directly.
   "PSL-lite" public-suffix guard), `Max-Age` / `Expires` expiry and
   deletion, `Secure` (sent over and accepted from `https:` only),
   `__Secure-` / `__Host-` prefixes, control-character and 4 KiB size
-  checks, 50-per-domain / 3000-total caps; plain http can neither
-  overwrite nor delete a `Secure` cookie. `SameSite` is enforced on send
+  checks, 50-per-domain / 180-per-site / 3000-total caps; plain http can neither
+  overwrite nor delete a `Secure` cookie. `SameSite` is enforced
   (`cookies::SameSiteContext`, from `ResourceRequest::initiator`):
-  cross-site subresources get no `Strict` / `Lax` cookies and cross-site
-  top-level navigations get `Lax` ones only with GET / HEAD; sites are
-  PSL-lite registrable domains, a missing `SameSite` behaves as `None`,
-  and GET navigations count as user-initiated (link clicks and typed
-  URLs share one path). Cookies are computed and stored **per redirect
+  cross-site subresources neither get nor set `Strict` / `Lax` cookies,
+  and cross-site top-level navigations get `Lax` ones only with GET /
+  HEAD. A missing `SameSite` means `Lax`; `SameSite=None` needs
+  `Secure`. A site is a scheme plus a PSL-lite registrable domain. Links,
+  forms and scripts navigate on behalf of their page, the URL bar,
+  bookmarks and home on behalf of the user (all cookies); the history
+  entry remembers which, for reload and back / forward. Cookies are computed and stored **per redirect
   hop**, so a cross-site redirect never carries the first site's
   cookies and a hop's `Set-Cookie` lands under the host that sent it.
   `document.cookie` is a separate per-page map (4 KiB per pair, 50
   pairs, `max-age=0` / past-`expires` deletion) that never reaches the
   network.
 - **Redirect header policy** — cache validators go on the first hop
-  only; `Cookie` / `Authorization` are dropped once a hop leaves the
-  original origin; `Referer` follows `strict-origin-when-cross-origin`
+  only; `Cookie` / `Authorization` are dropped once a redirect crosses an
+  origin, and stay dropped if a later one leads back; `Referer` follows `strict-origin-when-cross-origin`
   per hop (origin only cross-origin, nothing on an `https:` → `http:`
   downgrade); 301 / 302 / 303 rewrite POST to GET (body headers go with
   the body) while 307 / 308 keep method and body. A network response
@@ -109,18 +123,21 @@ directly.
   space and non-ASCII in the path and query (h1 request line, h2
   `:path`, PSP), and `validate_request` rejects non-token methods /
   header names and CR / LF / NUL in header values or the host before
-  connecting. Keep-alive connections are pooled only after a response
-  that ended at its framed length.
+  connecting.
 - **CSP** (`oasis-http/src/csp.rs`) — every `Content-Security-Policy` header is
-  enforced (report-only and `<meta>` policies are ignored):
+  enforced, plus `<meta http-equiv>` policies in `<head>` for what
+  follows them (`widget/pipeline/page_csp.rs`); all must pass.
+  Report-only policies are ignored.
   `script-src(-elem)` gates inline `<script>` (matching `nonce`,
-  `'sha256-…'` hash, or `'unsafe-inline'` when the list has no nonce /
+  `'sha256-…'` / `'sha384-…'` / `'sha512-…'` hash, or `'unsafe-inline'` when the list has no nonce /
   hash / `'strict-dynamic'`); `script-src-attr` gates inline event
   handlers one by one (`'unsafe-inline'`, or `'unsafe-hashes'` plus the
   hash of that handler's text); `style-src(-elem)` gates inline
   `<style>` (nonce / hash / `'unsafe-inline'`) and `<link
   rel=stylesheet>` / `@import` URLs; `style-src-attr` gates
-  parser-inserted `style=""`; `connect-src` gates script `fetch()`
+  each `style=""` from markup, `innerHTML` or `setAttribute` (CSSOM
+  writes are exempt); without `'unsafe-eval'`, `eval`, `new Function` and
+  string timers fail; `connect-src` gates script `fetch()`
   (every redirect hop, and `data:` URLs). The policy is stored with the
   cached page and restored on back / forward re-renders and `304`s.
   Scripts and handlers inside `<template>` never run.
