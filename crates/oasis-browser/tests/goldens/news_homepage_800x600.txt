@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 528, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 250, g: 250, b: 250, a: 255 }
 fill_rect 0, 0, 800, 44, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "Tech ", 8, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "Tech ", 9, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -59,7 +59,7 @@ draw_text "brings ", 89, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "changes ", 131, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "to ", 179, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "the ", 197, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 221, 164, 54, 12, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 221, 164, 54, 12, Color { r: 128, g: 128, b: 128, a: 25 }
 draw_text "sched_ext", 221, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text " subsystem, ", 275, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "letting ", 347, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -234,20 +234,12 @@ fill_rect 542, 282, 77, 1, Color { r: 160, g: 160, b: 160, a: 255 }
 fill_rect 618, 263, 1, 20, Color { r: 160, g: 160, b: 160, a: 255 }
 draw_text "Subscribe", 550, 269, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 0, 504, 800, 23, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 265, 511, 18, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "© ", 265, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 283, 511, 30, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "2026 ", 283, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 313, 511, 30, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "Tech ", 313, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 343, 511, 30, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "News ", 343, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 373, 511, 42, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "Daily. ", 373, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 415, 511, 24, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "All ", 415, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 439, 511, 42, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "rights ", 439, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-fill_rect 481, 511, 54, 10, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "reserved.", 481, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-# totals fill_rect=60 draw_text=191 other=0
+# totals fill_rect=52 draw_text=191 other=0

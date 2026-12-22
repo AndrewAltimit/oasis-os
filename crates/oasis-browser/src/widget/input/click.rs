@@ -120,6 +120,26 @@ impl BrowserWidget {
         (lx, ly)
     }
 
+    /// The deepest DOM node shown at a screen position.
+    pub(crate) fn node_at(&self, x: i32, y: i32) -> Option<NodeId> {
+        let (lx, ly) = self.screen_to_layout(x, y);
+        self.layout_root
+            .as_ref()?
+            .hit_test_in(lx, ly, &self.scroll_view())
+    }
+
+    /// The current scroll state of the page and the containers in it.
+    pub(crate) fn scroll_view(&self) -> crate::layout::sticky::ScrollView<'_> {
+        crate::layout::sticky::ScrollView {
+            scroll: (self.scroll.scroll_x as f32, self.scroll.scroll_y as f32),
+            size: (
+                self.window_w as f32,
+                self.config.content_height(self.window_h) as f32,
+            ),
+            nested: &self.nested_scroll_offsets,
+        }
+    }
+
     /// Handle clicks that fall on a form `<input>` / `<button>` element
     /// directly (i.e. outside any `<label for="...">` wrapper).
     ///
@@ -131,15 +151,7 @@ impl BrowserWidget {
     pub(super) fn handle_form_element_click(&mut self, x: i32, y: i32, vfs: &dyn Vfs) {
         use crate::html::dom::{NodeKind, TagName};
 
-        // Translate from screen-space click coordinates into layout
-        // space. The layout tree is built at (0, 0); paint shifts it
-        // down by the URL bar height and offsets by the current scroll
-        // position. hit_test expects layout-space coords.
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let hit = self
-            .layout_root
-            .as_ref()
-            .and_then(|root| root.hit_test(lx, ly));
+        let hit = self.node_at(x, y);
         let Some(doc) = &self.document else { return };
 
         // Walk up to the nearest form-control ancestor — the click may
@@ -307,11 +319,7 @@ impl BrowserWidget {
             )
         };
 
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let node_id = self
-            .layout_root
-            .as_ref()
-            .and_then(|root| root.hit_test(lx, ly));
+        let node_id = self.node_at(x, y);
 
         let Some(nid) = node_id else { return false };
         let Some(doc) = &self.document else {
@@ -376,11 +384,7 @@ impl BrowserWidget {
     pub(super) fn handle_details_toggle(&mut self, x: i32, y: i32) {
         use crate::html::dom::{NodeKind, TagName};
 
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let node_id = self
-            .layout_root
-            .as_ref()
-            .and_then(|root| root.hit_test(lx, ly));
+        let node_id = self.node_at(x, y);
 
         let Some(nid) = node_id else { return };
         let Some(doc) = &mut self.document else {

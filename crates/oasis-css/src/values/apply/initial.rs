@@ -215,7 +215,10 @@ impl ComputedStyle {
     pub(super) fn apply_initial(&mut self, property: &str) {
         let initial = ComputedStyle::default();
         match property {
-            "display" => self.display = initial.display,
+            "display" => {
+                self.display = initial.display;
+                self.webkit_box = false;
+            },
             "visibility" => self.visibility = initial.visibility,
             "margin" | "margin-top" => self.margin_top = 0.0,
             "margin-right" => self.margin_right = 0.0,

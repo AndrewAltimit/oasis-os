@@ -15,8 +15,9 @@
 use std::collections::HashMap;
 
 use oasis_browser::internals::{
-    CascadeContext, LayoutBox, PaintViewport, Stylesheet, TextMeasurer, Tokenizer, TreeBuilder,
-    build_layout_tree, default_stylesheet, paint_page, relayout_tree, style_tree,
+    CascadeContext, LayoutBox, NodeKind, PaintViewport, Stylesheet, TextMeasurer, Tokenizer,
+    TreeBuilder, build_layout_tree, default_stylesheet, paint_page, parse_inline_style,
+    relayout_tree, style_tree,
 };
 use oasis_test_backend::MockSdiCore;
 use proptest::prelude::*;
@@ -37,6 +38,17 @@ const TAGS: &[&str] = &[
 ];
 
 const DECLS: &[&str] = &[
+    "transform:rotate(1e30deg) scale(1e30)",
+    "transform:translate(-50%,calc(1e30px - 5%)) rotate(30deg)",
+    "transform:rotateY(89.99999deg)",
+    "transform:matrix3d(1,0,0,1e30,0,1,0,0,0,0,1,0,0,0,0,0)",
+    "transform:scale(3,.5)",
+    "transform-origin:bottom 1e30px",
+    "transform-style:preserve-3d",
+    "perspective:1px",
+    "backface-visibility:hidden",
+    "filter:blur(1e30px) invert(1)",
+    "clip-path:circle(1e30px)",
     "display:flex",
     "display:grid",
     "display:inline-block",
@@ -172,6 +184,18 @@ const DECLS: &[&str] = &[
     "grid-column:a 2 / span b",
     "grid-column:span c 2 / b -1",
     "grid-area:b",
+    // Line clamping, floats in lines, blocks in inlines, sticky.
+    "line-clamp:2",
+    "line-clamp:1",
+    "display:-webkit-box;-webkit-line-clamp:3",
+    "display:block",
+    "display:inline",
+    "float:left;width:30px;height:20px",
+    "float:right;width:50%",
+    "position:sticky;top:0",
+    "position:sticky;bottom:10%;left:5px",
+    "position:sticky;top:1e30px;right:-1e30px",
+    "overflow:auto;height:50px",
 ];
 
 const ATTRS: &[&str] = &[
@@ -345,7 +369,16 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
     if let Some(s) = author.as_ref() {
         sheets.push(s);
     }
-    let styles = style_tree(&doc, &sheets, &[], &CascadeContext::default());
+    let inline: Vec<_> = doc
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(id, node)| match &node.kind {
+            NodeKind::Element(e) => Some((id, parse_inline_style(e.get_attribute("style")?))),
+            _ => None,
+        })
+        .collect();
+    let styles = style_tree(&doc, &sheets, &inline, &CascadeContext::default());
     let layout = build_layout_tree(
         &doc,
         &styles,
@@ -417,6 +450,16 @@ fn known_hostile_inputs() {
         (
             "<svg width=10 height=10><rect width=5 height=5 fill='#\u{e9}1'/></svg>",
             "",
+        ),
+        // A second layout measured a line with a float in it as blocks.
+        (
+            "<fieldset style='float:left'>hello world<img style='float:left'></fieldset>",
+            "",
+        ),
+        // ... and moved the float of a zero-width column twice.
+        (
+            "<h1 style='columns:9'>x<svg style='float:left;width:30px;height:9px'></svg></h1>",
+            "body { width: 0 }",
         ),
     ];
     for &(html, sheet) in cases {

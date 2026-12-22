@@ -51,8 +51,8 @@ pub(super) fn record_text(
     if text.is_empty() || text.chars().all(|c| c == '\n' || c == '\r') {
         return;
     }
-    let sx = (x - ctx.scroll_x + offset_x as f32) as i32;
-    let sy = (y - ctx.scroll_y + offset_y as f32) as i32;
+    let sx = (x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let sy = (y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
     // Opacity is handled by PushLayer/PopLayer during replay — use 1.0 here
     // to avoid doubling opacity (once in recording, once during replay).
@@ -123,7 +123,6 @@ pub(super) fn record_text(
             bold,
             italic,
             width: text_width,
-            node_id: ctx.current_node,
             #[cfg(feature = "web-fonts")]
             web_font_id: wf_id,
         });
@@ -138,7 +137,6 @@ pub(super) fn record_text(
         bold,
         italic,
         width: text_width,
-        node_id: ctx.current_node,
         #[cfg(feature = "web-fonts")]
         web_font_id: wf_id,
     });
@@ -159,7 +157,7 @@ pub(super) fn record_text(
         for &(active, deco_y) in positions {
             if active {
                 let style = style.text_decoration.style;
-                record_decoration_line(dl, sx, deco_y, text_width, deco_color, style, ctx);
+                record_decoration_line(dl, sx, deco_y, text_width, deco_color, style);
             }
         }
     }
@@ -174,7 +172,6 @@ pub(super) fn record_decoration_line(
     width: u32,
     color: Color,
     style: TextDecorationStyle,
-    ctx: &RecordContext,
 ) {
     let mut seg = |dx: u32, dy: i32, w: u32| {
         dl.push(DisplayItem::FillRect {
@@ -183,7 +180,6 @@ pub(super) fn record_decoration_line(
             w,
             h: 1,
             color,
-            node_id: ctx.current_node,
         });
     };
     match style {
@@ -230,8 +226,8 @@ pub(super) fn record_list_marker(
     use crate::layout::box_model::ListMarker;
 
     let content = &layout_box.dimensions.content;
-    let x = (content.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (content.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let font_size = layout_box.style.font_size as u16;
     let color = layout_box.style.color;
 
@@ -255,7 +251,6 @@ pub(super) fn record_list_marker(
         bold: false,
         italic: false,
         width: marker_w,
-        node_id: ctx.current_node,
         #[cfg(feature = "web-fonts")]
         web_font_id: None,
     });

@@ -204,6 +204,11 @@ fn image_relayout_matches_fresh_layout_in_every_context() {
         <div style='float:left'><img src='f.png' height='10'></div>\
         <span style='display:inline-block'>ib <img src='g.png'></span>\
         <pre>pre line one\npre <img src='h.png'> line two</pre>\
+        <img src='i.png' style='display:block;margin:auto'>\
+        <p>a float <img src='j.png' style='float:right'> in the middle of a line of text \
+        that wraps</p><b>inline <div>block <img src='k.png'></div> inline</b>\
+        <div style='width:90px;line-clamp:2'>clamped <img src='l.png'> text after the \
+        image that is hidden</div>\
         </body></html>";
     for (w, h) in WINDOWS {
         assert!(

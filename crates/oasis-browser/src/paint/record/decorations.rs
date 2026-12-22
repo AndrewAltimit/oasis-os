@@ -2,6 +2,88 @@
 //! box shadows.
 
 use super::*;
+use crate::css::values::{BackgroundImage, BackgroundSize, ComputedStyle};
+use crate::paint::background::tiles_over;
+
+/// Whether the element has a background to give to the canvas.
+fn has_background(style: &ComputedStyle) -> bool {
+    style.background_color.a > 0 || !matches!(style.background_image, BackgroundImage::None)
+}
+
+/// Paint the background of the canvas (CSS Backgrounds 3, 2.11.2): the one
+/// of `<html>`, or of `<body>` when that has none, over all of `area` (in
+/// screen coordinates). Returns whether it was the body's, which is then
+/// not painted again on the body.
+pub(super) fn record_canvas_background(
+    body: &LayoutBox,
+    dl: &mut DisplayList,
+    offset: (i32, i32),
+    area: (i32, i32, u32, u32),
+    ctx: &RecordContext,
+) -> bool {
+    let Some(html) = body.html.as_deref() else {
+        return false;
+    };
+    let from_body = !has_background(&html.style);
+    let source = if from_body { body } else { html };
+    let style = &source.style;
+    if !has_background(style) {
+        return false;
+    }
+    if style.background_color.a > 0 {
+        dl.push(DisplayItem::FillRect {
+            x: area.0,
+            y: area.1,
+            w: area.2,
+            h: area.3,
+            color: style.background_color,
+        });
+    }
+
+    // An image is placed by the box of `<html>`, whichever it is from, and
+    // repeats from there.
+    let content = &html.dimensions.content;
+    let placed_by = (
+        (content.x - ctx.scroll_x).floor() as i32 + offset.0,
+        (content.y - ctx.scroll_y).floor() as i32 + offset.1,
+        content.width as u32,
+        content.height as u32,
+    );
+    // (Like on any other box, a gradient ignores `background-size`.)
+    let (size, auto) = ((placed_by.2, placed_by.3), BackgroundSize::Auto);
+    let tiles = |image: (u32, u32), size: &BackgroundSize| {
+        let (position, repeat) = (&style.background_position, style.background_repeat);
+        tiles_over(placed_by, area, image, size, position, repeat)
+    };
+    match &style.background_image {
+        BackgroundImage::Gradient(grad) => {
+            for t in tiles(size, &auto) {
+                record_linear_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
+            }
+        },
+        BackgroundImage::RadialGradient(grad) => {
+            for t in tiles(size, &auto) {
+                record_radial_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
+            }
+        },
+        _ => {
+            if let Some(texture) = source.background_texture {
+                let texture_size = source.background_texture_size.unwrap_or(size);
+                for t in tiles(texture_size, &style.background_size) {
+                    dl.push(DisplayItem::Blit {
+                        texture,
+                        x: t.x,
+                        y: t.y,
+                        w: t.w,
+                        h: t.h,
+                        texture_size,
+                    });
+                }
+            }
+        },
+    }
+    from_body
+}
 
 pub(super) fn record_background(
     layout_box: &LayoutBox,
@@ -12,8 +94,8 @@ pub(super) fn record_background(
     effective_opacity: f32,
 ) {
     let padding = layout_box.dimensions.padding_box();
-    let x = (padding.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (padding.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (padding.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (padding.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let w = padding.width as u32;
     let h = padding.height as u32;
 
@@ -22,48 +104,7 @@ pub(super) fn record_background(
     // the per-color approximation where the backend has no readback).
     let bg = apply_opacity(layout_box.style.background_color, effective_opacity);
     if bg.a > 0 {
-        let sx = padding.x - ctx.scroll_x + offset_x as f32;
-        let sy = padding.y - ctx.scroll_y + offset_y as f32;
-        let square = layout_box.style.border_radius.is_zero();
-        if square && let Some(m3d) = ctx.ambient_screen_matrix.as_ref() {
-            // 3D-transformed ancestor: project all 4 padding-box corners
-            // through the full 4x4 matrix for true perspective rendering.
-            let fw = padding.width;
-            let fh = padding.height;
-            let p0 = m3d.apply_point_3d(sx, sy, 0.0);
-            let p1 = m3d.apply_point_3d(sx + fw, sy, 0.0);
-            let p2 = m3d.apply_point_3d(sx + fw, sy + fh, 0.0);
-            let p3 = m3d.apply_point_3d(sx, sy + fh, 0.0);
-            let safe = |p: (f32, f32, f32)| -> bool {
-                p.0.is_finite() && p.1.is_finite() && p.0.abs() < 1.0e7 && p.1.abs() < 1.0e7
-            };
-            // Intentional: back-face / extreme-perspective cull. Non-finite or
-            // out-of-bounds projected corners indicate the element is facing
-            // away from the camera or past the perspective limit, so we drop
-            // the fill rather than emit a degenerate polygon.
-            if safe(p0) && safe(p1) && safe(p2) && safe(p3) {
-                dl.push(DisplayItem::FillPolygon {
-                    points: [
-                        (p0.0 as i32, p0.1 as i32),
-                        (p1.0 as i32, p1.1 as i32),
-                        (p2.0 as i32, p2.1 as i32),
-                        (p3.0 as i32, p3.1 as i32),
-                    ],
-                    color: bg,
-                    node_id: ctx.current_node,
-                });
-            }
-        } else if square && !ctx.transform.is_translation_only() {
-            // Non-trivial 2D ancestor transform: a transformed quad.
-            let points =
-                ctx.transform
-                    .transform_rect_to_quad(sx, sy, padding.width, padding.height);
-            dl.push(DisplayItem::FillPolygon {
-                points,
-                color: bg,
-                node_id: ctx.current_node,
-            });
-        } else if !square {
+        if !layout_box.style.border_radius.is_zero() {
             dl.push(DisplayItem::FillRoundedRect {
                 x,
                 y,
@@ -71,7 +112,6 @@ pub(super) fn record_background(
                 h,
                 radius: layout_box.style.border_radius.max_radius() as u16,
                 color: bg,
-                node_id: ctx.current_node,
             });
         } else {
             dl.push(DisplayItem::FillRect {
@@ -80,7 +120,6 @@ pub(super) fn record_background(
                 w,
                 h,
                 color: bg,
-                node_id: ctx.current_node,
             });
         }
     }
@@ -120,6 +159,7 @@ pub(super) fn record_background(
                 y: tile.y,
                 w: tile.w,
                 h: tile.h,
+                texture_size: intrinsic,
             });
         }
     }
@@ -349,7 +389,6 @@ pub(super) fn record_radial_gradient(
             h: bh,
             radius: r,
             color,
-            node_id: None,
         });
     }
 }
@@ -364,8 +403,8 @@ pub(super) fn record_borders(
     let d = &layout_box.dimensions;
     let style = &layout_box.style;
     let border = d.border_box();
-    let bx = (border.x - ctx.scroll_x + offset_x as f32) as i32;
-    let by = (border.y - ctx.scroll_y + offset_y as f32) as i32;
+    let bx = (border.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let by = (border.y - ctx.scroll_y + offset_y as f32).floor() as i32;
     let bw = border.width as u32;
     let bh = border.height as u32;
 
@@ -430,8 +469,8 @@ pub(super) fn record_outline(
     let border = layout_box.dimensions.border_box();
     let ow = style.outline_width;
     let oo = style.outline_offset;
-    let ox = (border.x - ctx.scroll_x + offset_x as f32 - oo - ow) as i32;
-    let oy = (border.y - ctx.scroll_y + offset_y as f32 - oo - ow) as i32;
+    let ox = (border.x - ctx.scroll_x + offset_x as f32 - oo - ow).floor() as i32;
+    let oy = (border.y - ctx.scroll_y + offset_y as f32 - oo - ow).floor() as i32;
     let total_w = (border.width + 2.0 * (oo + ow)).max(0.0) as u32;
     let total_h = (border.height + 2.0 * (oo + ow)).max(0.0) as u32;
     let thickness = ow as u32;
@@ -498,8 +537,8 @@ pub(super) fn record_box_shadow(
     for shadow in layout_box.style.box_shadow.iter().rev() {
         if shadow.inset {
             let padding = layout_box.dimensions.padding_box();
-            let px = (padding.x - ctx.scroll_x + offset_x as f32) as i32;
-            let py = (padding.y - ctx.scroll_y + offset_y as f32) as i32;
+            let px = (padding.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+            let py = (padding.y - ctx.scroll_y + offset_y as f32).floor() as i32;
             let pw = padding.width as u32;
             let ph = padding.height as u32;
 
@@ -530,7 +569,6 @@ pub(super) fn record_box_shadow(
                     w: sw,
                     h: thickness,
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Bottom strip
                 dl.push(DisplayItem::FillRect {
@@ -539,7 +577,6 @@ pub(super) fn record_box_shadow(
                     w: sw,
                     h: thickness,
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Left strip
                 dl.push(DisplayItem::FillRect {
@@ -548,7 +585,6 @@ pub(super) fn record_box_shadow(
                     w: thickness,
                     h: sh.saturating_sub(thickness * 2),
                     color,
-                    node_id: ctx.current_node,
                 });
                 // Right strip
                 dl.push(DisplayItem::FillRect {
@@ -557,14 +593,13 @@ pub(super) fn record_box_shadow(
                     w: thickness,
                     h: sh.saturating_sub(thickness * 2),
                     color,
-                    node_id: ctx.current_node,
                 });
             }
         } else {
             // Emit a single Shadow display item — GPU backends can render
             // this with a Gaussian blur shader during replay.
-            let sx = (border.x - ctx.scroll_x + offset_x as f32) as i32;
-            let sy = (border.y - ctx.scroll_y + offset_y as f32) as i32;
+            let sx = (border.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+            let sy = (border.y - ctx.scroll_y + offset_y as f32).floor() as i32;
             let sw = border.width as u32;
             let sh = border.height as u32;
             dl.push(DisplayItem::Shadow {

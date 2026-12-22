@@ -18,10 +18,8 @@
 use std::cell::Cell;
 
 use super::block::{TextMeasurer, clamp_size, content_limit, establishes_bfc, is_out_of_flow};
-use super::box_model::{
-    BoxType, InlineFragment, IntrinsicWidths, LayoutBox, MAX_LAYOUT_PX, ReplacedContent,
-};
-use super::inline::{inline_margins, make_text_fragments, replaced_used_size};
+use super::box_model::{BoxType, IntrinsicWidths, LayoutBox, MAX_LAYOUT_PX, ReplacedContent};
+use super::inline::{for_each_word, inline_margins, replaced_used_size};
 use super::text::{measure_space, web_font_of};
 use crate::css::values::{
     BorderStyle, BoxSizing, Clear, ComputedStyle, Dimension, FlexDirection, FlexWrap, Float,
@@ -148,7 +146,7 @@ pub(crate) fn fit_content(b: &mut LayoutBox, available: f32, measurer: &dyn Text
 fn compute_content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> IntrinsicWidths {
     match &b.box_type {
         BoxType::Replaced(r) => {
-            let w = replaced_used_size(r, &b.style, None, None, None).0;
+            let w = replaced_used_size(r, &b.style, None, (None, None), (0.0, 0.0)).0;
             return IntrinsicWidths { min: w, max: w };
         },
         BoxType::Grid => return super::grid::intrinsic_widths(b, measurer),
@@ -167,11 +165,7 @@ fn compute_content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> Int
         add_text(&mut lines, text, &b.style, mode, measurer);
         return lines.finish(mode);
     }
-    let w = if b.inline_source.is_none()
-        && b.children
-            .iter()
-            .any(|c| c.is_block_level() || c.style.float != Float::None)
-    {
+    let w = if !b.holds_inline_content() {
         block_flow_widths(b, measurer)
     } else {
         // Measure the original inline content, not the line fragments an
@@ -329,13 +323,10 @@ fn add_text(
         web_font_of(style),
         measurer,
     );
-    for frag in make_text_fragments(text, style, None, measurer) {
-        let InlineFragment::Text { text, width, .. } = frag else {
-            continue;
-        };
+    for_each_word(text, style, measurer, |text, width, _| {
         if text == "\n" {
             lines.end_line();
-            continue;
+            return;
         }
         let blank = text.trim().is_empty();
         let edge = |has: bool| if collapsible && has { space } else { 0.0 };
@@ -343,7 +334,7 @@ fn add_text(
         let opens = lines.line == 0.0;
         let lead = edge(text.starts_with(' '));
         if opens && lead > 0.0 && blank {
-            continue;
+            return;
         }
         let trail = if blank {
             0.0
@@ -362,7 +353,7 @@ fn add_text(
         };
         let trimmed = if blank { edge(true) } else { trail };
         lines.push(w, word, trimmed);
-    }
+    });
 }
 
 fn widest_char(text: &str, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
@@ -386,6 +377,15 @@ fn add_inline_children(
     measurer: &dyn TextMeasurer,
 ) {
     for c in children {
+        if c.is_block_level() && is_out_of_flow(c) {
+            continue;
+        }
+        if c.style.float != Float::None {
+            // Sits beside the line it occurs in.
+            let w = contribution(c, measurer);
+            lines.push(w.max, w.min, lines.trailing_space);
+            continue;
+        }
         match &c.box_type {
             BoxType::Inline => {
                 if let Some(text) = &c.text {

@@ -13,8 +13,8 @@ pub(super) fn record_replaced(
     use crate::layout::box_model::ReplacedContent;
 
     let content = &layout_box.dimensions.content;
-    let x = (content.x - ctx.scroll_x + offset_x as f32) as i32;
-    let y = (content.y - ctx.scroll_y + offset_y as f32) as i32;
+    let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
+    let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
     match replaced {
         ReplacedContent::Image {
@@ -54,6 +54,7 @@ pub(super) fn record_replaced(
                     y: blit_y,
                     w: blit_w,
                     h: blit_h,
+                    texture_size: (*img_w, *img_h),
                 });
             }
         },
@@ -67,7 +68,6 @@ pub(super) fn record_replaced(
                 w,
                 h: 1,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x,
@@ -75,7 +75,6 @@ pub(super) fn record_replaced(
                 w,
                 h: 1,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x,
@@ -83,7 +82,6 @@ pub(super) fn record_replaced(
                 w: 1,
                 h,
                 color,
-                node_id: ctx.current_node,
             });
             dl.push(DisplayItem::FillRect {
                 x: x + w as i32 - 1,
@@ -91,7 +89,6 @@ pub(super) fn record_replaced(
                 w: 1,
                 h,
                 color,
-                node_id: ctx.current_node,
             });
             // `×` is an icon: small, in the corner like real browsers'
             // broken-image chip. Alt text is meant to be read, so it
@@ -117,7 +114,6 @@ pub(super) fn record_replaced(
                 bold: false,
                 italic: false,
                 width: label_w,
-                node_id: ctx.current_node,
                 #[cfg(feature = "web-fonts")]
                 web_font_id: None,
             });
@@ -143,7 +139,6 @@ pub(super) fn record_replaced(
                     w,
                     h: 1,
                     color: Color::rgb(128, 128, 128),
-                    node_id: ctx.current_node,
                 });
             }
         },

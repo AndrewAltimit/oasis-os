@@ -134,12 +134,12 @@ body { color: #e0e0e0; background-color: #1a1a2e; }
 h1 { color: #64c8ff; }
 h2 { color: #80d0a0; }
 a { color: #64c8ff; }
-code { background-color: rgba(100,200,255,30); }
-pre { background-color: rgba(100,200,255,15); border: 1px solid rgba(100,200,255,30); }
+code { background-color: rgba(100,200,255,0.12); }
+pre { background-color: rgba(100,200,255,0.06); border: 1px solid rgba(100,200,255,0.12); }
 blockquote { border-left-color: #64c8ff; color: #a0a0c0; }
 table { border-collapse: collapse; }
-th { background-color: rgba(100,200,255,20); border: 1px solid rgba(255,255,255,30); }
-td { border: 1px solid rgba(255,255,255,20); }
+th { background-color: rgba(100,200,255,0.08); border: 1px solid rgba(255,255,255,0.12); }
+td { border: 1px solid rgba(255,255,255,0.08); }
 </style>
 </head><body>
 <h1>Welcome to OASIS Browser</h1>

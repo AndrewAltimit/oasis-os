@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 624, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 0, 0, 480, 272, Color { r: 250, g: 250, b: 250, a: 255 }
 fill_rect 0, 0, 480, 44, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "Tech ", 8, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "Tech ", 9, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -59,7 +59,7 @@ draw_text "brings ", 89, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "changes ", 131, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "to ", 179, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "the", 197, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 17, 176, 54, 12, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 17, 176, 54, 12, Color { r: 128, g: 128, b: 128, a: 25 }
 draw_text "sched_ext", 17, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text " subsystem, ", 71, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "letting ", 143, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }

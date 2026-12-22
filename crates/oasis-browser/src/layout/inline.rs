@@ -4,15 +4,18 @@
 //! boxes flow horizontally and wrap into line boxes when the available
 //! width is exhausted.
 
-use super::block::{TextMeasurer, clamp_size, layout_shrink_to_fit};
+use super::block::{
+    TextMeasurer, clamp_size, content_limit, layout_block, layout_out_of_flow,
+    layout_shrink_to_fit, place_float,
+};
 use super::box_model::*;
-use super::float::{ClearSide, FloatContext};
+use super::float::{ClearSide, FloatContext, LineClamp};
 use super::text::{
     apply_text_transform, collapse_whitespace, detect_direction, measure_space, measure_word,
     replace_unrenderable, split_into_words,
 };
 use crate::css::values::{
-    Clear, ComputedStyle, Dimension, OverflowWrap, TextAlign, TextDirection, TextWrap,
+    Clear, ComputedStyle, Display, Float, OverflowWrap, TextAlign, TextDirection, TextWrap,
     VerticalAlign, WhiteSpace, WordBreak,
 };
 use crate::html::dom::NodeId;
@@ -24,12 +27,14 @@ use crate::html::dom::NodeId;
 /// Layout inline children of an anonymous or block box into line
 /// boxes, then position fragments and update the parent's content
 /// height. `floats` are those of the block formatting context the
-/// parent is in: lines beside them are shortened.
+/// parent is in: lines beside them are shortened, and floats among the
+/// inline content join them.
 pub fn layout_inline(
     parent: &mut LayoutBox,
-    floats: Option<&FloatContext>,
+    floats: &mut FloatContext,
     measurer: &dyn TextMeasurer,
 ) {
+    let mut clamp = floats.clamp;
     let available_width = parent.dimensions.content.width;
     let text_align = parent.style.text_align;
 
@@ -77,10 +82,24 @@ pub fn layout_inline(
     let break_word = parent.style.overflow_wrap == OverflowWrap::BreakWord
         || parent.style.overflow_wrap == OverflowWrap::Anywhere;
 
+    // Balancing breaks the same fragments again.
+    let unbroken: Vec<InlineFragment> = if parent.style.text_wrap == TextWrap::Balance && !nowrap {
+        let on_lines = |f: &&InlineFragment| !matches!(f, InlineFragment::OutOfFlow { .. });
+        fragments.iter().filter(on_lines).cloned().collect()
+    } else {
+        Vec::new()
+    };
     let mut breaker = LineBreaker::new(parent, floats, estimated_lines, measurer);
-    for fragment in &fragments {
+    for fragment in fragments {
+        let fragment = match fragment {
+            InlineFragment::OutOfFlow { layout_box } => {
+                breaker.add_out_of_flow(layout_box);
+                continue;
+            },
+            on_line => on_line,
+        };
         // Check for line break fragments (<br> or "\n" in pre mode).
-        if is_forced_break(fragment) {
+        if is_forced_break(&fragment) {
             // Push current line (even if empty, to create blank lines
             // for consecutive <br>s).
             breaker.break_line();
@@ -92,14 +111,14 @@ pub fn layout_inline(
 
         // white-space: nowrap -- force-add without breaking.
         if nowrap {
-            breaker.make_room(fragment);
-            breaker.line.fragments.push(fragment.clone());
+            breaker.make_room(&fragment);
+            breaker.line.push(fragment);
             continue;
         }
 
         // word-break: break-all — always break at character boundaries.
         if break_all {
-            breaker.add_pieces(fragment);
+            breaker.add_pieces(&fragment);
             continue;
         }
 
@@ -109,17 +128,14 @@ pub fn layout_inline(
             if !breaker.line.is_empty() {
                 breaker.break_line();
             }
-            breaker.add_pieces(fragment);
+            breaker.add_pieces(&fragment);
             continue;
         }
 
-        if !breaker.try_add(fragment) {
-            breaker.break_line();
-            breaker.try_add(fragment);
-        }
+        breaker.add(fragment);
     }
     let beside_floats = breaker.beside_floats;
-    let mut lines = breaker.finish();
+    let (mut lines, out_of_flow) = breaker.finish();
 
     // CSS 2.1 §16.6.1: strip spaces at line boundaries.
     for line in &mut lines {
@@ -169,7 +185,7 @@ pub fn layout_inline(
             let mut hi = available_width;
             for _ in 0..10 {
                 let mid = (lo + hi) / 2.0;
-                let test_lines = rebreak_fragments(&fragments, mid, measurer).len();
+                let test_lines = rebreak_fragments(&unbroken, mid, measurer).len();
                 if test_lines <= target_count {
                     hi = mid;
                 } else {
@@ -179,7 +195,7 @@ pub fn layout_inline(
             // Re-break at the found width.
             let balanced_w = hi;
             if balanced_w < available_width * 0.99 {
-                let mut new_lines = rebreak_fragments(&fragments, balanced_w, measurer);
+                let mut new_lines = rebreak_fragments(&unbroken, balanced_w, measurer);
                 for line in &mut new_lines {
                     trim_line_boundary_spaces(line, measurer);
                 }
@@ -232,6 +248,10 @@ pub fn layout_inline(
         }
     }
 
+    if let Some(clamp) = &mut clamp {
+        clamp_lines(&mut lines, clamp, &parent.style, measurer);
+    }
+
     // Position line boxes vertically and apply text alignment.
     let mut cursor_y = parent.dimensions.content.y;
     let last_line_idx = lines.len().saturating_sub(1);
@@ -270,6 +290,13 @@ pub fn layout_inline(
 
     // Store the lines' fragments back as children (flattened).
     parent.children = lines_to_children(lines, &line_positions);
+    parent.children.extend(out_of_flow);
+    if let Some(clamp) = &mut clamp
+        && !line_positions.is_empty()
+    {
+        clamp.bottom = cursor_y;
+    }
+    floats.clamp = clamp;
 
     // Update parent height.
     parent.dimensions.content.height = cursor_y - parent.dimensions.content.y;
@@ -285,8 +312,86 @@ fn is_forced_break(fragment: &InlineFragment) -> bool {
             matches!(replaced, ReplacedContent::LineBreak)
         },
         InlineFragment::Text { text, .. } => text == "\n",
-        InlineFragment::InlineBox { .. } => false,
+        InlineFragment::InlineBox { .. } | InlineFragment::OutOfFlow { .. } => false,
     }
+}
+
+fn is_float(b: &LayoutBox) -> bool {
+    b.style.float != Float::None
+}
+
+/// Keep the lines a `line-clamp` has left and end the last one shown in
+/// an ellipsis when lines after it are dropped.
+fn clamp_lines(
+    lines: &mut Vec<LineBox>,
+    clamp: &mut LineClamp,
+    style: &ComputedStyle,
+    measurer: &dyn TextMeasurer,
+) {
+    let shown = lines.len().min(clamp.left as usize);
+    let dropped = shown < lines.len();
+    lines.truncate(shown);
+    clamp.overflowed |= dropped;
+    clamp.left -= shown as u32;
+    if clamp.left == 0
+        && (dropped || clamp.force_ellipsis)
+        && let Some(last) = lines.last_mut()
+    {
+        ellipsize_line(last, style, measurer);
+        clamp.ellipsized = true;
+    }
+}
+
+/// End `line` in an ellipsis in the block's own `style`, dropping as much
+/// text from its end as that takes.
+fn ellipsize_line(line: &mut LineBox, style: &ComputedStyle, measurer: &dyn TextMeasurer) {
+    const ELLIPSIS: &str = "\u{2026}";
+    let web_font = super::text::web_font_of(style);
+    let ellipsis_w = measurer.measure_text_font(ELLIPSIS, style.font_size as u16, web_font) as f32;
+    let mut used = line.used_width();
+    while used + ellipsis_w > line.width
+        && let Some(last) = line.fragments.last_mut()
+    {
+        let before = last.width();
+        if let InlineFragment::Text {
+            text, width, style, ..
+        } = last
+        {
+            let measure = |s: &str| {
+                measure_word(
+                    s,
+                    style.font_size,
+                    style.letter_spacing,
+                    super::text::web_font_of(style),
+                    measurer,
+                )
+            };
+            // The longest prefix that leaves room (its width grows with
+            // its length).
+            let room = line.width - ellipsis_w - (used - before);
+            let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+            let fitting = ends.partition_point(|&end| measure(&text[..end]) <= room);
+            let end = fitting.checked_sub(1).map_or(0, |i| ends[i]);
+            text.truncate(text[..end].trim_end().len());
+            if !text.is_empty() {
+                *width = measure(text);
+                break;
+            }
+        }
+        used -= before;
+        line.fragments.pop();
+    }
+    line.push(InlineFragment::Text {
+        text: ELLIPSIS.to_string(),
+        x: 0.0,
+        width: ellipsis_w,
+        style: ComputedStyle {
+            display: Display::Inline,
+            ..ComputedStyle::inherit(style)
+        },
+        node: None,
+        soft_hyphen: false,
+    });
 }
 
 /// The collapsible spaces a text fragment starts and ends with, which a
@@ -314,8 +419,9 @@ fn edge_spaces(fragment: &InlineFragment, measurer: &dyn TextMeasurer) -> (f32, 
 /// Fills line boxes with fragments, each line as wide as the floats
 /// beside it leave.
 struct LineBreaker<'a> {
-    /// The formatting context's floats, when it has any.
-    floats: Option<&'a FloatContext>,
+    floats: &'a mut FloatContext,
+    /// Whether any float reaches the lines (skips the float queries).
+    has_floats: bool,
     measurer: &'a dyn TextMeasurer,
     /// Content box of the parent.
     left: f32,
@@ -332,19 +438,24 @@ struct LineBreaker<'a> {
     beside_floats: bool,
     line: LineBox,
     lines: Vec<LineBox>,
+    /// Boxes that wait for the current line to end: floats that did not
+    /// fit beside it and absolutely positioned blocks.
+    pending: Vec<LayoutBox>,
+    /// Placed floats and absolutely positioned blocks.
+    out_of_flow: Vec<LayoutBox>,
 }
 
 impl<'a> LineBreaker<'a> {
     fn new(
         parent: &LayoutBox,
-        floats: Option<&'a FloatContext>,
+        floats: &'a mut FloatContext,
         capacity: usize,
         measurer: &'a dyn TextMeasurer,
     ) -> Self {
         let content = parent.dimensions.content;
         let mut b = Self {
-            // Skip the float queries when every float ends above.
-            floats: floats.filter(|f| f.bottom().is_some_and(|b| b > content.y)),
+            has_floats: floats.bottom().is_some_and(|b| b > content.y),
+            floats,
             measurer,
             left: content.x,
             width: content.width,
@@ -355,6 +466,8 @@ impl<'a> LineBreaker<'a> {
             beside_floats: false,
             line: LineBox::new(content.width),
             lines: Vec::with_capacity(capacity),
+            pending: Vec::new(),
+            out_of_flow: Vec::new(),
         };
         b.fit_band(b.strut);
         b
@@ -365,14 +478,15 @@ impl<'a> LineBreaker<'a> {
     fn fit_band(&mut self, height: f32) {
         self.band_height = height.max(1.0);
         let right = self.left + self.width;
-        let (l, r) = match self.floats {
-            Some(f) => f.band(self.y, self.band_height, self.left, right),
-            None => (self.left, right),
+        let (l, r) = if self.has_floats {
+            self.floats.band(self.y, self.band_height, self.left, right)
+        } else {
+            (self.left, right)
         };
         self.beside_floats |= l > self.left || r < right;
         self.line.offset = l - self.left + self.indent;
         self.line.width = (r - l - self.indent).max(0.0);
-        if self.floats.is_none() {
+        if !self.has_floats {
             // Not `right - left`, which can round off.
             self.line.width = (self.width - self.indent).max(0.0);
         }
@@ -382,9 +496,9 @@ impl<'a> LineBreaker<'a> {
     /// makes the line taller, and move an empty line it does not fit on
     /// below the floats that narrow it (CSS 2.1 §9.5).
     fn make_room(&mut self, fragment: &InlineFragment) {
-        let Some(floats) = self.floats else {
+        if !self.has_floats {
             return;
-        };
+        }
         let height = fragment.height();
         if height > self.band_height {
             self.fit_band(height);
@@ -395,7 +509,7 @@ impl<'a> LineBreaker<'a> {
         let (lead, trail) = edge_spaces(fragment, self.measurer);
         let needed = fragment.width() - lead - trail;
         while needed > self.line.width {
-            match floats.next_clear_y_after(self.y, self.band_height) {
+            match self.floats.next_clear_y_after(self.y, self.band_height) {
                 Some(next) if next > self.y => {
                     self.y = next;
                     self.line.min_y = next;
@@ -406,10 +520,20 @@ impl<'a> LineBreaker<'a> {
         }
     }
 
-    fn try_add(&mut self, fragment: &InlineFragment) -> bool {
+    fn fits(&mut self, fragment: &InlineFragment) -> bool {
         self.make_room(fragment);
         self.line
-            .try_add(fragment, || edge_spaces(fragment, self.measurer))
+            .fits(fragment, || edge_spaces(fragment, self.measurer))
+    }
+
+    /// Add `fragment` to the current line, or to the next one when it
+    /// does not fit.
+    fn add(&mut self, fragment: InlineFragment) {
+        if !self.fits(&fragment) {
+            self.break_line();
+            self.fits(&fragment);
+        }
+        self.line.push(fragment);
     }
 
     /// Add `fragment` split between characters into pieces that each fit
@@ -420,11 +544,8 @@ impl<'a> LineBreaker<'a> {
         } else {
             self.width
         };
-        for piece in &break_word_fragment(fragment, width, self.measurer) {
-            if !self.try_add(piece) {
-                self.break_line();
-                self.try_add(piece);
-            }
+        for piece in break_word_fragment(fragment, width, self.measurer) {
+            self.add(piece);
         }
     }
 
@@ -434,15 +555,66 @@ impl<'a> LineBreaker<'a> {
         let next = LineBox::new(self.width);
         self.lines.push(std::mem::replace(&mut self.line, next));
         self.indent = 0.0;
+        self.place_pending();
         self.fit_band(self.strut);
+    }
+
+    /// Place a float or an absolutely positioned block met at this point
+    /// of the content. A float goes beside the current line when it fits
+    /// there with what the line already holds, else below the line (CSS
+    /// 2.1 §9.5.1); the static position of an absolutely positioned block
+    /// is below the line.
+    fn add_out_of_flow(&mut self, mut b: Box<LayoutBox>) {
+        if is_float(&b) {
+            layout_block(&mut b, self.width, self.measurer);
+        }
+        if self.line.is_empty() {
+            self.place(*b);
+            return;
+        }
+        // (A float may not rise above an earlier one.)
+        let beside = is_float(&b) && !self.pending.iter().any(is_float) && {
+            let trail = self
+                .line
+                .fragments
+                .last()
+                .map_or(0.0, |f| edge_spaces(f, self.measurer).1);
+            let cleared =
+                ClearSide::of(b.style.clear).is_none_or(|side| self.floats.clear_y(side) <= self.y);
+            cleared && self.line.has_room(b.dimensions.margin_box().width, trail)
+        };
+        if beside {
+            self.place(*b);
+            self.fit_band(self.band_height);
+        } else {
+            self.pending.push(*b);
+        }
+    }
+
+    /// Place an out-of-flow box at the top of the current line.
+    fn place(&mut self, mut b: LayoutBox) {
+        if is_float(&b) {
+            place_float(&mut b, self.floats, self.y, self.left, self.width);
+            self.has_floats = true;
+            self.fit_band(self.band_height);
+        } else {
+            layout_out_of_flow(&mut b, self.left, self.y, self.width, self.measurer);
+        }
+        self.out_of_flow.push(b);
+    }
+
+    fn place_pending(&mut self) {
+        for b in std::mem::take(&mut self.pending) {
+            self.place(b);
+        }
     }
 
     /// `clear` on a `<br>`: the line after it starts below the floats.
     fn clear_floats(&mut self, clear: Clear) {
-        let (Some(floats), Some(side)) = (self.floats, ClearSide::of(clear)) else {
+        let Some(side) = ClearSide::of(clear).filter(|_| self.has_floats) else {
             return;
         };
-        let bottom = floats.clear_y(side);
+        let bottom = self.floats.clear_y(side);
         if bottom > self.y {
             self.y = bottom;
             self.line.min_y = bottom;
@@ -450,11 +622,15 @@ impl<'a> LineBreaker<'a> {
         }
     }
 
-    fn finish(mut self) -> Vec<LineBox> {
+    /// The lines, and the placed out-of-flow boxes.
+    fn finish(mut self) -> (Vec<LineBox>, Vec<LayoutBox>) {
         if !self.line.is_empty() {
-            self.lines.push(self.line);
+            self.y += self.line.used_height(self.strut);
+            self.lines
+                .push(std::mem::replace(&mut self.line, LineBox::new(self.width)));
         }
-        self.lines
+        self.place_pending();
+        (self.lines, self.out_of_flow)
     }
 }
 
@@ -477,6 +653,10 @@ fn collect_inline_fragments(
     let mut fragments = Vec::with_capacity(children.len());
 
     for child in children {
+        if is_float(child) || child.is_block_level() {
+            push_out_of_flow_fragment(&mut fragments, child);
+            continue;
+        }
         match &child.box_type {
             BoxType::Inline => {
                 // Check if this is a text node (has a node id and
@@ -502,6 +682,16 @@ fn collect_inline_fragments(
     }
 
     fragments
+}
+
+/// Floats and absolutely positioned blocks. (The tree builder moves
+/// in-flow blocks out of inline content; out of line for the same
+/// stack-depth reason as [`push_inline_block_fragment`].)
+#[inline(never)]
+fn push_out_of_flow_fragment(fragments: &mut Vec<InlineFragment>, child: &LayoutBox) {
+    fragments.push(InlineFragment::OutOfFlow {
+        layout_box: Box::new(child.clone()),
+    });
 }
 
 /// `collect_inline_fragments` arm for inline-block children.
@@ -548,7 +738,13 @@ fn push_replaced_fragment(
     replaced: &ReplacedContent,
     available_width: f32,
 ) {
-    let (w, h) = replaced_used_size(replaced, &child.style, Some(available_width), None, None);
+    let (w, h) = replaced_used_size(
+        replaced,
+        &child.style,
+        Some(available_width),
+        (None, None),
+        (0.0, 0.0),
+    );
     fragments.push(InlineFragment::ReplacedInline {
         replaced: replaced.clone(),
         x: 0.0,
@@ -630,7 +826,9 @@ fn empty_inline_placeholder(layout_box: &LayoutBox) -> Vec<InlineFragment> {
 /// a container forces on it), else its intrinsic size, with the missing
 /// one of the two taken from its aspect ratio, within `min-` / `max-`
 /// sizes (CSS 2.1 §10.4). Percentages of a width need `containing_width`;
-/// without one they count as `auto`.
+/// without one they count as `auto`. `edges` is the padding and border
+/// the box has around its content, horizontally and vertically, which
+/// `box-sizing: border-box` sizes include.
 ///
 /// `aspect-ratio` applies to every replaced element; without it only
 /// images, SVGs and canvases have a ratio (a wide text field stays one
@@ -639,8 +837,8 @@ pub(crate) fn replaced_used_size(
     replaced: &ReplacedContent,
     style: &ComputedStyle,
     containing_width: Option<f32>,
-    forced_width: Option<f32>,
-    forced_height: Option<f32>,
+    (forced_width, forced_height): (Option<f32>, Option<f32>),
+    edges: (f32, f32),
 ) -> (f32, f32) {
     let (iw, ih) = replaced_dimensions(replaced, style);
     let css_ratio = style.aspect_ratio.filter(|r| *r > 0.0);
@@ -653,13 +851,10 @@ pub(crate) fn replaced_used_size(
         );
         (has_ratio && iw > 0.0 && ih > 0.0).then_some(iw / ih)
     });
-    let resolve = |d: Dimension, basis: Option<f32>| match d {
-        Dimension::Px(px) => Some(px.max(0.0)),
-        Dimension::Percent(p) => basis.map(|b| (b * p / 100.0).max(0.0)),
-        _ => None,
-    };
-    let width = forced_width.or_else(|| resolve(style.width, containing_width));
-    let height = forced_height.or_else(|| resolve(style.height, None));
+    let resolve_w = |d| content_limit(d, containing_width, edges.0, style);
+    let resolve_h = |d| content_limit(d, None, edges.1, style);
+    let width = forced_width.or_else(|| resolve_w(style.width));
+    let height = forced_height.or_else(|| resolve_h(style.height));
     let (mut w, mut h) = match (width, height) {
         (Some(w), Some(h)) => (w, h),
         (Some(w), None) => (w, ratio.map_or(ih, |r| w / r)),
@@ -667,22 +862,14 @@ pub(crate) fn replaced_used_size(
         (None, None) if iw > 0.0 => (iw, css_ratio.map_or(ih, |r| iw / r)),
         (None, None) => (iw, ih),
     };
-    let limited = clamp_size(
-        w,
-        resolve(style.min_width, containing_width),
-        resolve(style.max_width, containing_width),
-    );
+    let limited = clamp_size(w, resolve_w(style.min_width), resolve_w(style.max_width));
     if limited != w {
         w = limited;
         if let (None, Some(r)) = (height, ratio) {
             h = w / r;
         }
     }
-    let limited = clamp_size(
-        h,
-        resolve(style.min_height, None),
-        resolve(style.max_height, None),
-    );
+    let limited = clamp_size(h, resolve_h(style.min_height), resolve_h(style.max_height));
     if limited != h {
         h = limited;
         if let (None, Some(r)) = (width, ratio) {
@@ -818,6 +1005,29 @@ pub fn make_text_fragments(
     node: Option<NodeId>,
     measurer: &dyn TextMeasurer,
 ) -> Vec<InlineFragment> {
+    let mut fragments = Vec::new();
+    for_each_word(text, style, measurer, |text, width, soft_hyphen| {
+        fragments.push(InlineFragment::Text {
+            text,
+            x: 0.0,
+            width,
+            style: style.clone(),
+            node,
+            soft_hyphen,
+        });
+    });
+    fragments
+}
+
+/// Call `word(text, width, soft_hyphen)` for each word-level fragment of
+/// a text run, in order: the words with the collapsed spaces around them
+/// and their width, and an empty-width `"\n"` for a forced break.
+pub(super) fn for_each_word(
+    text: &str,
+    style: &ComputedStyle,
+    measurer: &dyn TextMeasurer,
+    mut word: impl FnMut(String, f32, bool),
+) {
     let transformed = apply_text_transform(text, style.text_transform);
     // Expand tabs with custom tab-size before whitespace collapsing.
     let tab_expanded = if style.tab_size != 8
@@ -859,58 +1069,40 @@ pub fn make_text_fragments(
         super::text::web_font_of(style),
         measurer,
     );
-    let mut fragments = Vec::with_capacity(words.len());
-
-    for word in &words {
-        if word.text == "\n" {
+    for w in words {
+        if w.text == "\n" {
             // Line break: represented as a zero-width fragment that
             // forces a new line.
-            fragments.push(InlineFragment::Text {
-                text: "\n".to_string(),
-                x: 0.0,
-                width: 0.0,
-                style: style.clone(),
-                node,
-                soft_hyphen: false,
-            });
+            word(w.text, 0.0, false);
             continue;
         }
 
         let word_width = measure_word(
-            &word.text,
+            &w.text,
             font_size,
             letter_spacing,
             super::text::web_font_of(style),
             measurer,
         );
         let mut total_width = word_width;
-        let mut display_text = word.text.clone();
+        let mut display_text = w.text;
 
         // Prepend space when the source text had whitespace before
         // this word (inter-element whitespace preservation).
-        if word.leading_space {
+        if w.leading_space {
             display_text.insert(0, ' ');
             total_width += space_width;
         }
 
         // Append space when the source text had whitespace after
         // this word.
-        if word.trailing_space {
+        if w.trailing_space {
             display_text.push(' ');
             total_width += space_width;
         }
 
-        fragments.push(InlineFragment::Text {
-            text: display_text,
-            x: 0.0,
-            width: total_width,
-            style: style.clone(),
-            node,
-            soft_hyphen: word.soft_hyphen,
-        });
+        word(display_text, total_width, w.soft_hyphen);
     }
-
-    fragments
 }
 
 // -------------------------------------------------------------------
@@ -932,10 +1124,11 @@ fn rebreak_fragments(
             continue;
         }
         let spaces = || edge_spaces(fragment, measurer);
-        if !line.try_add(fragment, spaces) {
+        if !line.fits(fragment, spaces) {
             lines.push(std::mem::replace(&mut line, LineBox::new(width)));
-            line.try_add(fragment, spaces);
+            line.fits(fragment, spaces);
         }
+        line.push(fragment.clone());
     }
     if !line.is_empty() {
         lines.push(line);
@@ -1178,6 +1371,7 @@ fn set_fragment_x(frag: &mut InlineFragment, x: f32) {
             }
         },
         InlineFragment::ReplacedInline { x: fx, .. } => *fx = x,
+        InlineFragment::OutOfFlow { .. } => {},
     }
 }
 
@@ -1233,7 +1427,7 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     node,
                     ..
                 } => {
-                    let mut lb = LayoutBox::new(BoxType::Inline, style.clone(), node);
+                    let mut lb = LayoutBox::new(BoxType::Inline, style, node);
                     lb.text = Some(text);
                     lb.dimensions.content.x = x;
                     lb.dimensions.content.y = line_y;
@@ -1274,6 +1468,8 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     lb.dimensions.content.height = height;
                     children.push(lb);
                 },
+                // (Not on lines.)
+                InlineFragment::OutOfFlow { layout_box } => children.push(*layout_box),
             }
         }
     }
@@ -1287,7 +1483,7 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::css::values::{Display, WhiteSpace};
+    use crate::css::values::WhiteSpace;
 
     /// Fixed-width text measurer: each character is 8 pixels wide.
     struct FixedMeasurer;
@@ -1363,9 +1559,10 @@ mod tests {
         let mut line = LineBox::new(480.0);
         for f in &frags {
             assert!(
-                line.try_add(f, || (0.0, 0.0)),
+                line.fits(f, || (0.0, 0.0)),
                 "all fragments should fit on one line",
             );
+            line.push(f.clone());
         }
         assert_eq!(line.fragments.len(), 2); // "hello " + "world"
 
@@ -1388,7 +1585,7 @@ mod tests {
             .collect();
 
         // The parent should have some height after inline layout.
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
         assert!(parent.dimensions.content.height > 0.0);
     }
 
@@ -1410,11 +1607,11 @@ mod tests {
         let mut lines_used = 1;
 
         for f in &frags {
-            if !current.try_add(f, || (0.0, 0.0)) {
+            if !current.fits(f, || (0.0, 0.0)) {
                 current = &mut line2;
                 lines_used += 1;
-                current.try_add(f, || (0.0, 0.0));
             }
+            current.push(f.clone());
         }
 
         assert!(
@@ -1433,7 +1630,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(
@@ -1459,7 +1656,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(
@@ -1486,7 +1683,7 @@ mod tests {
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
-            line.try_add(f, || (0.0, 0.0));
+            line.push(f.clone());
         }
 
         position_fragments_on_line(
@@ -1563,7 +1760,7 @@ mod tests {
         child.text = Some("hello world test".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // With nowrap, content height should be a single line height.
         assert!(
@@ -1601,7 +1798,7 @@ mod tests {
 
         parent.children = vec![hello, br, world];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // Should produce 2 lines worth of height.
         assert!(
@@ -1629,7 +1826,7 @@ mod tests {
         child.text = Some("hello".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // The first (and only) text child should be indented by 20px.
         assert!(!parent.children.is_empty());
@@ -1771,7 +1968,7 @@ mod tests {
         child.text = Some("abcdefghijklmnop".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // With break-all, the long word should break into multiple lines.
         // At ~8px per char with 40px width, ~5 chars per line.
@@ -1806,7 +2003,7 @@ mod tests {
         child.text = Some("ab superlongwordthatdoesnotfit".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // overflow-wrap: break-word should break the long word across
         // lines, producing more than one line of height.
@@ -1838,7 +2035,7 @@ mod tests {
         child.text = Some("hello  world\nnext line".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // The newline in pre mode should create at least 2 lines.
         assert!(
@@ -1870,7 +2067,7 @@ mod tests {
         child.text = Some("this text is way too long".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // With nowrap, should remain a single line height.
         assert!(
@@ -1904,7 +2101,7 @@ mod tests {
 
         parent.children = vec![normal, bold];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // Both fragments should contribute to the line height.
         assert!(
@@ -1933,7 +2130,7 @@ mod tests {
         child.text = Some("hi".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // The text fragment should be offset toward center.
         if !parent.children.is_empty() {
@@ -1959,7 +2156,7 @@ mod tests {
         child.text = Some("hi".to_string());
         parent.children = vec![child];
 
-        layout_inline(&mut parent, None, &m);
+        layout_inline(&mut parent, &mut FloatContext::new(), &m);
 
         // The text fragment should be offset to the right.
         if !parent.children.is_empty() {

@@ -166,37 +166,27 @@ pub(super) fn parse_transform(
             break;
         }
         // Find function name and opening paren.
-        let Some(paren_pos) = rest.find('(') else {
+        let Some((func_name, args, after)) = split_function(rest) else {
             break;
         };
-        let func_name = rest[..paren_pos].trim();
-        let after_paren = &rest[paren_pos + 1..];
-        let Some(close_pos) = after_paren.find(')') else {
-            break;
-        };
-        let args_str = after_paren[..close_pos].trim();
-        rest = &after_paren[close_pos + 1..];
+        let args_str = args;
+        rest = after;
 
         // Parse comma-separated arguments.
         let args: Vec<&str> = args_str.split(',').map(|s| s.trim()).collect();
 
         match func_name {
-            "translate" => {
-                let x =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
-                let y =
-                    parse_transform_length(args.get(1).copied().unwrap_or("0"), parent_font_size);
-                result.push(TransformFunction::Translate(x, y));
-            },
-            "translateX" | "translatex" => {
-                let x =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
-                result.push(TransformFunction::Translate(x, 0.0));
-            },
-            "translateY" | "translatey" => {
-                let y =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
-                result.push(TransformFunction::Translate(0.0, y));
+            "translate" | "translateX" | "translatex" | "translateY" | "translatey" => {
+                let first = length_or_percent(args.first().copied(), parent_font_size);
+                let (x, y) = match func_name.as_bytes().last() {
+                    Some(b'X' | b'x') => (first, (0.0, 0.0)),
+                    Some(b'Y' | b'y') => ((0.0, 0.0), first),
+                    _ => (
+                        first,
+                        length_or_percent(args.get(1).copied(), parent_font_size),
+                    ),
+                };
+                push_translate(&mut result, x, y, 0.0);
             },
             "scale" => {
                 let sx = args
@@ -250,17 +240,11 @@ pub(super) fn parse_transform(
                 result.push(TransformFunction::Matrix(a, b, c, d, e, f));
             },
             "translate3d" => {
-                let x =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
-                let y =
-                    parse_transform_length(args.get(1).copied().unwrap_or("0"), parent_font_size);
-                let z =
-                    parse_transform_length(args.get(2).copied().unwrap_or("0"), parent_font_size);
-                result.push(TransformFunction::Translate3d(x, y, z));
+                let at = |i: usize| length_or_percent(args.get(i).copied(), parent_font_size);
+                push_translate(&mut result, at(0), at(1), at(2).0);
             },
             "translateZ" | "translatez" => {
-                let z =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
+                let z = length_or_percent(args.first().copied(), parent_font_size).0;
                 result.push(TransformFunction::TranslateZ(z));
             },
             "scale3d" => {
@@ -312,30 +296,12 @@ pub(super) fn parse_transform(
                 result.push(TransformFunction::Matrix3d(m));
             },
             "perspective" => {
-                let d =
-                    parse_transform_length(args.first().copied().unwrap_or("0"), parent_font_size);
+                let d = length_or_percent(args.first().copied(), parent_font_size).0;
                 if d > 0.0 {
                     result.push(TransformFunction::Perspective(d));
                 }
             },
             _ => {},
-        }
-    }
-
-    // Helper: use resolve_length for px/em/rem values in transform args.
-    fn parse_transform_length(s: &str, parent_font_size: f32) -> f32 {
-        let s = s.trim();
-        if let Some(px) = s.strip_suffix("px") {
-            px.trim().parse::<f32>().unwrap_or(0.0)
-        } else if let Some(rem) = s.strip_suffix("rem") {
-            // Check `rem` before `em` because `strip_suffix("em")` also matches
-            // `"1.5rem"` (as `"1.5r"`) and would otherwise shadow this branch.
-            rem.trim().parse::<f32>().unwrap_or(0.0) * super::super::types::current_root_font_size()
-        } else if let Some(em) = s.strip_suffix("em") {
-            em.trim().parse::<f32>().unwrap_or(0.0) * parent_font_size
-        } else {
-            // Bare number treated as px.
-            s.parse::<f32>().unwrap_or(0.0)
         }
     }
 
@@ -356,6 +322,71 @@ pub(super) fn parse_transform(
     result
 }
 
+/// Split `name(args) rest` off the front of a function list.
+fn split_function(list: &str) -> Option<(&str, &str, &str)> {
+    let open = list.find('(')?;
+    let mut depth = 0u32;
+    for (i, c) in list.char_indices().skip_while(|&(i, _)| i < open) {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {},
+        }
+        if depth == 0 {
+            return Some((
+                list[..open].trim(),
+                list[open + 1..i].trim(),
+                &list[i + 1..],
+            ));
+        }
+    }
+    None
+}
+
+/// A `<length-percentage>` as pixels plus a fraction of the reference
+/// size; zero when it is missing or malformed.
+fn length_or_percent(text: Option<&str>, parent_font_size: f32) -> (f32, f32) {
+    text.and_then(|t| parse_values(t).into_iter().next())
+        .map_or((0.0, 0.0), |v| px_and_fraction(&v, parent_font_size))
+}
+
+fn px_and_fraction(value: &CssValue, parent_font_size: f32) -> (f32, f32) {
+    match value {
+        CssValue::Percentage(p) => (0.0, p / 100.0),
+        CssValue::Calc(expr) => {
+            let of = |base| {
+                super::super::resolve::resolve_calc(expr, parent_font_size, Some(base))
+                    .unwrap_or(0.0)
+            };
+            let px = of(0.0);
+            (px, (of(100.0) - px) / 100.0)
+        },
+        other => (resolve_length(other, parent_font_size), 0.0),
+    }
+}
+
+fn parse_values(text: &str) -> Vec<CssValue> {
+    crate::parser::parse_value_list(&crate::tokenizer::CssTokenizer::new(text).tokenize())
+}
+
+/// Append a translation by pixels plus fractions of the element's size.
+fn push_translate(
+    out: &mut Vec<super::super::types::TransformFunction>,
+    x: (f32, f32),
+    y: (f32, f32),
+    z: f32,
+) {
+    use super::super::types::TransformFunction;
+    if z == 0.0 {
+        out.push(TransformFunction::Translate(x.0, y.0));
+    } else {
+        out.push(TransformFunction::Translate3d(x.0, y.0, z));
+    }
+    if x.1 != 0.0 || y.1 != 0.0 {
+        out.push(TransformFunction::TranslatePercent(x.1, y.1));
+    }
+}
+
 /// Parse a CSS `transform-origin` value.
 pub(super) fn parse_transform_origin(
     value: &CssValue,
@@ -363,113 +394,54 @@ pub(super) fn parse_transform_origin(
 ) -> super::super::types::TransformOrigin {
     use super::super::types::TransformOrigin;
 
-    let raw = match value {
-        CssValue::Keyword(s) | CssValue::String(s) => s.clone(),
-        CssValue::Length(_, _) => {
-            let px = resolve_length(value, parent_font_size);
-            return TransformOrigin {
-                x: px,
-                y: 0.0,
-                z: 0.0,
-                x_pct: None,
-                y_pct: None,
-            };
-        },
-        CssValue::Percentage(p) => {
-            return TransformOrigin {
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                x_pct: Some(*p / 100.0),
-                y_pct: Some(0.5),
-            };
-        },
-        _ => {
-            return TransformOrigin {
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                x_pct: Some(0.5),
-                y_pct: Some(0.5),
-            };
-        },
-    };
-
-    let parts: Vec<&str> = raw.split_whitespace().collect();
-    let mut x_pct: Option<f32> = None;
-    let y_pct: Option<f32>;
-    let mut x: f32 = 0.0;
-    let mut y: f32 = 0.0;
-    let mut z: f32 = 0.0;
-
-    let resolve_part = |s: &str| -> (f32, Option<f32>) {
-        match s {
-            "left" => (0.0, Some(0.0)),
-            "center" => (0.0, Some(0.5)),
-            "right" => (0.0, Some(1.0)),
-            "top" => (0.0, Some(0.0)),
-            "bottom" => (0.0, Some(1.0)),
-            _ => {
-                if let Some(pct) = s.strip_suffix('%')
-                    && let Ok(v) = pct.trim().parse::<f32>()
-                {
-                    return (0.0, Some(v / 100.0));
-                }
-                if let Some(px) = s.strip_suffix("px")
-                    && let Ok(v) = px.trim().parse::<f32>()
-                {
-                    return (v, None);
-                }
-                if let Ok(v) = s.parse::<f32>() {
-                    return (v, None);
-                }
-                (0.0, Some(0.5))
-            },
-        }
-    };
-
-    if let Some(p0) = parts.first() {
-        let (px, pct) = resolve_part(p0);
-        x = px;
-        x_pct = pct;
-    }
-    if let Some(p1) = parts.get(1) {
-        let (px, pct) = resolve_part(p1);
-        y = px;
-        y_pct = pct;
-    } else {
-        // Default Y is center.
-        y_pct = Some(0.5);
-    }
-
-    // Optional third token is the Z origin in pixels (no percentage form).
-    if let Some(p2) = parts.get(2) {
-        z = parse_origin_length(p2, parent_font_size);
-    }
-
+    let (values, x, y) = parse_origin(value, parent_font_size);
     TransformOrigin {
-        x,
-        y,
-        z,
-        x_pct,
-        y_pct,
+        x: x.0,
+        y: y.0,
+        // The Z origin has no percentage form.
+        z: values
+            .get(2)
+            .map_or(0.0, |v| resolve_length(v, parent_font_size)),
+        x_pct: x.1,
+        y_pct: y.1,
     }
 }
 
-/// Parse a CSS length used in transform-origin Z position. Accepts
-/// `px`, `em`, `rem`, and bare numbers (treated as px).
-fn parse_origin_length(s: &str, parent_font_size: f32) -> f32 {
-    let s = s.trim();
-    if let Some(px) = s.strip_suffix("px") {
-        px.trim().parse::<f32>().unwrap_or(0.0)
-    } else if let Some(rem) = s.strip_suffix("rem") {
-        // `rem` must be checked before `em` (suffix shadowing).
-        rem.trim().parse::<f32>().unwrap_or(0.0) * super::super::types::current_root_font_size()
-    } else if let Some(em) = s.strip_suffix("em") {
-        em.trim().parse::<f32>().unwrap_or(0.0) * parent_font_size
-    } else {
-        s.parse::<f32>().unwrap_or(0.0)
+/// Parse the horizontal and vertical part of `transform-origin` or
+/// `perspective-origin`: pixels, or a fraction of the box. Also returns
+/// the values themselves.
+#[allow(clippy::type_complexity)]
+fn parse_origin(
+    value: &CssValue,
+    parent_font_size: f32,
+) -> (Vec<CssValue>, (f32, Option<f32>), (f32, Option<f32>)) {
+    let mut values = match value {
+        CssValue::Keyword(s) | CssValue::String(s) => parse_values(s),
+        CssValue::Multiple(values) => values.clone(),
+        other => vec![other.clone()],
+    };
+    let is = |v: Option<&CssValue>, a: &str, b: &str| matches!(v, Some(CssValue::Keyword(k)) if k == a || k == b);
+    // `top left`, or `top` alone.
+    if is(values.first(), "top", "bottom") {
+        if values.len() == 1 {
+            values.push(CssValue::Keyword("center".into()));
+        }
+        values.swap(0, 1);
+    } else if is(values.get(1), "left", "right") {
+        values.swap(0, 1);
     }
+    let part = |v: Option<&CssValue>| match v {
+        None => (0.0, Some(0.5)),
+        Some(CssValue::Keyword(k)) => match k.as_str() {
+            "left" | "top" => (0.0, Some(0.0)),
+            "right" | "bottom" => (0.0, Some(1.0)),
+            _ => (0.0, Some(0.5)),
+        },
+        Some(CssValue::Percentage(p)) => (0.0, Some(p / 100.0)),
+        Some(v) => (resolve_length(v, parent_font_size), None),
+    };
+    let (x, y) = (part(values.first()), part(values.get(1)));
+    (values, x, y)
 }
 
 /// Parse a CSS `perspective-origin` value into a structured
@@ -482,80 +454,13 @@ pub(super) fn parse_perspective_origin(
 ) -> super::super::types::PerspectiveOrigin {
     use super::super::types::PerspectiveOrigin;
 
-    let raw = match value {
-        CssValue::Keyword(s) | CssValue::String(s) => s.clone(),
-        CssValue::Length(_, _) => {
-            let px = resolve_length(value, parent_font_size);
-            return PerspectiveOrigin {
-                x: px,
-                y: 0.0,
-                x_pct: None,
-                y_pct: Some(0.5),
-            };
-        },
-        CssValue::Percentage(p) => {
-            return PerspectiveOrigin {
-                x: 0.0,
-                y: 0.0,
-                x_pct: Some(*p / 100.0),
-                y_pct: Some(0.5),
-            };
-        },
-        _ => {
-            return PerspectiveOrigin {
-                x: 0.0,
-                y: 0.0,
-                x_pct: Some(0.5),
-                y_pct: Some(0.5),
-            };
-        },
-    };
-
-    let parts: Vec<&str> = raw.split_whitespace().collect();
-
-    let resolve_part = |s: &str| -> (f32, Option<f32>) {
-        match s {
-            "left" | "top" => (0.0, Some(0.0)),
-            "center" => (0.0, Some(0.5)),
-            "right" | "bottom" => (0.0, Some(1.0)),
-            _ => {
-                if let Some(pct) = s.strip_suffix('%')
-                    && let Ok(v) = pct.trim().parse::<f32>()
-                {
-                    return (0.0, Some(v / 100.0));
-                }
-                if let Some(px) = s.strip_suffix("px")
-                    && let Ok(v) = px.trim().parse::<f32>()
-                {
-                    return (v, None);
-                }
-                if let Ok(v) = s.parse::<f32>() {
-                    return (v, None);
-                }
-                (0.0, Some(0.5))
-            },
-        }
-    };
-
-    let mut x_pct: Option<f32> = None;
-    let mut x: f32 = 0.0;
-    let mut y: f32 = 0.0;
-    let y_pct: Option<f32>;
-
-    if let Some(p0) = parts.first() {
-        let (px, pct) = resolve_part(p0);
-        x = px;
-        x_pct = pct;
+    let (_, x, y) = parse_origin(value, parent_font_size);
+    PerspectiveOrigin {
+        x: x.0,
+        y: y.0,
+        x_pct: x.1,
+        y_pct: y.1,
     }
-    if let Some(p1) = parts.get(1) {
-        let (px, pct) = resolve_part(p1);
-        y = px;
-        y_pct = pct;
-    } else {
-        y_pct = Some(0.5);
-    }
-
-    PerspectiveOrigin { x, y, x_pct, y_pct }
 }
 
 /// Parse a CSS `clip-path` value into a structured [`ClipPath`].
@@ -722,16 +627,11 @@ pub(super) fn parse_filter(value: &CssValue) -> Vec<super::super::types::FilterF
         if rest.is_empty() {
             break;
         }
-        let Some(paren_pos) = rest.find('(') else {
+        let Some((func_name, args, after)) = split_function(rest) else {
             break;
         };
-        let func_name = rest[..paren_pos].trim();
-        let after_paren = &rest[paren_pos + 1..];
-        let Some(close_pos) = after_paren.find(')') else {
-            break;
-        };
-        let arg_str = after_paren[..close_pos].trim();
-        rest = &after_paren[close_pos + 1..];
+        let arg_str = args;
+        rest = after;
 
         let val = if let Some(pct) = arg_str.strip_suffix('%') {
             pct.trim().parse::<f32>().unwrap_or(0.0) / 100.0

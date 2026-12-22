@@ -326,7 +326,13 @@ directly.
   contains its floats. A float never starts above an earlier one (CSS 2.1
   §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
   blocks that extend under them. A float in the middle of a line of text
-  starts below that line rather than beside it.
+  sits beside that line when it fits next to what is already on it, and
+  below it otherwise.
+- **Blocks in inline content** (CSS 2.1 §9.2.1.1): a `<div>` or `<table>`
+  inside a `<span>` splits it into the text before, the block, and the
+  text after.
+- **`line-clamp` / `-webkit-line-clamp`** keep that many lines, counted
+  across child blocks, and end the last one in an ellipsis.
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
   `align-items` / `align-self` (with `stretch`; `baseline` aligns like
@@ -373,8 +379,8 @@ directly.
   children are distributed across balanced columns; a box that resolves
   to a single column is laid out as a normal block.
 - **Table layout**: `colspan` / `rowspan` follow HTML's integer parsing
-  and limits (1000 / 65534; `rowspan="0"` spans to the last row), and a
-  span is clamped to the rows that exist. A table has at most 1000
+  and limits (1000 / 65534; `rowspan="0"` spans to the end of the row
+  group), and a span is clamped to the rows of its group. A table has at most 1000
   columns in total (cells past that are dropped). Occupancy is tracked per
   column, so huge spans cost nothing. Explicit pixel widths on `<td>`/`<th>`
   (pinned — not rescaled when the table has slack) and percent
@@ -401,8 +407,11 @@ directly.
   width-driven height; CSS ratio overrides intrinsic.
 - Nested scroll containers (`overflow: auto/scroll` with per-element
   scroll offsets).
-- Sticky element scroll caching via `PushSticky` / `PopSticky`
-  display items.
+- **`position: sticky`** (`layout/sticky.rs`) honours all four insets
+  (lengths and percentages) against the nearest scroll container, stops
+  at its containing block, and works nested and on table cells. Clicks,
+  links and the focus ring follow it; `PushSticky` / `PopSticky` display
+  items let a cached list replay at another scroll position.
 - Soft hyphen (U+00AD) line breaking with visible hyphens.
 - Bidi text direction detection (Hebrew / Arabic / Syriac).
 - **Hostile-input bounds.** Layout runs in `f32`; once it finishes,
@@ -423,26 +432,33 @@ directly.
   whole parse → style → layout → paint pipeline with generated hostile
   markup and CSS (raise `PROPTEST_CASES` for a longer run).
 
+## Page background
+
+The background of `<html>`, or of `<body>` when that has none, covers the
+whole canvas (CSS Backgrounds 3 §2.11.2): around the body's margins, below
+a short page, and at every scroll position. An image or gradient is placed
+by the box of `<html>` (viewport wide, as tall as the page or its own
+`height`) and repeats from there.
+
 ## 2D + 3D transforms
 
 - Full 2D CSS transforms plus 3D transform functions (`rotateX/Y/Z`,
   `translate3d`, `scale3d`, `rotate3d`, `matrix3d`, `perspective()`)
   evaluated through a 4x4 `Matrix3d`.
-- A transform applies to the element's own box (background, borders,
-  overflow clip, compositing bounds, link hit region) and to its
-  descendants. Translations move the box; rotations / scales / skews
-  flatten to an `AffineTransform2D` around the screen-space
-  transform origin, and backgrounds under them paint as transformed
-  quads (borders, text and images follow the translation only).
-- 3D transforms under an ancestor `perspective:` property route
-  through a screen-space projection path that builds the full
-  `T(vp) * Persp(d) * T(-vp) * T(origin) * local * T(-origin)` matrix
-  and derives a 3-corner-fit affine via
-  `Matrix3d::project_screen_rect_affine`.
-- `transform-style: preserve-3d` propagates the parent's 4x4 matrix
-  to descendants, whose backgrounds project all four corners through
-  it (a true trapezoid); children are painted back to front by
-  projected Z, except those with an explicit `z-index`.
+- A transform applies to everything in the element: background, borders,
+  outline, shadow, text, images, SVG, canvas, clips and descendants.
+  Plain translations shift the recorded items; anything else is recorded
+  upright and replayed through an adapter backend
+  (`paint/projected.rs`) that draws fills as polygons, images in small
+  pieces and text from the bitmap font's pixels, since no backend draws
+  rotated images or text. Percentages in `translate()` are the element's
+  own size. Clicks and link regions use the same matrix.
+- `perspective:` applies to the element's children, with its
+  `perspective-origin` as the vanishing point; what passes behind the
+  camera is cut off.
+- `transform-style: preserve-3d` passes the parent's 4x4 matrix to the
+  children, which are painted back to front by projected Z, except those
+  with an explicit `z-index`. Elements that clip or need a layer flatten.
 - `transform-origin` (X/Y/Z) and `perspective-origin` parsed into
   structured types, resolved via shared helpers.
 - `backface-visibility: hidden` culls back-facing subtrees via
@@ -472,20 +488,21 @@ directly.
   with fill-rule / linecap / linejoin; `<g>` transform composition and
   presentation-attribute inheritance; `<defs>` linear / radial gradients
   and patterns via `url(#id)`; `<text>` / `<tspan>` with `text-anchor`.
-  Colours use the CSS parser; `currentColor` paints black.
+  Colours use the CSS parser; `currentColor` is the element's CSS
+  `color`.
 - **One renderer: display list record + replay** (`paint/`). The
   recorder walks the layout tree in CSS 2.1 paint order and emits
   display items — including `Svg` / `Canvas` items, so inline SVG and
   `<canvas>` stack under later overlays, clip, scroll inside nested
   scroll containers and honour `visibility`. The widget caches the
-  list and replays it with a scroll delta or dirty rectangles; tests,
+  list and replays it with a scroll delta; tests,
   the visual-regression goldens and the paint bench run the same
   record + replay path (`internals::paint_page`). See
   [`crates/oasis-browser/docs/paint.md`](../crates/oasis-browser/docs/paint.md).
 - **Light compositor** — batched rect + text submission via
   `SdiBatch::submit_rect_batch` / `submit_text_batch`,
   vertical/horizontal strip merging, occluded rect elimination,
-  clip intersection, granular animation dirty tracking, and
+  clip intersection, and
   render-target layers for `mix-blend-mode`, `isolation`, box-level
   `filter` and `mask-*` (CPU filter / mask / blend passes need
   render-target readback; PSP falls back to plain opacity).

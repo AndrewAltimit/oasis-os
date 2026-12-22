@@ -5,7 +5,7 @@
 //! render-target readback the real per-pixel chain (`filter_chain.rs`,
 //! including a separable box blur) runs on the layer at replay; these
 //! per-color approximations are the replay fallback everywhere else
-//! (no render targets, no readback, and `replay_dirty`). Recorded
+//! (no render targets or no readback). Recorded
 //! colors are never pre-filtered.
 
 use crate::css::values::FilterFunction;

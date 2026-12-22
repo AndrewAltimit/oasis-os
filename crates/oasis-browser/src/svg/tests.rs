@@ -723,3 +723,44 @@ fn group_scale_scales_shape_sizes() {
         other => panic!("{other:?}"),
     }
 }
+
+/// `currentColor` is the element's CSS `color`, for `fill`, `stroke` and
+/// paint inherited from the `<svg>` root's own attributes.
+#[test]
+fn current_color_is_the_inherited_css_color() {
+    let html = "<div>\
+        <svg fill='currentColor' width=10 height=10>\
+        <rect width=1 height=1 />\
+        <rect width=1 height=1 fill='currentcolor' class='own' />\
+        <rect width=1 height=1 fill='red' /></svg></div>";
+    let doc = crate::html::tree_builder::TreeBuilder::build(
+        crate::html::tokenizer::Tokenizer::new(html).tokenize(),
+    );
+    let sheet = crate::css::parser::Stylesheet::parse(
+        "div { color: rgb(1,2,3) } .own { color: rgb(4,5,6) }",
+    );
+    let styles = crate::css::cascade::style_tree(
+        &doc,
+        &[&sheet],
+        &[],
+        &crate::css::cascade::CascadeContext::default(),
+    );
+    let svg = doc
+        .nodes
+        .iter()
+        .position(|n| matches!(&n.kind, NodeKind::Element(e) if e.tag == TagName::Svg))
+        .expect("svg");
+    let svg = parse_svg_with_styles(&doc, svg, &styles).expect("should parse");
+    let fills: Vec<String> = svg.shapes.iter().map(|s| format!("{s:?}")).collect();
+    assert_eq!(fills.len(), 3);
+    for (shape, color) in fills.iter().zip([
+        Color::rgb(1, 2, 3),
+        Color::rgb(4, 5, 6),
+        Color::rgb(255, 0, 0),
+    ]) {
+        assert!(
+            shape.contains(&format!("{color:?}")),
+            "{shape} != {color:?}"
+        );
+    }
+}

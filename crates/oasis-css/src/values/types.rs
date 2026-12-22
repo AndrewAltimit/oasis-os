@@ -867,6 +867,9 @@ pub enum GridLine {
 pub enum TransformFunction {
     /// `translate(x, y)` in pixels.
     Translate(f32, f32),
+    /// The percentages of a `translate(x, y)`, as fractions of the
+    /// element's border box.
+    TranslatePercent(f32, f32),
     /// `scale(sx, sy)`.
     Scale(f32, f32),
     /// `rotate(angle)` in degrees.
@@ -900,7 +903,7 @@ pub enum TransformFunction {
 
 /// CSS `transform-origin` value.
 ///
-/// `*_pct` fields, when set, are percentages of the element's content
+/// `*_pct` fields, when set, are fractions of the element's border
 /// box (0.0..=1.0). Otherwise the bare `x`/`y`/`z` field is used as a
 /// pixel offset. The Z component has no percentage form per spec.
 #[derive(Debug, Clone, Copy, PartialEq)]

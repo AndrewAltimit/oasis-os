@@ -1239,6 +1239,7 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "log",
+ "oasis-backend-ue5",
  "oasis-css",
  "oasis-html",
  "oasis-http",

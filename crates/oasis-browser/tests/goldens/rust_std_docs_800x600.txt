@@ -1,17 +1,13 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 913, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 800, 35, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text "std", 16, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 46, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 46, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "core", 52, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 88, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 88, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "alloc", 94, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 136, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 136, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "test", 142, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 178, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 178, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "proc_macro", 184, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 0, 35, 232, 878, Color { r: 247, g: 247, b: 247, a: 255 }
@@ -141,73 +137,23 @@ fill_rect 267, 313, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 267, 196, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 267, 314, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 266, 200, 318, 112, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 265, 194, 320, 1, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 584, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 265, 316, 320, 1, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 265, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 265, 194, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 584, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 265, 316, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 265, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 51 }
 set_clip_rect 278, 207, 294, 97
-fill_rect 278, 211, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 210, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 222, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 207, 132, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 225, 132, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 209, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 223, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 208, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 224, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 212, 138, 10, Color { r: 245, g: 245, b: 245, a: 255 }
 set_clip_rect 278, 207, 138, 19
 draw_text "let mut v = Vec::new();", 278, 207, 13, Color { r: 26, g: 26, b: 26, a: 255 }
 set_clip_rect 278, 207, 294, 97
-fill_rect 278, 231, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 230, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 242, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 227, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 245, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 229, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 243, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 228, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 244, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 232, 60, 10, Color { r: 245, g: 245, b: 245, a: 255 }
 set_clip_rect 278, 227, 60, 19
 draw_text "v.push(1);", 278, 227, 13, Color { r: 26, g: 26, b: 26, a: 255 }
 set_clip_rect 278, 207, 294, 97
-fill_rect 278, 250, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 249, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 261, 60, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 246, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 264, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 248, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 262, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 247, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 263, 58, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 251, 60, 10, Color { r: 245, g: 245, b: 245, a: 255 }
 set_clip_rect 278, 246, 60, 19
 draw_text "v.push(2);", 278, 246, 13, Color { r: 26, g: 26, b: 26, a: 255 }
 set_clip_rect 278, 207, 294, 97
-fill_rect 278, 270, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 269, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 281, 138, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 266, 132, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 284, 132, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 268, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 282, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 267, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 283, 136, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 271, 138, 10, Color { r: 245, g: 245, b: 245, a: 255 }
 set_clip_rect 278, 266, 138, 19
 draw_text "assert_eq!(v.len(), 2);", 278, 266, 13, Color { r: 26, g: 26, b: 26, a: 255 }
 set_clip_rect 278, 207, 294, 97
-fill_rect 278, 289, 120, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 288, 120, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 300, 120, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 285, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 303, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 287, 118, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 301, 118, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 286, 118, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 279, 302, 118, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 278, 290, 120, 10, Color { r: 245, g: 245, b: 245, a: 255 }
 set_clip_rect 278, 285, 120, 19
 draw_text "assert_eq!(v[0], 1);", 278, 285, 13, Color { r: 26, g: 26, b: 26, a: 255 }
 set_clip_rect 278, 207, 294, 97
@@ -228,7 +174,7 @@ draw_text "Constructs ", 281, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "a ", 347, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "new, ", 359, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "empty ", 389, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
-fill_rect 425, 428, 36, 21, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 425, 428, 36, 21, Color { r: 128, g: 128, b: 128, a: 25 }
 draw_text "Vec<T>", 425, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text ". ", 461, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "The ", 473, 428, 14, Color { r: 74, g: 74, b: 74, a: 255 }
@@ -255,7 +201,7 @@ draw_text "Constructs ", 281, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "a ", 347, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "new, ", 359, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "empty ", 389, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
-fill_rect 425, 522, 36, 21, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 425, 522, 36, 21, Color { r: 128, g: 128, b: 128, a: 25 }
 draw_text "Vec<T>", 425, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text " with ", 461, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "the ", 497, 522, 14, Color { r: 74, g: 74, b: 74, a: 255 }
@@ -269,7 +215,7 @@ draw_text "able ", 281, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "to ", 311, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "hold ", 329, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "exactly ", 359, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
-fill_rect 407, 543, 48, 21, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 407, 543, 48, 21, Color { r: 128, g: 128, b: 128, a: 25 }
 draw_text "capacity", 407, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text " elements ", 455, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
 draw_text "without ", 515, 543, 14, Color { r: 74, g: 74, b: 74, a: 255 }
@@ -283,4 +229,4 @@ draw_text "(&mut ", 331, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "self, ", 367, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "value: ", 403, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "T)", 445, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-# totals fill_rect=87 draw_text=185 other=12
+# totals fill_rect=33 draw_text=185 other=12

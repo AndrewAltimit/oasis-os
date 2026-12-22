@@ -3,8 +3,10 @@
 //! Defines rectangles, edge sizes, dimensions, box types, and the layout
 //! tree data structures used by block and inline layout algorithms.
 
-use super::block::{clamp_size, content_limit};
-use crate::css::values::{ComputedStyle, Dimension, Float, Overflow, Position};
+use super::block::{clamp_size, content_limit, is_out_of_flow};
+use super::float::FIT_EPSILON;
+use super::sticky::{ScrollView, StickyFrame};
+use crate::css::values::{ComputedStyle, Dimension, Display, Float, Overflow, Position};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
 use oasis_types::backend::TextureId;
@@ -154,13 +156,13 @@ pub const MAX_ROWSPAN: u16 = 65534;
 /// The HTML `colspan` / `rowspan` of a table cell box.
 ///
 /// Every other box carries the default `1 x 1`. `rows == 0` is HTML's
-/// "span to the end of the table" (`rowspan="0"`); table layout resolves
-/// it against the row count.
+/// "span to the end of the row group" (`rowspan="0"`); table layout
+/// replaces it with the number of rows that is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellSpan {
     /// Columns spanned, `1..=MAX_COLSPAN`.
     pub cols: u16,
-    /// Rows spanned, `0..=MAX_ROWSPAN` (`0` = to the last row).
+    /// Rows spanned, `0..=MAX_ROWSPAN` (`0` = to the row group's last).
     pub rows: u16,
 }
 
@@ -337,6 +339,9 @@ pub struct LayoutBox {
     /// column flex item at its flexed height, a relayout after images
     /// load) matches the first instead of gluing words together.
     pub inline_source: Option<Box<Vec<LayoutBox>>>,
+    /// On the root box, which is `<body>`: the box of `<html>`, for the
+    /// background of the canvas. It has no children.
+    pub html: Option<Box<LayoutBox>>,
 }
 
 /// Layout-time sizing state of a box that is not part of its style.
@@ -414,6 +419,7 @@ impl LayoutBox {
             cell_span: CellSpan::default(),
             sizing: SizingState::default(),
             inline_source: None,
+            html: None,
         }
     }
 
@@ -485,6 +491,21 @@ impl LayoutBox {
 
     /// Returns true if this box is a block-level box.
     pub fn is_block_level(&self) -> bool {
+        if let BoxType::Replaced(content) = &self.box_type {
+            // (`<br>` breaks a line whatever its `display`.)
+            return match content {
+                ReplacedContent::HorizontalRule => true,
+                ReplacedContent::LineBreak => false,
+                _ => matches!(
+                    self.style.display,
+                    Display::Block
+                        | Display::ListItem
+                        | Display::Flex
+                        | Display::Grid
+                        | Display::Table
+                ),
+            };
+        }
         matches!(
             self.box_type,
             BoxType::Block
@@ -493,8 +514,31 @@ impl LayoutBox {
                 | BoxType::ListItem { .. }
                 | BoxType::TableWrapper
                 | BoxType::Anonymous
-                | BoxType::Replaced(ReplacedContent::HorizontalRule)
         )
+    }
+
+    /// Whether the box lays its children out in lines. The tree builder
+    /// does not mix the two kinds: beside a block, inline content is
+    /// wrapped in an anonymous box, with the floats in the middle of it.
+    pub(crate) fn holds_inline_content(&self) -> bool {
+        // (After a layout the children are line fragments, or nothing.)
+        self.inline_source.is_some()
+            || self
+                .children
+                .iter()
+                .any(|c| !c.is_block_level() && c.style.float == Float::None)
+    }
+
+    /// Whether the box is a block that takes part in normal flow: neither
+    /// a float nor absolutely positioned.
+    pub(crate) fn is_in_flow_block(&self) -> bool {
+        self.is_block_level() && !self.takes_no_space()
+    }
+
+    /// Whether the box takes no height in its parent: floats and
+    /// absolutely positioned blocks.
+    pub(crate) fn takes_no_space(&self) -> bool {
+        self.style.float != Float::None || is_out_of_flow(self)
     }
 
     /// Returns true if this box is inline-level.
@@ -579,23 +623,40 @@ impl LayoutBox {
     /// if the point is outside the layout tree or no box with a DOM
     /// node ID contains it.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_in(
+            x,
+            y,
+            &ScrollView {
+                scroll: (0.0, 0.0),
+                size: (f32::INFINITY, f32::INFINITY),
+                nested: &std::collections::HashMap::new(),
+            },
+        )
+    }
+
+    /// [`hit_test`](Self::hit_test) in a page scrolled as `view` says:
+    /// sticky boxes are found where they stick, and the content of scroll
+    /// containers where it is scrolled to. `(x, y)` counts from the top
+    /// left of the page, not of the viewport.
+    pub(crate) fn hit_test_in(&self, x: f32, y: f32, view: &ScrollView<'_>) -> Option<NodeId> {
+        self.hit_test_frame(x, y, None, view)
+    }
+
+    fn hit_test_frame(
+        &self,
+        x: f32,
+        y: f32,
+        frame: Option<&StickyFrame>,
+        view: &ScrollView<'_>,
+    ) -> Option<NodeId> {
+        let shift = frame.map_or((0.0, 0.0), |f| f.shift(self));
+        let (x, y) = (x - shift.0, y - shift.1);
         // If this box has CSS transforms, apply the inverse transform
         // to the test point so AABB check works in local coordinates.
-        let (test_x, test_y) = if !self.style.transforms.is_empty() {
-            let ox = self.dimensions.content.width / 2.0;
-            let oy = self.dimensions.content.height / 2.0;
-            let m = crate::transform::AffineTransform2D::from_css_transforms(
-                &self.style.transforms,
-                self.dimensions.content.x + ox,
-                self.dimensions.content.y + oy,
-            );
-            if let Some(inv) = m.inverse() {
-                inv.apply(x, y)
-            } else {
-                (x, y) // singular matrix — fall back to untransformed
-            }
-        } else {
-            (x, y)
+        let border = self.dimensions.border_box();
+        let (test_x, test_y) = match crate::paint::element_matrix(self, &border) {
+            Some(m) => crate::paint::projected::Projection::new(&m).point_under(x, y)?,
+            None => (x, y),
         };
 
         let d = &self.dimensions;
@@ -618,10 +679,16 @@ impl LayoutBox {
         // then in-flow boxes, later siblings first. Pass the (possibly
         // inverse-transformed) coordinates so children are tested in
         // local coordinate space.
+        let scrolled = view.offset_of(self);
+        let (cx, cy) = (test_x + scrolled.0, test_y + scrolled.1);
+        let inner = match frame {
+            Some(frame) => frame.enter(self, view),
+            None => StickyFrame::new(self, view),
+        };
         for tier in (0..=3).rev() {
             for child in self.children.iter().rev() {
                 if child.paint_tier() == tier
-                    && let Some(nid) = child.hit_test(test_x, test_y)
+                    && let Some(nid) = child.hit_test_frame(cx, cy, Some(&inner), view)
                 {
                     return Some(nid);
                 }
@@ -679,6 +746,9 @@ pub struct LineBox {
     /// Leading space of the first fragment, removed when the line is
     /// positioned, so it does not count against the width.
     lead: f32,
+    /// Total width of the fragments as they were added (summing them for
+    /// every fragment that joins made long lines quadratic).
+    filled: f32,
 }
 
 impl LineBox {
@@ -692,6 +762,7 @@ impl LineBox {
             offset: 0.0,
             min_y: f32::MIN,
             lead: 0.0,
+            filled: 0.0,
         }
     }
 
@@ -716,29 +787,35 @@ impl LineBox {
         self.fragments.is_empty()
     }
 
-    /// Try to add a fragment to this line. Returns `true` if it fits,
-    /// `false` if the line is full and a new line should be started.
+    /// Whether a fragment fits on this line, `false` if the line is full
+    /// and a new line should be started. (An empty line takes anything.)
     /// `spaces` gives the fragment's leading and trailing collapsible
     /// space: one at either end of the line is removed and takes no
     /// room, so a line exactly as wide as its text holds it. (Asked for
     /// only when that decides.)
-    pub fn try_add(
-        &mut self,
-        fragment: &InlineFragment,
-        spaces: impl FnOnce() -> (f32, f32),
-    ) -> bool {
-        // Slack for a width that went through a few f32 roundings since
-        // it was measured from the same fragments (shrink-to-fit).
-        const EPSILON: f32 = 0.05;
-        let end = self.used_width() - self.lead + fragment.width();
-        let limit = self.width + EPSILON;
+    pub fn fits(&mut self, fragment: &InlineFragment, spaces: impl FnOnce() -> (f32, f32)) -> bool {
+        let end = self.filled - self.lead + fragment.width();
+        // (Slack for a width that went through a few f32 roundings since
+        // it was measured from the same fragments: shrink-to-fit.)
+        let limit = self.width + FIT_EPSILON;
         if self.fragments.is_empty() {
             self.lead = spaces().0;
         } else if end > limit && end - spaces().1 > limit {
             return false;
         }
-        self.fragments.push(fragment.clone());
         true
+    }
+
+    /// Whether a float `width` wide fits beside what the line holds, less
+    /// the collapsible space `trail` it ends in.
+    pub(super) fn has_room(&self, width: f32, trail: f32) -> bool {
+        self.filled - self.lead - trail + width <= self.width + FIT_EPSILON
+    }
+
+    /// Add a fragment at the end of the line.
+    pub fn push(&mut self, fragment: InlineFragment) {
+        self.filled += fragment.width();
+        self.fragments.push(fragment);
     }
 }
 
@@ -766,6 +843,11 @@ pub enum InlineFragment {
         style: ComputedStyle,
         node: Option<NodeId>,
     },
+    /// A float or an absolutely positioned block among the inline
+    /// content. It is never put on a line: line breaking places it.
+    OutOfFlow {
+        layout_box: Box<LayoutBox>,
+    },
 }
 
 impl InlineFragment {
@@ -777,6 +859,7 @@ impl InlineFragment {
             InlineFragment::ReplacedInline { width, style, .. } => {
                 *width + super::inline::inline_margins(style).horizontal()
             },
+            InlineFragment::OutOfFlow { .. } => 0.0,
         }
     }
 
@@ -789,6 +872,7 @@ impl InlineFragment {
             InlineFragment::ReplacedInline { height, style, .. } => {
                 *height + super::inline::inline_margins(style).vertical()
             },
+            InlineFragment::OutOfFlow { .. } => 0.0,
         }
     }
 }
@@ -931,7 +1015,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag1, || (0.0, 0.0)));
+        assert!(line.fits(&frag1, || (0.0, 0.0)));
+        line.push(frag1);
         assert_eq!(line.used_width(), 40.0);
 
         let frag2 = InlineFragment::Text {
@@ -942,7 +1027,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag2, || (0.0, 0.0)));
+        assert!(line.fits(&frag2, || (0.0, 0.0)));
+        line.push(frag2);
         assert_eq!(line.used_width(), 80.0);
 
         // This one should not fit (80 + 30 > 100).
@@ -954,7 +1040,7 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(!line.try_add(&frag3, || (0.0, 0.0)));
+        assert!(!line.fits(&frag3, || (0.0, 0.0)));
     }
 
     #[test]
@@ -971,7 +1057,8 @@ mod tests {
             node: None,
             soft_hyphen: false,
         };
-        assert!(line.try_add(&frag, || (0.0, 0.0)));
+        assert!(line.fits(&frag, || (0.0, 0.0)));
+        line.push(frag);
     }
 
     mod prop {

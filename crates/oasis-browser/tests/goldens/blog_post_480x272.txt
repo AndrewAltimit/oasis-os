@@ -88,9 +88,9 @@ draw_text "and ", 146, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "a ", 170, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
 draw_text "factory.", 182, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
 fill_rect 11, 203, 460, 47, Color { r: 244, g: 244, b: 244, a: 255 }
-fill_rect 8, 202, 464, 1, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 471, 202, 1, 49, Color { r: 128, g: 128, b: 128, a: 255 }
-fill_rect 8, 250, 464, 1, Color { r: 128, g: 128, b: 128, a: 255 }
+fill_rect 8, 202, 464, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 471, 202, 1, 49, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 8, 250, 464, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 8, 202, 3, 49, Color { r: 0, g: 153, b: 204, a: 255 }
 set_clip_rect 18, 210, 445, 33
 fill_rect 18, 210, 132, 11, Color { r: 244, g: 244, b: 244, a: 255 }

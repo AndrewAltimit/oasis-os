@@ -60,7 +60,7 @@ pub(crate) use tree_builder::{image_size, make_anonymous_block};
 
 use super::box_model::*;
 use super::flex::layout_flex;
-use super::float::{ClearSide, FIT_EPSILON, FloatContext, FloatSide};
+use super::float::{ClearSide, FIT_EPSILON, FloatContext, FloatSide, LineClamp};
 use super::grid::layout_grid;
 use super::inline::layout_inline;
 use super::intrinsic::{self, PassGuard};
@@ -213,8 +213,11 @@ fn layout_block_in(
             replaced,
             &layout_box.style,
             Some(containing_width),
-            layout_box.sizing.forced_width,
-            layout_box.sizing.forced_height,
+            (
+                layout_box.sizing.forced_width,
+                layout_box.sizing.forced_height,
+            ),
+            replaced_edges(layout_box),
         );
         zero_auto_margins(layout_box);
         layout_box.dimensions.content.width = w;
@@ -232,7 +235,7 @@ fn layout_block_in(
         // one resolves like any block's. It was never set, so
         // `display:flex; height:100px` was 0 px tall.
         if !layout_box.has_auto_height() {
-            calculate_block_height(layout_box, containing_height, None);
+            calculate_block_height(layout_box, containing_height, ContentExtent::default());
         }
     } else if matches!(layout_box.box_type, BoxType::Grid) {
         layout_grid(layout_box, containing_width, measurer);
@@ -241,24 +244,52 @@ fn layout_block_in(
     } else if (layout_box.style.column_count > 0 || layout_box.style.column_width > 0.0)
         && layout_multicol(layout_box, containing_width, measurer)
     {
-        calculate_block_height(layout_box, containing_height, None);
+        calculate_block_height(layout_box, containing_height, ContentExtent::default());
     } else {
         // Plain block flow (also a multicol box that resolves to a
         // single column, e.g. `column-width: 15em` in a 480 px viewport).
         let contained = matches!(flow, Flow::Contained);
-        let mut own_floats = FloatContext::new();
-        let float_bottom = match flow {
+        let extent = match flow {
             Flow::Parent(floats) if !establishes_bfc(&layout_box.style) => {
                 layout_block_children(layout_box, floats, false, measurer);
-                None
+                ContentExtent::default()
             },
-            _ => {
-                layout_block_children(layout_box, &mut own_floats, contained, measurer);
-                own_floats.bottom()
-            },
+            _ => layout_own_flow(layout_box, contained, measurer),
         };
         // 4. Calculate height.
-        calculate_block_height(layout_box, containing_height, float_bottom);
+        calculate_block_height(layout_box, containing_height, extent);
+    }
+}
+
+/// Lay out the children of a box that establishes a block formatting
+/// context, showing no more lines than its `line-clamp` allows.
+#[inline(never)]
+pub(super) fn layout_own_flow(
+    layout_box: &mut LayoutBox,
+    contained: bool,
+    measurer: &dyn TextMeasurer,
+) -> ContentExtent {
+    let mut floats = FloatContext::new();
+    floats.clamp = layout_box.style.clamped_lines().map(LineClamp::new);
+    layout_block_children(layout_box, &mut floats, contained, measurer);
+    if let Some(LineClamp {
+        overflowed: true,
+        ellipsized: false,
+        ..
+    }) = floats.clamp
+    {
+        // The last line shown ended its paragraph, and later blocks turned
+        // out to hold more lines: again, now with an ellipsis there.
+        floats = FloatContext::new();
+        floats.clamp = layout_box.style.clamped_lines().map(|lines| LineClamp {
+            force_ellipsis: true,
+            ..LineClamp::new(lines)
+        });
+        layout_block_children(layout_box, &mut floats, contained, measurer);
+    }
+    ContentExtent {
+        float_bottom: floats.bottom(),
+        clamp_bottom: floats.clamp.filter(|c| c.overflowed).map(|c| c.bottom),
     }
 }
 
@@ -515,7 +546,7 @@ fn layout_table_children(layout_box: &mut LayoutBox, measurer: &dyn TextMeasurer
     // `layout_table` takes the table's own padding and border off the
     // width it is given.
     let result = layout_table(
-        &layout_box.children,
+        std::mem::take(&mut layout_box.children),
         &layout_box.style,
         content_width + super::table::table_edges(&layout_box.style),
         measurer,
@@ -550,12 +581,6 @@ pub(crate) fn is_out_of_flow(layout_box: &LayoutBox) -> bool {
     )
 }
 
-/// Whether a block child takes no height in its parent: floats and
-/// absolutely positioned boxes.
-fn takes_no_space(child: &LayoutBox) -> bool {
-    child.style.float != Float::None || is_out_of_flow(child)
-}
-
 /// Lay out an absolutely positioned box at its static position, the
 /// margin-box corner `(x, y)`: where it stays unless `top` / `left` / ...
 /// move it (`layout::positioning`). An `auto` width shrinks to fit
@@ -585,6 +610,7 @@ pub(crate) fn layout_out_of_flow(
 /// other floats out.
 pub(crate) fn establishes_bfc(style: &ComputedStyle) -> bool {
     style.overflow != Overflow::Visible
+        || style.clamped_lines().is_some()
         || style.column_count > 0
         || style.column_width > 0.0
         || style.float != Float::None
@@ -620,14 +646,8 @@ pub(crate) fn layout_block_children(
 ) {
     // If all children are inline, establish an IFC on the parent. (After
     // an earlier layout they are line fragments, which may be blocks.)
-    let all_inline = parent.inline_source.is_some()
-        || !parent.children.is_empty()
-            && parent
-                .children
-                .iter()
-                .all(|c| !c.is_block_level() && c.style.float == Float::None);
-    if all_inline {
-        layout_inline(parent, Some(floats), measurer);
+    if parent.holds_inline_content() {
+        layout_inline(parent, floats, measurer);
         return;
     }
 
@@ -671,35 +691,10 @@ pub(crate) fn layout_block_children(
         // Handle floated children: position via float context.
         if child.style.float != Float::None {
             layout_block(child, content_width, measurer);
-            let margin_box = child.dimensions.margin_box();
-            let side = match child.style.float {
-                Float::Right => FloatSide::Right,
-                _ => FloatSide::Left,
-            };
             // The float starts where the next line would: below the
             // previous block's bottom margin.
             let top = cursor_y + prev_margin_bottom.max(0.0);
-            let float_box = floats.place_float(
-                side,
-                margin_box.width,
-                margin_box.height,
-                clear_y.map_or(top, |c| top.max(c)),
-                content_x,
-                content_width,
-            );
-            let target_x = float_box.rect.x
-                + child.dimensions.margin.left
-                + child.dimensions.border.left
-                + child.dimensions.padding.left;
-            let target_y = float_box.rect.y
-                + child.dimensions.margin.top
-                + child.dimensions.border.top
-                + child.dimensions.padding.top;
-            let dx = target_x - child.dimensions.content.x;
-            let dy = target_y - child.dimensions.content.y;
-            if dx != 0.0 || dy != 0.0 {
-                offset_descendant(child, dx, dy);
-            }
+            place_float(child, floats, top, content_x, content_width);
             continue;
         }
 
@@ -801,7 +796,7 @@ pub(crate) fn layout_block_children(
                 let is_empty = child.dimensions.content.height == 0.0
                     && child.dimensions.padding.vertical() == 0.0
                     && child.dimensions.border.vertical() == 0.0
-                    && child.children.iter().all(takes_no_space);
+                    && child.children.iter().all(LayoutBox::takes_no_space);
 
                 if is_empty {
                     let self_collapsed = collapse_margins(
@@ -837,15 +832,16 @@ pub(crate) fn layout_block_children(
                 child.dimensions.content.width = content_width;
 
                 // Layout as inline formatting context.
-                layout_inline(child, Some(floats), measurer);
+                layout_inline(child, floats, measurer);
 
                 cursor_y += child.dimensions.content.height;
                 prev_margin_bottom = 0.0;
             },
-            BoxType::Replaced(_) => {
-                // Block-level replaced elements (e.g. <hr>) need to
-                // participate in the block flow. They stretch to the
-                // containing width and advance the cursor.
+            BoxType::Replaced(ref replaced) => {
+                // Block-level replaced elements: `<hr>`, which stretches
+                // to the containing width, and `display: block` images,
+                // controls, ..., which keep their own size.
+                let is_rule = matches!(replaced, ReplacedContent::HorizontalRule);
                 resolve_edge_sizes(child, content_width);
                 let pad_h = child.dimensions.padding.horizontal();
                 let bdr_h = child.dimensions.border.horizontal();
@@ -866,6 +862,20 @@ pub(crate) fn layout_block_children(
                 let mut border_top = cursor_y + collapsed;
                 if let Some(clear_y) = clear_y {
                     border_top = border_top.max(clear_y);
+                }
+                if !is_rule {
+                    place_replaced_block(
+                        child,
+                        floats,
+                        border_top,
+                        content_x,
+                        content_width,
+                        measurer,
+                    );
+                    let bb = child.dimensions.border_box();
+                    cursor_y = bb.y + bb.height;
+                    prev_margin_bottom = child.dimensions.margin.bottom;
+                    continue;
                 }
                 // A rule stretches between the margins or the floats
                 // beside it, whichever are closer.
@@ -901,23 +911,9 @@ pub(crate) fn layout_block_children(
                 // Height: use explicit CSS height or intrinsic height.
                 let h = match child.style.height {
                     Dimension::Px(h) => h,
-                    _ => {
-                        // CSS aspect-ratio on replaced elements.
-                        if let Some(ratio) = child.style.aspect_ratio
-                            && ratio > 0.0
-                        {
-                            w / ratio
-                        } else if let BoxType::Replaced(ref rc) = child.box_type {
-                            match rc {
-                                ReplacedContent::HorizontalRule => 2.0,
-                                ReplacedContent::Image { height, .. } => *height as f32,
-                                ReplacedContent::Svg { element } => element.height,
-                                ReplacedContent::Canvas { state } => state.borrow().height as f32,
-                                _ => 0.0,
-                            }
-                        } else {
-                            0.0
-                        }
+                    _ => match child.style.aspect_ratio {
+                        Some(ratio) if ratio > 0.0 => w / ratio,
+                        _ => 2.0,
                     },
                 };
                 child.dimensions.content.height = h;
@@ -955,6 +951,97 @@ pub(crate) fn layout_block_children(
     }
 }
 
+/// Place a float, already laid out, in its formatting context at or
+/// below `top` in the containing block at `left`, `width` wide.
+pub(crate) fn place_float(
+    b: &mut LayoutBox,
+    floats: &mut FloatContext,
+    top: f32,
+    left: f32,
+    width: f32,
+) {
+    let margin_box = b.dimensions.margin_box();
+    let side = match b.style.float {
+        Float::Right => FloatSide::Right,
+        _ => FloatSide::Left,
+    };
+    let top = ClearSide::of(b.style.clear).map_or(top, |side| top.max(floats.clear_y(side)));
+    let rect = floats
+        .place_float(side, margin_box.width, margin_box.height, top, left, width)
+        .rect;
+    let (dx, dy) = (rect.x - margin_box.x, rect.y - margin_box.y);
+    if dx != 0.0 || dy != 0.0 {
+        offset_descendant(b, dx, dy);
+    }
+}
+
+/// Horizontal and vertical padding and border of a box, once resolved.
+fn replaced_edges(b: &LayoutBox) -> (f32, f32) {
+    let d = &b.dimensions;
+    (
+        d.padding.horizontal() + d.border.horizontal(),
+        d.padding.vertical() + d.border.vertical(),
+    )
+}
+
+fn is_form_control(content: &ReplacedContent) -> bool {
+    matches!(
+        content,
+        ReplacedContent::TextInput { .. }
+            | ReplacedContent::TextArea { .. }
+            | ReplacedContent::SelectBox { .. }
+            | ReplacedContent::SubmitButton { .. }
+            | ReplacedContent::Checkbox { .. }
+            | ReplacedContent::RadioButton { .. }
+    )
+}
+
+/// Size a block-level image, control, ... (its edges must be resolved)
+/// and place its border box at or below `border_top`, beside the floats.
+#[inline(never)]
+fn place_replaced_block(
+    child: &mut LayoutBox,
+    floats: &FloatContext,
+    border_top: f32,
+    content_x: f32,
+    content_width: f32,
+    measurer: &dyn TextMeasurer,
+) {
+    let BoxType::Replaced(replaced) = &child.box_type else {
+        return;
+    };
+    let edges = replaced_edges(child);
+    let (mut w, mut h) = super::inline::replaced_used_size(
+        replaced,
+        &child.style,
+        Some(content_width),
+        (None, None),
+        edges,
+    );
+    if is_form_control(replaced) {
+        // A control draws its own frame and insets its text by itself:
+        // the box is all content.
+        w += edges.0;
+        h += edges.1;
+        child.dimensions.padding = EdgeSizes::default();
+        child.dimensions.border = EdgeSizes::default();
+    }
+    child.dimensions.content.width = w;
+    child.dimensions.content.height = h;
+    share_auto_margins(child, content_width);
+    let slot = slot_beside_floats(
+        child,
+        floats,
+        border_top,
+        content_x,
+        content_width,
+        measurer,
+    );
+    let d = &mut child.dimensions;
+    d.content.x = slot.left + d.border.left + d.padding.left;
+    d.content.y = slot.y + d.border.top + d.padding.top;
+}
+
 /// Where a block goes: its border box's top left corner, and the
 /// containing width it is laid out for.
 struct Slot {
@@ -985,7 +1072,9 @@ fn slot_beside_floats(
     // the free space when it is auto.)
     let margin = child.dimensions.margin;
     let edges = child.dimensions.padding.horizontal() + child.dimensions.border.horizontal();
-    let auto_width = child.style.width == Dimension::Auto && child.sizing.forced_width.is_none();
+    let auto_width = child.style.width == Dimension::Auto
+        && child.sizing.forced_width.is_none()
+        && !matches!(child.box_type, BoxType::Replaced(_));
     let needed = if !auto_width {
         child.dimensions.content.width + edges
     } else if matches!(child.box_type, BoxType::TableWrapper) {
@@ -1026,17 +1115,26 @@ fn slot_beside_floats(
     }
 }
 
+/// What bounds the content of a box that establishes a block formatting
+/// context, besides its in-flow children.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ContentExtent {
+    /// Lowest edge of the floats inside, which the box contains.
+    pub float_bottom: Option<f32>,
+    /// Where a `line-clamp` cut the content off.
+    pub clamp_bottom: Option<f32>,
+}
+
 /// Calculate the height of a block-level box.
 ///
 /// If `height` is explicit, use it. Otherwise, height is the distance
 /// from the top of the content area to the bottom of the last child's
 /// margin box. Percentage heights resolve against `containing_height`
-/// when available. `float_bottom` is the lowest edge of the floats a
-/// box that establishes a BFC contains.
+/// when available. `extent` is that of a box that establishes a BFC.
 pub(crate) fn calculate_block_height(
     layout_box: &mut LayoutBox,
     containing_height: Option<f32>,
-    float_bottom: Option<f32>,
+    extent: ContentExtent,
 ) {
     let is_border_box = layout_box.style.box_sizing == BoxSizing::BorderBox;
     let pad_v = layout_box.dimensions.padding.vertical();
@@ -1065,7 +1163,7 @@ pub(crate) fn calculate_block_height(
                     layout_box.dimensions.content.height = content_h;
                 } else {
                     // No definite containing height: treat as auto (CSS spec).
-                    calculate_auto_height(layout_box, float_bottom);
+                    calculate_auto_height(layout_box, extent);
                 }
             },
             Dimension::Auto
@@ -1092,7 +1190,7 @@ pub(crate) fn calculate_block_height(
                     };
                     layout_box.dimensions.content.height = content_h;
                 } else {
-                    calculate_auto_height(layout_box, float_bottom);
+                    calculate_auto_height(layout_box, extent);
                 }
             },
         }
@@ -1109,14 +1207,16 @@ pub(crate) fn calculate_block_height(
 }
 
 /// Compute auto height from the space the in-flow children occupy.
-/// Floats stick out of the box unless it establishes a BFC: then
-/// `float_bottom` is their lowest edge.
-pub(crate) fn calculate_auto_height(layout_box: &mut LayoutBox, float_bottom: Option<f32>) {
+/// Floats stick out of the box unless it establishes a BFC: then `extent`
+/// has their lowest edge.
+pub(crate) fn calculate_auto_height(layout_box: &mut LayoutBox, extent: ContentExtent) {
     let content_top = layout_box.dimensions.content.y;
-    let mut bottom = float_bottom.map_or(content_top, |b| b.max(content_top));
+    let mut bottom = extent
+        .float_bottom
+        .map_or(content_top, |b| b.max(content_top));
 
     for child in &layout_box.children {
-        if takes_no_space(child) {
+        if child.takes_no_space() {
             continue;
         }
         let child_mb = child.dimensions.margin_box();
@@ -1126,6 +1226,9 @@ pub(crate) fn calculate_auto_height(layout_box: &mut LayoutBox, float_bottom: Op
         }
     }
 
+    if let Some(clamp_bottom) = extent.clamp_bottom {
+        bottom = bottom.min(clamp_bottom);
+    }
     layout_box.dimensions.content.height = (bottom - content_top).max(0.0);
 }
 

@@ -1,5 +1,5 @@
 # viewport 480x272
-fill_rect 0, 0, 480, 308, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 480, 272, Color { r: 255, g: 255, b: 255, a: 255 }
 set_clip_rect 0, 0, 480, 272
 draw_text "Gmail", 225, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
 draw_text "Images", 270, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }

@@ -1,7 +1,5 @@
-//! Shared 2D affine transform matrix.
-//!
-//! Provides [`AffineTransform2D`] — a reusable struct for composing
-//! CSS transforms, SVG transform attributes, and hit-test inversions.
+//! Transform matrices: [`AffineTransform2D`] for the SVG `transform`
+//! attribute, [`Matrix3d`] for CSS transforms.
 
 use crate::css::values::TransformFunction;
 
@@ -92,68 +90,6 @@ impl AffineTransform2D {
             self.b * x + self.d * y + self.f,
         )
     }
-
-    /// Compute the inverse matrix. Returns `None` if singular.
-    pub fn inverse(&self) -> Option<Self> {
-        let det = self.a * self.d - self.b * self.c;
-        if det.abs() < 1e-10 {
-            return None;
-        }
-        let inv_det = 1.0 / det;
-        Some(Self {
-            a: self.d * inv_det,
-            b: -self.b * inv_det,
-            c: -self.c * inv_det,
-            d: self.a * inv_det,
-            e: (self.c * self.f - self.d * self.e) * inv_det,
-            f: (self.b * self.e - self.a * self.f) * inv_det,
-        })
-    }
-
-    /// Returns `true` if this transform is a pure translation (no
-    /// rotation, scale, or skew). Used as a fast path — when true
-    /// the existing offset-only paint code can run unchanged.
-    pub fn is_translation_only(&self) -> bool {
-        (self.a - 1.0).abs() < 1e-6
-            && self.b.abs() < 1e-6
-            && self.c.abs() < 1e-6
-            && (self.d - 1.0).abs() < 1e-6
-    }
-
-    /// Build an affine matrix from a list of CSS `TransformFunction`s,
-    /// applying them around the given transform-origin point.
-    ///
-    /// 3D transform functions (`rotateX`, `translate3d`, `perspective`,
-    /// etc.) are evaluated in 4×4 space via [`Matrix3d`] and then
-    /// flattened orthographically — the Z column/row is dropped so
-    /// `rotateX(60deg)` becomes a vertical squash, `rotateY(60deg)` a
-    /// horizontal squash, etc. True perspective projection is a
-    /// follow-up; until it lands, `perspective()` and `perspective`
-    /// container properties only affect backface-visibility culling.
-    pub fn from_css_transforms(
-        transforms: &[TransformFunction],
-        origin_x: f32,
-        origin_y: f32,
-    ) -> Self {
-        if transforms.is_empty() {
-            return Self::identity();
-        }
-        Matrix3d::from_css_transforms_3d(transforms, origin_x, origin_y, 0.0).flatten_to_affine()
-    }
-
-    /// Transform 4 corners of a rectangle into a quadrilateral.
-    pub fn transform_rect_to_quad(&self, x: f32, y: f32, w: f32, h: f32) -> [(i32, i32); 4] {
-        let (x0, y0) = self.apply(x, y);
-        let (x1, y1) = self.apply(x + w, y);
-        let (x2, y2) = self.apply(x + w, y + h);
-        let (x3, y3) = self.apply(x, y + h);
-        [
-            (x0 as i32, y0 as i32),
-            (x1 as i32, y1 as i32),
-            (x2 as i32, y2 as i32),
-            (x3 as i32, y3 as i32),
-        ]
-    }
 }
 
 // -------------------------------------------------------------------
@@ -166,11 +102,8 @@ impl AffineTransform2D {
 /// `m[0..4]` is column 0, `m[4..8]` is column 1, etc. Reading as a
 /// mathematical matrix `M[row][col]` corresponds to `m[row + 4*col]`.
 ///
-/// Used to compose CSS 3D transforms (`rotateX`, `translate3d`,
-/// `perspective`, `matrix3d`, …) before flattening to a 2D affine for
-/// paint. A full perspective-correct paint path is a follow-up — for
-/// now we evaluate the 3D pipeline so the math is correct, then drop
-/// the Z column/row at the end.
+/// Used to compose CSS transforms; painting and hit testing drop the
+/// depth at the end (`paint::projected::Projection`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Matrix3d {
     pub m: [f32; 16],
@@ -322,37 +255,17 @@ impl Matrix3d {
         }
     }
 
-    /// Drop the Z column/row to produce a 2D affine. This is an
-    /// orthographic projection — `rotateX(deg)` becomes
-    /// `scale(1, cos(deg))`, etc. True perspective projection is a
-    /// follow-up.
-    pub fn flatten_to_affine(&self) -> AffineTransform2D {
-        let m = &self.m;
-        // Apply the perspective divide using the homogeneous w from
-        // (0,0,0) so that `perspective(d)` followed by a translation
-        // doesn't silently shift the origin off-screen during the
-        // flatten. For a pure-affine matrix w=1 and this is a no-op.
-        let w0 = m[15];
-        let inv_w = if w0.abs() < 1e-6 { 1.0 } else { 1.0 / w0 };
-        AffineTransform2D {
-            a: m[0] * inv_w,
-            b: m[1] * inv_w,
-            c: m[4] * inv_w,
-            d: m[5] * inv_w,
-            e: m[12] * inv_w,
-            f: m[13] * inv_w,
-        }
-    }
-
     /// Build a `Matrix3d` from a list of CSS `TransformFunction`s,
     /// pre/post-translated by the given 3D transform-origin point.
     /// Pass `origin_z = 0.0` for the common case where
-    /// `transform-origin` has no third component.
+    /// `transform-origin` has no third component. Percentages refer to
+    /// `size`, the element's border box.
     pub fn from_css_transforms_3d(
         transforms: &[TransformFunction],
         origin_x: f32,
         origin_y: f32,
         origin_z: f32,
+        size: (f32, f32),
     ) -> Self {
         let pre = Self::translate(-origin_x, -origin_y, -origin_z);
         let post = Self::translate(origin_x, origin_y, origin_z);
@@ -360,6 +273,9 @@ impl Matrix3d {
         for tf in transforms {
             let step = match *tf {
                 TransformFunction::Translate(tx, ty) => Self::translate(tx, ty, 0.0),
+                TransformFunction::TranslatePercent(x, y) => {
+                    Self::translate(x * size.0, y * size.1, 0.0)
+                },
                 TransformFunction::Scale(sx, sy) => Self::scale(sx, sy, 1.0),
                 TransformFunction::Rotate(deg) => Self::rotate_z(deg),
                 TransformFunction::Skew(ax, ay) => {
@@ -385,56 +301,6 @@ impl Matrix3d {
             m = m.multiply(&step);
         }
         post.multiply(&m).multiply(&pre)
-    }
-
-    /// Project four screen-space corners of a rectangle through this
-    /// matrix and return the best-fit 2D affine that maps the
-    /// original rectangle to the projected quad.
-    ///
-    /// The affine is exact for the top-left, top-right, and
-    /// bottom-left corners; the bottom-right is approximated as the
-    /// parallelogram completion `p1 + p2 - p0`. With pure rotations
-    /// (no perspective divide) this is exact for all four corners;
-    /// with perspective, the bottom-right deviates from the true
-    /// trapezoid by at most a few pixels for typical
-    /// `perspective: 800px` pages.
-    ///
-    /// Inputs are in screen space. The returned affine is also in
-    /// screen space — applying it to `(sx, sy)` reproduces the
-    /// projected top-left, etc. This makes it a drop-in replacement
-    /// for [`AffineTransform2D::transform_rect_to_quad`] in the
-    /// existing paint pipeline.
-    pub fn project_screen_rect_affine(
-        &self,
-        sx: f32,
-        sy: f32,
-        w: f32,
-        h: f32,
-    ) -> AffineTransform2D {
-        let p0 = self.apply_point_3d(sx, sy, 0.0);
-        let p1 = self.apply_point_3d(sx + w, sy, 0.0);
-        let p2 = self.apply_point_3d(sx, sy + h, 0.0);
-        let inv_w = if w.abs() < 1e-6 { 0.0 } else { 1.0 / w };
-        let inv_h = if h.abs() < 1e-6 { 0.0 } else { 1.0 / h };
-        let a = (p1.0 - p0.0) * inv_w;
-        let b = (p1.1 - p0.1) * inv_w;
-        let c = (p2.0 - p0.0) * inv_h;
-        let d = (p2.1 - p0.1) * inv_h;
-        let e = p0.0 - a * sx - c * sy;
-        let f = p0.1 - b * sx - d * sy;
-        AffineTransform2D { a, b, c, d, e, f }
-    }
-
-    /// Returns the surface-normal Z component of the transformed
-    /// front-face triangle `(0,0,0) → (w,0,0) → (0,h,0)`. Negative
-    /// values mean the face has rotated away from the viewer.
-    pub fn front_face_normal_z(&self, w: f32, h: f32) -> f32 {
-        let p0 = self.apply_point_3d(0.0, 0.0, 0.0);
-        let p1 = self.apply_point_3d(w, 0.0, 0.0);
-        let p2 = self.apply_point_3d(0.0, h, 0.0);
-        let v1 = (p1.0 - p0.0, p1.1 - p0.1, p1.2 - p0.2);
-        let v2 = (p2.0 - p0.0, p2.1 - p0.1, p2.2 - p0.2);
-        v1.0 * v2.1 - v1.1 * v2.0
     }
 }
 
@@ -553,42 +419,6 @@ mod tests {
     use crate::css::values::TransformFunction;
 
     #[test]
-    fn identity_is_no_op() {
-        let m = AffineTransform2D::identity();
-        let (x, y) = m.apply(10.0, 20.0);
-        assert!((x - 10.0).abs() < 1e-6);
-        assert!((y - 20.0).abs() < 1e-6);
-        assert!(m.is_translation_only());
-    }
-
-    #[test]
-    fn translate_moves_point() {
-        let m = AffineTransform2D::translate(5.0, -3.0);
-        let (x, y) = m.apply(10.0, 20.0);
-        assert!((x - 15.0).abs() < 1e-6);
-        assert!((y - 17.0).abs() < 1e-6);
-        assert!(m.is_translation_only());
-    }
-
-    #[test]
-    fn scale_stretches_point() {
-        let m = AffineTransform2D::scale(2.0, 3.0);
-        let (x, y) = m.apply(10.0, 20.0);
-        assert!((x - 20.0).abs() < 1e-6);
-        assert!((y - 60.0).abs() < 1e-6);
-        assert!(!m.is_translation_only());
-    }
-
-    #[test]
-    fn rotate_90_degrees() {
-        let m = AffineTransform2D::rotate(90.0);
-        let (x, y) = m.apply(10.0, 0.0);
-        assert!(x.abs() < 1e-4);
-        assert!((y - 10.0).abs() < 1e-4);
-        assert!(!m.is_translation_only());
-    }
-
-    #[test]
     fn multiply_composes() {
         let t = AffineTransform2D::translate(10.0, 0.0);
         let s = AffineTransform2D::scale(2.0, 2.0);
@@ -597,61 +427,6 @@ mod tests {
         // translate first, then scale applied to: (2*5 + 10, 0)
         assert!((x - 20.0).abs() < 1e-4);
         assert!(y.abs() < 1e-4);
-    }
-
-    #[test]
-    fn inverse_roundtrip() {
-        let m = AffineTransform2D::translate(10.0, 5.0)
-            .multiply(&AffineTransform2D::rotate(30.0))
-            .multiply(&AffineTransform2D::scale(2.0, 1.5));
-        let inv = m.inverse().expect("non-singular");
-        let composed = m.multiply(&inv);
-        assert!(
-            composed.is_translation_only() || {
-                // Check it's close to identity
-                (composed.a - 1.0).abs() < 1e-4
-                    && composed.b.abs() < 1e-4
-                    && composed.c.abs() < 1e-4
-                    && (composed.d - 1.0).abs() < 1e-4
-                    && composed.e.abs() < 1e-3
-                    && composed.f.abs() < 1e-3
-            }
-        );
-    }
-
-    #[test]
-    fn from_css_translate_only_is_translation() {
-        let transforms = vec![TransformFunction::Translate(10.0, 20.0)];
-        let m = AffineTransform2D::from_css_transforms(&transforms, 50.0, 25.0);
-        assert!(m.is_translation_only());
-        // The translation should be exactly (10, 20) relative to base.
-        assert!((m.e - 10.0).abs() < 1e-4);
-        assert!((m.f - 20.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn from_css_rotate_is_not_translation() {
-        let transforms = vec![TransformFunction::Rotate(45.0)];
-        let m = AffineTransform2D::from_css_transforms(&transforms, 50.0, 25.0);
-        assert!(!m.is_translation_only());
-    }
-
-    #[test]
-    fn from_css_empty_is_identity() {
-        let m = AffineTransform2D::from_css_transforms(&[], 50.0, 25.0);
-        assert!(m.is_translation_only());
-        assert!(m.e.abs() < 1e-6);
-        assert!(m.f.abs() < 1e-6);
-    }
-
-    #[test]
-    fn transform_rect_to_quad_identity() {
-        let m = AffineTransform2D::identity();
-        let quad = m.transform_rect_to_quad(10.0, 20.0, 100.0, 50.0);
-        assert_eq!(quad[0], (10, 20));
-        assert_eq!(quad[1], (110, 20));
-        assert_eq!(quad[2], (110, 70));
-        assert_eq!(quad[3], (10, 70));
     }
 
     #[test]
@@ -753,21 +528,9 @@ mod tests {
     }
 
     #[test]
-    fn flatten_to_affine_drops_z_component() {
-        // rotateX(60deg) flattened orthographically should compress
-        // the Y axis by cos(60deg) = 0.5 and leave X alone.
-        let m = Matrix3d::rotate_x(60.0);
-        let a = m.flatten_to_affine();
-        assert!((a.a - 1.0).abs() < 1e-5); // X scale
-        assert!((a.d - 0.5).abs() < 1e-4); // Y scale = cos(60)
-        assert!(a.b.abs() < 1e-5);
-        assert!(a.c.abs() < 1e-5);
-    }
-
-    #[test]
     fn from_css_transforms_3d_translate3d() {
         let transforms = vec![TransformFunction::Translate3d(10.0, 20.0, 30.0)];
-        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0);
+        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0, (0.0, 0.0));
         let (x, y, z) = m.apply_point_3d(0.0, 0.0, 0.0);
         assert!((x - 10.0).abs() < 1e-5);
         assert!((y - 20.0).abs() < 1e-5);
@@ -779,34 +542,13 @@ mod tests {
         // rotateX around the box center (origin = (50, 25)) should
         // leave the center point fixed and flip the top/bottom Y.
         let transforms = vec![TransformFunction::RotateX(180.0)];
-        let m = Matrix3d::from_css_transforms_3d(&transforms, 50.0, 25.0, 0.0);
+        let m = Matrix3d::from_css_transforms_3d(&transforms, 50.0, 25.0, 0.0, (0.0, 0.0));
         let center = m.apply_point_3d(50.0, 25.0, 0.0);
         assert!((center.0 - 50.0).abs() < 1e-4);
         assert!((center.1 - 25.0).abs() < 1e-4);
         let top = m.apply_point_3d(50.0, 0.0, 0.0);
         // top of the box (y=0) rotates to the bottom (y=50).
         assert!((top.1 - 50.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn front_face_normal_z_positive_for_identity() {
-        let m = Matrix3d::identity();
-        assert!(m.front_face_normal_z(100.0, 50.0) > 0.0);
-    }
-
-    #[test]
-    fn front_face_normal_z_negative_when_flipped_180() {
-        let m = Matrix3d::rotate_y(180.0);
-        assert!(m.front_face_normal_z(100.0, 50.0) < 0.0);
-    }
-
-    #[test]
-    fn front_face_normal_z_positive_at_60_degrees() {
-        // 60° still shows the front face; 120° has flipped past edge-on.
-        let m60 = Matrix3d::rotate_y(60.0);
-        let m120 = Matrix3d::rotate_y(120.0);
-        assert!(m60.front_face_normal_z(100.0, 50.0) > 0.0);
-        assert!(m120.front_face_normal_z(100.0, 50.0) < 0.0);
     }
 
     #[test]
@@ -823,7 +565,7 @@ mod tests {
             TransformFunction::Translate(100.0, 0.0),
             TransformFunction::Rotate(90.0),
         ];
-        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0);
+        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0, (0.0, 0.0));
         let (x, y, _) = m.apply_point_3d(10.0, 0.0, 0.0);
         assert!((x - 100.0).abs() < 1e-4, "x = {x}");
         assert!((y - 10.0).abs() < 1e-4, "y = {y}");
@@ -845,7 +587,7 @@ mod tests {
             TransformFunction::Scale(2.0, 2.0),
             TransformFunction::Translate(50.0, 0.0),
         ];
-        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0);
+        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 0.0, (0.0, 0.0));
         let (x, y, _) = m.apply_point_3d(0.0, 0.0, 0.0);
         assert!((x - 200.0).abs() < 1e-4, "x = {x}");
         assert!(y.abs() < 1e-4);
@@ -857,7 +599,7 @@ mod tests {
         // (0, 0, 50) fixed (it's on the rotation axis), and flip the
         // point (0, 0, 0) to (0, 0, 100).
         let transforms = vec![TransformFunction::RotateY(180.0)];
-        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 50.0);
+        let m = Matrix3d::from_css_transforms_3d(&transforms, 0.0, 0.0, 50.0, (0.0, 0.0));
         let pivot = m.apply_point_3d(0.0, 0.0, 50.0);
         assert!(pivot.0.abs() < 1e-4);
         assert!(pivot.2 - 50.0 < 1e-4);
@@ -897,29 +639,6 @@ mod tests {
     }
 
     #[test]
-    fn project_screen_rect_affine_round_trips_three_corners() {
-        // For a pure rotateZ around the box centre (no perspective),
-        // project_screen_rect_affine should produce an affine that
-        // exactly maps three corners.
-        let cox = 100.0;
-        let coy = 50.0;
-        let m = Matrix3d::translate(cox, coy, 0.0)
-            .multiply(&Matrix3d::rotate_z(90.0))
-            .multiply(&Matrix3d::translate(-cox, -coy, 0.0));
-        let a = m.project_screen_rect_affine(50.0, 0.0, 100.0, 100.0);
-        // Apply the affine to the original screen corners — should
-        // match the matrix's projected output.
-        let (x0, y0) = a.apply(50.0, 0.0);
-        let m_p0 = m.apply_point_3d(50.0, 0.0, 0.0);
-        assert!((x0 - m_p0.0).abs() < 1e-3);
-        assert!((y0 - m_p0.1).abs() < 1e-3);
-        let (x1, y1) = a.apply(150.0, 0.0);
-        let m_p1 = m.apply_point_3d(150.0, 0.0, 0.0);
-        assert!((x1 - m_p1.0).abs() < 1e-3);
-        assert!((y1 - m_p1.1).abs() < 1e-3);
-    }
-
-    #[test]
     fn perspective_identity_when_distance_is_huge() {
         // perspective(infinity) should approach an orthographic
         // projection. Compare a small perspective contribution against
@@ -937,18 +656,6 @@ mod tests {
         let b = m_ortho.apply_point_3d(150.0, 100.0, 0.0);
         assert!((a.0 - b.0).abs() < 0.5, "x diverged: {a:?} vs {b:?}");
         assert!((a.1 - b.1).abs() < 0.5);
-    }
-
-    #[test]
-    fn from_css_transforms_2d_path_unchanged_by_3d_pipeline() {
-        // The 2D affine from from_css_transforms must still be exactly
-        // a translation when only translate() is in the list — the
-        // is_translation_only fast path in paint depends on this.
-        let transforms = vec![TransformFunction::Translate(10.0, 20.0)];
-        let m = AffineTransform2D::from_css_transforms(&transforms, 50.0, 25.0);
-        assert!(m.is_translation_only());
-        assert!((m.e - 10.0).abs() < 1e-4);
-        assert!((m.f - 20.0).abs() < 1e-4);
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn parse_property_value(property: &str, tokens: &[CssToken]) -> CssValue {
     // Grid track lists and placements need `repeat()` / `minmax()`
     // nesting and the `/` separator, which the generic value-list
     // parser drops. Keep them as raw text for the grid parsers.
-    if is_raw_text_grid_property(&prop_lower) {
+    if is_raw_text_grid_property(&prop_lower) || is_function_list_property(&prop_lower) {
         return CssValue::Keyword(tokens_to_css_text(tokens));
     }
 
@@ -258,6 +258,21 @@ fn is_raw_text_grid_property(prop: &str) -> bool {
             | "grid-row-start"
             | "grid-row-end"
             | "grid-area"
+    )
+}
+
+/// Properties whose value is one or more functions the generic value-list
+/// parser does not know: it would drop their arguments. Their parsers
+/// (`values/apply/parsers.rs`) read the raw text.
+fn is_function_list_property(prop: &str) -> bool {
+    matches!(
+        prop,
+        "transform"
+            | "filter"
+            | "backdrop-filter"
+            | "-webkit-backdrop-filter"
+            | "clip-path"
+            | "-webkit-clip-path"
     )
 }
 

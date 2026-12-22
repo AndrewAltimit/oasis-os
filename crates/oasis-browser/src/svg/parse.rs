@@ -2,6 +2,7 @@
 //! attributes, inheritance from `<g>`, and colour / length parsing.
 
 use super::*;
+use crate::css::values::ComputedStyle;
 use crate::html::dom::ElementData;
 
 /// Parse SVG `transform` attribute into an affine matrix.
@@ -81,7 +82,7 @@ pub fn parse_svg(doc: &Document, svg_node: NodeId) -> Option<SvgElement> {
 pub fn parse_svg_with_styles(
     doc: &Document,
     svg_node: NodeId,
-    styles: &[Option<crate::css::values::ComputedStyle>],
+    styles: &[Option<ComputedStyle>],
 ) -> Option<SvgElement> {
     let elem = doc.element(svg_node)?;
     if elem.tag.as_str() != "svg" {
@@ -105,11 +106,20 @@ pub fn parse_svg_with_styles(
 
     // Parse <defs> first so gradient/pattern references are available.
     let mut defs = SvgDefs::default();
-    parse_defs(doc, svg_node, &mut defs);
+    parse_defs(doc, svg_node, &mut defs, styles);
 
     let mut shapes = Vec::new();
     let parent_xf = AffineTransform::identity();
-    let inherited = InheritedAttrs::default();
+    // Icons put `fill="none" stroke="currentColor"` on the `<svg>` itself.
+    // (Its opacity is that of the whole box, applied when it is painted.)
+    let inherited = InheritedAttrs {
+        opacity: None,
+        ..merge_inherited(
+            elem,
+            &InheritedAttrs::default(),
+            current_color(styles, svg_node),
+        )
+    };
     parse_children(doc, svg_node, &parent_xf, &inherited, &mut shapes, styles);
 
     Some(SvgElement {
@@ -129,7 +139,7 @@ pub(super) fn parse_children(
     parent_xf: &AffineTransform,
     inherited: &InheritedAttrs,
     shapes: &mut Vec<SvgShape>,
-    styles: &[Option<crate::css::values::ComputedStyle>],
+    styles: &[Option<ComputedStyle>],
 ) {
     let children = doc.get(parent_id).children.clone();
     for &child_id in &children {
@@ -166,7 +176,14 @@ pub(super) fn parse_children(
             // read animated opacity from ComputedStyle.
             let merged = merge_inherited_with_styles(elem, inherited, child_id, styles);
             parse_children(doc, child_id, &composed, &merged, shapes, styles);
-        } else if let Some(mut shape) = parse_shape_inner(doc, child_id, elem, tag, inherited) {
+        } else if let Some(mut shape) = parse_shape_inner(
+            doc,
+            child_id,
+            elem,
+            tag,
+            inherited,
+            current_color(styles, child_id),
+        ) {
             // Apply composed transform to the shape.
             let identity = AffineTransform::identity();
             let needs_xf = composed.a != identity.a
@@ -192,9 +209,9 @@ pub(super) fn merge_inherited_with_styles(
     elem: &ElementData,
     parent: &InheritedAttrs,
     node_id: NodeId,
-    styles: &[Option<crate::css::values::ComputedStyle>],
+    styles: &[Option<ComputedStyle>],
 ) -> InheritedAttrs {
-    let mut merged = merge_inherited(elem, parent);
+    let mut merged = merge_inherited(elem, parent, current_color(styles, node_id));
     // Override opacity from ComputedStyle when available. The computed
     // value carries the cascade result and any active CSS animation
     // override, including fade-ins that end at `opacity: 1.0`. Applying
@@ -208,15 +225,20 @@ pub(super) fn merge_inherited_with_styles(
 
 /// Merge a `<g>` element's presentation attributes with inherited context.
 /// Child attributes override parent; absent attributes fall through.
-pub(super) fn merge_inherited(elem: &ElementData, parent: &InheritedAttrs) -> InheritedAttrs {
+/// `current` is the element's CSS `color`.
+pub(super) fn merge_inherited(
+    elem: &ElementData,
+    parent: &InheritedAttrs,
+    current: Color,
+) -> InheritedAttrs {
     InheritedAttrs {
         fill: elem
             .get_attribute("fill")
-            .map(parse_svg_paint)
+            .map(|v| parse_svg_paint(v, current))
             .or_else(|| parent.fill.clone()),
         stroke: elem
             .get_attribute("stroke")
-            .map(parse_svg_paint)
+            .map(|v| parse_svg_paint(v, current))
             .or_else(|| parent.stroke.clone()),
         stroke_width: elem
             .get_attribute("stroke-width")
@@ -254,19 +276,29 @@ pub(super) fn merge_inherited(elem: &ElementData, parent: &InheritedAttrs) -> In
 // -------------------------------------------------------------------
 
 /// Parse `<defs>` children from the SVG root and populate gradient/pattern maps.
-pub(super) fn parse_defs(doc: &Document, svg_node: NodeId, defs: &mut SvgDefs) {
+pub(super) fn parse_defs(
+    doc: &Document,
+    svg_node: NodeId,
+    defs: &mut SvgDefs,
+    styles: &[Option<ComputedStyle>],
+) {
     let children = doc.get(svg_node).children.clone();
     for &child_id in &children {
         let Some(elem) = doc.element(child_id) else {
             continue;
         };
         if elem.tag.as_str() == "defs" {
-            parse_defs_children(doc, child_id, defs);
+            parse_defs_children(doc, child_id, defs, styles);
         }
     }
 }
 
-pub(super) fn parse_defs_children(doc: &Document, defs_node: NodeId, defs: &mut SvgDefs) {
+pub(super) fn parse_defs_children(
+    doc: &Document,
+    defs_node: NodeId,
+    defs: &mut SvgDefs,
+    styles: &[Option<ComputedStyle>],
+) {
     let children = doc.get(defs_node).children.clone();
     for &child_id in &children {
         let Some(elem) = doc.element(child_id) else {
@@ -287,7 +319,7 @@ pub(super) fn parse_defs_children(doc: &Document, defs_node: NodeId, defs: &mut 
                 let y1 = attr_f32_or(elem, "y1", 0.0);
                 let x2 = attr_f32_or(elem, "x2", 1.0);
                 let y2 = attr_f32_or(elem, "y2", 0.0);
-                let stops = parse_gradient_stops(doc, child_id);
+                let stops = parse_gradient_stops(doc, child_id, styles);
                 defs.gradients.insert(
                     id,
                     SvgGradientDef::Linear {
@@ -307,7 +339,7 @@ pub(super) fn parse_defs_children(doc: &Document, defs_node: NodeId, defs: &mut 
                 let cx = attr_f32_or(elem, "cx", if user_space { 0.0 } else { 0.5 });
                 let cy = attr_f32_or(elem, "cy", if user_space { 0.0 } else { 0.5 });
                 let r = attr_f32_or(elem, "r", if user_space { 0.0 } else { 0.5 });
-                let stops = parse_gradient_stops(doc, child_id);
+                let stops = parse_gradient_stops(doc, child_id, styles);
                 defs.gradients.insert(
                     id,
                     SvgGradientDef::Radial {
@@ -325,7 +357,7 @@ pub(super) fn parse_defs_children(doc: &Document, defs_node: NodeId, defs: &mut 
                 let mut shapes = Vec::new();
                 let xf = AffineTransform::identity();
                 let inh = InheritedAttrs::default();
-                parse_children(doc, child_id, &xf, &inh, &mut shapes, &[]);
+                parse_children(doc, child_id, &xf, &inh, &mut shapes, styles);
                 defs.patterns.insert(
                     id,
                     SvgPatternDef {
@@ -341,7 +373,11 @@ pub(super) fn parse_defs_children(doc: &Document, defs_node: NodeId, defs: &mut 
 }
 
 /// Parse `<stop>` children of a gradient element.
-pub(super) fn parse_gradient_stops(doc: &Document, grad_node: NodeId) -> Vec<SvgGradientStop> {
+pub(super) fn parse_gradient_stops(
+    doc: &Document,
+    grad_node: NodeId,
+    styles: &[Option<ComputedStyle>],
+) -> Vec<SvgGradientStop> {
     let mut stops = Vec::new();
     let children = doc.get(grad_node).children.clone();
     for &child_id in &children {
@@ -368,7 +404,7 @@ pub(super) fn parse_gradient_stops(doc: &Document, grad_node: NodeId) -> Vec<Svg
         // stop-color attribute.
         let mut color = elem
             .get_attribute("stop-color")
-            .and_then(parse_svg_color)
+            .and_then(|v| parse_color_or_current(v, current_color(styles, child_id)))
             .unwrap_or(Color::rgb(0, 0, 0));
 
         // stop-opacity: multiply into alpha channel.
@@ -546,18 +582,20 @@ pub(super) fn apply_transform_to_shape(shape: &mut SvgShape, xf: &AffineTransfor
     }
 }
 
-/// Inner shape parsing (without transform application).
+/// Inner shape parsing (without transform application). `current` is the
+/// shape's CSS `color`.
 pub(super) fn parse_shape_inner(
     doc: &Document,
     node_id: NodeId,
     elem: &ElementData,
     tag: &str,
     inherited: &InheritedAttrs,
+    current: Color,
 ) -> Option<SvgShape> {
     // Helper closures for attribute-with-inheritance lookup.
     let fill_paint = |e: &ElementData| -> SvgPaint {
         match e.get_attribute("fill") {
-            Some(val) => parse_svg_paint(val),
+            Some(val) => parse_svg_paint(val, current),
             None => inherited
                 .fill
                 .clone()
@@ -566,7 +604,7 @@ pub(super) fn parse_shape_inner(
     };
     let stroke_paint = |e: &ElementData| -> SvgPaint {
         match e.get_attribute("stroke") {
-            Some(val) => parse_svg_paint(val),
+            Some(val) => parse_svg_paint(val, current),
             None => inherited.stroke.clone().unwrap_or(SvgPaint::None),
         }
     };
@@ -798,8 +836,8 @@ pub(super) fn parse_viewbox(s: &str) -> Option<(f32, f32, f32, f32)> {
 /// Parse a string value into an [`SvgPaint`].
 ///
 /// Handles `url(#id)` references (gradient or pattern), solid color
-/// strings, and the keywords `none` / `transparent`.
-pub(super) fn parse_svg_paint(val: &str) -> SvgPaint {
+/// strings (`current` for `currentColor`), and the keywords `none` / `transparent`.
+pub(super) fn parse_svg_paint(val: &str, current: Color) -> SvgPaint {
     let val = val.trim();
     if val.eq_ignore_ascii_case("none") || val.eq_ignore_ascii_case("transparent") {
         return SvgPaint::None;
@@ -813,7 +851,7 @@ pub(super) fn parse_svg_paint(val: &str) -> SvgPaint {
             return SvgPaint::GradientRef(id.to_string());
         }
     }
-    match parse_svg_color(val) {
+    match parse_color_or_current(val, current) {
         Some(c) => SvgPaint::Color(c),
         None => SvgPaint::None,
     }
@@ -845,15 +883,31 @@ pub(super) fn parse_linejoin(elem: &ElementData) -> LineJoin {
     }
 }
 
+/// The CSS `color` of an element: black, the initial value, when there
+/// are no styles.
+fn current_color(styles: &[Option<ComputedStyle>], node: NodeId) -> Color {
+    styles
+        .get(node)
+        .and_then(Option::as_ref)
+        .map_or(Color::rgb(0, 0, 0), |s| s.color)
+}
+
+/// [`parse_color_or_current`] for a canvas, which has no CSS `color` in
+/// reach: `currentColor` is black, the initial value.
+#[cfg_attr(not(all(feature = "javascript", feature = "canvas")), allow(dead_code))]
+pub(crate) fn parse_svg_color(val: &str) -> Option<Color> {
+    parse_color_or_current(val, Color::rgb(0, 0, 0))
+}
+
 /// Parse an SVG / canvas colour string with the CSS colour parser.
 ///
 /// `None` for `none`, for fully transparent colours and for anything
-/// unparseable. `currentColor` has no inherited CSS colour to resolve
-/// against here and paints black, the initial `color`.
-pub(crate) fn parse_svg_color(val: &str) -> Option<Color> {
+/// unparseable. `current` is what `currentColor` stands for: the
+/// element's CSS `color`.
+fn parse_color_or_current(val: &str, current: Color) -> Option<Color> {
     let val = val.trim();
     if val.eq_ignore_ascii_case("currentcolor") {
-        return Some(Color::rgb(0, 0, 0));
+        return Some(current);
     }
     crate::css::parse_color(val)
         .filter(|c| c.a > 0)

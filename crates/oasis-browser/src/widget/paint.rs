@@ -123,7 +123,7 @@ impl BrowserWidget {
 
         if anim_active || trans_active {
             // Check if all animated properties are visual-only (color changes
-            // that don't affect layout). If so, use dirty-rect repainting
+            // that don't affect layout). If so, re-record the display list
             // instead of a full layout rebuild.
             let mut all_visual = true;
             let mut nodes: Vec<usize> = Vec::new();
@@ -148,15 +148,7 @@ impl BrowserWidget {
             }
 
             if all_visual && !nodes.is_empty() {
-                // Compute dirty rects for animated nodes so the display list
-                // can be patched and replayed without a full rebuild.
-                if let Some(layout) = &self.layout_root {
-                    for nid in nodes {
-                        if let Some(rect) = Self::find_node_rect(layout, nid) {
-                            self.dirty_rects.push(rect);
-                        }
-                    }
-                }
+                self.refresh_paint_styles();
             } else {
                 self.layout_dirty = true;
             }
@@ -253,9 +245,6 @@ impl BrowserWidget {
                 || self.display_list.is_empty()
                 || self.full_repaint_needed;
 
-            // Capture dirty rects before clearing them.
-            let has_dirty_rects = !self.dirty_rects.is_empty();
-
             if needs_rebuild {
                 self.record_display_list(content_y, content_h, &counter_styles);
                 // Walks the whole tree, so only when the layout may have
@@ -272,59 +261,7 @@ impl BrowserWidget {
                     0,
                     Some((self.window_x, content_y, self.window_w, content_h)),
                 )?;
-                self.dirty_rects.clear();
                 self.full_repaint_needed = false;
-            } else if has_dirty_rects {
-                // Visual-only change (e.g. hover color) with known dirty rects.
-                // If the display list already has items, patch colors in-place
-                // for affected nodes instead of rebuilding the entire list.
-                if !self.display_list.is_empty() {
-                    // Patch colors for affected nodes from their updated styles.
-                    for dirty_rect in &self.dirty_rects {
-                        // Find nodes whose layout boxes overlap this dirty rect.
-                        if let Some(layout_root) = &self.layout_root {
-                            let affected = Self::find_nodes_in_rect(layout_root, dirty_rect);
-                            for nid in affected {
-                                if let Some(Some(style)) = self.styles.get(nid) {
-                                    self.display_list.patch_node_colors(
-                                        nid,
-                                        style.background_color,
-                                        style.color,
-                                    );
-                                }
-                            }
-                        }
-                    }
-
-                    // Replay only items intersecting the dirty rectangles.
-                    let dirty_copy: Vec<_> = self.dirty_rects.clone();
-                    for dirty in &dirty_copy {
-                        self.replay_dirty_display_list(
-                            backend,
-                            dirty,
-                            // (dx, dy): the list was recorded at
-                            // `display_list_scroll_*`.
-                            self.display_list_scroll_x - self.scroll.scroll_x,
-                            self.display_list_scroll_y - self.scroll.scroll_y,
-                            Some((self.window_x, content_y, self.window_w, content_h)),
-                        )?;
-                    }
-                } else {
-                    // First paint: no display list yet, do a full record.
-                    self.record_display_list(content_y, content_h, &counter_styles);
-
-                    let dirty_copy2: Vec<_> = self.dirty_rects.clone();
-                    for dirty in &dirty_copy2 {
-                        self.replay_dirty_display_list(
-                            backend,
-                            dirty,
-                            0,
-                            0,
-                            Some((self.window_x, content_y, self.window_w, content_h)),
-                        )?;
-                    }
-                }
-                self.dirty_rects.clear();
             } else {
                 // Scroll changed but layout didn't — replay with scroll delta.
                 let dy = self.display_list_scroll_y - self.scroll.scroll_y;
@@ -352,9 +289,18 @@ impl BrowserWidget {
                         let link_dy = self.link_map_scroll_y - self.scroll.scroll_y;
                         let link_dx = self.link_map_scroll_x - self.scroll.scroll_x;
                         if link_dx != 0 || link_dy != 0 {
+                            let at = |x: i32, y: i32| (x as f32, y as f32);
+                            let from = at(self.link_map_scroll_x, self.link_map_scroll_y);
+                            let to = at(self.scroll.scroll_x, self.scroll.scroll_y);
                             for link in &mut self.link_map {
                                 link.rect.x += link_dx as f32;
                                 link.rect.y += link_dy as f32;
+                                if let Some(index) = link.sticky {
+                                    let then = self.display_list.sticky_shift(index, from);
+                                    let now = self.display_list.sticky_shift(index, to);
+                                    link.rect.x += (now.0 - then.0) as f32;
+                                    link.rect.y += (now.1 - then.1) as f32;
+                                }
                             }
                             self.link_map_scroll_y = self.scroll.scroll_y;
                             self.link_map_scroll_x = self.scroll.scroll_x;
@@ -518,41 +464,6 @@ impl BrowserWidget {
         clip: Option<(i32, i32, u32, u32)>,
     ) -> Result<()> {
         self.display_list.replay(backend, dx, dy, clip)
-    }
-
-    /// Helper: replay dirty rects with web font support when available.
-    #[cfg(feature = "web-fonts")]
-    fn replay_dirty_display_list(
-        &mut self,
-        backend: &mut dyn SdiBackend,
-        dirty: &crate::layout::box_model::Rect,
-        dx: i32,
-        dy: i32,
-        clip: Option<(i32, i32, u32, u32)>,
-    ) -> Result<()> {
-        if self.font_registry.borrow().has_fonts() {
-            let mut renderer = crate::font::BrowserWebFontRenderer {
-                registry: &self.font_registry,
-                tex_cache: &mut self.glyph_tex_cache,
-            };
-            self.display_list
-                .replay_dirty_with_fonts(backend, dirty, dx, dy, clip, &mut renderer)
-        } else {
-            self.display_list.replay_dirty(backend, dirty, dx, dy, clip)
-        }
-    }
-
-    /// Helper: replay dirty rects (no web font support).
-    #[cfg(not(feature = "web-fonts"))]
-    fn replay_dirty_display_list(
-        &mut self,
-        backend: &mut dyn SdiBackend,
-        dirty: &crate::layout::box_model::Rect,
-        dx: i32,
-        dy: i32,
-        clip: Option<(i32, i32, u32, u32)>,
-    ) -> Result<()> {
-        self.display_list.replay_dirty(backend, dirty, dx, dy, clip)
     }
 
     /// Paint only the browser chrome (URL bar + status bar), skipping page
@@ -832,7 +743,8 @@ impl BrowserWidget {
             Some(l) => l,
             None => return Ok(()),
         };
-        let Some(rect) = Self::find_node_rect(layout, node_id) else {
+        let view = self.scroll_view();
+        let Some(rect) = crate::layout::sticky::shown_rect(layout, node_id, &view) else {
             return Ok(());
         };
 
@@ -857,31 +769,6 @@ impl BrowserWidget {
         Ok(())
     }
 
-    /// Find all DOM node IDs whose layout boxes overlap the given rectangle.
-    fn find_nodes_in_rect(layout_box: &LayoutBox, rect: &Rect) -> Vec<NodeId> {
-        let mut result = Vec::new();
-        Self::collect_nodes_in_rect(layout_box, rect, &mut result);
-        result
-    }
-
-    /// Recursive helper for `find_nodes_in_rect`.
-    fn collect_nodes_in_rect(layout_box: &LayoutBox, rect: &Rect, result: &mut Vec<NodeId>) {
-        let border = layout_box.dimensions.border_box();
-        // Check overlap.
-        if border.x + border.width >= rect.x
-            && border.x <= rect.x + rect.width
-            && border.y + border.height >= rect.y
-            && border.y <= rect.y + rect.height
-        {
-            if let Some(nid) = layout_box.node {
-                result.push(nid);
-            }
-            for child in &layout_box.children {
-                Self::collect_nodes_in_rect(child, rect, result);
-            }
-        }
-    }
-
     /// Find the border-box rectangle of a layout box associated with a DOM node.
     pub(crate) fn find_node_rect(layout_box: &LayoutBox, node_id: NodeId) -> Option<Rect> {
         if layout_box.node == Some(node_id) {
@@ -898,15 +785,12 @@ impl BrowserWidget {
 
 /// Whether a CSS property only affects visual appearance (color, opacity)
 /// without changing layout geometry. Properties in this set can be updated
-/// via dirty-rect repainting instead of triggering a full layout rebuild.
+/// by repainting instead of triggering a full layout rebuild.
 fn is_visual_only_property(prop: &str) -> bool {
-    // NOTE: `opacity` is intentionally excluded — while it doesn't affect
-    // layout, `patch_node_colors` only updates color fields, not PushLayer
-    // opacity. Treating it as visual-only would cause opacity transitions
-    // to stall because the display list never gets rebuilt.
     matches!(
         prop,
         "color"
+            | "opacity"
             | "background-color"
             | "background"
             | "border-color"

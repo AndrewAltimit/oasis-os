@@ -5,11 +5,15 @@
 //! elements (`::before`/`::after`), anonymous box wrapping, and
 //! insignificant whitespace elimination.
 
-use super::{TextMeasurer, layout_block_with_height, offset_descendant};
-use crate::css::values::{Clear, ComputedStyle, Display, Float, ListStyleType, Position};
+use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_descendant};
+use crate::css::values::types::{BlendMode, Isolation};
+use crate::css::values::{
+    BackgroundImage, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType, Position,
+};
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
 use crate::layout::positioning::apply_positioning;
+use oasis_types::backend::Color;
 
 use std::collections::HashMap;
 
@@ -46,7 +50,15 @@ pub fn build_layout_tree(
     // recursing into `build_children` (which also borrows `doc`).
     let children = doc.get(start_node).children.clone();
     let child_boxes = build_children(doc, &children, styles, base_url, image_info);
-    root.children = wrap_anonymous(child_boxes, &root.style);
+    root.children = wrap_anonymous(split_inlines(doc, child_boxes), &root.style);
+
+    root.html = doc
+        .body()
+        .and_then(|body| doc.get(body).parent)
+        .and_then(|html| {
+            let style = styles.get(html)?.clone()?;
+            Some(Box::new(LayoutBox::new(BoxType::Block, style, Some(html))))
+        });
 
     relayout_tree(&mut root, measurer, viewport_width, viewport_height);
     root
@@ -81,6 +93,21 @@ pub fn relayout_tree(
     // Apply CSS positioning (relative/absolute/fixed) as a post-pass.
     let viewport_rect = Rect::new(0.0, 0.0, viewport_width, viewport_height);
     apply_positioning(root, viewport_rect);
+
+    // `<html>` is as wide as the viewport and as tall as the body with its
+    // margins, unless it has a height.
+    let body = root.dimensions.margin_box();
+    if let Some(html) = &mut root.html {
+        let resolve = |d: Dimension| match d {
+            Dimension::Px(px) => Some(px),
+            Dimension::Percent(p) => Some(viewport_height * p / 100.0),
+            _ => None,
+        };
+        let height = resolve(html.style.height).unwrap_or(body.y + body.height);
+        let height = height.max(resolve(html.style.min_height).unwrap_or(0.0));
+        html.dimensions.content = Rect::new(0.0, 0.0, viewport_width, height);
+        html.clamp_geometry();
+    }
     root.clamp_geometry();
 }
 
@@ -154,10 +181,11 @@ fn build_box_for_node(
                 push_box(&mut child_boxes, after);
             }
 
-            lb.children = if matches!(lb.box_type, BoxType::Flex | BoxType::Grid) {
-                wrap_flex_items(child_boxes, &lb.style)
-            } else {
-                wrap_anonymous(child_boxes, &lb.style)
+            lb.children = match lb.box_type {
+                BoxType::Flex | BoxType::Grid => wrap_flex_items(doc, child_boxes, &lb.style),
+                // (The box around it takes its blocks out.)
+                BoxType::Inline => split_inlines(doc, child_boxes),
+                _ => wrap_anonymous(split_inlines(doc, child_boxes), &lb.style),
             };
             push_box(out, lb);
         },
@@ -316,13 +344,13 @@ fn begin_box_for_node(
                 return BoxStart::Leaf(Box::new(lb));
             }
 
-            let mut lb = LayoutBox::new(box_type, style.clone(), Some(node_id));
-
             // Generate ::before pseudo-element content.
             let before_box = make_pseudo_box(&style.before_style);
 
             // Generate ::after pseudo-element content.
             let after_box = make_pseudo_box(&style.after_style);
+
+            let mut lb = LayoutBox::new(box_type, style, Some(node_id));
 
             if matches!(lb.box_type, BoxType::TableCell) {
                 lb.cell_span = CellSpan::from_attrs(
@@ -354,11 +382,29 @@ fn begin_box_for_node(
                 // positioned a second time. (An inline parent leaves no
                 // box behind, only its text's fragments, so those keep
                 // its `position`.)
+                // That box also draws its own decorations and effects;
+                // the text repeated them (an outline around every word,
+                // half of half the opacity).
                 inline_style.float = Float::None;
                 inline_style.clear = Clear::None;
                 inline_style.position = Position::Static;
+                inline_style.background_color = Color::rgba(0, 0, 0, 0);
+                inline_style.background_image = BackgroundImage::None;
+                inline_style.outline_width = 0.0;
+                inline_style.box_shadow = Vec::new();
+                inline_style.opacity = 1.0;
+                inline_style.filters = Vec::new();
+                inline_style.backdrop_filters = Vec::new();
+                inline_style.mix_blend_mode = BlendMode::Normal;
+                inline_style.mask_image = BackgroundImage::None;
+                inline_style.clip_path = None;
+                inline_style.will_change_promotes_layer = false;
+                inline_style.isolation = Isolation::Auto;
             }
             inline_style.display = Display::Inline;
+            // (Every word of the text gets a copy of this style.)
+            inline_style.before_style = None;
+            inline_style.after_style = None;
             let mut lb = LayoutBox::new(BoxType::Inline, inline_style, Some(node_id));
             lb.text = Some(text.clone());
             BoxStart::Leaf(Box::new(lb))
@@ -694,11 +740,102 @@ fn find_inherited_style(
 // Anonymous box wrapping
 // -------------------------------------------------------------------
 
+/// Take the in-flow blocks out of the inline boxes among `children` (CSS
+/// 2.1 §9.2.1.1): an inline box around a block is broken into the inline
+/// content before the block, the block, and the inline content after it,
+/// all siblings.
+#[inline(never)]
+fn split_inlines(doc: &Document, children: Vec<LayoutBox>) -> Vec<LayoutBox> {
+    let holds_block = |c: &LayoutBox| {
+        matches!(c.box_type, BoxType::Inline)
+            && c.style.float == Float::None
+            && c.children.iter().any(LayoutBox::is_in_flow_block)
+    };
+    if !children.iter().any(holds_block) {
+        return children;
+    }
+    let mut out = Vec::with_capacity(children.len() + 2);
+    for child in children {
+        if holds_block(&child) {
+            split_inline(doc, child, &mut out);
+        } else {
+            out.push(child);
+        }
+    }
+    out
+}
+
+/// Append the parts of an inline box that holds blocks to `out`. A part
+/// only gets a box of its own when that matters: the first and the last
+/// one for the inline's left and right margin, blocks to stay part of the
+/// link they are in.
+fn split_inline(doc: &Document, mut inline: LayoutBox, out: &mut Vec<LayoutBox>) {
+    let node = inline.node;
+    let relative = inline.style.position == Position::Relative;
+    let is_link = node
+        .is_some_and(|n| matches!(&doc.get(n).kind, NodeKind::Element(e) if e.tag == TagName::A));
+    let mut parts: Vec<(bool, Vec<LayoutBox>)> = Vec::new();
+    for mut c in std::mem::take(&mut inline.children) {
+        let block = c.is_in_flow_block();
+        if block && relative && c.style.position == Position::Static {
+            // Relative positioning moves the blocks inside, too.
+            c.style.position = Position::Relative;
+            c.style.top = inline.style.top;
+            c.style.right = inline.style.right;
+            c.style.bottom = inline.style.bottom;
+            c.style.left = inline.style.left;
+        }
+        match parts.last_mut() {
+            Some((b, run)) if *b == block => run.push(c),
+            _ => parts.push((block, vec![c])),
+        }
+    }
+    let last = parts.len() - 1;
+    for (i, (block, mut run)) in parts.into_iter().enumerate() {
+        if block {
+            if is_link {
+                let mut style = ComputedStyle::inherit(&inline.style);
+                style.display = Display::Block;
+                let mut part = LayoutBox::new(BoxType::Block, style, node);
+                part.children = run;
+                out.push(part);
+            } else {
+                out.append(&mut run);
+            }
+            continue;
+        }
+        let left = i == 0 && inline.style.margin_left > 0.0;
+        let right = i == last && inline.style.margin_right > 0.0;
+        if left || right {
+            let mut style = inline.style.clone();
+            if !left {
+                style.margin_left = 0.0;
+            }
+            if !right {
+                style.margin_right = 0.0;
+            }
+            let mut part = LayoutBox::new(BoxType::Inline, style, node);
+            part.children = run;
+            out.push(part);
+            continue;
+        }
+        for c in &mut run {
+            // Text belongs to the outermost inline element around it.
+            if node.is_some() && matches!(c.box_type, BoxType::Inline) {
+                c.node = node;
+            }
+        }
+        out.append(&mut run);
+    }
+}
+
 /// When a block box has a mix of block-level and inline-level children,
 /// wrap consecutive runs of inline children in anonymous block boxes.
 ///
 /// This ensures the block formatting context only contains block-level
-/// boxes, as required by CSS 2.1.
+/// boxes, as required by CSS 2.1. Floats and absolutely positioned blocks
+/// in the middle of inline content stay in its run: they do not end the
+/// line they are in.
 #[inline(never)]
 pub(super) fn wrap_anonymous(
     children: Vec<LayoutBox>,
@@ -727,22 +864,38 @@ pub(super) fn wrap_anonymous(
     let mut result = Vec::with_capacity(children.len());
     let mut inline_run: Vec<LayoutBox> = Vec::new();
 
+    // Whether the run has content on its line.
+    let mut open_line = false;
+    let flush = |run: &mut Vec<LayoutBox>, result: &mut Vec<LayoutBox>| {
+        // (An absolutely positioned block after the last text needs no
+        // line to be in.)
+        let text_end = run
+            .iter()
+            .rposition(|c| !(c.is_block_level() && is_out_of_flow(c)))
+            .map_or(0, |i| i + 1);
+        let trailing = run.split_off(text_end);
+        if !run.is_empty() {
+            result.push(make_anonymous_block(std::mem::take(run), parent_style));
+        }
+        result.extend(trailing);
+    };
     for child in children {
-        if is_block_level(&child) {
-            if !inline_run.is_empty() {
-                let anon = make_anonymous_block(std::mem::take(&mut inline_run), parent_style);
-                result.push(anon);
-            }
-            result.push(child);
-        } else {
+        if !is_block_level(&child) {
+            open_line |= !child.text.as_deref().is_some_and(|t| t.trim().is_empty())
+                && !matches!(
+                    child.box_type,
+                    BoxType::Replaced(ReplacedContent::LineBreak)
+                );
             inline_run.push(child);
+        } else if open_line && child.takes_no_space() {
+            inline_run.push(child);
+        } else {
+            flush(&mut inline_run, &mut result);
+            open_line = false;
+            result.push(child);
         }
     }
-
-    // Flush any trailing inline run.
-    if !inline_run.is_empty() {
-        result.push(make_anonymous_block(inline_run, parent_style));
-    }
+    flush(&mut inline_run, &mut result);
 
     result
 }
@@ -755,6 +908,7 @@ pub(super) fn wrap_anonymous(
 /// boxes to block layout, which sized each one 0 x 0.
 #[inline(never)]
 pub(super) fn wrap_flex_items(
+    doc: &Document,
     children: Vec<LayoutBox>,
     parent_style: &ComputedStyle,
 ) -> Vec<LayoutBox> {
@@ -783,7 +937,7 @@ pub(super) fn wrap_flex_items(
             text_run.push(child);
         } else {
             flush(&mut text_run, &mut out);
-            out.push(blockified_flex_item(child));
+            out.push(blockified_flex_item(doc, child));
         }
     }
     flush(&mut text_run, &mut out);
@@ -795,13 +949,14 @@ pub(super) fn wrap_flex_items(
 /// block (its `margin-left: auto`, padding, width, background, flex
 /// properties, `position`, ...), and the element's inline box inside
 /// it keeps only what its text inherits, so nothing is applied twice.
-fn blockified_flex_item(mut child: LayoutBox) -> LayoutBox {
+fn blockified_flex_item(doc: &Document, mut child: LayoutBox) -> LayoutBox {
     let mut item_style = child.style.clone();
     item_style.display = Display::Block;
     let mut inner = ComputedStyle::inherit(&child.style);
     copy_inline_formatting(&mut inner, &child.style);
     child.style = inner;
-    let mut item = make_anonymous_block(vec![child], &item_style);
+    let content = split_inlines(doc, vec![child]);
+    let mut item = make_anonymous_block(wrap_anonymous(content, &item_style), &item_style);
     item.style = item_style;
     item
 }
@@ -844,5 +999,6 @@ pub(crate) fn make_anonymous_block(
         cell_span: CellSpan::default(),
         sizing: SizingState::default(),
         inline_source: None,
+        html: None,
     }
 }

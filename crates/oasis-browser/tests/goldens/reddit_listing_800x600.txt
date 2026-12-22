@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 805, Color { r: 218, g: 224, b: 230, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 218, g: 224, b: 230, a: 255 }
 fill_rect 11, 93, 453, 23, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 10, 92, 455, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 464, 92, 1, 25, Color { r: 199, g: 199, b: 199, a: 255 }
@@ -1772,12 +1772,6 @@ fill_rect 506, 234, 46, 1, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 551, 234, 1, 22, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 506, 255, 46, 1, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 506, 234, 1, 22, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 517, 239, 24, 1, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 517, 238, 24, 1, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 517, 251, 24, 1, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 518, 237, 22, 1, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 518, 252, 22, 1, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 517, 240, 24, 11, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "join", 517, 237, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "join", 518, 237, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "The ", 506, 261, 15, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -1870,38 +1864,32 @@ fill_rect 41, 61, 30, 17, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 40, 60, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 71, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 40, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 47, 63, 18, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "hot", 47, 63, 10, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "hot", 48, 63, 10, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 75, 61, 30, 17, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 74, 60, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 105, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 74, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 81, 63, 18, 13, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "new", 81, 63, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 109, 61, 48, 17, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 108, 60, 50, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 157, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 108, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 115, 63, 36, 13, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "rising", 115, 63, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 161, 61, 90, 17, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 160, 60, 92, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 251, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 160, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 167, 63, 78, 13, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "controversial", 167, 63, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 255, 61, 30, 17, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 254, 60, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 285, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 254, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 261, 63, 18, 13, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "top", 261, 63, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 289, 61, 36, 17, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 288, 60, 38, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 325, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 288, 60, 1, 18, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 295, 63, 24, 13, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "wiki", 295, 63, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 532, 72, 268, 14, Color { r: 206, g: 227, b: 248, a: 255 }
 draw_text "Want ", 537, 72, 10, Color { r: 136, g: 136, b: 136, a: 255 }
@@ -1914,4 +1902,4 @@ draw_text "sign ", 681, 72, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text "up", 711, 72, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text " in ", 723, 72, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "seconds.", 747, 72, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-# totals fill_rect=1526 draw_text=341 other=48
+# totals fill_rect=1514 draw_text=341 other=48

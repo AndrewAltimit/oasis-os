@@ -81,21 +81,16 @@ These are recognised by the parser but **not yet stored or applied**:
 
 ## Storage vs. rendering
 
-Many of the newer properties (`backdrop-filter`, `mix-blend-mode`, `clip-path`,
-`perspective`, `perspective-origin`, `transform-style`, `scroll-snap-*`,
+Many of the newer properties (`backdrop-filter`, `scroll-snap-*`,
 `content-visibility`, …) are parsed and stored on `ComputedStyle` so cascading
 and `getComputedStyle()` work, but the **paint pipeline doesn't yet honour
 them**. They're useful as groundwork — the painter can opt in to a property
 without re-touching the parser. When wiring one of these into the compositor,
 search for the field name in `src/paint/` and `crates/oasis-css/src/values/computed.rs`.
 
-Notable: 3D transform *functions* (`rotateX`, `rotate3d`, `translate3d`,
-`matrix3d`, `perspective(d)`, …) **are** painted — they go through the new
-`Matrix3d` pipeline in `src/transform.rs` and are flattened orthographically
-to a 2D affine for the existing paint path. `backface-visibility: hidden` is
-also honored. The unimplemented half is the `perspective` *property* on
-ancestor containers, which would let the flatten produce a true perspective
-trapezoid instead of a parallelogram.
+Transforms, including `perspective`, `preserve-3d` and
+`backface-visibility`, `mix-blend-mode`, `filter` and `clip-path` (as a
+bounding box) are painted: see [`paint.md`](paint.md).
 
 ## How to add a property
 
