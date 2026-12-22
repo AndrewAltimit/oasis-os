@@ -149,11 +149,10 @@ fn network_app_follows_the_listener() {
     h.advance(Duration::from_millis(600));
     h.settle();
     h.render_now();
-    assert!(
-        h.text_drawn_contains("Listener:   Not running"),
-        "{:?}",
-        h.frame_text()
-    );
+    let text = h.frame_text();
+    let listener_row = ["Remote terminal", "Not running"];
+    assert!(text.windows(2).any(|w| w == listener_row), "{text:?}");
+    assert!(!h.text_drawn_contains(&running), "{text:?}");
 }
 
 mod plugin {

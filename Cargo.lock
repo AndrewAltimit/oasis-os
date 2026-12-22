@@ -1017,6 +1017,7 @@ name = "oasis-app-file-manager"
 version = "1.6.0"
 dependencies = [
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",

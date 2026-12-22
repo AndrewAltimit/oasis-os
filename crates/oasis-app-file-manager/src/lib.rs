@@ -1,6 +1,7 @@
 //! File Manager application with dual-panel browsing.
 //!
 //! Implements the `App` trait for a dual-panel file manager with
+//! sorting, filtering, marking of several entries, and
 //! file viewing capabilities (text, audio metadata, image metadata).
 //!
 //! The crate is organised into focused (crate-private) submodules:
@@ -31,7 +32,7 @@ pub(crate) mod view;
 
 pub use colors::FileManagerColors;
 pub use model::{
-    Clipboard, Dialog, FileOp, FilePanel, NamePurpose, NavTarget, TreeEntry, ViewMode,
+    Clipboard, Dialog, FileOp, FilePanel, NamePurpose, NavTarget, SortKey, TreeEntry, ViewMode,
 };
 pub use state::FileManagerApp;
 
@@ -41,7 +42,10 @@ pub use oasis_app_core::file_viewer::{
 };
 
 use dialog::DialogClick;
-use view::{FM_MENU_H, compute_explorer_geom, grid_hit_test, tree_hit_test};
+use view::{
+    FM_MENU_H, PaneHit, compute_explorer_geom, dual_geom, grid_hit_test, tile_mark_hit,
+    tree_hit_test,
+};
 
 impl App for FileManagerApp {
     fn title(&self) -> &str {
@@ -57,10 +61,22 @@ impl App for FileManagerApp {
             return self.handle_file_viewer_input(button, vfs);
         }
         if self.dialog.is_some() {
-            return self.handle_dialog_input(button);
+            let action = self.handle_dialog_input(button);
+            self.apply_relist(vfs);
+            return action;
         }
         // Operation feedback lasts until the next press.
         self.status = None;
+        if self.menu.is_open() {
+            let action = self.handle_menu_button(button);
+            self.apply_relist(vfs);
+            return action;
+        }
+        // Cancel drops the marks before it leaves the folder.
+        if *button == Button::Cancel && !self.active().marked.is_empty() {
+            self.active_mut().marked.clear();
+            return AppAction::None;
+        }
         if matches!(button, Button::Select) {
             self.toggle_view_mode();
             return AppAction::None;
@@ -82,8 +98,11 @@ impl App for FileManagerApp {
         self.dialog_backspace();
     }
 
-    fn handle_key(&mut self, key: &Key, mods: Modifiers, _vfs: &dyn Vfs) -> Option<AppAction> {
-        self.handle_fm_key(key, mods)
+    fn handle_key(&mut self, key: &Key, mods: Modifiers, vfs: &dyn Vfs) -> Option<AppAction> {
+        let action = self.handle_fm_key(key, mods);
+        self.apply_relist(vfs);
+        self.apply_pending_navigation(vfs);
+        action
     }
 
     fn accepts_text(&self) -> bool {
@@ -111,13 +130,15 @@ impl App for FileManagerApp {
         let g = compute_explorer_geom(0, 0, cw, ch);
         self.explorer_cols = g.cols;
         self.explorer_visible_rows = g.rows;
-        self.dual_visible_rows = view::dual_max_lines(ch, at);
+        self.dual_visible_rows = view::dual_geom(0, 0, cw, ch).rows;
+        self.update_menu();
         self.cached_font_hint = at.font_hint;
     }
 
     fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
         let (cw, ch) = self.content_size;
         let action = self.click(lx, ly, cw, ch);
+        self.apply_relist(vfs);
         self.apply_pending_navigation(vfs);
         action
     }
@@ -172,17 +193,8 @@ impl FileManagerApp {
             }
             return AppAction::None;
         }
-        let title_h = self.content.cached_title_bar_height.max(16) as i32;
-        // Only `draw_windowed_dual` paints an inner header row (a
-        // panel-paths context strip at `title_bar_height`);
-        // `draw_windowed_explorer` reuses the WM titlebar and starts the
-        // menu at the top of the content rect. Mirror that here so
-        // hit-tests align with what's drawn.
-        let inner_title_bar = matches!(self.view_mode, ViewMode::Dual);
-        let menu_y = if inner_title_bar { title_h } else { 0 };
-
         // 1. Menu bar.
-        match self.menu.hit_test(lx, ly, 0, menu_y, cw, FM_MENU_H) {
+        match self.menu.hit_test(lx, ly, 0, 0, cw, FM_MENU_H) {
             MenuHit::Label(i) => {
                 if self.menu.open == Some(i) {
                     self.menu.close();
@@ -207,18 +219,13 @@ impl FileManagerApp {
             },
         }
 
-        // 2. Explorer view: tree pane + icon grid.
-        if !matches!(self.view_mode, ViewMode::Explorer) {
-            return AppAction::None;
+        self.status = None;
+        if self.view_mode == ViewMode::Dual {
+            return self.click_dual(lx, ly, cw, ch);
         }
-        // `compute_explorer_geom` carves out the menu strip internally
-        // (`addr_y = cy + menu_h`), so `cy` here is the top of the menu.
-        // There is no inner title bar (`draw_windowed_explorer` skips it)
-        // and the WM-relative click coords already start past the WM
-        // titlebar.
-        let body_top = menu_y;
-        let body_h_local = (ch as i32 - body_top).max(20) as u32;
-        let g = compute_explorer_geom(0, body_top, cw, body_h_local);
+
+        // 2. Explorer view: tree pane + icon grid.
+        let g = compute_explorer_geom(0, 0, cw, ch);
 
         // Tree row click: single-click navigates immediately.
         let font_hint = self.cached_font_hint;
@@ -234,6 +241,11 @@ impl FileManagerApp {
         // re-aligning the row would jump the view under the user's cursor.
         if let Some(abs) = grid_hit_test(&g, lx, ly, &self.active().lines, self.active().scroll) {
             let panel = self.active_mut();
+            if tile_mark_hit(&g, lx, ly, panel, abs) {
+                panel.toggle_mark(abs);
+                self.last_click_tile = None;
+                return AppAction::None;
+            }
             panel.cursor = abs.saturating_sub(panel.scroll);
             if self.last_click_tile == Some(abs) {
                 self.last_click_tile = None;
@@ -244,6 +256,46 @@ impl FileManagerApp {
         }
 
         self.last_click_tile = None;
+        AppAction::None
+    }
+
+    /// Click in the list view: activates the panel it lands on; a heading's
+    /// order label changes the order, a checkbox marks its entry, and an
+    /// entry is selected, then opened by a second click.
+    fn click_dual(&mut self, lx: i32, ly: i32, cw: u32, ch: u32) -> AppAction {
+        let g = dual_geom(0, 0, cw, ch);
+        let Some((pane, target)) = g.hit(lx, ly) else {
+            self.last_click_tile = None;
+            return AppAction::None;
+        };
+        if self.active_panel != pane {
+            self.active_panel = pane;
+            self.last_click_tile = None;
+            self.content.browse_dir = Some(self.active().browse_dir.clone());
+        }
+        let panel = self.active_mut();
+        let row = match target {
+            PaneHit::Order => {
+                let next = panel.sort.next();
+                self.set_sort(next);
+                return AppAction::None;
+            },
+            PaneHit::Heading => return AppAction::None,
+            PaneHit::Mark(row) | PaneHit::Row(row) => panel.scroll + row,
+        };
+        if row >= panel.lines.len() {
+            self.last_click_tile = None;
+            return AppAction::None;
+        }
+        panel.cursor = row - panel.scroll;
+        if matches!(target, PaneHit::Mark(_)) {
+            panel.toggle_mark(row);
+            self.last_click_tile = None;
+        } else if self.last_click_tile.take() == Some(row) {
+            return self.activate_index(row);
+        } else {
+            self.last_click_tile = Some(row);
+        }
         AppAction::None
     }
 
