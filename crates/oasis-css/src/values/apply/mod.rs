@@ -26,9 +26,9 @@ use super::types::{
     BackgroundRepeat, BackgroundSize, BorderCollapse, BorderRadius, BorderStyle, BoxSizing, Clear,
     ColorScheme, ContainerType, ContentVisibility, Cursor, Display, FieldSizing, FlexDirection,
     FlexWrap, Float, FontKerning, FontStretch, FontStyle, FontVariant, Hyphens, ImageRendering,
-    Isolation, JustifyContent, ListStylePosition, ListStyleType, ObjectFit, Overflow, OverflowWrap,
-    PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, TextAlign,
-    TextAlignLast, TextDecorationLine, TextDecorationStyle, TextDirection, TextJustify,
+    Isolation, JustifyContent, JustifySelf, ListStylePosition, ListStyleType, ObjectFit, Overflow,
+    OverflowWrap, PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    TextAlign, TextAlignLast, TextDecorationLine, TextDecorationStyle, TextDirection, TextJustify,
     TextOverflow, TextRendering, TextShadow, TextTransform, TextUnderlinePosition, TextWrap,
     TimingFunction, TouchAction, TransformStyle, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     WordBreak,
@@ -1241,24 +1241,35 @@ impl ComputedStyle {
 
             // -- Place shorthands (grid/flex) ----------------------------
             "place-items" => {
-                if let Some(kw) = as_keyword(value) {
-                    let ai = match kw {
-                        "start" | "flex-start" => AlignItems::FlexStart,
-                        "end" | "flex-end" => AlignItems::FlexEnd,
-                        "center" => AlignItems::Center,
-                        "stretch" => AlignItems::Stretch,
-                        "baseline" => AlignItems::Baseline,
-                        _ => return,
-                    };
-                    self.align_items = ai;
-                    // justify-items maps to justify-content for our model.
-                    self.justify_content = match kw {
-                        "start" | "flex-start" => JustifyContent::FlexStart,
-                        "end" | "flex-end" => JustifyContent::FlexEnd,
-                        "center" => JustifyContent::Center,
-                        _ => self.justify_content,
-                    };
-                }
+                // `<align-items> <justify-items>?` (one value sets both).
+                let words: Vec<&str> = match value {
+                    CssValue::Multiple(parts) => parts.iter().filter_map(as_keyword).collect(),
+                    other => as_keyword(other)
+                        .map(|k| k.split_whitespace().collect())
+                        .unwrap_or_default(),
+                };
+                let (Some(&align), Some(&justify)) = (words.first(), words.last()) else {
+                    return;
+                };
+                let align = match align {
+                    "start" | "flex-start" => AlignItems::FlexStart,
+                    "end" | "flex-end" => AlignItems::FlexEnd,
+                    "center" => AlignItems::Center,
+                    "normal" | "stretch" => AlignItems::Stretch,
+                    "baseline" => AlignItems::Baseline,
+                    _ => return,
+                };
+                let justify = match justify {
+                    "normal" => JustifySelf::Stretch,
+                    // Baseline alignment falls back to start.
+                    "baseline" => JustifySelf::Start,
+                    kw => match parse_justify_self(kw) {
+                        Some(j) => j,
+                        None => return,
+                    },
+                };
+                self.align_items = align;
+                self.justify_items = justify;
             },
             "place-content" => {
                 if let Some(kw) = as_keyword(value) {
@@ -1530,7 +1541,6 @@ impl ComputedStyle {
             },
             "grid-area" => {
                 let area = parse_grid_area(value);
-                self.grid_area = area.name;
                 self.grid_row_start = area.row_start;
                 self.grid_column_start = area.column_start;
                 self.grid_row_end = area.row_end;

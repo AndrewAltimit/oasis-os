@@ -252,7 +252,6 @@ pub struct ComputedStyle {
     /// `grid-auto-flow: dense` — backfill holes during auto-placement.
     pub grid_auto_flow_dense: bool,
     pub grid_template_areas: Vec<Vec<String>>,
-    pub grid_area: Option<String>,
     pub grid_auto_rows: Vec<GridTrackSize>,
     pub grid_auto_columns: Vec<GridTrackSize>,
 
@@ -420,7 +419,7 @@ impl Default for ComputedStyle {
             width: Dimension::Auto,
             height: Dimension::Auto,
             max_width: Dimension::Auto,
-            min_width: Dimension::Px(0.0),
+            min_width: Dimension::Auto,
             max_height: Dimension::Auto,
             min_height: Dimension::Auto,
 
@@ -578,7 +577,6 @@ impl Default for ComputedStyle {
             grid_auto_flow_column: false,
             grid_auto_flow_dense: false,
             grid_template_areas: Vec::new(),
-            grid_area: None,
             grid_auto_rows: Vec::new(),
             grid_auto_columns: Vec::new(),
 

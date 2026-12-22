@@ -284,7 +284,6 @@ impl ComputedStyle {
                 self.grid_row_end = GridLine::Auto;
             },
             "grid-area" => {
-                self.grid_area = None;
                 self.grid_column_start = GridLine::Auto;
                 self.grid_column_end = GridLine::Auto;
                 self.grid_row_start = GridLine::Auto;

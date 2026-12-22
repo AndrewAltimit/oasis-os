@@ -175,20 +175,20 @@ draw_text "file ", 315, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "system, ", 345, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "and ", 393, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "a ", 417, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "from-scratch", 429, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "browser ", 57, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "engine ", 105, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "that ", 147, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "renders ", 177, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "HTML ", 225, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "/ ", 255, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "CSS ", 267, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "/ ", 291, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "Gemini ", 303, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "to ", 345, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "any ", 363, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "pixel ", 387, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "buffer.", 423, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "from-scratch ", 429, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "browser", 507, 218, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "engine ", 57, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "that ", 99, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "renders ", 129, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "HTML ", 177, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "/ ", 207, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "CSS ", 219, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "/ ", 243, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "Gemini ", 255, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "to ", 297, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "any ", 315, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "pixel ", 339, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "buffer.", 375, 230, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 fill_rect 57, 290, 496, 1, Color { r: 216, g: 222, b: 228, a: 255 }
 draw_text "Features", 57, 266, 12, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Features", 58, 266, 12, Color { r: 36, g: 41, b: 47, a: 255 }
@@ -351,24 +351,24 @@ fill_rect 472, 575, 40, 1, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 472, 584, 40, 1, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 471, 578, 42, 5, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text "SdiCore", 471, 574, 6, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "trait ", 57, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "and ", 93, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "optionally ", 117, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "extends ", 183, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "it ", 231, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "with ", 249, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 279, 589, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 279, 588, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 279, 595, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 281, 586, 56, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 281, 597, 56, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 280, 587, 58, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 280, 596, 58, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 279, 590, 60, 5, Color { r: 246, g: 248, b: 250, a: 255 }
-draw_text "SdiBackend", 279, 586, 6, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text " for ", 339, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "accelerated ", 369, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-draw_text "primitives.", 441, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text " trait", 513, 574, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "and ", 57, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "optionally ", 81, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "extends ", 147, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "it ", 195, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "with ", 213, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+fill_rect 243, 589, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 243, 588, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 243, 595, 60, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 245, 586, 56, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 245, 597, 56, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 244, 587, 58, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 244, 596, 58, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 243, 590, 60, 5, Color { r: 246, g: 248, b: 250, a: 255 }
+draw_text "SdiBackend", 243, 586, 6, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text " for ", 303, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "accelerated ", 333, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
+draw_text "primitives.", 405, 586, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 fill_rect 610, 130, 165, 1, Color { r: 216, g: 222, b: 228, a: 255 }
 draw_text "About", 610, 105, 14, Color { r: 87, g: 96, b: 106, a: 255 }
 draw_text "About", 611, 105, 14, Color { r: 87, g: 96, b: 106, a: 255 }

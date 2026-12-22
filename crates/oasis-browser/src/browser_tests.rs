@@ -4076,6 +4076,47 @@ fn nested_flex_layout_count_is_linear_in_depth() {
             "<div style='display:flex'><span>a b</span><div style='flex-grow:1;padding:1px'>",
             "</div></div>",
         ),
+        (
+            "stretch",
+            "<div style='display:flex'><div style='height:90px'>a</div><div style='flex:1'>",
+            "</div></div>",
+        ),
+        (
+            "colauto",
+            "<div style='display:flex;flex-direction:column'><p>a</p><div style='flex:1'>",
+            "</div></div>",
+        ),
+        (
+            "grid",
+            "<div style='display:grid;grid-template-columns:auto 1fr'><p>a b</p><div>",
+            "</div></div>",
+        ),
+        (
+            "gridrows",
+            "<div style='display:grid;grid-template-rows:auto 1fr;min-height:300px'><p>a</p>",
+            "</div>",
+        ),
+        (
+            "gridflex",
+            "<div style='display:grid'><div style='display:flex;flex-direction:column'>\
+             <div style='flex:1;display:flex'>",
+            "</div></div></div>",
+        ),
+        (
+            "float",
+            "<div style='float:left'><p>a b</p><div style='display:flex'>",
+            "</div></div>",
+        ),
+        (
+            "inlineblock",
+            "<span style='display:inline-block'>a <div style='display:flex'>",
+            "</div></span>",
+        ),
+        (
+            "table",
+            "<table><tr><td>a b</td><td><div style='display:flex'>",
+            "</div></td></tr></table>",
+        ),
     ];
     for (name, open, close) in pats {
         for depth in [4usize, 12, 24] {
@@ -4219,9 +4260,9 @@ fn column_flex_honours_flex_basis_with_definite_height() {
     assert_eq!(flex.dimensions.content.height, 24.0);
 }
 
-/// Grid items are stretched to their cell without losing their declared
-/// width (it was overwritten with `auto`, so a relayout measured them
-/// differently).
+/// A grid item with a width keeps it, in the box and in the style: every
+/// item was stretched to its cell, and the style once overwritten with
+/// `auto`, so a relayout measured it differently.
 #[test]
 fn grid_item_style_is_not_rewritten() {
     let root = layout_of(
@@ -4235,8 +4276,8 @@ fn grid_item_style_is_not_rewritten() {
     let item = &grid.children[0];
     assert_eq!(item.style.width, css::values::Dimension::Px(50.0));
     assert_eq!(
-        item.dimensions.content.width, 200.0,
-        "stretched to the cell"
+        item.dimensions.content.width, 50.0,
+        "only auto widths stretch"
     );
 }
 

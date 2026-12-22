@@ -63,6 +63,8 @@ pub(crate) fn styles_geometry_equal(a: &ComputedStyle, b: &ComputedStyle) -> boo
         && a.align_items == b.align_items
         && a.align_content == b.align_content
         && a.align_self == b.align_self
+        && a.justify_items == b.justify_items
+        && a.justify_self == b.justify_self
         && a.order == b.order
         && (a.flex_grow - b.flex_grow).abs() < f32::EPSILON
         && (a.flex_shrink - b.flex_shrink).abs() < f32::EPSILON
@@ -132,7 +134,6 @@ pub(crate) fn styles_geometry_equal(a: &ComputedStyle, b: &ComputedStyle) -> boo
         && a.grid_auto_flow_column == b.grid_auto_flow_column
         && a.grid_auto_flow_dense == b.grid_auto_flow_dense
         && a.grid_template_areas == b.grid_template_areas
-        && a.grid_area == b.grid_area
         && a.grid_auto_rows == b.grid_auto_rows
         && a.grid_auto_columns == b.grid_auto_columns
 }

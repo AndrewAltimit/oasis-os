@@ -1189,17 +1189,22 @@ fn length_and_number_properties_from_css() {
     assert_eq!(styled("aspect-ratio: 0 / 1").aspect_ratio, None);
 }
 
-/// `place-items` / `place-content` set both axes from one keyword.
+/// `place-items` / `place-content` set both axes from one keyword;
+/// `place-items` takes a second one for `justify-items` and leaves
+/// `justify-content` (which moved flex items) alone.
 #[test]
 fn place_shorthands_set_both_axes() {
     use super::super::types::{AlignContent, AlignItems, JustifyContent};
     let s = styled("place-items: center");
     assert_eq!(s.align_items, AlignItems::Center);
-    assert_eq!(s.justify_content, JustifyContent::Center);
+    assert_eq!(s.justify_items, JustifySelf::Center);
+    assert_eq!(s.justify_content, JustifyContent::FlexStart);
+    let s = styled("place-items: end start");
+    assert_eq!(s.align_items, AlignItems::FlexEnd);
+    assert_eq!(s.justify_items, JustifySelf::Start);
     let s = styled("place-content: space-between");
     assert_eq!(s.align_content, AlignContent::SpaceBetween);
     assert_eq!(s.justify_content, JustifyContent::SpaceBetween);
-    // `stretch` has no justify-content twin: the earlier value stays.
     let s = styled("justify-content: flex-end; place-items: stretch");
     assert_eq!(s.align_items, AlignItems::Stretch);
     assert_eq!(s.justify_content, JustifyContent::FlexEnd);
