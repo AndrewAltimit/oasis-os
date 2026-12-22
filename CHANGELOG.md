@@ -4,6 +4,164 @@ Notable changes to OASIS_OS. GitHub releases (tags `v1.1.0` ... `v1.5.0`)
 carry generated notes listing every merged PR; this file summarizes the
 larger changes by area. Breaking API changes are marked **(breaking)**.
 
+## Unreleased -- overhaul 4
+
+New games and richer built-in apps, browser layout and network work, redrawn skins, a faster
+software renderer, and a stricter PSP emulator test.
+
+### Breaking changes at a glance
+
+- **Browser cookies:** a cookie without `SameSite` counts as `Lax`, and `SameSite=None` needs
+  `Secure`. A site that relied on the old behaviour can lose a login on cross-site requests.
+- **File Manager:** Square opens the menus; it used to create a folder.
+- **Dashboard and bars** of a skin drawn at twice its native size or more grow with the
+  screen. Hosts get the scaled theme from the new `Skin::active_theme(w, h)`.
+- **oasis-app-core:** `id3::Id3Tags` is replaced by `audio_tags::AudioTags` (adds `album`).
+- **oasis-css:** `ComputedStyle::grid_area` and `GridAreaValue::name` removed (the four grid
+  lines carry the name); `GridLine` gains `NthNamed` / `SpanNamed`; `GridTemplate` and
+  `GridAutoRepeat` gain line names; the initial `min_width` is `Auto` (was
+  `0`); `place-items` also sets `justify_items`.
+- **oasis-http:** `Cookie::same_site` is a `SameSite`, not an `Option`; `CspSource` gains
+  `UnsafeEval`; `http1::Hop::original` became `crossed_origin`; `http2::h2_request` became
+  `H2Session::request`; `IoResult::cookie_updates` is a `CookieUpdates`.
+- **oasis-browser:** `BrowserHistoryEntry` gains `initiator`.
+- **oasis-terminal:** `SessionEvent` gains `Continue` and `SubmitBlock`.
+- **App crates:** `Gauge::label` is a `String` and `SysStatus::gauges` returns five
+  (oasis-app-system-monitor); `Dialog::ConfirmDelete` and `Clipboard` hold `paths`
+  (oasis-app-file-manager).
+- **Structs with new public fields**, which matters when built literally: `WallpaperTheme`,
+  `IconTheme`, `WallpaperConfig`, `IconOverrides` (oasis-skin), `SysStatus`, `SysmonColors`,
+  `ListingEntry`, `FilePanel`, and the color structs of several apps.
+
+### Apps
+
+- Games: two new games, Brickfall (falling blocks) and Minefield (three field sizes). All
+  five now draw real boards; Snake, Memory Match and the Sliding Puzzle were lines of text,
+  and Snake's last rows did not fit a 480x272 screen. Every game takes the mouse as well as
+  the D-pad and keyboard, the timed ones pause, and best results are kept in
+  `/home/user/.games.toml`.
+- Music Player: shows artist and album next to the title, from ID3v1, ID3v2.3 / 2.4 and the
+  Vorbis comments of Ogg, Opus and FLAC files (ID3v2.2 and `.m4a` tags are not read). The
+  transport row is clickable and pauses / resumes. Durations come from the WAV, Ogg, FLAC and
+  MP3 headers (variable-bitrate MP3s included); WAV and Ogg files used to show a made-up one.
+- Photo Viewer: zoom with the wheel, `+` / `-` / `0` or a click, pan a zoomed photo, and see
+  when the slideshow runs.
+- System Monitor: two-minute graphs of CPU load, memory and frame time. CPU and memory
+  readings work on Windows (they were Linux only).
+- Network and Package Manager show tables instead of padded text lines.
+- File Manager: order by name, size or type; filter by name (Ctrl+F); mark several entries
+  (Space, Ctrl+A, checkboxes) and copy, move or delete them together. The list view takes the
+  mouse and shows icons and sizes; Backspace goes to the parent folder; the menus are
+  reachable from a gamepad (Square). The selection stays on a file whose size changes, and a
+  single click no longer opens an entry that moved onto a row clicked before.
+- Settings, Internet Radio, Calculator, File Manager and System Monitor adjust skin colors
+  that would be unreadable on the surface they land on (seen with `xp` and `paper`), with the
+  new `oasis_types` helpers `color::over` and `color::legible`.
+- Games, media, File Manager and system-app strings are translated in all seven catalogues.
+  The translations have not been reviewed by native speakers.
+- Windows: a new window opens above the bottom bar. At 480x272 the bar covered the last rows,
+  such as the terminal prompt and the Calculator's bottom keys.
+
+### Terminal and scripting
+
+- Here-documents: `<<EOF`, `<<-EOF` and quoted delimiters (no expansion), on typed lines, in
+  scripts, and inside blocks and functions.
+- A typed `for ... do`, `if ... then`, function or here-document that is not finished
+  continues on the next line at a `. ` prompt; Ctrl+C drops the whole command.
+- A line ending in `&&`, `||` or `|` continues on the next one, so a failed guard also stops
+  the command on the line below it.
+- Long output lines wrap in the windowed and the fullscreen terminal; the window draws ANSI
+  colors instead of raw escape sequences and has a scrollbar.
+- A lone ESC before a multibyte character no longer panics.
+
+### Browser: layout
+
+- Flex: items stretch on the cross axis, respect `min-` / `max-` sizes and auto margins on
+  both axes, and no longer shrink below their min-content size.
+- Grid: `[name]`d lines (also inside `repeat()`), tracks sized between min-content and
+  max-content, and `align-*` / `justify-*` for items, self and content.
+- Floats: text in later and nested blocks wraps around a float (a Wikipedia infobox used to
+  overlap the article); `clear` and clearfix work; floats, inline-blocks and absolutely
+  positioned boxes without a width shrink to their content.
+- Table columns are sized from the min-content and max-content widths of their cells.
+- Form buttons and inline images reserve their real width and margins, so neighbours no
+  longer overlap them.
+- Relaying a page out after images load is checked against a fresh layout on random pages
+  (`tests/pipeline_fuzz.rs`).
+- Known gaps are listed in [`docs/browser-backlog.md`](docs/browser-backlog.md); subgrid and
+  baseline alignment of flex items are not supported.
+
+### Browser: network and security
+
+- HTTPS and HTTP/2 connections are kept alive and reused, as plain HTTP/1.1 ones were. For an
+  8 KiB response from a loopback server, a request on a reused connection takes about
+  0.1 ms instead of about 1.9 ms, over HTTPS and over HTTP/2 alike
+  (`cargo test --release -p oasis-http --test connection_reuse -- --ignored --nocapture`).
+  What this saves on a real network depends on the round-trip time. HTTP/2 still carries one
+  request at a time, and the PSP opens a connection per request.
+- CSP: policies in `<meta http-equiv>`, `sha384` / `sha512` hashes, `'unsafe-eval'` and
+  `style` attributes written with `setAttribute` or `innerHTML` are enforced. A policy that a
+  script inserts later is not.
+- Cookies: `Strict` cookies are withheld when a link on another site is followed, "same site"
+  includes the scheme, cross-site subresources cannot set `Lax` / `Strict` cookies, and a site
+  can hold at most 180 cookies, so it cannot push out others'.
+- `Authorization` and `Cookie` headers stay dropped when a redirect chain that left the
+  original origin leads back to it.
+- A `setTimeout` / `setInterval` string that does not compile is logged instead of throwing.
+
+### Skins and dashboard
+
+- `xp`, `win95`, `macos`, `gnome`, `desktop`, `classic`, `modern`, `balatro`, `solarized`,
+  `vaporwave`, `retro-cga` and `corrupted` are refreshed: scenery wallpapers for the desktop
+  skins, plain teal for `win95`, labels that stay readable on busy backgrounds.
+- `[wallpaper]` gains `clouds`, `cloud_color` and `[[wallpaper.ridges]]` (hills, mountains,
+  ribbons). They are painted once into the wallpaper texture and cost nothing per frame.
+- `[icon_overrides]` gains `label_bg_color` and `label_selected_bg_color`, a plate behind icon
+  labels. `[app_themes]` gains a `games` section.
+- Bars, bar text, the tab row and the start menu grow by the whole number of times the skin's
+  native size fits the screen: a 480x272 skin at 1280x720 draws them at 2x.
+- Fixed: text shadows drew on top of icon labels, window titles and toasts; long translated
+  labels were cut in free layouts; the TV Guide header overlapped with large fonts; hosts
+  using the C ABI never drew a skin's static wallpaper.
+
+### Performance
+
+Times are medians from the new `shell_scenarios` bench (`docs/testing.md`), which runs the
+whole shell on the software framebuffer that UE5 and the test harness use, not SDL's GPU path.
+Old and new builds ran alternately on a busy machine and drew identical pixels.
+
+- Software rasterizer: translucent fills, composites and polygon fills blend in groups. Drawing
+  a frame while dragging a window: `xp` 1.71 to 1.26 ms, `macos` 2.10 to 1.29 ms; an idle
+  `altimit` frame 5.47 to 3.24 ms.
+- CPU shader wallpapers: `solarized` 2.91 to 1.19 ms, `paper` 4.09 to 1.51 ms, `vaporwave` 5.33
+  to 2.65 ms and `retro-cga` 14.96 to 8.74 ms per frame; `balatro` is unchanged within noise.
+- Scrolling a long page no longer walks the layout tree on every paint: 2.47 to 0.89 ms.
+- Gradient wallpapers are generated on several threads: booting `classic` 50 to 24 ms, `xp`
+  24 to 15 ms, measured before this release's scenery was added.
+- `Ue5Backend::update_texture` replaces a texture's pixels in place.
+
+### PSP
+
+- Fullscreen apps no longer draw their first lines under the status bar.
+- Video downloads set their connect and receive timeouts on the connection. They were set on
+  the request, which `sceHttp` rejects, so they never applied.
+- The emulator tests run on PPSSPP 2.0.2 (was 1.20.4), built from source with SDL3. The smoke
+  test also fails on bad memory accesses and jumps, on imports PPSSPP cannot resolve, and on a
+  dashboard that is blank or ignores a button press. CI keeps its screenshots and logs as the
+  `psp-smoke` artifact.
+- Autorun scripts take screenshots in PPSSPPHeadless, without a display.
+- Known issue: the pinned rust-psp imports two lightweight-mutex calls from the wrong library,
+  so `std::sync::Mutex` does not lock in PPSSPP and, going by the PSPSDK import tables, not on
+  hardware either. The smoke test allows these two imports until the pin moves to a fixed
+  revision (`docs/troubleshooting.md`).
+
+### Documentation and website
+
+- `oasis-screenshot -- --apps` renders pictures of running apps on the headless harness
+  (`screenshots/apps/`), shown in `SCREENSHOTS.md` and on the website.
+- Browser, cookie, CSP, i18n and CI descriptions, the Games list and the crate map follow the
+  code.
+
 ## Unreleased -- overhaul 3
 
 ### Breaking changes at a glance

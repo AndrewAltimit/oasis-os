@@ -93,16 +93,19 @@ fetch. This is fine for an embedded engine driving one tab.
   responses, and cannot be overwritten or deleted from `http:`;
   `__Secure-` / `__Host-` prefixes are enforced;
 - control characters and `name=value` over 4 KiB are refused; at most 50
-  cookies per domain and 3000 total (oldest evicted);
-- `SameSite` is enforced when sending (`SameSiteContext`): a request is
-  cross-site when its registrable domain (PSL-lite) differs from that of
-  `ResourceRequest::initiator`. Cross-site subresources (images,
-  stylesheets) get no `Strict` / `Lax` cookies; cross-site top-level
-  navigations get `Lax` ones only with GET / HEAD, so a cross-site form
-  POST carries neither. Missing `SameSite` behaves as `None`. GET
-  navigations have no initiator (typed URLs and link clicks share
-  `navigate_vfs_inner`), so they count as same-site; `SameSite` is not
-  applied when storing.
+  cookies per domain, 180 per registrable domain and 3000 total (oldest
+  evicted), so one site cannot push out others' cookies;
+- `SameSite` is enforced when sending and storing (`SameSiteContext`): a
+  request is cross-site when its scheme or registrable domain (PSL-lite)
+  differs from that of `ResourceRequest::initiator`. Cross-site
+  subresources (images, stylesheets) neither get nor set `Strict` / `Lax`
+  cookies; cross-site top-level navigations get `Lax` ones only with GET /
+  HEAD, so a cross-site link carries no `Strict` cookie and a cross-site
+  form POST carries neither kind. A missing `SameSite` means `Lax`;
+  `SameSite=None` needs `Secure`. Links, forms and scripts navigate with
+  their page as initiator; the URL bar, bookmarks and home have none, so
+  they send every cookie. `BrowserHistoryEntry::initiator` keeps it for
+  reload and back / forward.
 
 The HTTP client asks a `CookieHook` for each redirect hop's own
 `Cookie:` header and stores every hop's `Set-Cookie` under that hop's
@@ -119,13 +122,15 @@ never sent on requests.
 ## CSP
 
 `oasis-http/src/csp.rs` parses every `Content-Security-Policy` response header
-(each comma-separated policy must allow a load; report-only and
-`<meta http-equiv>` policies are ignored). `widget/pipeline/` and
+(each comma-separated policy must allow a load; report-only policies are
+ignored). `widget/pipeline/page_csp.rs` adds the `<meta http-equiv>`
+policies in `<head>`, each for what follows it; one that a script inserts
+later is not enforced. `widget/pipeline/` and
 `js_dom/fetch.rs` enforce:
 
 - `script-src-elem` → `script-src` → `default-src` — inline `<script>`
-  runs only with a matching `nonce`, a matching `'sha256-…'` hash, or
-  `'unsafe-inline'` (ignored when the list has a nonce, hash or
+  runs only with a matching `nonce`, a matching `'sha256-…'` / `'sha384-…'` /
+  `'sha512-…'` hash, or `'unsafe-inline'` (ignored when the list has a nonce, hash or
   `'strict-dynamic'`). External `<script src>` is never loaded.
 - `script-src-attr` → `script-src` → `default-src` — each inline event
   handler (`onclick=…`) is checked with its own text: registered under
@@ -134,9 +139,11 @@ never sent on requests.
 - `style-src-elem` → `style-src` → `default-src` — inline `<style>`
   (nonce / hash / `'unsafe-inline'`) and `<link rel=stylesheet>` /
   `@import` URLs.
-- `style-src-attr` → `style-src` → `default-src` — parser-inserted
-  `style="…"` attributes. Attributes written later by scripts
-  (`element.style`) are not filtered.
+- `script-src` → `default-src` — `eval`, `new Function` and string timers
+  need `'unsafe-eval'`.
+- `style-src-attr` → `style-src` → `default-src` — `style="…"`
+  attributes from markup, `innerHTML` or `setAttribute`. CSSOM writes
+  (`element.style.color = …`) are exempt, as in browsers.
 - `connect-src` → `default-src` — script `fetch()`, including every
   redirect hop and `data:` URLs.
 - `img-src` — parsed, not enforced (see `widget/images.rs`).

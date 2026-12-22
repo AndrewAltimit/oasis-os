@@ -39,7 +39,7 @@ pub struct LayoutBox {
     pub dimensions: Dimensions,         // border / padding / margin / content rect
     pub children: Vec<LayoutBox>,
     pub dom_node: Option<NodeId>,       // back-reference for hit testing
-    pub sizing: SizingState,            // flex / grid forced sizes, max-content cache
+    pub sizing: SizingState,            // flex / grid forced sizes, intrinsic-width cache
     pub inline_source: Option<Box<Vec<LayoutBox>>>, // inline content an IFC was built from
     // ... line boxes, float info, scroll offset, etc.
 }

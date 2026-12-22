@@ -680,6 +680,16 @@
 }
 .tile--tv img { margin-top: auto; border-radius: 8px; border: 1px solid var(--line); width: 100%; }
 
+.app-shots {
+  display: grid; gap: 1rem; margin-top: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+.app-shots figure { margin: 0; }
+.app-shots img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+.app-shots figcaption { margin-top: 0.5rem; font-size: 0.82rem; color: var(--muted); }
+.app-shots figcaption strong { color: var(--text); }
+.app-shots__note { margin-top: 0.8rem; font-size: 0.8rem; color: var(--faint); }
+
 /* ---------- 05 Architecture ---------- */
 .arch {
   border: 1px solid var(--line); border-radius: var(--radius-lg);

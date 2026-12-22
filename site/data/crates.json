@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 36707,
-   "files": 67,
+   "loc": 36981,
+   "files": 68,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -532,7 +532,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 5073,
+   "loc": 5143,
    "files": 10,
    "deps": [
     {
@@ -992,7 +992,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 23528,
+   "loc": 23572,
    "files": 70,
    "deps": [
     {
