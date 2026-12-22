@@ -516,6 +516,47 @@ fn rescan_keeps_the_selection_on_a_file_that_changed_size() {
     assert_eq!(fm.panels[0].selected_path().as_deref(), Some("/s/a"));
 }
 
+/// The second click of a double-click opens the entry the first one
+/// selected, not one that took its row since.
+#[test]
+fn a_first_click_is_forgotten_when_the_rows_change() {
+    let mut vfs = setup_vfs();
+    vfs.mkdir("/s/a/sub").unwrap();
+    vfs.mkdir("/s/c").unwrap();
+    let g = view::dual_geom(0, 0, 600, 400);
+    // Row 1: `a` in /s, `sub` in /s/a (row 0 is `..`).
+    let at_row = |app: &mut FileManagerApp, vfs: &MemoryVfs| {
+        let y = (0..400)
+            .find(|&y| matches!(g.hit(20, y), Some((0, view::PaneHit::Row(1)))))
+            .unwrap();
+        // Past the checkbox.
+        let x = (0..300)
+            .find(|&x| matches!(g.hit(x, y), Some((0, view::PaneHit::Row(1)))))
+            .unwrap();
+        click_at(app, x + 1, y, 600, 400, vfs);
+    };
+    let open = |vfs: &MemoryVfs| {
+        let mut fm = FileManagerApp::new("/apps/fm", vfs);
+        fm.set_view_mode(ViewMode::Dual);
+        fm.panels[0].navigate_to("/s", vfs);
+        fm
+    };
+
+    let mut fm = open(&vfs);
+    at_row(&mut fm, &vfs);
+    fm.handle_input(&Button::Confirm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s/a");
+    at_row(&mut fm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s/a", "opened by one click");
+
+    let mut fm = open(&vfs);
+    at_row(&mut fm, &vfs);
+    vfs.mkdir("/s/_new").unwrap();
+    assert!(fm.rescan(&vfs));
+    at_row(&mut fm, &vfs);
+    assert_eq!(fm.panels[0].browse_dir, "/s", "opened by one click");
+}
+
 /// Explorer tile labels are cut to the tile in pixels: a character-count
 /// cut let wide names spill into the next tile.
 #[test]

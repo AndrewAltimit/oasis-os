@@ -170,6 +170,10 @@ impl FileManagerApp {
             }
             changed = true;
         }
+        if changed {
+            // Rows moved: the next click is a first one.
+            self.last_click_tile = None;
+        }
         if changed && self.content.viewing_file.is_none() {
             self.content.browse_dir = Some(self.active().browse_dir.clone());
         }
