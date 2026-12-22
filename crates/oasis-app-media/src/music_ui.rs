@@ -142,17 +142,26 @@ pub fn draw(
     backend.draw_text_ellipsis(file_name, info_x, row_y, font_body, colors.meta, info_w)?;
     row_y += body_h + line_gap * 2;
 
-    if let Some(d) = duration {
+    // Details that would run into the progress bar or the transport row are
+    // left out, the least important (last) ones first.
+    let bar_room = if app.playback().is_some() { 20 } else { 0 };
+    let floor = cy + transport_row(cw, ch).1 - bar_room;
+    let fits = |y: i32| y + body_h - line_gap <= floor;
+    if let Some(d) = duration
+        && fits(row_y)
+    {
         let line = tr!("media.duration", time = d);
         backend.draw_text_ellipsis(&line, info_x, row_y, font_body, colors.meta, info_w)?;
         row_y += body_h;
     }
-    if let Some(bytes) = size_bytes {
+    if let Some(bytes) = size_bytes
+        && fits(row_y)
+    {
         let line = tr!("media.size", kb = bytes / 1024);
         backend.draw_text_ellipsis(&line, info_x, row_y, font_body, colors.meta, info_w)?;
         row_y += body_h;
     }
-    if app.shuffle() {
+    if app.shuffle() && fits(row_y) {
         backend.draw_text_ellipsis(
             tr!("media.shuffle_on"),
             info_x,
