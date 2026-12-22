@@ -27,7 +27,13 @@ software renderer, and a stricter PSP emulator test.
 - **oasis-http:** `Cookie::same_site` is a `SameSite`, not an `Option`; `CspSource` gains
   `UnsafeEval`; `http1::Hop::original` became `crossed_origin`; `http2::h2_request` became
   `H2Session::request`; `IoResult::cookie_updates` is a `CookieUpdates`.
-- **oasis-browser:** `BrowserHistoryEntry` gains `initiator`.
+- **oasis-browser:** `BrowserHistoryEntry` gains `initiator`. The partial-repaint API is gone
+  (`replay_dirty*`, `BrowserWidget::mark_dirty`, `node_id` on display items), as is
+  `DisplayItem::FillPolygon`; `PushTransform` / `PopTransform` are new, `PushSticky` holds an
+  index, `Blit` gains `texture_size`, `LayoutBox` gains `html`, and `layout_table` /
+  `layout_inline` have new signatures.
+- **oasis-css values:** `transform`, `filter`, `backdrop-filter` and `clip-path` declarations keep
+  their raw text; `TransformFunction` gains `TranslatePercent`.
 - **oasis-terminal:** `SessionEvent` gains `Continue` and `SubmitBlock`.
 - **App crates:** `Gauge::label` is a `String` and `SysStatus::gauges` returns five
   (oasis-app-system-monitor); `Dialog::ConfirmDelete` and `Clipboard` hold `paths`
@@ -91,8 +97,26 @@ software renderer, and a stricter PSP emulator test.
   longer overlap them.
 - Relaying a page out after images load is checked against a fresh layout on random pages
   (`tests/pipeline_fuzz.rs`).
+- `line-clamp`, blocks inside inline content, floats beside the line they start in, centred
+  block images, and `rowspan="0"`.
+- `position: sticky` honours all four insets, its containing block and nested scrollers.
+- Text and tables are laid out without copying them. In 7 alternating rounds against `main` on
+  saved pages, layout took 13% less time on Hacker News, 12-14% less on Wikipedia, and 1-16%
+  less on the other three.
 - Known gaps are listed in [`docs/browser-backlog.md`](docs/browser-backlog.md); subgrid and
   baseline alignment of flex items are not supported.
+
+### Browser: painting
+
+- `transform`, `filter` and `clip-path` values from stylesheets take effect; the parser used to
+  drop their arguments, so real pages can look different. Transforms apply to borders,
+  outlines, text, images, SVG and clips. Rotated text uses the bitmap font, and `clip-path`
+  clips to its bounding box.
+- The background of `<html>` or `<body>` covers the whole page instead of stopping at the
+  body's margins.
+- `<pre>` and `<code>` backgrounds, and those of the built-in home page, are translucent; they
+  were opaque and could hide text.
+- SVG `currentColor`. A color-only hover no longer blanks the rest of the page for a frame.
 
 ### Browser: network and security
 
