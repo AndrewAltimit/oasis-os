@@ -121,7 +121,7 @@ impl BrowserWidget {
     }
 
     /// The deepest DOM node shown at a screen position.
-    pub(super) fn node_at(&self, x: i32, y: i32) -> Option<NodeId> {
+    pub(crate) fn node_at(&self, x: i32, y: i32) -> Option<NodeId> {
         let (lx, ly) = self.screen_to_layout(x, y);
         self.layout_root
             .as_ref()?

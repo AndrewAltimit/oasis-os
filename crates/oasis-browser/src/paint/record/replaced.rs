@@ -54,6 +54,7 @@ pub(super) fn record_replaced(
                     y: blit_y,
                     w: blit_w,
                     h: blit_h,
+                    texture_size: (*img_w, *img_h),
                 });
             }
         },

@@ -63,31 +63,26 @@ fill_rect 43, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 42, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 73, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 42, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 49, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "hot", 49, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 77, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 76, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 107, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 76, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 83, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "new", 83, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 111, 3, 60, 19, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 110, 2, 62, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 171, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 110, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 117, 5, 48, 15, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "comments", 117, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "comments", 118, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 175, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 174, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 205, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 174, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 181, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "top", 181, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 209, 3, 36, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 208, 2, 38, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 245, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 208, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 215, 5, 24, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "wiki", 215, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-# totals fill_rect=38 draw_text=49 other=4
+# totals fill_rect=33 draw_text=49 other=4

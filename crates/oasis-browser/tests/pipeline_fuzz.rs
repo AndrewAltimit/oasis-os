@@ -38,6 +38,17 @@ const TAGS: &[&str] = &[
 ];
 
 const DECLS: &[&str] = &[
+    "transform:rotate(1e30deg) scale(1e30)",
+    "transform:translate(-50%,calc(1e30px - 5%)) rotate(30deg)",
+    "transform:rotateY(89.99999deg)",
+    "transform:matrix3d(1,0,0,1e30,0,1,0,0,0,0,1,0,0,0,0,0)",
+    "transform:scale(3,.5)",
+    "transform-origin:bottom 1e30px",
+    "transform-style:preserve-3d",
+    "perspective:1px",
+    "backface-visibility:hidden",
+    "filter:blur(1e30px) invert(1)",
+    "clip-path:circle(1e30px)",
     "display:flex",
     "display:grid",
     "display:inline-block",

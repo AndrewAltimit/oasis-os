@@ -38,6 +38,7 @@ use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
 use crate::layout::sticky::StickyBox;
+use crate::paint::projected::Projection;
 
 pub use mask::MaskParams;
 
@@ -86,16 +87,6 @@ pub enum DisplayItem {
         radius: u16,
         color: Color,
     },
-    /// Filled quadrilateral defined by four corners (screen-space).
-    ///
-    /// Used for 3D-transformed backgrounds where perspective projection
-    /// produces a true trapezoid instead of an axis-aligned rectangle.
-    /// The four points are in clockwise winding order: top-left,
-    /// top-right, bottom-right, bottom-left.
-    FillPolygon {
-        points: [(i32, i32); 4],
-        color: Color,
-    },
     /// Text rendering.
     DrawText {
         text: String,
@@ -121,6 +112,8 @@ pub enum DisplayItem {
         y: i32,
         w: u32,
         h: u32,
+        /// Size of the texture itself.
+        texture_size: (u32, u32),
     },
     /// Sub-rectangle blit from a texture atlas.
     BlitSub {
@@ -226,6 +219,12 @@ pub enum DisplayItem {
     PushSticky { index: usize },
     /// End a sticky-positioned element group.
     PopSticky,
+    /// Begin the contents of a transformed element. They are recorded
+    /// where they would be without the transform; replay draws them
+    /// through `projection`. Nested transforms compose.
+    PushTransform { projection: Projection },
+    /// End the contents of a transformed element.
+    PopTransform,
     /// Inline `<svg>` content, painted by [`crate::svg::paint_svg`] at
     /// replay into the content box at `(x, y)` sized `width` x `height`.
     /// Recorded in paint order, so it stacks, clips and scrolls like any
@@ -298,18 +297,6 @@ impl DisplayItem {
                 width: *w as f32,
                 height: *h as f32,
             }),
-            DisplayItem::FillPolygon { points, .. } => {
-                let min_x = points.iter().map(|p| p.0).min().unwrap_or(0);
-                let min_y = points.iter().map(|p| p.1).min().unwrap_or(0);
-                let max_x = points.iter().map(|p| p.0).max().unwrap_or(0);
-                let max_y = points.iter().map(|p| p.1).max().unwrap_or(0);
-                Some(Rect {
-                    x: min_x as f32,
-                    y: min_y as f32,
-                    width: (max_x - min_x) as f32,
-                    height: (max_y - min_y) as f32,
-                })
-            },
             DisplayItem::DrawText {
                 x,
                 y,
@@ -344,7 +331,9 @@ impl DisplayItem {
             | DisplayItem::PopLayer
             | DisplayItem::PopCompositingLayer
             | DisplayItem::PushSticky { .. }
-            | DisplayItem::PopSticky => None,
+            | DisplayItem::PopSticky
+            | DisplayItem::PushTransform { .. }
+            | DisplayItem::PopTransform => None,
         }
     }
 }

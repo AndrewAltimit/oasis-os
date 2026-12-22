@@ -13,7 +13,7 @@
 
 use oasis_types::backend::{
     BatchRect, BatchText, BlendMode as BackendBlendMode, Color, GradientStyle, RenderTargetId,
-    SdiBackend,
+    SdiBackend, TextureId,
 };
 use oasis_types::error::Result;
 
@@ -23,6 +23,8 @@ use super::mask::{MaskParams, apply_mask};
 use super::{DisplayItem, DisplayList};
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
+use crate::layout::box_model::Rect;
+use crate::paint::projected::{Projected, Projection, intersect};
 
 /// Span of surface coordinates (from 0) an oversized offscreen layer
 /// is clipped to. Covers a 4K framebuffer or a maximal parent layer.
@@ -117,6 +119,15 @@ struct ActiveLayer<'a> {
     saved_compositor: (i32, i32),
 }
 
+/// A `PushTransform` group being replayed.
+struct OpenTransform {
+    /// From the element's plane to screen space, enclosing transforms
+    /// included.
+    projection: Projection,
+    /// The intersected clips pushed inside the group, in its plane.
+    clips: Vec<Rect>,
+}
+
 /// Mutable state of one replay walk.
 struct ReplayState<'a> {
     /// Outer clip (browser window content area, screen space) restored
@@ -137,6 +148,8 @@ struct ReplayState<'a> {
     /// How far each open sticky group has moved since recording (its own
     /// and the enclosing groups' shifts).
     sticky_stack: Vec<(i32, i32)>,
+    /// The open transforms, innermost last.
+    transforms: Vec<OpenTransform>,
     layer_stack: Vec<ActiveLayer<'a>>,
     /// Translation from screen space into the bound offscreen layer
     /// (`-origin` of the innermost layer with a render target; zero on
@@ -227,11 +240,13 @@ impl DisplayList {
                     let sticky = st.sticky();
                     let x = bounds.x.floor() as i32 + scroll_dx + sticky.0;
                     let y = bounds.y.floor() as i32 + scroll_dy + sticky.1;
+                    let (w, h) = (bounds.width.max(1.0) as u32, bounds.height.max(1.0) as u32);
+                    let (x, y, w, h) = st.on_screen((x, y, w, h));
                     let layer = PendingLayer {
                         x,
                         y,
-                        w: bounds.width.max(1.0) as u32,
-                        h: bounds.height.max(1.0) as u32,
+                        w: w.max(1),
+                        h: h.max(1),
                         opacity: *opacity,
                         blend: css_blend_to_backend(*blend),
                         filters,
@@ -256,6 +271,23 @@ impl DisplayList {
                     st.sticky_stack.pop();
                     continue;
                 },
+                DisplayItem::PushTransform { projection } => {
+                    st.flush(backend)?;
+                    let sticky = st.sticky();
+                    let moved = projection.moved(scroll_dx + sticky.0, scroll_dy + sticky.1);
+                    st.transforms.push(OpenTransform {
+                        projection: match st.transforms.last() {
+                            Some(outer) => outer.projection.after(&moved),
+                            None => moved,
+                        },
+                        clips: Vec::new(),
+                    });
+                    continue;
+                },
+                DisplayItem::PopTransform => {
+                    st.transforms.pop();
+                    continue;
+                },
                 DisplayItem::PushClip { x, y, w, h } => {
                     st.flush(backend)?;
                     let sticky = st.sticky();
@@ -274,9 +306,24 @@ impl DisplayList {
             // Inside an offscreen layer items draw at target-local
             // coordinates: the compositor offset maps screen space there.
             let sticky = st.sticky();
-            let dx = scroll_dx + st.compositor_dx + sticky.0;
-            let dy = scroll_dy + st.compositor_dy + sticky.1;
-            st.draw(backend, item, dx, dy, fonts)?;
+            let (dx, dy) = (scroll_dx + sticky.0, scroll_dy + sticky.1);
+            if let Some(mut through) = st.projected(backend) {
+                // (`blit` alone cannot tell how large a texture is.)
+                if let Some(image) = image_of(item, dx, dy) {
+                    through.draw_image(image.0, image.1, image.2, image.3)?;
+                    continue;
+                }
+                st.draw(&mut through, item, dx, dy, fonts)?;
+                st.flush(&mut through)?;
+                continue;
+            }
+            st.draw(
+                backend,
+                item,
+                dx + st.compositor_dx,
+                dy + st.compositor_dy,
+                fonts,
+            )?;
         }
 
         st.flush(backend)
@@ -303,6 +350,7 @@ impl<'a> ReplayState<'a> {
             filter_stack: Vec::new(),
             clip_stack: Vec::new(),
             sticky_stack: Vec::new(),
+            transforms: Vec::new(),
             layer_stack: Vec::new(),
             compositor_dx: 0,
             compositor_dy: 0,
@@ -333,9 +381,42 @@ impl<'a> ReplayState<'a> {
         )
     }
 
-    /// Push a screen-space clip, intersected with the parent clip (or
-    /// the base clip) for tighter bounds.
+    /// Bounding box on the screen of a rectangle inside the open
+    /// transforms.
+    fn on_screen(&self, raw: ClipBox) -> ClipBox {
+        match self.transforms.last() {
+            Some(t) => t.projection.clip_box(&rect_of(raw)),
+            None => raw,
+        }
+    }
+
+    /// `backend` drawing through the open transforms, if any.
+    fn projected<'b>(&self, backend: &'b mut dyn SdiBackend) -> Option<Projected<'b>> {
+        let open = self.transforms.last()?;
+        let (dx, dy) = (self.compositor_dx, self.compositor_dy);
+        let (w, h) = backend.viewport_size();
+        let surface = rect_of((0, 0, w, h));
+        let visible = match self.clip_stack.last().copied().or(self.base_clip) {
+            Some((x, y, w, h)) => intersect(&surface, &rect_of((x + dx, y + dy, w, h))),
+            None => surface,
+        };
+        Some(Projected {
+            inner: backend,
+            projection: open.projection.shown_at(dx, dy),
+            clip: open.clips.last().copied(),
+            visible,
+        })
+    }
+
+    /// Push a clip, intersected with the parent clip (or the base clip)
+    /// for tighter bounds.
     fn push_clip(&mut self, backend: &mut dyn SdiBackend, raw: ClipBox) -> Result<()> {
+        if let Some(open) = self.transforms.last_mut() {
+            let clip = rect_of(raw);
+            let clip = open.clips.last().map_or(clip, |o| intersect(o, &clip));
+            open.clips.push(clip);
+        }
+        let raw = self.on_screen(raw);
         let effective = match self.clip_stack.last().copied().or(self.base_clip) {
             Some(parent) => intersect_clip(parent, raw),
             None => raw,
@@ -348,6 +429,9 @@ impl<'a> ReplayState<'a> {
     /// window), or no clip.
     fn pop_clip(&mut self, backend: &mut dyn SdiBackend) -> Result<()> {
         self.clip_stack.pop();
+        if let Some(open) = self.transforms.last_mut() {
+            open.clips.pop();
+        }
         match self.clip_stack.last().copied().or(self.base_clip) {
             Some(clip) => self.apply_clip(backend, clip),
             None => backend.reset_clip_rect(),
@@ -515,18 +599,13 @@ impl<'a> ReplayState<'a> {
                 color: c,
                 ..
             } => backend.fill_rounded_rect(x + dx, y + dy, *w, *h, *radius, color(*c)),
-            DisplayItem::FillPolygon {
-                points, color: c, ..
-            } => {
-                let shifted = points.map(|(px, py)| (px + dx, py + dy));
-                backend.fill_polygon(&shifted, color(*c))
-            },
             DisplayItem::Blit {
                 texture,
                 x,
                 y,
                 w,
                 h,
+                ..
             } => backend.blit(*texture, x + dx, y + dy, *w, *h),
             DisplayItem::BlitSub {
                 texture,
@@ -607,7 +686,9 @@ impl<'a> ReplayState<'a> {
             | DisplayItem::PushCompositingLayer { .. }
             | DisplayItem::PopCompositingLayer
             | DisplayItem::PushSticky { .. }
-            | DisplayItem::PopSticky => Ok(()),
+            | DisplayItem::PopSticky
+            | DisplayItem::PushTransform { .. }
+            | DisplayItem::PopTransform => Ok(()),
         }
     }
 }
@@ -786,6 +867,47 @@ fn flush_text_batch(
     Ok(())
 }
 
+fn rect_of((x, y, w, h): ClipBox) -> Rect {
+    Rect::new(x as f32, y as f32, w as f32, h as f32)
+}
+
+/// The texture, its size, the part of it to draw and the place, moved by
+/// `(dx, dy)`, of an image item.
+#[allow(clippy::type_complexity)]
+fn image_of(
+    item: &DisplayItem,
+    dx: i32,
+    dy: i32,
+) -> Option<(TextureId, (u32, u32), Option<(u32, u32, u32, u32)>, Rect)> {
+    match *item {
+        DisplayItem::Blit {
+            texture,
+            x,
+            y,
+            w,
+            h,
+            texture_size,
+        } => Some((texture, texture_size, None, rect_of((x + dx, y + dy, w, h)))),
+        DisplayItem::BlitSub {
+            texture,
+            src_x,
+            src_y,
+            src_w,
+            src_h,
+            dst_x,
+            dst_y,
+            dst_w,
+            dst_h,
+        } => Some((
+            texture,
+            (src_w, src_h),
+            Some((src_x, src_y, src_w, src_h)),
+            rect_of((dst_x + dx, dst_y + dy, dst_w, dst_h)),
+        )),
+        _ => None,
+    }
+}
+
 /// Compute the intersection of two clip rectangles.
 ///
 /// Returns the overlapping region. If the rectangles don't overlap,
@@ -794,10 +916,15 @@ fn flush_text_batch(
 fn intersect_clip(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> (i32, i32, u32, u32) {
     let x1 = a.0.max(b.0);
     let y1 = a.1.max(b.1);
-    let x2 = (a.0 + a.2 as i32).min(b.0 + b.2 as i32);
-    let y2 = (a.1 + a.3 as i32).min(b.1 + b.3 as i32);
-    let w = (x2 - x1).max(0) as u32;
-    let h = (y2 - y1).max(0) as u32;
+    // (A `clip-path` can reach as far as the numbers do.)
+    let x2 =
+        a.0.saturating_add_unsigned(a.2)
+            .min(b.0.saturating_add_unsigned(b.2));
+    let y2 =
+        a.1.saturating_add_unsigned(a.3)
+            .min(b.1.saturating_add_unsigned(b.3));
+    let w = x2.saturating_sub(x1).max(0) as u32;
+    let h = y2.saturating_sub(y1).max(0) as u32;
     (x1, y1, w, h)
 }
 

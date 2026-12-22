@@ -7,7 +7,9 @@ use oasis_types::input::InputEvent;
 use oasis_vfs::MemoryVfs;
 
 use super::*;
+use crate::html::dom::NodeId;
 use crate::layout::box_model::Rect;
+use crate::paint::display_list::DisplayItem;
 
 const W: u32 = 300;
 const H: u32 = 260;
@@ -182,6 +184,10 @@ fn scrolled_replay_matches_a_fresh_recording() {
     };
     for (name, html) in [
         ("sticky", STICKY_PAGE.to_string()),
+        (
+            "transforms",
+            format!("{TRANSFORM_PAGE}<p style='height:2000px'>"),
+        ),
         ("article", fixture("wikipedia_article.html")),
     ] {
         for from in [0, 90, 230, 420, 640] {
@@ -215,7 +221,7 @@ fn scrolled_replay_matches_a_fresh_recording() {
                     let rects = s.browser.link_map.iter().map(|l| l.rect);
                     rects
                         .filter(visible)
-                        .map(|r| (r.x as i32, r.y as i32))
+                        .map(|r| (r.x.round() as i32, r.y.round() as i32))
                         .collect()
                 };
                 assert_eq!(links(&cached), links(&fresh), "{name} {from} -> {to}");
@@ -272,4 +278,118 @@ fn hover_repaints_the_page_in_the_new_colours() {
     std::thread::sleep(std::time::Duration::from_millis(60));
     s.hover(200, 130);
     assert_eq!(shown(&s), [GREEN, BLUE, GREEN, CYAN]);
+}
+
+const TRANSFORM_PAGE: &str = "<style>body{margin:0;font-size:16px} div{position:absolute}\
+    .r{left:100px;top:40px;width:72px;height:32px;border:4px solid #f00;background:#0f0;\
+    outline:2px solid #00f;transform:rotate(90deg)}\
+    .t{left:20px;top:150px;width:100px;height:32px}\
+    .u{left:140px;top:150px;transform:rotate(180deg)}\
+    .c{left:200px;top:20px;width:40px;height:40px;overflow:hidden;transform:rotate(45deg)}\
+    .c div{left:-40px;width:200px;height:200px;background:#0ff}\
+    .o{left:20px;top:20px;width:60px;height:10px;transform-origin:0 0;transform:rotate(90deg)}\
+    .m{left:50%;top:186px;width:40px;height:10px;background:#00f;transform:translate(-50%,0)}\
+    </style><div class=r></div><div class=t>Fig. 1</div><div class='t u'>Fig. 1</div>\
+    <div class=c><div></div></div><div class=o><a id=l href=x style='display:block'>go</a></div>\
+    <div class=m></div>";
+
+/// Borders, outlines, clips and text used to stay upright, and before
+/// that no `transform` of a stylesheet had any effect at all.
+#[test]
+fn everything_in_a_transformed_box_is_transformed() {
+    let s = screen(TRANSFORM_PAGE);
+    const WHITE: [u8; 3] = [255; 3];
+    // The 80x40 box around (140, 60) stands on end: x 120..160, y 20..100.
+    for (y, color) in [
+        (17, WHITE),
+        (19, BLUE),
+        (22, RED),
+        (30, GREEN),
+        (98, RED),
+        (101, BLUE),
+    ] {
+        assert_eq!(s.at(140, y), color, "y = {y}");
+    }
+    for (x, color) in [
+        (117, WHITE),
+        (118, BLUE),
+        (122, RED),
+        (130, GREEN),
+        (158, RED),
+    ] {
+        assert_eq!(s.at(x, 60), color, "x = {x}");
+    }
+    // Text upside down is the same pixels in reverse.
+    let ink = |x: u32, y: u32| s.at(x, y) != WHITE;
+    let mut dark = 0;
+    for y in 0..32 {
+        for x in 0..100 {
+            let up = ink(20 + x, 150 + y);
+            assert_eq!(up, ink(239 - x, 181 - y), "at {x}, {y}");
+            dark += u32::from(up);
+        }
+    }
+    assert!(dark > 200, "only {dark} pixels of text");
+    // A clip turned by 45 degrees shows a diamond.
+    assert_eq!(s.at(220, 40), CYAN);
+    assert_eq!((s.at(220, 14), s.at(220, 66)), (CYAN, CYAN));
+    assert_eq!((s.at(202, 22), s.at(238, 58)), (WHITE, WHITE));
+    // Percentages of a translation are the element's own size.
+    let blue = |x| s.at(x, 190) == BLUE;
+    assert_eq!([129, 130, 169, 170].map(blue), [false, true, true, false]);
+}
+
+#[test]
+fn transformed_boxes_are_hit_where_they_show() {
+    let s = screen(TRANSFORM_PAGE);
+    let node = s
+        .browser
+        .document
+        .as_ref()
+        .and_then(|d| d.get_element_by_id("l"));
+    let bar = s.browser.config.url_bar_height as f32;
+    // Turned around its top left corner: x 0..20, y 20..80.
+    let at = |x: i32, y: i32| s.browser.node_at(x, y + bar as i32);
+    let link = node.expect("link");
+    let is_link = |n: Option<NodeId>| {
+        let doc = s.browser.document.as_ref().expect("document");
+        n.is_some_and(|n| n == link || doc.nodes[n].parent == Some(link))
+    };
+    assert!(is_link(at(15, 30)), "{:?}", at(15, 30));
+    assert!(!is_link(at(50, 25)));
+    let region = &s.browser.link_map[0].rect;
+    assert!(
+        region.x < 20.5 && region.x + region.width < 21.0,
+        "{region:?}"
+    );
+    assert!((region.y - bar - 20.0).abs() < 1.0, "{region:?}");
+}
+
+/// Text carries a copy of its element's style, but only the element draws
+/// its outline and applies its opacity.
+#[test]
+fn text_does_not_repeat_the_effects_of_its_box() {
+    let s = screen(
+        "<style>body{margin:0}</style><p style='margin:0;opacity:.5;outline:1px solid red;\
+         background:#00f;color:#000'>two words</p>",
+    );
+    let items = s.browser.display_list.items();
+    let count = |f: fn(&DisplayItem) -> bool| items.iter().filter(|i| f(i)).count();
+    assert_eq!(count(|i| matches!(i, DisplayItem::BorderEdge { .. })), 4);
+    assert_eq!(count(|i| matches!(i, DisplayItem::PushLayer { .. })), 1);
+    assert_eq!(count(|i| matches!(i, DisplayItem::FillRect { .. })), 1);
+}
+
+/// `filter` values reach the per-pixel filters now that stylesheets keep
+/// their arguments.
+#[test]
+fn filters_of_a_stylesheet_are_applied() {
+    let mut s = screen(
+        "<style>body{margin:0} p{margin:0;height:40px;background:#f00}</style>\
+         <p style='filter:invert(1)'></p><p style='filter:blur(1e30px)'></p>\
+         <p style='clip-path:inset(0 100px 0 0)'></p>",
+    );
+    s.paint();
+    assert_eq!(s.at(100, 20), CYAN);
+    assert_eq!((s.at(100, 100), s.at(250, 100)), (RED, [255; 3]));
 }

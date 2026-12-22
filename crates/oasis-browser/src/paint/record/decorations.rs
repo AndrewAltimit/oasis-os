@@ -22,43 +22,7 @@ pub(super) fn record_background(
     // the per-color approximation where the backend has no readback).
     let bg = apply_opacity(layout_box.style.background_color, effective_opacity);
     if bg.a > 0 {
-        let sx = padding.x - ctx.scroll_x + offset_x as f32;
-        let sy = padding.y - ctx.scroll_y + offset_y as f32;
-        let square = layout_box.style.border_radius.is_zero();
-        if square && let Some(m3d) = ctx.ambient_screen_matrix.as_ref() {
-            // 3D-transformed ancestor: project all 4 padding-box corners
-            // through the full 4x4 matrix for true perspective rendering.
-            let fw = padding.width;
-            let fh = padding.height;
-            let p0 = m3d.apply_point_3d(sx, sy, 0.0);
-            let p1 = m3d.apply_point_3d(sx + fw, sy, 0.0);
-            let p2 = m3d.apply_point_3d(sx + fw, sy + fh, 0.0);
-            let p3 = m3d.apply_point_3d(sx, sy + fh, 0.0);
-            let safe = |p: (f32, f32, f32)| -> bool {
-                p.0.is_finite() && p.1.is_finite() && p.0.abs() < 1.0e7 && p.1.abs() < 1.0e7
-            };
-            // Intentional: back-face / extreme-perspective cull. Non-finite or
-            // out-of-bounds projected corners indicate the element is facing
-            // away from the camera or past the perspective limit, so we drop
-            // the fill rather than emit a degenerate polygon.
-            if safe(p0) && safe(p1) && safe(p2) && safe(p3) {
-                dl.push(DisplayItem::FillPolygon {
-                    points: [
-                        (p0.0 as i32, p0.1 as i32),
-                        (p1.0 as i32, p1.1 as i32),
-                        (p2.0 as i32, p2.1 as i32),
-                        (p3.0 as i32, p3.1 as i32),
-                    ],
-                    color: bg,
-                });
-            }
-        } else if square && !ctx.transform.is_translation_only() {
-            // Non-trivial 2D ancestor transform: a transformed quad.
-            let points =
-                ctx.transform
-                    .transform_rect_to_quad(sx, sy, padding.width, padding.height);
-            dl.push(DisplayItem::FillPolygon { points, color: bg });
-        } else if !square {
+        if !layout_box.style.border_radius.is_zero() {
             dl.push(DisplayItem::FillRoundedRect {
                 x,
                 y,
@@ -113,6 +77,7 @@ pub(super) fn record_background(
                 y: tile.y,
                 w: tile.w,
                 h: tile.h,
+                texture_size: intrinsic,
             });
         }
     }

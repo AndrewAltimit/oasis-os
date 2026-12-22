@@ -163,7 +163,13 @@ impl BrowserWidget {
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
                 let id = if element { b.node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
-                    copy_paint_style(&mut b.style, new);
+                    if element || new.display == Display::Inline {
+                        copy_paint_style(&mut b.style, new);
+                    } else {
+                        // (The element's own box draws the rest.)
+                        b.style.color = new.color;
+                        b.style.text_decoration = new.text_decoration;
+                    }
                 }
             }
             for child in &mut b.children {

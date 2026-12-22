@@ -201,7 +201,7 @@ impl DisplayList {
         let mut in_translucent: Vec<bool> = Vec::with_capacity(n);
 
         // First pass: the innermost scope of each item, and whether it is
-        // inside a translucent layer. Every clip, sticky group and
+        // inside a translucent layer. Every clip, transform, sticky group and
         // compositing layer opens a fresh scope id.
         let mut next_scope: u32 = 0;
         let mut scope_stack: Vec<u32> = vec![0];
@@ -215,12 +215,14 @@ impl DisplayList {
             match item {
                 DisplayItem::PushClip { .. }
                 | DisplayItem::PushSticky { .. }
+                | DisplayItem::PushTransform { .. }
                 | DisplayItem::PushCompositingLayer { .. } => {
                     next_scope += 1;
                     scope_stack.push(next_scope);
                 },
                 DisplayItem::PopClip
                 | DisplayItem::PopSticky
+                | DisplayItem::PopTransform
                 | DisplayItem::PopCompositingLayer
                     if scope_stack.len() > 1 =>
                 {

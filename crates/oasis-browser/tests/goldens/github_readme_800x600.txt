@@ -2,11 +2,9 @@
 fill_rect 0, 0, 800, 738, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 800, 46, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "altimit", 24, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 66, 12, 18, 22, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text " / ", 66, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "oasis-os", 84, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "oasis-os", 85, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 132, 12, 24, 22, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text " \u{a0} ", 132, 12, 8, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 156, 13, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 156, 12, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
@@ -16,14 +14,6 @@ fill_rect 158, 31, 44, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 157, 11, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 157, 30, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 156, 14, 48, 15, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 162, 15, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 162, 14, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 162, 27, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 164, 12, 32, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 164, 29, 32, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 163, 13, 34, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 163, 28, 34, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 162, 16, 36, 11, Color { r: 63, g: 185, b: 80, a: 255 }
 draw_text "Public", 162, 12, 12, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 46, 800, 28, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 0, 74, 800, 1, Color { r: 208, g: 215, b: 222, a: 255 }
@@ -31,28 +21,21 @@ draw_text "<> ", 24, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "<> ", 25, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Code", 42, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Code", 43, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 82, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 82, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Issues ", 88, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "42", 130, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 158, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 158, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Pull ", 164, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "requests ", 194, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "7", 248, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 270, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 270, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Actions", 276, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 334, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 334, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Projects", 340, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 404, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 404, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Wiki", 410, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 450, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 450, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Security", 456, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 520, 54, 6, 12, Color { r: 246, g: 248, b: 250, a: 255 }
 draw_text " ", 520, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Insights", 526, 54, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 fill_rect 25, 98, 560, 1, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -84,23 +67,7 @@ fill_rect 59, 197, 86, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 58, 177, 88, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 58, 196, 88, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 57, 180, 90, 15, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 63, 181, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 63, 180, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 63, 193, 36, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 65, 178, 32, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 65, 195, 32, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 64, 179, 34, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 64, 194, 34, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 63, 182, 36, 11, Color { r: 63, g: 185, b: 80, a: 255 }
 draw_text "build ", 63, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 99, 181, 42, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 99, 180, 42, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 99, 193, 42, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 101, 178, 38, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 101, 195, 38, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 100, 179, 40, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 100, 194, 40, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 99, 182, 42, 11, Color { r: 63, g: 185, b: 80, a: 255 }
 draw_text "passing", 99, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 151, 179, 84, 1, Color { r: 210, g: 153, b: 34, a: 255 }
 fill_rect 151, 178, 84, 1, Color { r: 210, g: 153, b: 34, a: 255 }
@@ -110,23 +77,7 @@ fill_rect 153, 197, 80, 1, Color { r: 210, g: 153, b: 34, a: 255 }
 fill_rect 152, 177, 82, 1, Color { r: 210, g: 153, b: 34, a: 255 }
 fill_rect 152, 196, 82, 1, Color { r: 210, g: 153, b: 34, a: 255 }
 fill_rect 151, 180, 84, 15, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 157, 181, 54, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 157, 180, 54, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 157, 193, 54, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 159, 178, 50, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 159, 195, 50, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 158, 179, 52, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 158, 194, 52, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 157, 182, 54, 11, Color { r: 210, g: 153, b: 34, a: 255 }
 draw_text "coverage ", 157, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 211, 181, 18, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 211, 180, 18, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 211, 193, 18, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 213, 178, 14, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 213, 195, 14, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 212, 179, 16, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 212, 194, 16, 1, Color { r: 210, g: 153, b: 34, a: 255 }
-fill_rect 211, 182, 18, 11, Color { r: 210, g: 153, b: 34, a: 255 }
 draw_text "78%", 211, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 239, 179, 78, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 239, 178, 78, 1, Color { r: 63, g: 185, b: 80, a: 255 }
@@ -136,23 +87,7 @@ fill_rect 241, 197, 74, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 240, 177, 76, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 240, 196, 76, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 239, 180, 78, 15, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 245, 181, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 245, 180, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 245, 193, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 247, 178, 44, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 247, 195, 44, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 246, 179, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 246, 194, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 245, 182, 48, 11, Color { r: 63, g: 185, b: 80, a: 255 }
 draw_text "license ", 245, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 293, 181, 18, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 293, 180, 18, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 293, 193, 18, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 295, 178, 14, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 295, 195, 14, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 294, 179, 16, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 294, 194, 16, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 293, 182, 18, 11, Color { r: 63, g: 185, b: 80, a: 255 }
 draw_text "MIT", 293, 178, 12, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "An ", 57, 206, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "embeddable ", 75, 206, 8, Color { r: 36, g: 41, b: 47, a: 255 }
@@ -429,4 +364,4 @@ draw_text "HTML", 615, 545, 12, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "1.2%", 698, 545, 12, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "Other", 615, 569, 12, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "0.5%", 698, 569, 12, Color { r: 36, g: 41, b: 47, a: 255 }
-# totals fill_rect=205 draw_text=223 other=2
+# totals fill_rect=140 draw_text=223 other=2

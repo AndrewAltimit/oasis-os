@@ -13,24 +13,18 @@ draw_text "Your", 414, 8, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "Account", 414, 27, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 55, 480, 30, Color { r: 243, g: 243, b: 243, a: 255 }
 draw_text "Handhelds", 16, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-fill_rect 70, 61, 30, 18, Color { r: 243, g: 243, b: 243, a: 255 }
 draw_text " › ", 70, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
 draw_text "Sony", 100, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-fill_rect 124, 61, 30, 18, Color { r: 243, g: 243, b: 243, a: 255 }
 draw_text " › ", 124, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
 draw_text "PSP", 154, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-fill_rect 172, 61, 30, 18, Color { r: 243, g: 243, b: 243, a: 255 }
 draw_text " › ", 172, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
-fill_rect 202, 61, 48, 18, Color { r: 243, g: 243, b: 243, a: 255 }
 draw_text "PSP-3000", 202, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
 fill_rect 25, 110, 272, 320, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 24, 109, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 297, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 24, 430, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 24, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 116, 264, 54, 12, Color { r: 232, g: 232, b: 232, a: 255 }
 draw_text "[product ", 116, 264, 8, Color { r: 153, g: 153, b: 153, a: 255 }
-fill_rect 170, 264, 36, 12, Color { r: 232, g: 232, b: 232, a: 255 }
 draw_text "photo]", 170, 264, 8, Color { r: 153, g: 153, b: 153, a: 255 }
 draw_text "Visit ", 320, 109, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text "the ", 356, 109, 13, Color { r: 0, g: 102, b: 192, a: 255 }
@@ -69,4 +63,4 @@ draw_text "21", 471, 210, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "In ", 471, 239, 8, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Ships ", 471, 259, 8, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "sold ", 471, 271, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-# totals fill_rect=28 draw_text=42 other=0
+# totals fill_rect=22 draw_text=42 other=0

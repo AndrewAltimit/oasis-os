@@ -46,19 +46,14 @@ fill_rect 15, 159, 475, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 489, 159, 1, 25, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 15, 183, 475, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 15, 159, 1, 25, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 26, 165, 42, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "sorted ", 26, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-fill_rect 68, 165, 24, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "by: ", 68, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "best", 92, 165, 10, Color { r: 51, g: 102, b: 153, a: 255 }
 draw_text "best", 93, 165, 10, Color { r: 51, g: 102, b: 153, a: 255 }
-fill_rect 116, 165, 24, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text " · ", 116, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "top", 140, 165, 10, Color { r: 0, g: 121, b: 211, a: 255 }
-fill_rect 158, 165, 24, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text " · ", 158, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "new", 182, 165, 10, Color { r: 0, g: 121, b: 211, a: 255 }
-fill_rect 200, 165, 24, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text " · ", 200, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "controversial", 224, 165, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 fill_rect 16, 193, 473, 496, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -675,31 +670,26 @@ fill_rect 43, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 42, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 73, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 42, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 49, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "hot", 49, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 77, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 76, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 107, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 76, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 83, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "new", 83, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 111, 3, 60, 19, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 110, 2, 62, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 171, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 110, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 117, 5, 48, 15, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "comments", 117, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "comments", 118, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
 fill_rect 175, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 174, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 205, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 174, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 181, 5, 18, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "top", 181, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 209, 3, 36, 19, Color { r: 239, g: 247, b: 255, a: 255 }
 fill_rect 208, 2, 38, 1, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 245, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
 fill_rect 208, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 215, 5, 24, 15, Color { r: 239, g: 247, b: 255, a: 255 }
 draw_text "wiki", 215, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-# totals fill_rect=438 draw_text=251 other=14
+# totals fill_rect=428 draw_text=251 other=14

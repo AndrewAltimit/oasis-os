@@ -1415,3 +1415,47 @@ mod fuzz {
         }
     }
 }
+
+#[test]
+fn parse_transform_lengths_and_percentages() {
+    use super::super::types::TransformFunction as T;
+    let mut s = ComputedStyle::default();
+    let mut parse = |text: &str| {
+        s.apply_declaration("transform", &CssValue::Keyword(text.into()), 10.0);
+        s.transforms.clone()
+    };
+    assert_eq!(
+        parse("translate(-50%, 2em) translateY(calc(100% - 5px))"),
+        [
+            T::Translate(0.0, 20.0),
+            T::TranslatePercent(-0.5, 0.0),
+            T::Translate(0.0, -5.0),
+            T::TranslatePercent(0.0, 1.0),
+        ]
+    );
+    assert_eq!(parse("translateX(3px)"), [T::Translate(3.0, 0.0)]);
+    assert_eq!(parse("translate3d(1px,2px,0)"), [T::Translate(1.0, 2.0)]);
+    assert_eq!(parse("none"), []);
+}
+
+#[test]
+fn parse_origin_forms() {
+    let origin = |css: &str| {
+        let rule = crate::parser::Stylesheet::parse(&format!("a{{transform-origin:{css}}}"));
+        let mut s = ComputedStyle::default();
+        s.apply_declaration(
+            "transform-origin",
+            &rule.rules[0].declarations[0].value,
+            10.0,
+        );
+        let o = s.transform_origin.expect("parsed");
+        ((o.x, o.x_pct), (o.y, o.y_pct), o.z)
+    };
+    let pct = |p: f32| (0.0, Some(p));
+    assert_eq!(origin("top left"), (pct(0.0), pct(0.0), 0.0));
+    assert_eq!(origin("left bottom"), (pct(0.0), pct(1.0), 0.0));
+    assert_eq!(origin("bottom"), (pct(0.5), pct(1.0), 0.0));
+    assert_eq!(origin("right"), (pct(1.0), pct(0.5), 0.0));
+    assert_eq!(origin("0 0"), ((0.0, None), (0.0, None), 0.0));
+    assert_eq!(origin("2em 25% 7px"), ((20.0, None), pct(0.25), 7.0));
+}

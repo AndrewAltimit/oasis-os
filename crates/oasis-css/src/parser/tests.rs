@@ -2017,3 +2017,20 @@ mod field_sizing_tests {
         assert!(ff_decl.is_some(), "font-family should be in declarations");
     }
 }
+
+/// The generic value parser keeps only the name of an unknown function,
+/// so `transform: rotate(20deg)` used to reach the cascade as `rotate()`.
+#[test]
+fn function_lists_keep_their_arguments() {
+    for (property, value) in [
+        ("transform", "translate(-50%,calc(1px + 2em)) rotate(20deg)"),
+        ("filter", "blur(2px) invert(1)"),
+        ("-webkit-backdrop-filter", "blur(2px)"),
+        ("clip-path", "circle(50% at 10px 20px)"),
+    ] {
+        let sheet = Stylesheet::parse(&format!("a {{ {property}: {value} !important }}"));
+        let decl = &sheet.rules[0].declarations[0];
+        assert_eq!(decl.value, CssValue::Keyword(value.into()));
+        assert!(decl.important);
+    }
+}

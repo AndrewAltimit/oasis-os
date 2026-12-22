@@ -444,9 +444,20 @@ fn flat_3d_child_without_perspective_uses_orthographic_path() {
 
     paint(&parent, &mut backend, test_vp(), &HashMap::new()).unwrap();
 
+    // Half as wide around the parent's middle, and still a rectangle.
     assert!(
-        backend.fill_polygon_count() > 0,
-        "expected fill_polygon for orthographically flattened rotateY",
+        matches!(
+            backend.calls[..],
+            [DrawCall::FillRect {
+                x: 30,
+                y: 10,
+                w: 40,
+                h: 80,
+                ..
+            }]
+        ),
+        "{:?}",
+        backend.calls
     );
 }
 
@@ -576,20 +587,19 @@ fn preserve_3d_propagates_without_ancestor_perspective() {
 
     paint(&parent, &mut backend, test_vp(), &HashMap::new()).unwrap();
 
-    let red_polygons: Vec<_> = backend
-        .polygon_calls()
-        .into_iter()
-        .filter(|c| {
-            matches!(
-                c,
-                DrawCall::FillPolygon { color, .. } if *color == Color::rgb(255, 0, 0)
-            )
-        })
-        .collect();
     assert!(
-        !red_polygons.is_empty(),
-        "preserve-3d parent without ancestor perspective should still propagate \
-         its 3D matrix to descendants — regression guard",
+        matches!(
+            backend.calls[..],
+            [DrawCall::FillRect {
+                x: 30,
+                y: 10,
+                w: 40,
+                h: 80,
+                ..
+            }]
+        ),
+        "the child is seen from the side too: {:?}",
+        backend.calls
     );
 }
 
@@ -841,7 +851,7 @@ fn preserve_3d_children_z_sorted_back_to_front() {
         .calls
         .iter()
         .filter_map(|c| {
-            if let DrawCall::FillPolygon { color, .. } = c {
+            if let DrawCall::FillRect { color, .. } = c {
                 Some(*color)
             } else {
                 None

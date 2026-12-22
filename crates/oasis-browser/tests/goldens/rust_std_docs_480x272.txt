@@ -2,16 +2,12 @@
 fill_rect 0, 0, 480, 1402, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 480, 35, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text "std", 16, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 46, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 46, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "core", 52, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 88, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 88, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "alloc", 94, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 136, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 136, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "test", 142, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 178, 8, 6, 19, Color { r: 53, g: 53, b: 53, a: 255 }
 draw_text " ", 178, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "proc_macro", 184, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 0, 35, 232, 1367, Color { r: 247, g: 247, b: 247, a: 255 }
@@ -121,4 +117,4 @@ draw_text "and ", 265, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "iteration ", 289, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "is", 349, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "cache-friendly.", 265, 259, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-# totals fill_rect=16 draw_text=106 other=0
+# totals fill_rect=12 draw_text=106 other=0

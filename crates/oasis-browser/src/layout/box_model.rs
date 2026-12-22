@@ -649,21 +649,10 @@ impl LayoutBox {
         let (x, y) = (x - shift.0, y - shift.1);
         // If this box has CSS transforms, apply the inverse transform
         // to the test point so AABB check works in local coordinates.
-        let (test_x, test_y) = if !self.style.transforms.is_empty() {
-            let ox = self.dimensions.content.width / 2.0;
-            let oy = self.dimensions.content.height / 2.0;
-            let m = crate::transform::AffineTransform2D::from_css_transforms(
-                &self.style.transforms,
-                self.dimensions.content.x + ox,
-                self.dimensions.content.y + oy,
-            );
-            if let Some(inv) = m.inverse() {
-                inv.apply(x, y)
-            } else {
-                (x, y) // singular matrix — fall back to untransformed
-            }
-        } else {
-            (x, y)
+        let border = self.dimensions.border_box();
+        let (test_x, test_y) = match crate::paint::element_matrix(self, &border) {
+            Some(m) => crate::paint::projected::Projection::new(&m).point_under(x, y)?,
+            None => (x, y),
         };
 
         let d = &self.dimensions;

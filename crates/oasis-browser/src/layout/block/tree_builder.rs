@@ -6,10 +6,14 @@
 //! insignificant whitespace elimination.
 
 use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_descendant};
-use crate::css::values::{Clear, ComputedStyle, Display, Float, ListStyleType, Position};
+use crate::css::values::types::{BlendMode, Isolation};
+use crate::css::values::{
+    BackgroundImage, Clear, ComputedStyle, Display, Float, ListStyleType, Position,
+};
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
 use crate::layout::positioning::apply_positioning;
+use oasis_types::backend::Color;
 
 use std::collections::HashMap;
 
@@ -355,9 +359,24 @@ fn begin_box_for_node(
                 // positioned a second time. (An inline parent leaves no
                 // box behind, only its text's fragments, so those keep
                 // its `position`.)
+                // That box also draws its own decorations and effects;
+                // the text repeated them (an outline around every word,
+                // half of half the opacity).
                 inline_style.float = Float::None;
                 inline_style.clear = Clear::None;
                 inline_style.position = Position::Static;
+                inline_style.background_color = Color::rgba(0, 0, 0, 0);
+                inline_style.background_image = BackgroundImage::None;
+                inline_style.outline_width = 0.0;
+                inline_style.box_shadow = Vec::new();
+                inline_style.opacity = 1.0;
+                inline_style.filters = Vec::new();
+                inline_style.backdrop_filters = Vec::new();
+                inline_style.mix_blend_mode = BlendMode::Normal;
+                inline_style.mask_image = BackgroundImage::None;
+                inline_style.clip_path = None;
+                inline_style.will_change_promotes_layer = false;
+                inline_style.isolation = Isolation::Auto;
             }
             inline_style.display = Display::Inline;
             // (Every word of the text gets a copy of this style.)
