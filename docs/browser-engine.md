@@ -72,7 +72,7 @@ directly.
   process-wide pool of idle HTTP/1.1, HTTPS and HTTP/2 connections, keyed
   by scheme, host, port and TLS settings (`TlsProvider::settings_id`; a
   provider without one is never pooled). At most 2 per key and 8 in all,
-  closed after 30 s idle. A connection goes back only after a cleanly
+  closed after 30 s idle or with the browser. A connection goes back only after a cleanly
   delimited response that allows it (no `Connection: close`, no
   conflicting lengths, no bytes past the end, no GOAWAY) and is checked
   before reuse: closed, or holding unsolicited data, means discarded.

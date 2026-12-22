@@ -153,10 +153,15 @@ pub(super) fn put(key: PoolKey, conn: Connection) {
 }
 
 /// Close pooled connections idle for longer than [`POOL_IDLE_TIMEOUT`].
-/// Every request does this too; a thread about to sleep for long calls it
-/// so sockets don't outlive the timeout until the next request.
+/// Every request does this too; an idle fetching thread calls it so that
+/// sockets don't stay open until the next request.
 pub fn close_expired_connections() {
     drop(lock());
+}
+
+/// Close every pooled connection (the fetching thread is going away).
+pub fn close_idle_connections() {
+    lock().clear();
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use super::*;
 impl BrowserWidget {
     /// Navigate to a URL the user chose (address bar, bookmarks),
     /// resolving relative references against the current page. For
-    /// navigations the page itself asks for, see [`Self::follow_link`].
+    /// navigations the page itself asks for, see `follow_link`.
     pub fn navigate_to(&mut self, href: &str, vfs: &dyn Vfs) {
         self.navigate_resolved(href, vfs, None);
     }

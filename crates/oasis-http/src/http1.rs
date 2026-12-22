@@ -219,7 +219,7 @@ impl ResponseTracker {
     /// Whether the connection may carry another request, given that
     /// [`poll`](Self::poll) reported a message of `end` bytes in `buf`
     /// (untruncated). False when the head says so
-    /// ([`allows_reuse`]), when bytes follow the message (an unsolicited
+    /// (`allows_reuse`), when bytes follow the message (an unsolicited
     /// response the next request would mistake for its own), and when
     /// the chunked framing was malformed.
     pub fn reusable(&self, buf: &[u8], end: usize) -> bool {

@@ -253,15 +253,13 @@ mod inner {
             cancelled: &AtomicBool,
         ) {
             loop {
-                // Idle for longer than pooled connections live: drop them
-                // instead of holding sockets the server may be waiting on
-                // us to close. Then sleep until there is work.
+                // While idle, wake now and then to close pooled connections
+                // (also those of UI-thread requests) past their time.
                 let work = match work_rx.recv_timeout(crate::http::POOL_IDLE_TIMEOUT) {
                     Ok(work) => work,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         crate::http::close_expired_connections();
-                        let Ok(work) = work_rx.recv() else { break };
-                        work
+                        continue;
                     },
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
@@ -285,6 +283,10 @@ mod inner {
                     break; // Main thread dropped its receiver.
                 }
             }
+            // The browser is gone, and with it the thread that would close
+            // its idle connections. Another browser's go too; it just
+            // reconnects.
+            crate::http::close_idle_connections();
         }
 
         /// Execute a single network request.

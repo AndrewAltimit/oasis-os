@@ -30,7 +30,7 @@ use super::vfs::escape_html;
 use super::{ContentType, ResourceResponse, Url};
 
 pub use super::http1::HttpResponse;
-pub use super::pool::{POOL_IDLE_TIMEOUT, close_expired_connections};
+pub use super::pool::{POOL_IDLE_TIMEOUT, close_expired_connections, close_idle_connections};
 
 /// Maximum response body size (8 MB).
 const MAX_BODY_SIZE: usize = 8 * 1024 * 1024;
