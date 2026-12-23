@@ -23,12 +23,13 @@ impl BrowserWidget {
     /// password stays where it is.
     pub fn copy(&mut self, cut: bool) -> Option<String> {
         let in_page = self.focus == Focus::Content;
-        let masked = in_page
-            && self.edit.as_ref().is_some_and(|e| {
-                self.text_shape(e.node)
-                    .is_some_and(|(_, shape, _)| shape.masked)
-            });
-        if masked {
+        // (Also one that is not on the screen now.)
+        let is_password = |node| {
+            let e = self.document.as_ref()?.element(node)?;
+            Some(e.get_attribute("type")?.eq_ignore_ascii_case("password"))
+        };
+        let node = self.edit.as_ref().map(|e| e.node);
+        if in_page && node.and_then(is_password) == Some(true) {
             return None;
         }
         let edit = self.text_with_focus()?;

@@ -8,38 +8,69 @@ impl BrowserWidget {
     /// resolving relative references against the current page. For
     /// navigations the page itself asks for, see `follow_link`.
     pub fn navigate_to(&mut self, href: &str, vfs: &dyn Vfs) {
-        self.navigate_resolved(href, vfs, None);
+        let base = self.nav.current_url().and_then(Url::parse);
+        self.navigate_resolved(href, base, vfs, None);
     }
 
     /// [`Self::navigate_to`] on behalf of the current page (a link, a
     /// script): a cross-site target does not get its `SameSite=Strict`
     /// cookies.
     pub(crate) fn follow_link(&mut self, href: &str, vfs: &dyn Vfs) {
-        self.navigate_resolved(href, vfs, self.nav.page_as_initiator());
+        self.navigate_resolved(href, self.base_url(), vfs, self.nav.page_as_initiator());
     }
 
-    fn navigate_resolved(&mut self, href: &str, vfs: &dyn Vfs, initiator: Option<String>) {
-        if let Some(scheme) = foreign_scheme(href) {
-            // (`href="javascript:void(0)"` is for doing nothing.)
-            if scheme != "javascript" {
-                self.show_notice(None, format!("Cannot open {scheme}: links"));
-            }
+    /// What relative addresses in the page are relative to: its `<base>`, or
+    /// its own address.
+    pub(super) fn base_url(&self) -> Option<Url> {
+        let page = Url::parse(self.nav.current_url()?)?;
+        let doc = self.document.as_ref()?;
+        let href = crate::forms::controls::within(doc, doc.root).find_map(|n| {
+            let e = doc.element(n).filter(|e| e.tag.as_str() == "base")?;
+            e.get_attribute("href")
+        });
+        href.and_then(|href| page.resolve(href)).or(Some(page))
+    }
+
+    /// Whether `href` is not for the browser, which the user is then told.
+    pub(super) fn refuse_foreign(&mut self, href: &str) -> bool {
+        let Some(scheme) = foreign_scheme(href) else {
+            return false;
+        };
+        // (`href="javascript:void(0)"` is for doing nothing.)
+        if scheme != "javascript" {
+            self.show_notice(None, format!("Cannot open {scheme}: links"));
+        }
+        true
+    }
+
+    /// Remember an address for `:visited`, within limits: a page can go to a
+    /// new one every frame.
+    pub(super) fn mark_visited(&mut self, url: &str) {
+        const MOST: usize = 10_000;
+        const LONGEST: usize = 2048;
+        if url.len() > LONGEST {
             return;
         }
-        let resolved = if let Some(current) = self.nav.current_url() {
-            if let Some(base) = Url::parse(current) {
-                base.resolve(href)
-                    .map(|u| u.to_string())
-                    .unwrap_or_else(|| href.to_string())
-            } else {
-                href.to_string()
-            }
-        } else {
-            href.to_string()
-        };
+        if self.visited_urls.len() >= MOST {
+            self.visited_urls.clear();
+        }
+        self.visited_urls.insert(url.to_string());
+    }
 
-        // Track this URL as visited for :visited pseudo-class.
-        self.visited_urls.insert(resolved.clone());
+    fn navigate_resolved(
+        &mut self,
+        href: &str,
+        base: Option<Url>,
+        vfs: &dyn Vfs,
+        initiator: Option<String>,
+    ) {
+        if self.refuse_foreign(href) {
+            return;
+        }
+        let resolved = base
+            .and_then(|base| base.resolve(href))
+            .map_or_else(|| href.to_string(), |u| u.to_string());
+        self.mark_visited(&resolved);
 
         // Remember where the user was on the page being left, so Back
         // returns to the same spot.

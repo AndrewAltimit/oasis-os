@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use oasis_js::rquickjs::{Ctx, Function, Result as JsResult};
+use rustc_hash::FxHashMap;
 
 use super::bindings::queue_nav;
 use super::node_api::{ByteBudget, charge_bytes};
@@ -38,6 +39,9 @@ pub struct PageState {
     pub boxes: RefCell<Vec<Option<[f32; 4]>>>,
     /// How many entries the history has.
     pub history_length: Cell<u32>,
+    /// How often the node with an id was freed: another count, another
+    /// node.
+    pub freed: RefCell<FxHashMap<NodeId, u32>>,
 }
 
 impl Default for PageState {
@@ -52,6 +56,7 @@ impl Default for PageState {
             max_scroll: Cell::default(),
             boxes: RefCell::default(),
             history_length: Cell::new(1),
+            freed: RefCell::default(),
         }
     }
 }
@@ -300,7 +305,10 @@ pub(super) fn install_page_bindings(
                     let here = page.location.borrow().clone();
                     let to = match Url::parse(&here) {
                         Some(base) if !url.is_empty() => match base.resolve(&url) {
-                            Some(to) if to.same_origin(&base) => to.to_string(),
+                            // (`http://bank.example@this.host/` is, too.)
+                            Some(to) if to.same_origin(&base) && to.userinfo == base.userinfo => {
+                                to.to_string()
+                            },
                             _ => return 1,
                         },
                         _ => here,

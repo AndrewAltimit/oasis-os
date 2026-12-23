@@ -689,6 +689,10 @@ fn set_text_logged(doc: &mut Document, id: NodeId, text: &str, freed: &FreedLog)
     }
 }
 
+/// Longest address scripts can go to or put in the history, in bytes. The
+/// history keeps a hundred, outside of the JS heap limit.
+const MAX_SCRIPT_URL_BYTES: usize = 128 * 1024;
+
 /// Most actions other than loading a page queued between drains.
 pub(super) const MAX_PENDING_ACTIONS: usize = 16;
 
@@ -699,6 +703,12 @@ pub(super) const MAX_PENDING_ACTIONS: usize = 16;
 /// cancels the pending ones; the others are capped at
 /// [`MAX_PENDING_ACTIONS`]. Returns whether it was queued.
 pub(super) fn queue_nav(nav: &SharedNavActions, action: JsNavAction) -> bool {
+    if let JsNavAction::Navigate(url) | JsNavAction::State { url, .. } = &action
+        && url.len() > MAX_SCRIPT_URL_BYTES
+    {
+        log::warn!("a script's address of {} bytes is ignored", url.len());
+        return false;
+    }
     let mut queue = nav.borrow_mut();
     if matches!(action, JsNavAction::Navigate(_)) {
         // (What does not load a page stays.)

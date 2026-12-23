@@ -110,11 +110,17 @@ impl BrowserWidget {
     pub(super) fn adopt_focus(&mut self, node: Option<NodeId>) {
         let node = node.filter(|&n| {
             let doc = self.document.as_ref();
-            doc.is_some_and(|doc| controls::is_focusable(doc, n))
+            doc.is_some_and(|doc| {
+                // (Not what a script took out of the page.)
+                let top = controls::around(doc, n).last();
+                controls::is_focusable(doc, n) && top == Some(doc.root)
+            })
         });
-        if node == self.focused_node {
+        let age = node.map_or(0, |n| self.node_age(n));
+        if node == self.focused_node && age == self.focused_age {
             return;
         }
+        self.focused_age = age;
         self.close_popup();
         let old = std::mem::replace(&mut self.focused_node, node);
         let text = node.filter(|&n| self.usable(n).is_some_and(controls::Kind::takes_text));
@@ -125,6 +131,18 @@ impl BrowserWidget {
         self.select_focused_link();
         self.restyle_focus_affected(old);
         self.full_repaint_needed = true;
+    }
+
+    /// Differs for nodes that had the same id one after the other. Compare
+    /// it to find out whether a script replaced a node.
+    #[cfg(feature = "javascript")]
+    pub(super) fn node_age(&self, node: NodeId) -> u32 {
+        self.js_page.freed.borrow().get(&node).copied().unwrap_or(0)
+    }
+
+    #[cfg(not(feature = "javascript"))]
+    pub(super) fn node_age(&self, _node: NodeId) -> u32 {
+        0
     }
 
     /// Bring `selected_link` in line with the focus.

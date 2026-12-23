@@ -205,9 +205,13 @@ impl BrowserWidget {
         self.type_with(kind, |edit| {
             if let Some(limit) = limit {
                 let length = |s: &str| s.encode_utf16().count();
-                let kept = length(edit.text()) - length(edit.selected());
-                while !text.is_empty() && kept + length(&text) > limit {
-                    text.pop();
+                let mut used = length(edit.text()) - length(edit.selected());
+                let over = text.char_indices().find(|(_, c)| {
+                    used += c.len_utf16();
+                    used > limit
+                });
+                if let Some((end, _)) = over {
+                    text.truncate(end);
                 }
             }
             if text.is_empty() {

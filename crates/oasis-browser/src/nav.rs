@@ -43,8 +43,22 @@ pub(crate) fn typed_target(typed: &str, search: &str, secure: bool) -> Option<St
         return None;
     }
     let has_space = typed.contains(char::is_whitespace);
-    if typed.contains("://") && !has_space || typed.starts_with("about:") {
+    // (With a space in it, too: an address can hold what is nobody's
+    // business, like a token.)
+    let scheme = typed.split_once(':').map_or("", |(scheme, _)| scheme);
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let known = ["about", "data", "file", "javascript", "mailto", "vfs"];
+    if is_scheme
+        && (typed[scheme.len()..].starts_with("://")
+            || known.iter().any(|k| scheme.eq_ignore_ascii_case(k)))
+    {
         return Some(typed.to_string());
+    }
+    if is_foreign_path(typed) {
+        return None;
     }
     let end = typed.find(['/', '?', '#']).unwrap_or(typed.len());
     let authority = &typed[..end];
@@ -55,7 +69,7 @@ pub(crate) fn typed_target(typed: &str, search: &str, secure: bool) -> Option<St
     let is_name = |c: char| c.is_alphanumeric() || "-._[]:".contains(c);
     if !has_space && !host.is_empty() && host.chars().all(is_name) {
         let ip = host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok();
-        let local = ip || host == "localhost";
+        let local = ip || host.eq_ignore_ascii_case("localhost");
         // (`notes.html` is a file next to the page.)
         let last = host.rsplit('.').next().unwrap_or("");
         let is_file = end == typed.len()
@@ -64,7 +78,8 @@ pub(crate) fn typed_target(typed: &str, search: &str, secure: bool) -> Option<St
                 last,
                 "html" | "htm" | "txt" | "gmi" | "css" | "js" | "png" | "jpg"
             );
-        let dotted = host.contains('.') && !last.is_empty() && !last.contains(' ');
+        // (`3.14` is a number.)
+        let dotted = host.contains('.') && last.contains(|c: char| !c.is_ascii_digit());
         if local || port || dotted && !is_file {
             let scheme = if secure && !local && !port {
                 "https"
@@ -79,6 +94,15 @@ pub(crate) fn typed_target(typed: &str, search: &str, secure: bool) -> Option<St
     }
     let query = crate::forms::url_encode(typed);
     search.contains("%s").then(|| search.replace("%s", &query))
+}
+
+/// Whether `typed` is a path of the computer the shell runs on (`C:\x`,
+/// `\\server\x`, `~/x`): neither the browser's to open nor for a search
+/// engine or the site shown to know.
+pub(crate) fn is_foreign_path(typed: &str) -> bool {
+    let typed = typed.trim_start();
+    let drive = matches!(typed.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
+    drive || typed.starts_with("\\\\") || typed.starts_with("~/")
 }
 
 /// Navigation controller managing history and bookmarks.
@@ -499,9 +523,15 @@ mod tests {
     fn what_is_typed_is_an_address_or_a_search() {
         let to = |typed| typed_target(typed, "https://s.test/?q=%s", true);
         for (typed, want) in [
+            ("https://a.com/x?key=1 2", "https://a.com/x?key=1 2"),
+            ("vfs:/home/x y", "vfs:/home/x y"),
+            ("data:text/html,a b", "data:text/html,a b"),
+            ("Localhost", "http://Localhost"),
+            ("3.14", "https://s.test/?q=3.14"),
+            ("std::vec", "https://s.test/?q=std%3A%3Avec"),
             (
-                "https://a.com/x y",
-                "https://s.test/?q=https%3A%2F%2Fa.com%2Fx+y",
+                "why http://a.com",
+                "https://s.test/?q=why+http%3A%2F%2Fa.com",
             ),
             (" gemini://a.space/ ", "gemini://a.space/"),
             ("about:blank", "about:blank"),
@@ -517,7 +547,15 @@ mod tests {
         ] {
             assert_eq!(to(typed).as_deref(), Some(want), "{typed}");
         }
-        for relative in ["", "/x", "#top", "../a.html", "page2.html"] {
+        for relative in [
+            "",
+            "/x",
+            "#top",
+            "../a.html",
+            "page2.html",
+            "C:\\a b.txt",
+            "~/a",
+        ] {
             assert_eq!(to(relative), None, "{relative}");
         }
         assert_eq!(

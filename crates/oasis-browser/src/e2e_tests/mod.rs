@@ -25,3 +25,5 @@ mod js;
 mod navigation;
 mod render;
 mod robustness;
+#[cfg(feature = "javascript")]
+mod untrusted;

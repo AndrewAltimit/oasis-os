@@ -737,7 +737,10 @@ to page scripts include:
   leave out its scheme (`example.com/x`, `localhost:8000`); anything else is
   searched for with `BrowserFeatures::search_url` (`%s` stands for the
   words; empty: no search), except paths (`/x`, `notes.html`), which are
-  relative to the page. The star bookmarks the page.
+  relative to the page, and those of the host computer (`C:\x`, `~/x`), which
+  are neither opened nor sent anywhere. The star bookmarks the page. While a
+  page loads the bar shows its address only if the user asked for it; where a
+  link or script goes is in the status bar until the page has arrived.
 - Back / Forward buttons, and "B" and "H" for `vfs://bookmarks` and
   `vfs://history` (served from `nav.rs`; titles and URLs HTML-escaped).
   Reload is a key (below) or `browse reload`.
