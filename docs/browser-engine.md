@@ -332,7 +332,9 @@ directly.
   inside a `<span>` splits it into the text before, the block, and the
   text after.
 - **`line-clamp` / `-webkit-line-clamp`** keep that many lines, counted
-  across child blocks, and end the last one in an ellipsis.
+  across child blocks, and end the last one in an ellipsis. (Clamped
+  boxes nested more than two deep are cut off without one where that
+  takes a second layout.)
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
   `align-items` / `align-self` (with `stretch`; `baseline` aligns like

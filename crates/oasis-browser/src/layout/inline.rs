@@ -34,18 +34,31 @@ pub fn layout_inline(
     floats: &mut FloatContext,
     measurer: &dyn TextMeasurer,
 ) {
-    let mut clamp = floats.clamp;
-    let available_width = parent.dimensions.content.width;
-    let text_align = parent.style.text_align;
-
     // Collect all inline fragments from the original inline content
     // (kept across layouts: `children` becomes line fragments below).
     let source = match parent.inline_source.take() {
         Some(source) => *source,
         None => std::mem::take(&mut parent.children),
     };
+    let available_width = parent.dimensions.content.width;
     let fragments = collect_inline_fragments(&source, available_width, measurer);
     parent.inline_source = Some(Box::new(source));
+    layout_fragments(parent, fragments, floats, measurer);
+}
+
+/// The part of [`layout_inline`] after the inline-blocks have been laid
+/// out: out of line so its several KB of locals are off the stack while
+/// that recurses, once per nested inline-block.
+#[inline(never)]
+fn layout_fragments(
+    parent: &mut LayoutBox,
+    fragments: Vec<InlineFragment>,
+    floats: &mut FloatContext,
+    measurer: &dyn TextMeasurer,
+) {
+    let mut clamp = floats.clamp;
+    let available_width = parent.dimensions.content.width;
+    let text_align = parent.style.text_align;
 
     // Resolve `TextDirection::Auto` by detecting the dominant
     // direction from the first text fragment's content.
@@ -82,10 +95,17 @@ pub fn layout_inline(
     let break_word = parent.style.overflow_wrap == OverflowWrap::BreakWord
         || parent.style.overflow_wrap == OverflowWrap::Anywhere;
 
-    // Balancing breaks the same fragments again.
+    // Balancing breaks the same fragments again. (An inline-block only
+    // counts with its size there, so its content is not copied.)
     let unbroken: Vec<InlineFragment> = if parent.style.text_wrap == TextWrap::Balance && !nowrap {
         let on_lines = |f: &&InlineFragment| !matches!(f, InlineFragment::OutOfFlow { .. });
-        fragments.iter().filter(on_lines).cloned().collect()
+        let light = |f: &InlineFragment| match f {
+            InlineFragment::InlineBox { layout_box } => InlineFragment::InlineBox {
+                layout_box: Box::new(layout_box.clone_childless()),
+            },
+            other => other.clone(),
+        };
+        fragments.iter().filter(on_lines).map(light).collect()
     } else {
         Vec::new()
     };
@@ -198,6 +218,21 @@ pub fn layout_inline(
                 let mut new_lines = rebreak_fragments(&unbroken, balanced_w, measurer);
                 for line in &mut new_lines {
                     trim_line_boundary_spaces(line, measurer);
+                }
+                let mut boxes =
+                    lines
+                        .into_iter()
+                        .flat_map(|l| l.fragments)
+                        .filter_map(|f| match f {
+                            InlineFragment::InlineBox { layout_box } => Some(layout_box),
+                            _ => None,
+                        });
+                for fragment in new_lines.iter_mut().flat_map(|l| &mut l.fragments) {
+                    if let InlineFragment::InlineBox { layout_box } = fragment
+                        && let Some(whole) = boxes.next()
+                    {
+                        *layout_box = whole;
+                    }
                 }
                 lines = new_lines;
                 balanced = true;
@@ -390,6 +425,7 @@ fn ellipsize_line(line: &mut LineBox, style: &ComputedStyle, measurer: &dyn Text
             ..ComputedStyle::inherit(style)
         },
         node: None,
+        style_node: None,
         soft_hyphen: false,
     });
 }
@@ -709,7 +745,7 @@ fn push_inline_block_fragment(
     // InlineBlock boxes participate in inline flow but
     // establish their own block formatting context. We
     // must lay them out now so dimensions are known.
-    let mut lb = child.clone();
+    let mut lb = boxed_clone(child);
     layout_shrink_to_fit(&mut lb, available_width, measurer);
     // InlineBlock margins must not be inflated by the
     // block-level over-constrained rule. Reset to declared
@@ -724,9 +760,13 @@ fn push_inline_block_fragment(
     } else {
         lb.style.margin_right
     };
-    fragments.push(InlineFragment::InlineBox {
-        layout_box: Box::new(lb),
-    });
+    fragments.push(InlineFragment::InlineBox { layout_box: lb });
+}
+
+/// (Out of line so the box is not on the stack while it is laid out.)
+#[inline(never)]
+fn boxed_clone(b: &LayoutBox) -> Box<LayoutBox> {
+    Box::new(b.clone())
 }
 
 /// `collect_inline_fragments` arm for replaced children (out of line
@@ -767,7 +807,15 @@ fn text_fragments_for_inline(
     // If this is a leaf inline box with stored text content, produce
     // properly measured word fragments for line breaking.
     if let Some(ref text) = layout_box.text {
-        return make_text_fragments(text, style, layout_box.node, measurer);
+        let mut fragments = make_text_fragments(text, style, layout_box.node, measurer);
+        if layout_box.style_node != layout_box.node {
+            for fragment in &mut fragments {
+                if let InlineFragment::Text { style_node, .. } = fragment {
+                    *style_node = layout_box.style_node;
+                }
+            }
+        }
+        return fragments;
     }
 
     if layout_box.children.is_empty() {
@@ -818,6 +866,7 @@ fn empty_inline_placeholder(layout_box: &LayoutBox) -> Vec<InlineFragment> {
         width: 0.0,
         style: layout_box.style.clone(),
         node: layout_box.node,
+        style_node: layout_box.style_node,
         soft_hyphen: false,
     }]
 }
@@ -1013,6 +1062,7 @@ pub fn make_text_fragments(
             width,
             style: style.clone(),
             node,
+            style_node: node,
             soft_hyphen,
         });
     });
@@ -1144,7 +1194,11 @@ fn break_word_fragment(
     measurer: &dyn TextMeasurer,
 ) -> Vec<InlineFragment> {
     if let InlineFragment::Text {
-        text, style, node, ..
+        text,
+        style,
+        node,
+        style_node,
+        ..
     } = fragment
     {
         let chars: Vec<char> = text.chars().collect();
@@ -1193,6 +1247,7 @@ fn break_word_fragment(
                 width: piece_width,
                 style: style.clone(),
                 node: *node,
+                style_node: *style_node,
                 soft_hyphen: false,
             });
             start = end;
@@ -1425,9 +1480,11 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     width,
                     style,
                     node,
+                    style_node,
                     ..
                 } => {
                     let mut lb = LayoutBox::new(BoxType::Inline, style, node);
+                    lb.style_node = style_node;
                     lb.text = Some(text);
                     lb.dimensions.content.x = x;
                     lb.dimensions.content.y = line_y;
@@ -1528,6 +1585,7 @@ mod tests {
             width: 0.0,
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
         let pieces = break_word_fragment(&frag("abcdefghij".repeat(4), &style), 100.0, &m);
@@ -1853,6 +1911,7 @@ mod tests {
             width: 999.0, // will be recomputed by break_word_fragment
             style: style.clone(),
             node: None,
+            style_node: None,
             soft_hyphen: false,
         };
 

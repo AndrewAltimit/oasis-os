@@ -6,6 +6,7 @@
 
 use super::block::{TextMeasurer, layout_block, resolve_edge_sizes};
 use super::box_model::*;
+use super::flex::place_item;
 use crate::css::values::Dimension;
 
 /// Lay out children in a multi-column context.
@@ -18,6 +19,7 @@ use crate::css::values::Dimension;
 /// single column (or holds text): the caller then runs normal
 /// block layout. (It used to return without laying out the children at
 /// all, so a one-column multicol box rendered empty at 0 px tall.)
+#[inline(never)]
 pub fn layout_multicol(
     container: &mut LayoutBox,
     _containing_width: f32,
@@ -97,17 +99,9 @@ pub fn layout_multicol(
 
         for &child_idx in col_children {
             let child = &mut container.children[child_idx];
-            child.dimensions.content.x = col_x
-                + child.dimensions.margin.left
-                + child.dimensions.border.left
-                + child.dimensions.padding.left;
-            child.dimensions.content.y = cursor_y
-                + child.dimensions.margin.top
-                + child.dimensions.border.top
-                + child.dimensions.padding.top;
-
-            // Re-layout at column width.
-            layout_block(child, col_width, measurer);
+            // (Moved, not laid out again: twice at every level is
+            // exponential in nested columns.)
+            place_item(child, col_x, cursor_y);
 
             let bb = child.dimensions.border_box();
             cursor_y = bb.y + bb.height + child.dimensions.margin.bottom;
