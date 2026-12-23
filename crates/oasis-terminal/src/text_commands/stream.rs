@@ -2,13 +2,12 @@
 
 use oasis_types::error::{OasisError, Result};
 
-use super::read_text_input;
-use crate::cmd_helpers::{FlagSpec, parse_flags};
-use crate::interpreter::{CommandOutput, resolve_path};
+use crate::cmd_helpers::{FlagSpec, parse_flags, read_inputs};
+use crate::interpreter::CommandOutput;
 
-const TEE_USAGE: &str = "tee [-a] <file>";
-const TR_USAGE: &str = "tr [-d] <set1> [set2]";
-const CUT_USAGE: &str = "cut [-d <delim>] -f <fields> [file]";
+const TEE_USAGE: &str = "tee [-a] <file>...";
+const TR_USAGE: &str = "tr [-cds] <set1> [set2]";
+const CUT_USAGE: &str = "cut (-f <fields> [-d <delim>] [-s] | -c <chars>) [file...]";
 
 // ---------------------------------------------------------------------------
 // tee
@@ -17,23 +16,17 @@ const CUT_USAGE: &str = "cut [-d <delim>] -f <fields> [file]";
 define_command!(
     TeeCmd,
     "tee",
-    "Read stdin, write to file and stdout",
+    "Read stdin, write to files and stdout",
     TEE_USAGE,
     "text",
     |args, env| {
         let flags = parse_flags(args, &FlagSpec::switches("a"), TEE_USAGE)?;
-        let [file] = flags.positional[..] else {
+        if flags.positional.is_empty() {
             return Err(OasisError::Command(format!("usage: {TEE_USAGE}").into()));
-        };
-        let path = resolve_path(&env.cwd, file);
+        }
         let input = env.stdin.clone().unwrap_or_default();
-
-        if flags.has('a') && env.vfs.exists(&path) {
-            let mut data = env.vfs.read(&path)?;
-            data.extend_from_slice(input.as_bytes());
-            env.vfs.write(&path, &data)?;
-        } else {
-            env.vfs.write(&path, input.as_bytes())?;
+        for file in &flags.positional {
+            crate::pipeline::write_redirect(&input, file, flags.has('a'), &env.cwd, env.vfs)?;
         }
         Ok(CommandOutput::Text(input))
     }
@@ -43,44 +36,54 @@ define_command!(
 // tr
 // ---------------------------------------------------------------------------
 
-/// Expand a `tr` set: `a-z` ranges (ascending, at most 256 characters)
-/// and the escapes `\n`, `\t`, `\\` and `\-`.
+/// Expand a `tr` set: `a-z` ranges (ascending, at most 256 characters),
+/// classes (`[:upper:]`) and the escapes `\n`, `\t`, `\r`, `\0`, `\\` and
+/// `\-`.
 fn expand_tr_set(set: &str) -> Result<Vec<char>> {
-    // (character, came from an escape) -- an escaped `-` is never a range.
-    let mut tokens = Vec::new();
-    let mut it = set.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            tokens.push((c, false));
-            continue;
-        }
-        let escaped = match it.next() {
-            Some('n') => '\n',
-            Some('t') => '\t',
-            Some(other) => other,
-            None => '\\',
-        };
-        tokens.push((escaped, true));
-    }
+    let bad = |what: String| OasisError::Command(format!("tr: {what}").into());
+    let set: Vec<char> = set.chars().collect();
     let mut chars = Vec::new();
     let mut i = 0;
-    while i < tokens.len() {
-        let lo = tokens[i].0;
-        match (tokens.get(i + 1), tokens.get(i + 2)) {
-            (Some(&('-', false)), Some(&(hi, _))) => {
-                if hi < lo || (hi as u32 - lo as u32) >= 256 {
-                    return Err(OasisError::Command(
-                        format!("tr: invalid range '{lo}-{hi}'").into(),
-                    ));
-                }
-                chars.extend(lo..=hi);
-                i += 3;
-            },
-            _ => {
-                chars.push(lo);
-                i += 1;
-            },
+    // One character of the set, unescaped.
+    let next = |i: &mut usize| {
+        let c = set.get(*i).copied()?;
+        *i += 1;
+        if c != '\\' {
+            return Some(c);
         }
+        let escaped = set.get(*i).copied();
+        *i += 1;
+        Some(match escaped {
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('r') => '\r',
+            Some('0') => '\0',
+            Some(other) => other,
+            None => '\\',
+        })
+    };
+    while i < set.len() {
+        if set[i..].starts_with(&['[', ':'])
+            && let Some(end) = set[i..].windows(2).skip(2).position(|w| w == [':', ']'])
+        {
+            let name: String = set[i + 2..i + 2 + end].iter().collect();
+            let ranges = crate::regex::class_ranges(&name)
+                .ok_or_else(|| bad(format!("unknown class [:{name}:]")))?;
+            chars.extend(ranges.into_iter().flat_map(|(lo, hi)| lo..=hi));
+            i += end + 4;
+            continue;
+        }
+        let Some(lo) = next(&mut i) else { break };
+        if set.get(i) != Some(&'-') || i + 1 >= set.len() {
+            chars.push(lo);
+            continue;
+        }
+        i += 1;
+        let hi = next(&mut i).unwrap_or(lo);
+        if hi < lo || (hi as u32 - lo as u32) >= 256 {
+            return Err(bad(format!("invalid range '{lo}-{hi}'")));
+        }
+        chars.extend(lo..=hi);
     }
     Ok(chars)
 }
@@ -88,31 +91,51 @@ fn expand_tr_set(set: &str) -> Result<Vec<char>> {
 define_command!(
     TrCmd,
     "tr",
-    "Translate or delete characters",
+    "Translate, squeeze or delete characters",
     TR_USAGE,
     "text",
     |args, env| {
-        let flags = parse_flags(args, &FlagSpec::switches("d"), TR_USAGE)?;
-        let Some(&set1) = flags.positional.first() else {
-            return Err(OasisError::Command(format!("usage: {TR_USAGE}").into()));
+        let flags = parse_flags(args, &FlagSpec::switches("cCds"), TR_USAGE)?;
+        let (delete, squeeze) = (flags.has('d'), flags.has('s'));
+        let (set1, set2) = match flags.positional[..] {
+            [a, b] if !delete || squeeze => (a, Some(b)),
+            [a] if delete || squeeze => (a, None),
+            [_] => {
+                return Err(OasisError::Command(
+                    format!("tr: missing second set (-d deletes)\nusage: {TR_USAGE}").into(),
+                ));
+            },
+            _ => return Err(OasisError::Command(format!("usage: {TR_USAGE}").into())),
         };
         let set1 = expand_tr_set(set1)?;
-        let text = read_text_input(None, env)?;
+        let set2 = set2.map(expand_tr_set).transpose()?;
+        let complement = flags.has('c') || flags.has('C');
+        let in_set1 = |c: char| set1.contains(&c) != complement;
+        let text = env.stdin.clone().unwrap_or_default();
 
-        if flags.has('d') {
-            let result: String = text.chars().filter(|c| !set1.contains(c)).collect();
-            return Ok(CommandOutput::Text(result));
-        }
-        let set2 = expand_tr_set(flags.positional.get(1).copied().unwrap_or(""))?;
-        let result: String = text
-            .chars()
-            .map(|c| match set1.iter().position(|&s| s == c) {
+        let mut out = String::with_capacity(text.len());
+        let mut squeezed = None;
+        for c in text.chars() {
+            let c = match &set2 {
+                _ if delete && in_set1(c) => continue,
                 // A short set2 repeats its last character.
-                Some(pos) => set2.get(pos).or(set2.last()).copied().unwrap_or(c),
-                None => c,
-            })
-            .collect();
-        Ok(CommandOutput::Text(result))
+                Some(set2) if !delete && in_set1(c) => {
+                    let at = set1.iter().position(|&s| s == c).unwrap_or(usize::MAX);
+                    set2.get(at).or(set2.last()).copied().unwrap_or(c)
+                },
+                _ => c,
+            };
+            let repeats = match &set2 {
+                Some(set2) => set2.contains(&c),
+                None => in_set1(c),
+            };
+            if squeeze && repeats && squeezed == Some(c) {
+                continue;
+            }
+            squeezed = Some(c);
+            out.push(c);
+        }
+        Ok(CommandOutput::Text(out))
     }
 );
 
@@ -128,53 +151,59 @@ define_command!(
     "text",
     |args, env| {
         let spec = FlagSpec {
-            switches: "",
-            valued: "df",
-            long: &[],
+            switches: "s",
+            valued: "dfcb",
+            long: &[("delimiter", 'd'), ("fields", 'f'), ("characters", 'c')],
         };
         let flags = parse_flags(args, &spec, CUT_USAGE)?;
-        let delim = flags.value('d').unwrap_or("\t");
-        if delim.is_empty() {
-            return Err(OasisError::Command("cut: empty delimiter".into()));
-        }
-        let Some(fields_str) = flags.value('f') else {
+        let delim = match flags.value('d') {
+            Some("\\t") | None => "\t",
+            Some("") => return Err(OasisError::Command("cut: empty delimiter".into())),
+            Some(d) => d,
+        };
+        let columns = flags.value('c').or(flags.value('b'));
+        let Some(list) = columns.or(flags.value('f')) else {
             return Err(OasisError::Command(format!("usage: {CUT_USAGE}").into()));
         };
-        let fields = parse_field_spec(fields_str)?;
-        let text = read_text_input(flags.positional.first().copied(), env)?;
+        let ranges = parse_ranges(list)?;
+        let picked = |i: usize| ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&(i + 1)));
+        let inputs = read_inputs("cut", &flags.positional, env)?;
 
         let mut result = Vec::new();
-        for line in text.lines() {
-            let parts: Vec<&str> = line.split(delim).collect();
-            let selected: Vec<&str> = fields
-                .iter()
-                .filter_map(|&f| f.checked_sub(1).and_then(|i| parts.get(i).copied()))
-                .collect();
-            result.push(selected.join(delim));
+        for line in inputs.texts.iter().flat_map(|(_, text)| text.lines()) {
+            if columns.is_some() {
+                let chars = line.chars().enumerate().filter(|(i, _)| picked(*i));
+                result.push(chars.map(|(_, c)| c).collect());
+            } else if line.contains(delim) {
+                let parts = line.split(delim).enumerate().filter(|(i, _)| picked(*i));
+                result.push(parts.map(|(_, p)| p).collect::<Vec<_>>().join(delim));
+            } else if !flags.has('s') {
+                // A line without the delimiter is passed through.
+                result.push(line.to_string());
+            }
         }
-        Ok(CommandOutput::Text(result.join("\n")))
+        Ok(inputs.finish(0, CommandOutput::Text(result.join("\n"))))
     }
 );
 
-/// Parse a field spec like "1,3" or "2-4" into a list of 1-based indices.
-fn parse_field_spec(spec: &str) -> Result<Vec<usize>> {
-    /// Upper bound on one range (`1-99999999` would allocate gigabytes).
-    const MAX_FIELDS: usize = 4096;
-    let bad = |part: &str| OasisError::Command(format!("bad field: {part}").into());
-    let mut fields = Vec::new();
-    for part in spec.split(',') {
-        if let Some((a, b)) = part.split_once('-') {
-            let start: usize = a.parse().map_err(|_| bad(part))?;
-            let end: usize = b.parse().map_err(|_| bad(part))?;
-            if end < start || end - start >= MAX_FIELDS {
-                return Err(bad(part));
-            }
-            fields.extend(start..=end);
-        } else {
-            fields.push(part.parse().map_err(|_| bad(part))?);
-        }
-    }
-    Ok(fields)
+/// Parse a list like `1,3`, `2-4`, `-3` or `5-` into 1-based ranges.
+fn parse_ranges(list: &str) -> Result<Vec<(usize, usize)>> {
+    list.split(',')
+        .map(|part| {
+            let number = |s: &str, default: usize| match s {
+                "" => Some(default),
+                s => s.parse().ok(),
+            };
+            let range = match part.split_once('-') {
+                Some(("", "")) => None,
+                Some((a, b)) => number(a, 1).zip(number(b, usize::MAX)),
+                None => part.parse().ok().map(|n| (n, n)),
+            };
+            range
+                .filter(|&(lo, hi)| 0 < lo && lo <= hi)
+                .ok_or_else(|| OasisError::Command(format!("cut: bad range '{part}'").into()))
+        })
+        .collect()
 }
 
 register_commands!(register, [TeeCmd, TrCmd, CutCmd]);

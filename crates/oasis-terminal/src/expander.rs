@@ -7,8 +7,12 @@
 //! expansion's value is never parsed as shell syntax again, it is only
 //! split into fields on whitespace when unquoted.
 
+use std::borrow::Cow;
+
 use oasis_types::error::{OasisError, Result};
-use oasis_vfs::Vfs;
+use oasis_vfs::{EntryKind, Vfs};
+
+use crate::nesting::{Class, Nesting};
 
 /// Tokenize a command line respecting quotes and backslash escapes.
 ///
@@ -28,8 +32,7 @@ pub(crate) struct Word {
     /// The text with quotes and escapes removed.
     pub(crate) text: String,
     /// The word is not plain unquoted source text: some part of it was
-    /// quoted, escaped or came from a `$VAR` / `$(...)` expansion. Such a
-    /// word gets no brace expansion and no alias lookup.
+    /// quoted, escaped or came from a `$VAR` / `$(...)` expansion.
     pub(crate) quoted: bool,
     /// Pathname-expansion pattern, present when the word holds a glob
     /// metacharacter (`*`, `?`, `[`) from an unquoted source (literal text
@@ -148,7 +151,7 @@ impl WordBuilder {
 }
 
 /// The `$` hook of [`split_words`]: called with the input, the index of an
-/// unquoted-or-double-quoted `$`, whether it is inside double quotes, and
+/// unquoted-or-double-quoted `$` or backtick, whether it is inside double quotes, and
 /// the builder. Returns the index just past the expansion it consumed, or
 /// `None` to keep the `$` as a literal character.
 pub(crate) type DollarHook<'a> =
@@ -178,7 +181,7 @@ pub(crate) fn split_words(
             }
             continue;
         }
-        if ch == '$'
+        if (ch == '$' || ch == '`')
             && let Some(next) = on_dollar(&chars, i - 1, in_double, &mut out)?
         {
             i = next;
@@ -187,7 +190,7 @@ pub(crate) fn split_words(
         if in_double {
             match ch {
                 '"' => in_double = false,
-                '\\' if matches!(chars.get(i), Some('"' | '\\' | '$')) => {
+                '\\' if matches!(chars.get(i), Some('"' | '\\' | '$' | '`')) => {
                     out.push_char(chars[i], true);
                     i += 1;
                 },
@@ -241,27 +244,14 @@ pub(crate) fn tokenize_words(input: &str) -> Result<Vec<Word>> {
     split_words(input, None, &mut |_, _, _, _| Ok(None))
 }
 
-/// Brace- then glob-expand the words: brace expansion applies to plain
-/// unquoted words only, pathname expansion to words with an active glob
-/// pattern (see [`Word::glob`]). Everything else passes through verbatim.
+/// Pathname-expand the words with an active glob pattern (see
+/// [`Word::glob`]). Everything else passes through verbatim.
 pub(crate) fn expand_words(words: Vec<Word>, vfs: &mut dyn Vfs, cwd: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(words.len());
     for word in words {
-        if !word.quoted {
-            for braced in expand_braces(std::slice::from_ref(&word.text)) {
-                if braced.chars().any(is_glob_meta) {
-                    // A plain word is its own pattern; a backslash in it
-                    // is a literal character.
-                    let pattern = braced.replace('\\', "\\\\");
-                    out.extend(glob_or_literal(&pattern, braced, vfs, cwd));
-                } else {
-                    out.push(braced);
-                }
-            }
-        } else if let Some(pattern) = &word.glob {
-            out.extend(glob_or_literal(pattern, word.text, vfs, cwd));
-        } else {
-            out.push(word.text);
+        match &word.glob {
+            Some(pattern) => out.extend(glob_or_literal(pattern, word.text, vfs, cwd)),
+            None => out.push(word.text),
         }
     }
     out
@@ -305,123 +295,437 @@ fn has_active_meta(pattern: &str) -> bool {
     false
 }
 
-/// Expand brace patterns (`{a,b,c}`) in tokens.
-///
-/// A token like `file.{rs,toml}` expands to `["file.rs", "file.toml"]`.
-/// Nested braces are not supported. If the token contains no braces or
-/// the braces are malformed, it is returned as-is.
-pub(crate) fn expand_braces(tokens: &[String]) -> Vec<String> {
-    let mut result = Vec::new();
-    for token in tokens {
-        if let Some(expanded) = expand_one_brace(token) {
-            result.extend(expanded);
-        } else {
-            result.push(token.clone());
-        }
-    }
-    result
-}
-
-/// Maximum nesting depth for brace expansion to prevent stack overflow.
+/// Maximum nesting depth of brace expressions.
 const MAX_BRACE_DEPTH: usize = 16;
 
-/// Maximum words one token may brace-expand to. `{0,1,...,9}` repeated
+/// Maximum words one word may brace-expand to. `{0,1,...,9}` repeated
 /// eight times would otherwise produce 10^8 strings.
 const MAX_BRACE_RESULTS: usize = 4096;
 
-/// Expand a single brace expression. Returns `None` if no valid brace
-/// pattern is found, or if the expansion would exceed
-/// [`MAX_BRACE_RESULTS`] words (the token is then left as-is).
-fn expand_one_brace(token: &str) -> Option<Vec<String>> {
-    let mut budget = MAX_BRACE_RESULTS;
-    let result = expand_one_brace_inner(token, 0, &mut budget)?;
-    (budget > 0).then_some(result)
+/// Brace-expand the words of a command's raw text, before any other
+/// expansion (as bash does, so `{a,b}.$EXT` works): `x{a,b}` becomes
+/// `xa xb`, `{1..3}` becomes `1 2 3`, `{a..e..2}` becomes `a c e`. Groups
+/// nest; quoted braces and commas are literal. A word that would expand to
+/// more than [`MAX_BRACE_RESULTS`] words, or whose braces hold neither a
+/// comma nor a range, stays as it is.
+pub(crate) fn expand_braces(input: &str) -> Cow<'_, str> {
+    if !input.contains('{') || !(input.contains(',') || input.contains("..")) {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut changed = false;
+    // The current word with, for each byte, whether it is unquoted.
+    let (mut word, mut plain) = (String::new(), Vec::new());
+    let mut nesting = Nesting::of_words();
+    let mut chars = input.chars().peekable();
+    let mut finish = |word: &mut String, plain: &mut Vec<bool>| {
+        match expand_brace_word(word, plain, 0) {
+            Some(words) => {
+                changed = true;
+                out.push_str(&words.join(" "));
+            },
+            None => out.push_str(word),
+        }
+        word.clear();
+        plain.clear();
+        out.len()
+    };
+    let mut blanks = Vec::new();
+    while let Some(c) = chars.next() {
+        let top = nesting.feed(c, chars.peek().copied()) == Class::Top;
+        if top && c.is_whitespace() {
+            let at = finish(&mut word, &mut plain);
+            blanks.push((at, c));
+            continue;
+        }
+        word.push(c);
+        plain.extend(std::iter::repeat_n(top, c.len_utf8()));
+    }
+    finish(&mut word, &mut plain);
+    if !changed {
+        return Cow::Borrowed(input);
+    }
+    for (at, c) in blanks.into_iter().rev() {
+        out.insert(at, c);
+    }
+    Cow::Owned(out)
 }
 
-fn expand_one_brace_inner(token: &str, depth: usize, budget: &mut usize) -> Option<Vec<String>> {
-    if depth >= MAX_BRACE_DEPTH || *budget == 0 {
-        return None;
-    }
-    let open = token.find('{')?;
-    let close = token[open..].find('}').map(|i| i + open)?;
-    let prefix = &token[..open];
-    let suffix = &token[close + 1..];
-    let alternatives = &token[open + 1..close];
-
-    // Must contain at least one comma to be a brace expansion.
-    if !alternatives.contains(',') {
-        return None;
-    }
-
-    let parts: Vec<&str> = alternatives.split(',').collect();
-    let mut result = Vec::with_capacity(parts.len());
-    for part in parts {
-        if *budget == 0 {
-            return Some(result);
-        }
-        let expanded = format!("{prefix}{part}{suffix}");
-        // Recursively expand nested braces in the suffix.
-        if let Some(nested) = expand_one_brace_inner(&expanded, depth + 1, budget) {
-            result.extend(nested);
-        } else if *budget > 0 {
-            *budget -= 1;
-            result.push(expanded);
+/// The alternatives of the brace group whose text (between the braces) is
+/// `body`: comma-separated parts, each expanded itself, or a range.
+fn brace_alternatives(body: &str, plain: &[bool], depth: usize) -> Option<Vec<String>> {
+    let b = body.as_bytes();
+    let mut parts = Vec::new();
+    let (mut level, mut start) = (0usize, 0usize);
+    for i in 0..b.len() {
+        match b[i] {
+            _ if !plain[i] => {},
+            b'{' => level += 1,
+            b'}' => level = level.saturating_sub(1),
+            b',' if level == 0 => {
+                parts.push((start, i));
+                start = i + 1;
+            },
+            _ => {},
         }
     }
-    Some(result)
+    if parts.is_empty() {
+        return brace_range(body);
+    }
+    parts.push((start, b.len()));
+    let mut out = Vec::new();
+    for (from, to) in parts {
+        match expand_brace_word(&body[from..to], &plain[from..to], depth + 1) {
+            Some(words) => out.extend(words),
+            None => out.push(body[from..to].to_string()),
+        }
+        if out.len() > MAX_BRACE_RESULTS {
+            return None;
+        }
+    }
+    Some(out)
 }
 
-/// Expand a single glob pattern (backslash escapes allowed, see
-/// [`glob_match`]) against the VFS. Returns no paths when nothing matches.
-fn expand_one_glob(pattern: &str, vfs: &mut dyn Vfs, cwd: &str) -> Vec<String> {
-    // Split into directory and filename parts. The working directory is
-    // literal text, so its own metacharacters are escaped.
-    let full_pattern = if pattern.starts_with('/') {
-        pattern.to_string()
-    } else if cwd == "/" {
-        format!("/{pattern}")
+/// `1..5`, `05..10`, `a..e`, each with an optional `..STEP`.
+fn brace_range(body: &str) -> Option<Vec<String>> {
+    let mut parts = body.split("..");
+    let (first, last) = (parts.next()?, parts.next()?);
+    let step: i64 = match parts.next() {
+        Some(s) => s.parse().ok()?,
+        None => 1,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let letter = |s: &str| {
+        let mut chars = s.chars();
+        chars
+            .next()
+            .filter(|c| c.is_ascii_alphabetic() && chars.next().is_none())
+    };
+    let step = i128::from(step.unsigned_abs().max(1));
+    let walk = |from: i128, to: i128| {
+        let count = (to - from).abs() / step + 1;
+        let sign = if to < from { -1 } else { 1 };
+        (count <= MAX_BRACE_RESULTS as i128)
+            .then(|| (0..count).map(move |i| from + i * step * sign))
+    };
+    if let (Some(a), Some(z)) = (letter(first), letter(last)) {
+        return Some(
+            walk(i128::from(a as u32), i128::from(z as u32))?
+                .filter_map(|n| u32::try_from(n).ok().and_then(char::from_u32))
+                .map(|c| {
+                    if c.is_ascii_alphabetic() {
+                        c.to_string()
+                    } else {
+                        format!("\\{c}")
+                    }
+                })
+                .collect(),
+        );
+    }
+    let (a, z): (i64, i64) = (first.parse().ok()?, last.parse().ok()?);
+    // `{01..10}`: pad every number to the wider end.
+    let padded = |s: &str| {
+        let digits = s.trim_start_matches(['-', '+']);
+        digits.len() > 1 && digits.starts_with('0')
+    };
+    let width = if padded(first) || padded(last) {
+        first.len().max(last.len())
     } else {
-        let mut escaped_cwd = String::with_capacity(cwd.len());
-        for c in cwd.chars() {
-            if c == '\\' || is_glob_meta(c) {
-                escaped_cwd.push('\\');
-            }
-            escaped_cwd.push(c);
+        0
+    };
+    Some(
+        walk(i128::from(a), i128::from(z))?
+            .map(|n| format!("{n:0width$}"))
+            .collect(),
+    )
+}
+
+/// Expand the brace groups of one word, or `None` when it has none (or
+/// they are malformed or too many).
+fn expand_brace_word(word: &str, plain: &[bool], depth: usize) -> Option<Vec<String>> {
+    if depth >= MAX_BRACE_DEPTH {
+        return None;
+    }
+    let b = word.as_bytes();
+    let mut done = vec![String::new()];
+    let mut expanded = false;
+    // `word[copied..]` is not in `done` yet; groups are looked for from `i`.
+    let (mut copied, mut i) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'{' || !plain[i] {
+            i += 1;
+            continue;
         }
-        format!("{escaped_cwd}/{pattern}")
-    };
+        let mut level = 0usize;
+        let close = (i..b.len()).find(|&j| {
+            match b[j] {
+                b'{' if plain[j] => level += 1,
+                b'}' if plain[j] => level -= 1,
+                _ => {},
+            }
+            level == 0
+        });
+        // An unclosed group: nothing after it can be told apart.
+        let Some(close) = close else { break };
+        match brace_alternatives(&word[i + 1..close], &plain[i + 1..close], depth) {
+            Some(alternatives) => {
+                if done.len() * alternatives.len() > MAX_BRACE_RESULTS {
+                    return None;
+                }
+                let before = &word[copied..i];
+                done = done
+                    .iter()
+                    .flat_map(|d| alternatives.iter().map(move |a| format!("{d}{before}{a}")))
+                    .collect();
+                expanded = true;
+                i = close + 1;
+                copied = i;
+            },
+            None => i += 1,
+        }
+    }
+    if !expanded {
+        return None;
+    }
+    for d in &mut done {
+        d.push_str(&word[copied..]);
+    }
+    Some(done)
+}
 
-    let (dir, file_pattern) = match full_pattern.rsplit_once('/') {
-        Some((d, f)) => (if d.is_empty() { "/" } else { d }, f),
-        None => ("/", full_pattern.as_str()),
-    };
-
-    // Only the last path component may be a pattern.
-    if has_active_meta(dir) {
+/// Expand a glob pattern (backslash escapes allowed, see [`glob_match`])
+/// against the VFS. Any path component may hold metacharacters
+/// (`src/*/*.rs`); a trailing `/` matches directories only. A relative
+/// pattern gives relative paths. Returns no paths when nothing matches.
+fn expand_one_glob(pattern: &str, vfs: &mut dyn Vfs, cwd: &str) -> Vec<String> {
+    let mut found = vec![String::new()];
+    let mut globbed = false;
+    let last = pattern.matches('/').count();
+    for (n, part) in pattern.split('/').enumerate() {
+        let slash = if n < last { "/" } else { "" };
+        if !has_active_meta(part) {
+            let literal = unescape_pattern(part);
+            for path in &mut found {
+                path.push_str(&literal);
+                path.push_str(slash);
+            }
+            // A literal part after a pattern must exist (`*/Cargo.toml`).
+            if globbed && !literal.is_empty() {
+                found.retain(|p| vfs.exists(&resolve_path(cwd, p)));
+            }
+            continue;
+        }
+        globbed = true;
+        // A leading `.` must be matched explicitly (`*` skips dotfiles).
+        let dot_ok = part.starts_with('.') || part.starts_with("\\.");
+        let mut next = Vec::new();
+        for prefix in &found {
+            let Ok(entries) = vfs.readdir(&resolve_path(cwd, prefix)) else {
+                continue;
+            };
+            for e in entries {
+                if (dot_ok || !e.name.starts_with('.'))
+                    && (slash.is_empty() || e.kind == EntryKind::Directory)
+                    && glob_match(part, &e.name)
+                {
+                    next.push(format!("{prefix}{}{slash}", e.name));
+                }
+            }
+        }
+        found = next;
+    }
+    if !globbed {
         return Vec::new();
     }
-    let dir = unescape_pattern(dir);
+    found.sort();
+    found
+}
 
-    let entries = match vfs.readdir(&dir) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
-    };
+/// Steps a [`GlobPattern`] search may take before it gives up.
+const MAX_PATTERN_STEPS: usize = 20_000_000;
 
-    // A leading `.` must be matched explicitly (`*` skips dotfiles).
-    let dot_ok = file_pattern.starts_with('.') || file_pattern.starts_with("\\.");
-    let mut matches: Vec<String> = entries
-        .iter()
-        .filter(|e| (dot_ok || !e.name.starts_with('.')) && glob_match(file_pattern, &e.name))
-        .map(|e| {
-            if dir == "/" {
-                format!("/{}", e.name)
+/// One element of a [`GlobPattern`].
+#[derive(Debug, Clone)]
+enum GlobItem {
+    /// `*`.
+    Star,
+    /// `?`.
+    Any,
+    /// A literal character.
+    Char(char),
+    /// `[...]` (negated or not).
+    Class(bool, Vec<char>),
+}
+
+impl GlobItem {
+    fn accepts(&self, c: char) -> bool {
+        match self {
+            GlobItem::Star | GlobItem::Any => true,
+            GlobItem::Char(p) => *p == c,
+            GlobItem::Class(negate, chars) => chars.contains(&c) != *negate,
+        }
+    }
+}
+
+/// A glob pattern that is searched for inside a text (`${X#*/}`,
+/// `${X//a*b/c}`), unlike [`glob_match`], which matches a whole one.
+pub(crate) struct GlobPattern(Vec<GlobItem>);
+
+impl GlobPattern {
+    /// Compile `pattern` (syntax as for [`glob_match`]).
+    pub(crate) fn new(pattern: &str) -> Self {
+        let p: Vec<char> = pattern.chars().collect();
+        let mut items = Vec::new();
+        let mut i = 0;
+        while i < p.len() {
+            let class = if p[i] == '[' {
+                parse_char_class(&p, i)
             } else {
-                format!("{}/{}", dir, e.name)
+                None
+            };
+            if let Some((negate, chars, end)) = class {
+                items.push(GlobItem::Class(negate, chars));
+                i = end;
+                continue;
+            }
+            items.push(match p[i] {
+                '*' => GlobItem::Star,
+                '?' => GlobItem::Any,
+                '\\' if i + 1 < p.len() => {
+                    i += 1;
+                    GlobItem::Char(p[i])
+                },
+                c => GlobItem::Char(c),
+            });
+            i += 1;
+        }
+        Self(items)
+    }
+
+    /// Length in characters of the longest (or shortest) match at the start
+    /// of `text`; `reversed`: the pattern is read backwards. All matches are
+    /// tracked at once, so a text of n characters takes n steps per item.
+    fn match_len(
+        &self,
+        text: impl Iterator<Item = char>,
+        longest: bool,
+        reversed: bool,
+        steps: &mut usize,
+    ) -> std::result::Result<Option<usize>, &'static str> {
+        let n = self.0.len();
+        let item = |i: usize| &self.0[if reversed { n - 1 - i } else { i }];
+        // `active[i]`: the first `i` items match the text so far.
+        let mut active = vec![false; n + 1];
+        active[0] = true;
+        let close = |active: &mut [bool]| {
+            for i in 0..n {
+                if active[i] && matches!(item(i), GlobItem::Star) {
+                    active[i + 1] = true;
+                }
+            }
+        };
+        close(&mut active);
+        let mut best = active[n].then_some(0);
+        for (len, c) in text.enumerate() {
+            if best.is_some() && !longest || !active.contains(&true) {
+                break;
+            }
+            *steps += n + 1;
+            if *steps > MAX_PATTERN_STEPS {
+                return Err("pattern takes too long to match");
+            }
+            for i in (0..=n).rev() {
+                let stays = i < n && active[i] && matches!(item(i), GlobItem::Star);
+                let moves = i > 0
+                    && active[i - 1]
+                    && !matches!(item(i - 1), GlobItem::Star)
+                    && item(i - 1).accepts(c);
+                active[i] = stays || moves;
+            }
+            close(&mut active);
+            if active[n] {
+                best = Some(len + 1);
+            }
+        }
+        Ok(best)
+    }
+
+    /// `text` without its shortest / longest matching prefix or suffix.
+    pub(crate) fn strip(
+        &self,
+        text: &str,
+        suffix: bool,
+        longest: bool,
+    ) -> std::result::Result<String, &'static str> {
+        let mut steps = 0;
+        let count = text.chars().count();
+        Ok(if suffix {
+            let len = self.match_len(text.chars().rev(), longest, true, &mut steps)?;
+            text.chars().take(count - len.unwrap_or(0)).collect()
+        } else {
+            let len = self.match_len(text.chars(), longest, false, &mut steps)?;
+            text.chars().skip(len.unwrap_or(0)).collect()
+        })
+    }
+
+    /// `text` with the first (or every) longest match replaced by `with`.
+    pub(crate) fn replace(
+        &self,
+        text: &str,
+        with: &str,
+        all: bool,
+    ) -> std::result::Result<String, &'static str> {
+        if self.0.is_empty() {
+            return Ok(text.to_string());
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let (mut i, mut steps) = (0, 0);
+        while i < chars.len() {
+            match self.match_len(chars[i..].iter().copied(), true, false, &mut steps)? {
+                Some(len) if len > 0 => {
+                    out.push_str(with);
+                    if out.len() > crate::types::MAX_EXPANDED_LEN {
+                        return Err("result too long");
+                    }
+                    i += len;
+                    if !all {
+                        break;
+                    }
+                },
+                _ => {
+                    out.push(chars[i]);
+                    i += 1;
+                },
+            }
+        }
+        out.extend(&chars[i..]);
+        Ok(out)
+    }
+
+    /// `text` with a longest match at its start (or `suffix`: end) replaced.
+    pub(crate) fn replace_end(
+        &self,
+        text: &str,
+        with: &str,
+        suffix: bool,
+    ) -> std::result::Result<String, &'static str> {
+        let mut steps = 0;
+        let count = text.chars().count();
+        Ok(if suffix {
+            match self.match_len(text.chars().rev(), true, true, &mut steps)? {
+                Some(len) => text.chars().take(count - len).chain(with.chars()).collect(),
+                None => text.to_string(),
+            }
+        } else {
+            match self.match_len(text.chars(), true, false, &mut steps)? {
+                Some(len) => with.chars().chain(text.chars().skip(len)).collect(),
+                None => text.to_string(),
             }
         })
-        .collect();
-    matches.sort();
-    matches
+    }
 }
 
 /// Glob matching: `*` matches any string, `?` matches one char,

@@ -4,11 +4,11 @@
 //! depend on the `Command` / `CommandRegistry` types from oasis-terminal.
 //! Keeping them here avoids a dependency from oasis-browser → oasis-terminal.
 
-#[cfg(not(target_arch = "wasm32"))]
-use oasis_http as loader;
-use oasis_terminal::{Command, CommandOutput, CommandRegistry, Environment};
-use oasis_types::error::Result;
+use oasis_terminal::cmd_helpers::{self, FlagSpec, parse_flags};
+use oasis_terminal::{Command, CommandOutput, CommandRegistry, Environment, resolve_path};
+use oasis_types::error::{OasisError, Result};
 use oasis_types::ipc::BrowserRequest;
+use oasis_vfs::EntryKind;
 
 /// Register all browser commands into a registry.
 pub fn register_browser_commands(reg: &mut CommandRegistry) {
@@ -45,12 +45,7 @@ impl Command for BrowseCmd {
 
     fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
         if args.is_empty() {
-            return Ok(CommandOutput::Text(
-                "Usage: browse <url>\n\
-                 Subcommands: bookmarks, history, home, back, forward, \
-                 reload, reader, sandbox <url>"
-                    .to_string(),
-            ));
+            return Err(usage(self));
         }
 
         let (request, message): (BrowserRequest, String) = match args[0] {
@@ -66,27 +61,48 @@ impl Command for BrowseCmd {
             "reader" => (BrowserRequest::Reader, "Toggling reader mode...".into()),
             "sandbox" => {
                 let Some(url) = args.get(1) else {
-                    return Ok(CommandOutput::Text(
-                        "Usage: browse sandbox <url>".to_string(),
-                    ));
+                    return Err(usage(self));
                 };
-                (
-                    BrowserRequest::Sandbox(url.to_string()),
-                    format!("Opening {url} in sandbox mode..."),
-                )
+                let url = page_url(url, env);
+                let message = format!("Opening {url} in sandbox mode...");
+                (BrowserRequest::Sandbox(url), message)
             },
-            url => (
-                BrowserRequest::Open(url.to_string()),
-                format!("Opening {url}..."),
-            ),
+            url => {
+                let url = page_url(url, env);
+                let message = format!("Opening {url}...");
+                (BrowserRequest::Open(url), message)
+            },
         };
         queue_browser_request(env, &request)?;
         Ok(CommandOutput::Text(format!("[browser] {message}")))
     }
 }
 
+/// The command error that shows how `cmd` is used.
+fn usage(cmd: &dyn Command) -> OasisError {
+    OasisError::Command(format!("usage: {}", cmd.usage()).into())
+}
+
+fn failed(message: String) -> OasisError {
+    OasisError::Command(message.into())
+}
+
+/// The URL of what the user typed: a URL, a file (relative to the working
+/// directory) or a bare host name.
+fn page_url(address: &str, env: &Environment<'_>) -> String {
+    if address.contains("://") || address.starts_with("about:") {
+        return address.to_string();
+    }
+    let path = resolve_path(&env.cwd, address);
+    if address.starts_with(['/', '.']) || env.vfs.exists(&path) {
+        oasis_browser::file_url(&path)
+    } else {
+        format!("https://{address}")
+    }
+}
+
 /// VFS file the `browse` command queues its [`BrowserRequest`] in; the
-/// desktop shell opens the browser and applies it on its next frame.
+/// host opens the browser and applies it on its next frame.
 pub use oasis_types::ipc::BROWSER_REQUEST_PATH;
 
 fn queue_browser_request(env: &mut Environment<'_>, request: &BrowserRequest) -> Result<()> {
@@ -100,8 +116,140 @@ fn queue_browser_request(env: &mut Environment<'_>, request: &BrowserRequest) ->
 }
 
 // -------------------------------------------------------------------
-// fetch
+// fetch, curl
 // -------------------------------------------------------------------
+
+/// What a `fetch` / `curl` command line asks for.
+#[derive(Default)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "no HTTP client there")
+)]
+struct FetchOptions<'a> {
+    method: Option<&'a str>,
+    headers: Vec<(&'a str, &'a str)>,
+    body: Option<String>,
+    /// Print the status line and headers (`-i`), and nothing else (`-I`).
+    show_headers: bool,
+    show_body: bool,
+    /// An error status is a failure without output (`-f`).
+    fail: bool,
+    output: Option<&'a str>,
+}
+
+/// A response, from the VFS or the network.
+struct Fetched {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+/// Fetch `url`: a file, a page mirrored under `/sites`, or HTTP(S).
+fn load(url: &str, opts: &FetchOptions<'_>, env: &Environment<'_>) -> Result<Fetched> {
+    let path = url_to_vfs_path(url);
+    if opts.body.is_none() && env.vfs.stat(&path).is_ok_and(|m| m.kind == EntryKind::File) {
+        let body = env.vfs.read(&path)?;
+        return Ok(Fetched {
+            status: 200,
+            headers: vec![
+                ("VFS-Path".to_string(), path.clone()),
+                ("Content-Length".to_string(), body.len().to_string()),
+                (
+                    "Content-Type".to_string(),
+                    guess_content_type(&path).to_string(),
+                ),
+            ],
+            body,
+        });
+    }
+    if url.starts_with("vfs://") {
+        return Err(failed(format!("{path}: not found")));
+    }
+    load_http(url, opts, env)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_http(url: &str, opts: &FetchOptions<'_>, env: &Environment<'_>) -> Result<Fetched> {
+    use oasis_http::{Url, http::http_request_full};
+
+    let url = if url.contains("://") {
+        url.to_string()
+    } else {
+        format!("http://{url}")
+    };
+    let parsed = Url::parse(&url)
+        .filter(|u| matches!(u.scheme.as_str(), "http" | "https"))
+        .ok_or_else(|| failed(format!("{url}: not an http:// or https:// URL")))?;
+    // Without this the reply is a page for people that says so.
+    if parsed.scheme == "https" && env.tls.is_none() {
+        return Err(failed(format!("{url}: https is not available here")));
+    }
+    let default = if opts.body.is_some() { "POST" } else { "GET" };
+    let (resp, headers) = http_request_full(
+        opts.method.unwrap_or(default),
+        &parsed,
+        opts.body.as_deref().map(str::as_bytes),
+        &opts.headers,
+        env.tls,
+    )?;
+    Ok(Fetched {
+        status: resp.status,
+        headers,
+        body: resp.body,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_http(url: &str, _: &FetchOptions<'_>, _: &Environment<'_>) -> Result<Fetched> {
+    Err(failed(format!(
+        "{url}: not in the file system, and the web page this runs in cannot fetch it"
+    )))
+}
+
+fn fetch(
+    name: &str,
+    url: &str,
+    opts: &FetchOptions<'_>,
+    env: &mut Environment<'_>,
+) -> Result<CommandOutput> {
+    let got = load(url, opts, env)
+        .map_err(|e| failed(format!("{name}: {}", cmd_helpers::error_text(&e))))?;
+    if opts.fail && got.status >= 400 {
+        return Err(failed(format!("{name}: {url}: HTTP status {}", got.status)));
+    }
+    let mut out = String::new();
+    if opts.show_headers {
+        out.push_str(&format!("HTTP-Status: {}", got.status));
+        for (key, value) in &got.headers {
+            out.push_str(&format!("\n{key}: {value}"));
+        }
+        if !opts.show_body {
+            return Ok(CommandOutput::Text(out));
+        }
+        out.push_str("\n\n");
+    }
+    if let Some(file) = opts.output {
+        let path = resolve_path(&env.cwd, file);
+        env.vfs.write(&path, &got.body)?;
+        return Ok(CommandOutput::Text(format!(
+            "{} bytes saved to {file}",
+            got.body.len()
+        )));
+    }
+    let body = String::from_utf8(got.body).or_else(|e| {
+        let data = e.into_bytes();
+        if data.contains(&0) {
+            return Err(failed(format!(
+                "{name}: {url}: {} bytes of binary data; save them with curl -o <file>",
+                data.len()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&data).into_owned())
+    })?;
+    out.push_str(&body);
+    Ok(CommandOutput::Text(out))
+}
+
 struct FetchCmd;
 
 impl Command for FetchCmd {
@@ -110,7 +258,7 @@ impl Command for FetchCmd {
     }
 
     fn description(&self) -> &str {
-        "Fetch URL and print raw response to terminal"
+        "Fetch a URL and print the response"
     }
 
     fn usage(&self) -> &str {
@@ -122,101 +270,78 @@ impl Command for FetchCmd {
     }
 
     fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
-        if args.is_empty() {
-            return Ok(CommandOutput::Text(
-                "Usage: fetch <url> | fetch headers <url>".to_string(),
-            ));
-        }
-
-        let (show_headers, url) = if args[0] == "headers" {
-            if args.len() < 2 {
-                return Ok(CommandOutput::Text(
-                    "Usage: fetch headers <url>".to_string(),
-                ));
-            }
-            (true, args[1])
-        } else {
-            (false, args[0])
+        let (headers, url) = match args {
+            ["headers", url] => (true, url),
+            [url] if *url != "headers" => (false, url),
+            _ => return Err(usage(self)),
         };
+        let opts = FetchOptions {
+            show_headers: headers,
+            show_body: !headers,
+            ..FetchOptions::default()
+        };
+        fetch("fetch", url, &opts, env)
+    }
+}
 
-        // Try to load from VFS first.
-        let vfs_path = url_to_vfs_path(url);
-        if env.vfs.exists(&vfs_path) {
-            match env.vfs.read(&vfs_path) {
-                Ok(data) => {
-                    if show_headers {
-                        return Ok(CommandOutput::Text(format!(
-                            "VFS-Path: {}\n\
-                             Content-Length: {}\n\
-                             Content-Type: {}",
-                            vfs_path,
-                            data.len(),
-                            guess_content_type(&vfs_path),
-                        )));
-                    }
-                    let text = String::from_utf8_lossy(&data);
-                    // Truncate very long responses.
-                    let display = if text.len() > 4096 {
-                        format!(
-                            "{}...\n[truncated, {} bytes total]",
-                            &text[..text.floor_char_boundary(4096)],
-                            text.len()
-                        )
-                    } else {
-                        text.to_string()
-                    };
-                    return Ok(CommandOutput::Text(display));
-                },
-                Err(e) => {
-                    return Ok(CommandOutput::Text(format!(
-                        "Error reading {}: {}",
-                        vfs_path, e
-                    )));
-                },
-            }
-        }
+struct CurlCmd;
 
-        // VFS miss -- try HTTP(S) for http:// and https:// URLs.
-        #[cfg(not(target_arch = "wasm32"))]
-        if (url.starts_with("http://") || url.starts_with("https://"))
-            && let Some(parsed) = loader::Url::parse(url)
-        {
-            match loader::http::http_get(&parsed, env.tls) {
-                Ok(resp) => {
-                    let text = String::from_utf8_lossy(&resp.body);
-                    if show_headers {
-                        let ct = format!("{:?}", resp.content_type);
-                        return Ok(CommandOutput::Text(format!(
-                            "HTTP-Status: {}\n\
-                             Content-Length: {}\n\
-                             Content-Type: {}",
-                            resp.status,
-                            resp.body.len(),
-                            ct,
-                        )));
-                    }
-                    let display = if text.len() > 4096 {
-                        format!(
-                            "{}...\n[truncated, {} bytes total]",
-                            &text[..text.floor_char_boundary(4096)],
-                            text.len(),
-                        )
-                    } else {
-                        text.to_string()
-                    };
-                    return Ok(CommandOutput::Text(display));
-                },
-                Err(e) => {
-                    return Ok(CommandOutput::Text(format!("[fetch] HTTP error: {e}")));
-                },
-            }
-        }
+impl Command for CurlCmd {
+    fn name(&self) -> &str {
+        "curl"
+    }
 
-        Ok(CommandOutput::Text(format!(
-            "[fetch] {} not found in VFS. \
-             Network fetching requires an http:// or https:// URL.",
-            url,
-        )))
+    fn description(&self) -> &str {
+        "Fetch a URL, with curl's common options"
+    }
+
+    fn usage(&self) -> &str {
+        "curl [-iIf] [-o file] [-X method] [-H 'Name: value']... [-d data] <url>"
+    }
+
+    fn category(&self) -> &str {
+        "browser"
+    }
+
+    fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
+        // -s, -S and -L are what it does anyway.
+        let spec = FlagSpec {
+            switches: "iIfsSL",
+            valued: "oXHd",
+            long: &[
+                ("include", 'i'),
+                ("head", 'I'),
+                ("fail", 'f'),
+                ("silent", 's'),
+                ("show-error", 'S'),
+                ("location", 'L'),
+                ("output", 'o'),
+                ("request", 'X'),
+                ("header", 'H'),
+                ("data", 'd'),
+            ],
+        };
+        let flags = parse_flags(args, &spec, self.usage())?;
+        let [url] = flags.positional[..] else {
+            return Err(usage(self));
+        };
+        let headers: Option<Vec<_>> = flags
+            .values('H')
+            .map(|h| h.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
+            .collect();
+        let headers = headers.ok_or_else(|| failed("curl: -H takes 'Name: value'".to_string()))?;
+        let data: Vec<&str> = flags.values('d').collect();
+        let head = flags.has('I');
+        let opts = FetchOptions {
+            method: flags.value('X').or(head.then_some("HEAD")),
+            headers,
+            body: (!data.is_empty()).then(|| data.join("&")),
+            show_headers: head || flags.has('i'),
+            show_body: !head,
+            fail: flags.has('f'),
+            output: flags.value('o'),
+        };
+        fetch("curl", url, &opts, env)
     }
 }
 
@@ -291,53 +416,17 @@ impl Command for GeminiCmd {
         "browser"
     }
 
-    fn execute(&self, args: &[&str], _env: &mut Environment<'_>) -> Result<CommandOutput> {
-        if args.is_empty() {
-            return Ok(CommandOutput::Text(
-                "Usage: gemini <url>\n\
-                 Example: gemini gemini://geminispace.info/"
-                    .to_string(),
-            ));
-        }
-
-        let url = args[0];
+    fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
+        let [url] = args else {
+            return Err(usage(self));
+        };
         let url = if url.starts_with("gemini://") {
             url.to_string()
         } else {
-            format!("gemini://{}", url)
+            format!("gemini://{url}")
         };
-
-        Ok(CommandOutput::Text(format!(
-            "[browser] Opening Gemini page: {}...",
-            url
-        )))
-    }
-}
-
-// -------------------------------------------------------------------
-// curl (alias for fetch)
-// -------------------------------------------------------------------
-struct CurlCmd;
-
-impl Command for CurlCmd {
-    fn name(&self) -> &str {
-        "curl"
-    }
-
-    fn description(&self) -> &str {
-        "Fetch URL and print raw response (alias for fetch)"
-    }
-
-    fn usage(&self) -> &str {
-        "curl <url>"
-    }
-
-    fn category(&self) -> &str {
-        "browser"
-    }
-
-    fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
-        FetchCmd.execute(args, env)
+        queue_browser_request(env, &BrowserRequest::Open(url.clone()))?;
+        Ok(CommandOutput::Text(format!("[browser] Opening {url}...")))
     }
 }
 
@@ -367,12 +456,7 @@ impl Command for SandboxCmd {
         match args.first().copied() {
             Some("on") => Ok(CommandOutput::browser_sandbox(true)),
             Some("off") => Ok(CommandOutput::browser_sandbox(false)),
-            _ => Ok(CommandOutput::Text(
-                "Usage: sandbox on | sandbox off\n\
-                 sandbox on  — block all network requests (VFS only)\n\
-                 sandbox off — allow HTTP network requests"
-                    .to_string(),
-            )),
+            _ => Err(usage(self)),
         }
     }
 }
@@ -405,14 +489,71 @@ mod tests {
     }
 
     #[test]
-    fn browse_no_args_shows_usage() {
+    fn missing_arguments_are_errors_with_the_usage() {
         let (reg, mut vfs) = setup();
-        let __out = exec(&reg, &mut vfs, "browse").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
+        for line in [
+            "browse",
+            "browse sandbox",
+            "fetch",
+            "curl",
+            "gemini",
+            "sandbox",
+        ] {
+            let e = exec(&reg, &mut vfs, line).unwrap_err().to_string();
+            assert!(e.contains("usage: "), "{line}: {e}");
+        }
+    }
+
+    /// `gemini` used to report a page it never asked for.
+    #[test]
+    fn gemini_opens_the_browser() {
+        let (reg, mut vfs) = setup();
+        exec(&reg, &mut vfs, "gemini gem.test").unwrap();
+        assert_eq!(
+            vfs.read(BROWSER_REQUEST_PATH).unwrap(),
+            b"open gemini://gem.test"
+        );
+    }
+
+    #[test]
+    fn browse_takes_files_and_bare_hosts() {
+        let (reg, mut vfs) = setup();
+        vfs.write("/page.html", b"x").unwrap();
+        for (arg, url) in [
+            ("page.html", "vfs://page.html"),
+            ("/a/b.html", "vfs://a/b.html"),
+            ("example.com", "https://example.com"),
+            ("vfs://sites/x", "vfs://sites/x"),
+        ] {
+            exec(&reg, &mut vfs, &format!("browse {arg}")).unwrap();
+            let request = vfs.read(BROWSER_REQUEST_PATH).unwrap();
+            assert_eq!(String::from_utf8(request).unwrap(), format!("open {url}"));
+        }
+    }
+
+    #[test]
+    fn curl_saves_pipes_and_fails() {
+        let (reg, mut vfs) = setup();
+        let long = "line of text\n".repeat(1000);
+        vfs.write("/big.txt", long.as_bytes()).unwrap();
+        vfs.write("/bin.dat", &[0, 159, 146, 150]).unwrap();
+        let CommandOutput::Text(s) = exec(&reg, &mut vfs, "curl -sSL vfs://big.txt").unwrap()
+        else {
+            panic!("no text")
         };
-        assert!(s.contains("Usage"));
-        assert!(s.contains("browse"));
+        assert_eq!(s, long, "nothing is cut off");
+        exec(&reg, &mut vfs, "curl -o copy.dat vfs://bin.dat").unwrap();
+        assert_eq!(vfs.read("/copy.dat").unwrap(), [0, 159, 146, 150]);
+        for (line, want) in [
+            ("curl vfs://bin.dat", "4 bytes of binary data"),
+            ("curl vfs://none", "curl: /none: not found"),
+            ("curl -H nonsense http://x.test", "-H takes"),
+            ("fetch gemini://x.test", "not an http:// or https:// URL"),
+            ("curl https://x.test", "https is not available here"),
+        ] {
+            let e = exec(&reg, &mut vfs, line).unwrap_err().to_string();
+            assert!(e.contains(want), "{line}: {e}");
+        }
     }
 
     #[test]
@@ -511,17 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn fetch_no_args_shows_usage() {
-        let (reg, mut vfs) = setup();
-        let __out = exec(&reg, &mut vfs, "fetch").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(s.contains("Usage"));
-        assert!(s.contains("fetch"));
-    }
-
-    #[test]
     fn fetch_headers_subcommand() {
         let (reg, mut vfs) = setup();
         vfs.mkdir("/sites").unwrap();
@@ -578,18 +708,6 @@ mod tests {
     }
 
     #[test]
-    fn curl_delegates_to_fetch() {
-        let (reg, mut vfs) = setup();
-        // curl with no args should show fetch usage.
-        let __out = exec(&reg, &mut vfs, "curl").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(s.contains("Usage"));
-        assert!(s.contains("fetch"));
-    }
-
-    #[test]
     fn fetch_reads_from_vfs() {
         let (reg, mut vfs) = setup();
         vfs.mkdir("/sites").unwrap();
@@ -601,28 +719,6 @@ mod tests {
             panic!("expected CommandOutput::Text, got {__out:?}");
         };
         assert!(s.contains("<html>content</html>"));
-    }
-
-    #[test]
-    fn fetch_url_not_in_vfs() {
-        let (reg, mut vfs) = setup();
-        // A non-HTTP(S) URL that is not in the VFS triggers the fallback message.
-        let __out = exec(&reg, &mut vfs, "fetch gopher://missing.example.com").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(s.contains("not found in VFS"));
-    }
-
-    #[test]
-    fn fetch_https_without_tls_shows_error_page() {
-        let (reg, mut vfs) = setup();
-        // With tls: None, HTTPS URLs return the "HTTPS Required" error page.
-        let __out = exec(&reg, &mut vfs, "fetch https://missing.example.com").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(s.contains("HTTPS Required"));
     }
 
     #[test]
@@ -672,45 +768,5 @@ mod tests {
             unreachable!()
         };
         assert!(!enable);
-    }
-
-    #[test]
-    fn sandbox_no_args_shows_usage() {
-        let (reg, mut vfs) = setup();
-        let __out = exec(&reg, &mut vfs, "sandbox").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(s.contains("Usage"));
-        assert!(s.contains("sandbox"));
-    }
-
-    #[test]
-    fn fetch_gemini_url_not_supported() {
-        let (reg, mut vfs) = setup();
-        // fetch does not handle gemini:// URLs -- they fall through
-        // to the "not found in VFS" message.
-        let __out = exec(&reg, &mut vfs, "fetch gemini://geminispace.info/").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(
-            s.contains("not found in VFS"),
-            "expected VFS fallback message for gemini URL, got: {s}",
-        );
-    }
-
-    #[test]
-    fn curl_https_without_tls_shows_error_page() {
-        let (reg, mut vfs) = setup();
-        // curl delegates to fetch, which calls http_get with tls: None.
-        let __out = exec(&reg, &mut vfs, "curl https://missing.example.com").unwrap();
-        let CommandOutput::Text(s) = __out else {
-            panic!("expected CommandOutput::Text, got {__out:?}");
-        };
-        assert!(
-            s.contains("HTTPS Required"),
-            "expected HTTPS Required page from curl, got: {s}",
-        );
     }
 }

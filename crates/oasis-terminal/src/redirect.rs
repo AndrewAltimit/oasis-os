@@ -8,6 +8,7 @@
 
 use oasis_types::error::{OasisError, Result};
 
+use crate::cmd_helpers::error_text;
 use crate::expander::resolve_path;
 use crate::pipeline::{Redirections, StdinSource, StreamDest, capture_text, write_redirect};
 use crate::registry::CommandRegistry;
@@ -38,16 +39,27 @@ impl CommandRegistry {
         redirections: &Redirections<'_>,
         env: &mut Environment<'_>,
     ) -> Result<CommandOutput> {
+        self.run_with_redirections(redirections, env, |env| {
+            self.execute_single_cmd(cmd_part.trim(), env)
+        })
+    }
+
+    /// Run `f` with its stdin, stdout and stderr redirected.
+    pub(crate) fn run_with_redirections(
+        &self,
+        redirections: &Redirections<'_>,
+        env: &mut Environment<'_>,
+        f: impl FnOnce(&mut Environment<'_>) -> Result<CommandOutput>,
+    ) -> Result<CommandOutput> {
         let targets = self.redirect_targets(redirections, env)?;
         env.stderr.clear();
-        let result = self.run_with_stdin(cmd_part.trim(), targets.stdin, env);
 
         // Stderr left on the terminal and stdout not sent there: errors
         // propagate normally (the shell shows them and sets `$?`).
         let captures_stderr =
             redirections.stderr != StreamDest::Stderr || redirections.stdout == StreamDest::Stderr;
         if !captures_stderr {
-            let output = match result {
+            let output = match run_with_stdin(targets.stdin, env, f) {
                 Ok(output) => output,
                 Err(e) => {
                     // The files were opened before the command ran.
@@ -66,18 +78,14 @@ impl CommandRegistry {
             );
         }
 
+        let (result, errors) = self.with_error_sink(|| run_with_stdin(targets.stdin, env, f));
+        let stderr = join_lines(std::mem::take(&mut env.stderr), &errors);
         let (captured, failed) = match result {
-            Ok(output) => (
-                Captured {
-                    output,
-                    stderr: std::mem::take(&mut env.stderr),
-                },
-                false,
-            ),
+            Ok(output) => (Captured { output, stderr }, false),
             Err(e) => (
                 Captured {
                     output: CommandOutput::None,
-                    stderr: join_lines(std::mem::take(&mut env.stderr), &e.to_string()),
+                    stderr: join_lines(stderr, &error_text(&e)),
                 },
                 true,
             ),
@@ -103,10 +111,16 @@ impl CommandRegistry {
             Some(StdinSource::File(raw)) => {
                 let path = self.redirect_target(raw, env)?;
                 let resolved = resolve_path(&env.cwd, &path);
-                let data = env.vfs.read(&resolved).map_err(|e| {
-                    OasisError::Command(format!("cannot redirect stdin from '{path}': {e}").into())
-                })?;
-                Some(String::from_utf8_lossy(&data).into_owned())
+                if resolved == crate::pipeline::DEV_NULL {
+                    Some(String::new())
+                } else {
+                    let data = env.vfs.read(&resolved).map_err(|e| {
+                        OasisError::Command(
+                            format!("cannot read '{path}': {}", error_text(&e)).into(),
+                        )
+                    })?;
+                    Some(String::from_utf8_lossy(&data).into_owned())
+                }
             },
             Some(StdinSource::HereString(raw)) => {
                 // No trailing newline, like every other text stream of
@@ -125,23 +139,6 @@ impl CommandRegistry {
         Ok(RedirectTargets { stdin, files })
     }
 
-    /// Run `cmd` with `stdin` (if any) as its stdin. The outer stdin is
-    /// restored afterwards, so it does not leak onward.
-    fn run_with_stdin(
-        &self,
-        cmd: &str,
-        stdin: Option<String>,
-        env: &mut Environment<'_>,
-    ) -> Result<CommandOutput> {
-        let Some(stdin) = stdin else {
-            return self.execute_single_cmd(cmd, env);
-        };
-        let outer = env.stdin.replace(stdin);
-        let result = self.execute_single_cmd(cmd, env);
-        env.stdin = outer;
-        result
-    }
-
     /// Expand a raw redirect target like an argument (quote removal,
     /// `$VAR`, `$(...)`; no globbing). It must name exactly one word.
     pub(crate) fn redirect_target(&self, raw: &str, env: &mut Environment<'_>) -> Result<String> {
@@ -158,6 +155,22 @@ impl CommandRegistry {
             )),
         }
     }
+}
+
+/// Run `f` with `stdin` (if any) as its stdin. The outer stdin is restored
+/// afterwards, so it does not leak onward.
+fn run_with_stdin(
+    stdin: Option<String>,
+    env: &mut Environment<'_>,
+    f: impl FnOnce(&mut Environment<'_>) -> Result<CommandOutput>,
+) -> Result<CommandOutput> {
+    let Some(stdin) = stdin else {
+        return f(env);
+    };
+    let outer = env.stdin.replace(stdin);
+    let result = f(env);
+    env.stdin = outer;
+    result
 }
 
 /// Send a command's stdout and stderr where its redirections left them.

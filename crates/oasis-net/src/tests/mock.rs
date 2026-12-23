@@ -212,7 +212,7 @@ fn mock_client_poll_partial_line_buffered() {
 }
 
 #[test]
-fn mock_client_poll_empty_lines_skipped() {
+fn mock_client_poll_keeps_empty_lines() {
     let stream = Box::new(MockStream::non_blocking(b"\n\n\nhello\n\n"));
     let mut backend = MockBackend::new().with_connect_stream(stream);
     let mut client = RemoteClient::new();
@@ -222,9 +222,9 @@ fn mock_client_poll_empty_lines_skipped() {
         .unwrap();
     let lines = client.poll();
 
-    // Empty lines should be filtered out.
-    assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0], "hello");
+    // They are part of the output.
+    assert_eq!(lines.iter().filter(|l| l.is_empty()).count(), 4);
+    assert_eq!(lines.iter().filter(|l| !l.is_empty()).count(), 1);
 }
 
 #[test]

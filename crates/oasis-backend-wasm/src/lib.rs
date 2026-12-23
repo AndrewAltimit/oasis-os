@@ -34,6 +34,7 @@ pub mod video;
 #[cfg(feature = "wasm-youtube")]
 pub mod youtube;
 
+mod clipboard;
 mod input_dispatch;
 mod media;
 mod settings_ipc;
@@ -52,6 +53,7 @@ use oasis_core::browser::{BrowserConfig, BrowserWidget};
 use oasis_core::cursor::{self, CursorState};
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps_themed};
 use oasis_core::i18n::Locale;
+use oasis_core::input::InputEvent;
 use oasis_core::media_page;
 use oasis_core::mode::Mode;
 use oasis_core::osk::OskState;
@@ -63,7 +65,8 @@ use oasis_core::skin::Skin;
 use oasis_core::startmenu::{StartMenuAction, StartMenuState};
 use oasis_core::statusbar::StatusBar;
 use oasis_core::terminal::{
-    CommandOutput, CommandRegistry, Environment, ShellSession, register_builtins,
+    CommandOutput, CommandRegistry, Environment, ShellSession, error_text,
+    register_browser_commands, register_builtins,
 };
 use oasis_core::terminal_sdi;
 use oasis_core::toast::{ToastLevel, ToastManager};
@@ -189,6 +192,7 @@ pub struct OasisWasm {
     browser: Option<BrowserWidget>,
     iframe: IframeOverlay,
     toasts: ToastManager,
+    clipboard: clipboard::WebClipboard,
     osk: Option<OskState>,
     active_transition: Option<TransitionState>,
     mode: Mode,
@@ -368,6 +372,7 @@ impl OasisWasm {
         let mut cmd_reg = CommandRegistry::new();
         register_builtins(&mut cmd_reg);
         oasis_apps::register_commands(&mut cmd_reg);
+        register_browser_commands(&mut cmd_reg);
 
         let mut active_theme = skin.active_theme(width, height);
         prefs.apply_font_scale(&mut active_theme);
@@ -487,6 +492,7 @@ impl OasisWasm {
             browser: None,
             iframe,
             toasts: ToastManager::new(),
+            clipboard: clipboard::WebClipboard::default(),
             osk: None,
             active_transition,
             mode,
@@ -555,8 +561,15 @@ impl OasisWasm {
 
         // Process queued input events.
         let events = self.input.poll_events();
-        if !events.is_empty() {
+        let had_input = !events.is_empty();
+        if had_input {
             self.frame.touch();
+        }
+        if events.contains(&InputEvent::FocusGained) {
+            self.clipboard.focus_gained();
+        }
+        if let Some(text) = self.input.take_pasted() {
+            self.clipboard.paste(&text, &mut self.vfs);
         }
         let now = self.frame.now();
         for event in events {
@@ -573,6 +586,7 @@ impl OasisWasm {
         self.input.sync_keyboard(self.text_focus());
 
         self.tick_services(delta_seconds);
+        self.clipboard.push(&self.vfs, had_input);
         if self.frame_counter.is_multiple_of(SAVE_INTERVAL_FRAMES) {
             self.save_state();
         }
@@ -1210,7 +1224,7 @@ impl OasisWasm {
                 return self.process_command_output(Ok(*output));
             },
             Err(e) => {
-                self.output_lines.push(format!("error: {e}"));
+                self.output_lines.push(format!("error: {}", error_text(&e)));
             },
         }
         None
@@ -1224,7 +1238,7 @@ impl OasisWasm {
         match oasis_skin::resolve_skin_request(name, &self.skin) {
             Ok(new_skin) => self.apply_skin_object(new_skin),
             Err(e) => {
-                self.output_lines.push(format!("Skin error: {e}"));
+                self.output_lines.push(format!("skin: {}", error_text(&e)));
             },
         }
     }
@@ -1321,7 +1335,7 @@ impl OasisWasm {
                 }
                 out
             },
-            Err(e) => format!("error: {e}"),
+            Err(e) => format!("error: {}", error_text(e)),
             _ => String::new(),
         };
 

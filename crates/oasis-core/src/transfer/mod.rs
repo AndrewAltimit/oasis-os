@@ -10,6 +10,8 @@
 use crate::error::{OasisError, Result};
 use crate::ipc::{NET_STATE_PATH, NetState};
 use crate::terminal::{Command, CommandOutput, Environment};
+use crate::vfs::EntryKind;
+use oasis_terminal::resolve_path;
 
 pub use oasis_net::ftp::{DEFAULT_FTP_PORT, FtpServer};
 
@@ -134,11 +136,20 @@ impl Command for PullCmd {
 
 /// Shared body of `push` / `pull`: copy `args[0]` to `args[1]` in the VFS.
 fn copy_file(args: &[&str], env: &mut Environment<'_>, usage: &str) -> Result<CommandOutput> {
-    let [src, dest, ..] = args else {
+    let [src, dest] = args else {
         return Err(OasisError::Command(format!("usage: {usage}").into()));
     };
-    let data = env.vfs.read(src)?;
-    env.vfs.write(dest, &data)?;
+    let data = env.vfs.read(&resolve_path(&env.cwd, src))?;
+    let mut to = resolve_path(&env.cwd, dest);
+    if env
+        .vfs
+        .stat(&to)
+        .is_ok_and(|m| m.kind == EntryKind::Directory)
+    {
+        let name = src.rsplit('/').next().unwrap_or(src);
+        to = resolve_path(&to, name);
+    }
+    env.vfs.write(&to, &data)?;
     Ok(CommandOutput::Text(format!(
         "Copied {} bytes: {src} -> {dest}",
         data.len()
@@ -273,6 +284,28 @@ mod tests {
         assert!(s.contains("9 bytes"));
         let data = vfs.read("/tmp/copy.txt").unwrap();
         assert_eq!(data, b"Hello FTP");
+    }
+
+    /// The paths used to be taken from `/` whatever the working directory.
+    #[test]
+    fn push_and_pull_take_relative_paths_and_directories() {
+        let (_, mut vfs) = setup();
+        let mut env = Environment {
+            cwd: "/home".to_string(),
+            vfs: &mut vfs,
+            power: None,
+            time: None,
+            usb: None,
+            network: None,
+            tls: None,
+            stdin: None,
+            stderr: String::new(),
+        };
+        PushCmd.execute(&["test.txt", "/tmp"], &mut env).unwrap();
+        PullCmd
+            .execute(&["../tmp/test.txt", "back"], &mut env)
+            .unwrap();
+        assert_eq!(vfs.read("/home/back").unwrap(), b"Hello FTP");
     }
 
     #[test]

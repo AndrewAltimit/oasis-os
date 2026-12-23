@@ -197,6 +197,7 @@ impl BrowserWidget {
     /// | F5, Ctrl+R | Reload |
     /// | Alt+Left / Alt+Right | Back / forward |
     /// | Ctrl+L, F6 | Focus the URL bar (whole URL selected) |
+    /// | Ctrl+A | Select the whole URL (in the URL bar) |
     /// | Page Up / Page Down | Scroll one page (not while typing) |
     /// | Home / End | Scroll to top / bottom (not while typing) |
     pub fn handle_key(&mut self, key: Key, mods: Modifiers, vfs: &dyn Vfs) -> bool {
@@ -213,6 +214,10 @@ impl BrowserWidget {
             },
             Key::F(6) if mods.is_empty() => self.focus_url_bar(),
             Key::Char('l') if mods.only(Modifiers::CTRL) => self.focus_url_bar(),
+            Key::Char('a') if mods.only(Modifiers::CTRL) && self.url_bar_focused() => {
+                self.url_cursor = self.url_input.len();
+                self.url_selection_anchor = Some(0);
+            },
             _ if !mods.is_empty() || self.accepts_text() => return false,
             Key::PageUp => self.scroll.page_up(),
             Key::PageDown => self.scroll.page_down(),
@@ -512,6 +517,7 @@ impl BrowserWidget {
 }
 
 mod click;
+mod clipboard;
 mod focus;
 mod forms;
 mod history;

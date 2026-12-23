@@ -51,7 +51,7 @@ pub fn run_boot_scripts(registry: &CommandRegistry, env: &mut Environment<'_>) -
         }
         match run_script(path, registry, env) {
             Ok(out) => lines.extend(out),
-            Err(e) => lines.push(format!("error: {path}: {e}")),
+            Err(e) => lines.push(format!("error: {path}: {}", oasis_terminal::error_text(&e))),
         }
     }
     lines
@@ -104,6 +104,7 @@ impl Command for StartupCmd {
                     .copied()
                     .ok_or_else(|| OasisError::Command("usage: startup set <path>".into()))?;
                 // Copy the script to the startup path.
+                let path = &oasis_terminal::resolve_path(&env.cwd, path);
                 if !env.vfs.exists(path) {
                     return Err(OasisError::Command(
                         format!("file not found: {path}").into(),

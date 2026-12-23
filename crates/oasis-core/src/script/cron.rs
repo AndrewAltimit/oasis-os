@@ -20,6 +20,8 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use oasis_terminal::error_text;
+
 use crate::error::{OasisError, Result};
 use crate::terminal::{Command, CommandOutput, CommandRegistry, Environment};
 
@@ -106,14 +108,6 @@ fn format_interval(d: Duration) -> String {
     format!("{secs}s")
 }
 
-/// `e`'s text without the "command error:" prefix of [`cmd_err`] errors.
-fn message(e: &OasisError) -> String {
-    match e {
-        OasisError::Command(msg) => msg.to_string(),
-        other => other.to_string(),
-    }
-}
-
 fn cmd_err(msg: String) -> OasisError {
     OasisError::Command(msg.into())
 }
@@ -160,7 +154,11 @@ fn run_job(
     let prefix = format!("[cron {name}]");
     match registry.run_detached(env, |reg, env| run_script(&entry.script, reg, env)) {
         Ok(lines) => lines.into_iter().map(|l| format!("{prefix} {l}")).collect(),
-        Err(e) => vec![format!("{prefix} error: {}: {e}", entry.script)],
+        Err(e) => vec![format!(
+            "{prefix} error: {}: {}",
+            entry.script,
+            error_text(&e)
+        )],
     }
 }
 
@@ -226,7 +224,7 @@ impl CronScheduler {
             let entry = match parsed {
                 Ok(entry) => entry,
                 Err(e) => {
-                    let msg = message(&e);
+                    let msg = error_text(&e);
                     if self.reported.get(&name) != Some(&msg) {
                         out.push(format!("[cron {name}] error: {msg}"));
                         self.reported.insert(name, msg);
@@ -341,7 +339,7 @@ fn list(env: &mut Environment<'_>) -> String {
                 format_interval(e.interval),
                 e.script
             )),
-            Err(e) => out.push_str(&format!("  {name}  (invalid: {})\n", message(&e))),
+            Err(e) => out.push_str(&format!("  {name}  (invalid: {})\n", error_text(&e))),
         }
     }
     out

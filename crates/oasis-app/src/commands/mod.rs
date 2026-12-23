@@ -35,7 +35,7 @@ pub use skin::{
 use oasis_core::browser::BrowserWidget;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::{Skin, resolve_skin_request};
-use oasis_core::terminal::{CommandOutput, CommandSignal};
+use oasis_core::terminal::{CommandOutput, CommandSignal, error_text};
 use oasis_core::terminal_sdi;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
@@ -140,7 +140,7 @@ fn resolve_pending_skin(
             *pending = Some(new_skin);
             Ok(msg)
         },
-        Err(e) => Err(format!("Skin error: {e}")),
+        Err(e) => Err(format!("skin: {}", error_text(&e))),
     }
 }
 
@@ -180,7 +180,7 @@ fn process_into(
         Err(e) => {
             // Red via the skin's ANSI palette (SGR 31); the terminal
             // renderer resolves the escape into a themed colored run.
-            let line = oasis_core::ansi::colorize(&format!("error: {e}"), 31);
+            let line = oasis_core::ansi::colorize(&format!("error: {}", error_text(&e)), 31);
             state.terminal.print(line);
             return;
         },
@@ -290,7 +290,7 @@ pub(crate) fn format_remote_response(
         Ok(CommandOutput::Status { output, .. }) => {
             format_remote_response(Ok(*output), browser, skin, sdi, pending_skin)
         },
-        Err(e) => format!("error: {e}"),
+        Err(e) => format!("error: {}", error_text(&e)),
     }
 }
 

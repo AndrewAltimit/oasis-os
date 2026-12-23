@@ -48,12 +48,13 @@ pub const PROMPT: &str = "> ";
 pub const CONTINUATION_PROMPT: &str = ". ";
 
 /// Whether Enter after `text` should ask for another line: it ends inside
-/// a here-document or an `if` / loop / `case` block.
+/// a here-document, an `if` / loop / `case` block, or a `( ... )` /
+/// `{ ... }` group or function body.
 fn wants_more(text: &str) -> bool {
     match crate::heredoc::inline_heredocs(text) {
         Err(crate::heredoc::HeredocError::Unterminated(_)) => true,
         Err(crate::heredoc::HeredocError::MissingDelimiter) => false,
-        Ok(text) => crate::script::is_compound(&text) && crate::script::is_incomplete(&text),
+        Ok(text) => crate::script::is_incomplete(&text),
     }
 }
 

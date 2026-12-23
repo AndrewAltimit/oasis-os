@@ -104,20 +104,7 @@ fn apply_browse_request(
     let Some(bw) = state.content.browser.as_mut() else {
         return;
     };
-    match request {
-        BrowserRequest::Open(url) => bw.navigate_vfs(&url, vfs),
-        BrowserRequest::Sandbox(url) => {
-            bw.config.features.sandbox_only = true;
-            bw.navigate_vfs(&url, vfs);
-        },
-        BrowserRequest::Back => bw.go_back(vfs),
-        BrowserRequest::Forward => bw.go_forward(vfs),
-        BrowserRequest::Reload => bw.reload(vfs),
-        BrowserRequest::Home => bw.go_home(vfs),
-        BrowserRequest::Reader => bw.toggle_reader_mode(),
-        BrowserRequest::Bookmarks => bw.navigate_vfs("vfs://bookmarks", vfs),
-        BrowserRequest::History => bw.navigate_vfs("vfs://history", vfs),
-    }
+    bw.apply_request(&request, vfs);
 }
 
 /// Encode `rgba` (`w`x`h`, RGBA8) for `path`: PNG when it ends in

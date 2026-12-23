@@ -124,28 +124,128 @@ define_command!(
     DateCmd,
     "date",
     "Print the local date and time (-u: UTC)",
-    "date [-u]",
+    DATE_USAGE,
     "system",
     |args, env| {
-        let utc = match args {
-            [] => false,
-            ["-u" | "--utc"] => true,
-            _ => return Err(OasisError::Command("usage: date [-u]".into())),
+        let (utc, args) = match args {
+            ["-u" | "--utc", rest @ ..] => (true, rest),
+            _ => (false, args),
         };
-        if let Some(time) = env.time {
-            let now = time.now()?;
-            Ok(CommandOutput::Text(if utc {
-                format!("{} UTC", now.shifted(-time.utc_offset_secs()))
-            } else {
-                now.to_string()
-            }))
-        } else {
-            Ok(CommandOutput::Text(
-                "date: no time service available".to_string(),
-            ))
+        let format = match args {
+            [] => None,
+            [format] if format.starts_with('+') => Some(&format[1..]),
+            _ => return Err(OasisError::Command(format!("usage: {DATE_USAGE}").into())),
+        };
+        let time = env
+            .time
+            .ok_or_else(|| OasisError::Command("date: no time service available".into()))?;
+        let mut now = time.now()?;
+        let mut offset = time.utc_offset_secs();
+        if utc {
+            now = now.shifted(-offset);
+            offset = 0;
         }
+        Ok(CommandOutput::Text(match format {
+            Some(format) => format_date(format, &now, offset)?,
+            None if utc => format!("{now} UTC"),
+            None => now.to_string(),
+        }))
     }
 );
+
+const DATE_USAGE: &str = "date [-u] [+<format>] \
+    (%Y %m %d %H %M %S %F %T %a %A %b %B %j %y %I %p %s)";
+
+const DAYS: [&str; 7] = [
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+];
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Days from 1970-01-01 to the date (Gregorian).
+fn days_since_epoch(year: u16, month: u8, day: u8) -> i64 {
+    // Years counted from March, so the leap day is the last one.
+    let y = i64::from(year) - i64::from(month <= 2);
+    let m = (i64::from(month) + 9) % 12;
+    365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + i64::from(day) - 1 - 719_468
+}
+
+/// `strftime`-style formatting. `t` is `offset` seconds ahead of UTC.
+fn format_date(format: &str, t: &oasis_platform::SystemTime, offset: i32) -> Result<String> {
+    let days = days_since_epoch(t.year, t.month, t.day);
+    let day_name = DAYS[days.rem_euclid(7) as usize];
+    let month_name = MONTHS[usize::from(t.month.clamp(1, 12)) - 1];
+    let hour12 = (t.hour + 11) % 12 + 1;
+    let mut out = String::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => out.push_str(&format!("{:04}", t.year)),
+            Some('y') => out.push_str(&format!("{:02}", t.year % 100)),
+            Some('m') => out.push_str(&format!("{:02}", t.month)),
+            Some('d') => out.push_str(&format!("{:02}", t.day)),
+            Some('e') => out.push_str(&format!("{:2}", t.day)),
+            Some('H') => out.push_str(&format!("{:02}", t.hour)),
+            Some('I') => out.push_str(&format!("{hour12:02}")),
+            Some('M') => out.push_str(&format!("{:02}", t.minute)),
+            Some('S') => out.push_str(&format!("{:02}", t.second)),
+            Some('p') => out.push_str(if t.hour < 12 { "AM" } else { "PM" }),
+            Some('F') => {
+                out.push_str(&format!("{:04}-{:02}-{:02}", t.year, t.month, t.day));
+            },
+            Some('T') => {
+                out.push_str(&format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second));
+            },
+            Some('R') => out.push_str(&format!("{:02}:{:02}", t.hour, t.minute)),
+            Some('A') => out.push_str(day_name),
+            Some('a') => out.push_str(&day_name[..3]),
+            Some('B') => out.push_str(month_name),
+            Some('b') => out.push_str(&month_name[..3]),
+            Some('j') => {
+                let day = days - days_since_epoch(t.year, 1, 1) + 1;
+                out.push_str(&format!("{day:03}"));
+            },
+            Some('u') => out.push_str(&((days + 3).rem_euclid(7) + 1).to_string()),
+            Some('s') => {
+                let secs =
+                    i64::from(t.hour) * 3600 + i64::from(t.minute) * 60 + i64::from(t.second);
+                out.push_str(&(days * 86_400 + secs - i64::from(offset)).to_string());
+            },
+            Some('n') => out.push('\n'),
+            Some('%') => out.push('%'),
+            Some(other) => {
+                return Err(OasisError::Command(
+                    format!("date: %{other} is not supported\nusage: {DATE_USAGE}").into(),
+                ));
+            },
+            None => out.push('%'),
+        }
+    }
+    Ok(out)
+}
 
 // ---------------------------------------------------------------------------
 // sleep
@@ -245,8 +345,26 @@ mod tests {
         let mut reg = CommandRegistry::new();
         register_system_commands(&mut reg);
         let mut vfs = MemoryVfs::new();
-        let s = assert_text!(exec(&reg, &mut vfs, "date").unwrap());
-        assert!(s.contains("no time service"));
+        let e = exec(&reg, &mut vfs, "date").unwrap_err();
+        assert!(e.to_string().contains("no time service"));
+    }
+
+    #[test]
+    fn date_formats() {
+        let at = |year, month, day| oasis_platform::SystemTime {
+            year,
+            month,
+            day,
+            hour: 13,
+            minute: 5,
+            second: 9,
+        };
+        let f = |format: &str, t| format_date(format, &t, 0).unwrap();
+        assert_eq!(f("%F %T", at(2026, 2, 3)), "2026-02-03 13:05:09");
+        assert_eq!(f("%s", at(1970, 1, 1)), "47109");
+        assert_eq!(f("%A %j", at(2024, 12, 31)), "Tuesday 366");
+        assert_eq!(f("%a %b %e %I%p", at(2000, 2, 29)), "Tue Feb 29 01PM");
+        assert!(format_date("%Q", &at(2000, 1, 1), 0).is_err());
     }
 
     #[test]
@@ -283,6 +401,11 @@ mod tests {
         assert_eq!(assert_text!(run("date").unwrap()), "2025-01-01 00:30:00");
         let utc = assert_text!(run("date -u").unwrap());
         assert_eq!(utc, "2024-12-31 23:30:00 UTC");
+        for line in ["date +%s", "date -u +%s"] {
+            assert_eq!(assert_text!(run(line).unwrap()), "1735687800", "{line}");
+        }
+        assert_eq!(assert_text!(run("date +%H").unwrap()), "00");
+        assert_eq!(assert_text!(run("date -u +%H").unwrap()), "23");
         assert!(run("date tomorrow").is_err());
     }
 

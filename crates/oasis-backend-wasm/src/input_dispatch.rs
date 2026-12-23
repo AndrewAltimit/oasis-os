@@ -15,6 +15,7 @@
 use oasis_core::apps::content_scale::content_point;
 use oasis_core::apps::{AppAction, OwnedMedia};
 use oasis_core::bottombar::{BarHit, MediaTab};
+use oasis_core::clipboard;
 use oasis_core::dashboard::IconRelease;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
@@ -313,6 +314,14 @@ impl OasisWasm {
             | InputEvent::Tab
             | InputEvent::ButtonPress(_)
                 if self.wm.active_window() == Some("terminal") && self.terminal_event(event) => {},
+            // Tab moves between the browser's links.
+            InputEvent::Tab | InputEvent::ShiftTab
+                if self.wm.active_window() == Some("browser") =>
+            {
+                if let Some(ref mut bw) = self.browser {
+                    bw.handle_input(event, &self.vfs);
+                }
+            },
             InputEvent::TextInput(ch) => match self.wm.active_window() {
                 Some("browser") => {
                     if let Some(ref mut bw) = self.browser {
@@ -710,10 +719,10 @@ impl OasisWasm {
                 // The browser takes its own shortcuts (history, URL bar,
                 // paging); everything else reaches it as legacy events.
                 if self.wm.active_window() == Some("browser") {
-                    return self
-                        .browser
-                        .as_mut()
-                        .is_some_and(|bw| bw.handle_key(*key, mods, &self.vfs));
+                    return self.browser.as_mut().is_some_and(|bw| {
+                        clipboard::browser_key(bw, *key, mods, &mut self.vfs)
+                            || bw.handle_key(*key, mods, &self.vfs)
+                    });
                 }
                 let Some(active_id) = self
                     .wm
@@ -740,6 +749,24 @@ impl OasisWasm {
         }
     }
 
+    /// Type the clipboard into the focused app's text field, for the apps
+    /// with no paste of their own. Returns whether there is one.
+    fn paste_into_app(&mut self) -> bool {
+        if self.mode != Mode::Desktop || !self.text_focus() {
+            return false;
+        }
+        let Some(id) = self.wm.active_window() else {
+            return false;
+        };
+        let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| rid == id) else {
+            return false;
+        };
+        for c in clipboard::paste_lines(&self.vfs).join(" ").chars() {
+            runner.handle_text_input(c);
+        }
+        true
+    }
+
     // -----------------------------------------------------------------------
     // Terminal line editing (shared ShellSession, same keys as desktop)
     // -----------------------------------------------------------------------
@@ -755,6 +782,24 @@ impl OasisWasm {
 
     /// Offer a raw key to the line editor; `true` when it was a shortcut.
     fn terminal_key(&mut self, key: Key, mods: Modifiers) -> bool {
+        if clipboard::is_paste_key(key, mods) {
+            for event in clipboard::paste_into_terminal(&self.vfs) {
+                self.terminal_event(&event);
+            }
+            return true;
+        }
+        if clipboard::is_terminal_copy_key(key, mods) {
+            let text = clipboard::terminal_copy(self.shell.buffer(), &self.output_lines);
+            let message = match text {
+                Some(text) => {
+                    clipboard::copy(&text, &mut self.vfs);
+                    clipboard::copied_message(&text)
+                },
+                None => "Nothing to copy".to_string(),
+            };
+            self.toast(message, ToastLevel::Info);
+            return true;
+        }
         let Some(ev) = self
             .shell
             .handle_key(key, mods, &self.cmd_reg, &self.cwd, &self.vfs)
@@ -883,7 +928,8 @@ impl OasisWasm {
                 return;
             }
             let typing = key.produces_text(*mods) && self.text_focus();
-            let consumed = self.route_key(key, *mods);
+            let consumed = self.route_key(key, *mods)
+                || clipboard::is_paste_key(*key, *mods) && self.paste_into_app();
             if consumed || typing {
                 self.key_filter.suppress_twin(*key, *mods);
             }

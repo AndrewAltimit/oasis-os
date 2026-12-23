@@ -28,5 +28,5 @@ mod split;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use parse::{Node, is_incomplete, parse_script};
+pub(crate) use parse::{ListOp, Node, Part, Stage, is_incomplete, parse_script};
 pub(crate) use split::{Stmt, find_keyword, is_compound, split_statements};

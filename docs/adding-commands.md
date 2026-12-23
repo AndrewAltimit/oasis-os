@@ -204,7 +204,7 @@ Commands are organized into modules by category:
 | `platform_commands.rs` | system | power, clock, memory, usb |
 | `remote_commands.rs` | network | listen, remote, hosts |
 | `script/` | core | `if`/`while`/`until`/`for`/`case` parser + `run` (shell syntax, not commands) |
-| `builtins.rs` / `jobs/` / `script/` | - | the 21 shell builtins (help, which, history, set, unset, env, alias, unalias, run, xargs, function, return, local, break, continue, true, false, jobs, fg, bg, kill) |
+| `builtins.rs` / `jobs/` / `script/` | - | the 33 shell builtins (`BUILTINS` in `builtins.rs`: help, which, set, alias, run, function, read, export, jobs, ...) |
 
 Additional commands (agent, browser, plugin, script, skin, transfer, update) are registered by `oasis-core`, `tv` by `oasis-apps` and `mcp-server` (feature `mcp`) by `oasis-app`; `oasis-terminal` must not depend on the UI / skin stack, so a command that needs `oasis-skin` (like `skin`, in `oasis-core/src/terminal/skin_commands.rs`) belongs there.
 

@@ -23,6 +23,27 @@ pub(crate) fn is_var_name(name: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// Edits (insert, delete, replace, swap neighbours) turning `a` into `b`.
+fn edit_distance(a: &[char], b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut rows: Vec<Vec<usize>> = vec![(0..=b.len()).collect()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (rows[i - 1][j] + 1)
+                .min(row[j - 1] + 1)
+                .min(rows[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(best);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
 /// Registry of available commands with dispatch.
 ///
 /// Also holds persistent shell state: variables, aliases, and history.
@@ -56,9 +77,23 @@ pub struct CommandRegistry {
     /// Simple commands run since the current top-level line started (see
     /// [`MAX_COMMANDS_PER_LINE`]).
     pub(crate) commands_run: Cell<u64>,
+    /// When the outermost running loop began.
+    pub(crate) loop_start: Cell<Option<web_time::Instant>>,
     /// Aliases being expanded by [`CommandRegistry::operator_alias`] (an
     /// alias does not expand again inside its own text).
     pub(crate) alias_stack: RefCell<Vec<String>>,
+    /// State of the `$RANDOM` generator (0: not seeded yet).
+    pub(crate) random: Cell<u64>,
+    /// Set by `exit` in a script: every enclosing construct stops.
+    pub(crate) exit_flag: Cell<bool>,
+    /// Collects error messages while an enclosing `2>` or pipe wants them
+    /// apart from the output (see `with_error_sink`).
+    pub(crate) error_sink: RefCell<Option<String>>,
+    /// Errors of the `$(...)`s in the command being run, shown with it.
+    pub(crate) pending_errors: RefCell<String>,
+    /// Number of enclosing constructs `exit` leaves: `( ... )`, `$(...)`
+    /// and scripts (0: the interactive shell itself).
+    pub(crate) subshells: Cell<usize>,
 }
 
 impl CommandRegistry {
@@ -84,7 +119,13 @@ impl CommandRegistry {
             jobs: RefCell::new(JobManager::new()),
             script_depth: Cell::new(0),
             commands_run: Cell::new(0),
+            loop_start: Cell::new(None),
             alias_stack: RefCell::new(Vec::new()),
+            random: Cell::new(0),
+            exit_flag: Cell::new(false),
+            error_sink: RefCell::new(None),
+            pending_errors: RefCell::new(String::new()),
+            subshells: Cell::new(0),
         }
     }
 
@@ -427,6 +468,28 @@ impl CommandRegistry {
         names.extend(self.aliases.borrow().keys().cloned());
         names.extend(self.functions.borrow().keys().cloned());
         names
+    }
+
+    /// The error for a command name nothing answers to, naming a close
+    /// match if there is one.
+    #[cold]
+    pub(crate) fn unknown_command(&self, name: &str) -> OasisError {
+        let typed: Vec<char> = name.to_lowercase().chars().collect();
+        let allowed = if typed.len() < 7 { 1 } else { 2 };
+        let close = (2..=32).contains(&typed.len()).then(|| {
+            self.completion_names()
+                .into_iter()
+                .map(|n| (edit_distance(&typed, &n), n))
+                .filter(|(d, n)| *d <= allowed && n.chars().count() > *d)
+                .min()
+        });
+        OasisError::Command(
+            match close.flatten() {
+                Some((_, n)) => format!("unknown command: {name} (did you mean '{n}'?)"),
+                None => format!("unknown command: {name}"),
+            }
+            .into(),
+        )
     }
 
     /// Push a command to history.
