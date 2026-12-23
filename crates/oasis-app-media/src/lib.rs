@@ -7,8 +7,8 @@
 use std::cell::{Cell, RefCell};
 
 use oasis_app_core::file_viewer::{
-    ListingEntry, ListingKind, join_path, list_directory_entries, parent_dir, view_generic_file,
-    view_image_file,
+    EMPTY_DIRECTORY, ListingEntry, ListingKind, join_path, list_directory_entries, parent_dir,
+    view_generic_file, view_image_file,
 };
 use oasis_app_core::render::draw_content_windowed;
 use oasis_app_core::{App, AppAction, AppRequest, ContentState};
@@ -146,9 +146,7 @@ impl BrowsingApp {
             last_click_line: None,
             entries,
         };
-        if !app.entries.is_empty() {
-            app.explain_empty();
-        }
+        app.explain_empty();
         app
     }
 
@@ -241,17 +239,16 @@ impl BrowsingApp {
 
     /// Say what belongs in a folder without entries.
     fn explain_empty(&mut self) {
-        if self.content.lines.is_empty() || self.entries.iter().flatten().any(is_child) {
-            return;
-        }
         let what = match self.viewer_mode {
             ViewerMode::Audio => tr!("media.empty_music"),
             ViewerMode::Image => tr!("media.empty_photos"),
             ViewerMode::Generic => return,
         };
-        // In place of the listing's "(empty directory)".
-        if let Some(line) = self.content.lines.last_mut() {
-            *line = format!("({what})");
+        // Not in place of an error message.
+        for line in &mut self.content.lines {
+            if line == EMPTY_DIRECTORY {
+                *line = format!("({what})");
+            }
         }
     }
 
@@ -507,11 +504,6 @@ impl BrowsingApp {
             }
         }
     }
-}
-
-/// Whether a listing row is something in the folder, not the way out of it.
-fn is_child(entry: &ListingEntry) -> bool {
-    entry.kind != ListingKind::ParentDir
 }
 
 /// Names of the files in `dir` with one of `extensions`, in listing order.
