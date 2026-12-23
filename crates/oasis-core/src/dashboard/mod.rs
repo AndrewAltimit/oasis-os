@@ -24,6 +24,7 @@ mod vector_icons;
 pub use config::DashboardConfig;
 pub use discovery::{AppEntry, discover_apps, discover_apps_themed};
 pub use pointer::{DRAG_THRESHOLD_PX, IconRelease};
+pub use vector_icons::draw_app_glyph;
 
 use std::collections::HashMap;
 

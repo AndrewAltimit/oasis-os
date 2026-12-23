@@ -240,6 +240,13 @@ class Page {
     await this.mouse("mouseReleased", ...to, { button: "left", clickCount: 1 });
   }
 
+  /** Screen pixel (x, y) as [r, g, b]. */
+  async pixel(x, y) {
+    return this.eval(`(() => { const o = window.__oasis;
+      const at = (${Math.round(y)} * o.screen_width() + ${Math.round(x)}) * 4;
+      return [...o.read_pixels().slice(at, at + 3)]; })()`);
+  }
+
   async wheel(x, y, deltaY) {
     await this.mouse("mouseMoved", x, y);
     await this.mouse("mouseWheel", x, y, { deltaX: 0, deltaY });
@@ -432,6 +439,19 @@ const FLOWS = {
     check(String(again.content) === String(moved.content), `reopened at ${again.content}, not ${moved.content}`);
   },
 
+  /** A window dragged to the edge shows where it would land. */
+  async "snap preview"(page) {
+    await page.boot("xp");
+    const { content: [x, y, w] } = await page.openApp("Calculator");
+    const at = [page.size[0] / 4, page.size[1] - 80];
+    const bare = String(await page.pixel(...at));
+    await page.grab([x + Math.floor(w / 2), y - 8], [0, Math.floor(page.size[1] / 2)]);
+    await page.until("the left half is tinted", async () => String(await page.pixel(...at)) !== bare);
+    await page.shot("snap-preview");
+    await page.mouse("mouseReleased", 0, Math.floor(page.size[1] / 2), { button: "left", clickCount: 1 });
+    await page.until("it snaps there", (s) => s.windows[0].content[0] < 10);
+  },
+
   /** A click puts a message away before its time. */
   async "toasts"(page) {
     await page.boot("xp");
@@ -515,6 +535,10 @@ const FLOWS = {
       return page.until("the start button opens the menu", (s) => s.start_items.length && s.start_items);
     };
     const items = await open();
+    // There is no quitting a web page.
+    check(items.at(-1).title === "Terminal", `the last item is "${items.at(-1).title}"`);
+    await sleep(500);
+    await page.shot("start-menu");
     await page.click(items[1].at[0] + 2, items[1].at[1] + 2);
     // Over the dashboard, then over the window that opened.
     const first = await page.until("a click picks a menu item", (s) => s.windows[0]);
@@ -723,6 +747,29 @@ const FLOWS = {
     }
   },
 
+  /** A panic stops the shell for good and offers to start it again. */
+  async "a crash"(page) {
+    await page.boot("classic");
+    await page.eval("window.__oasis.send_command('echo mine > /home/user/before.txt')");
+    await page.eval("window.__oasis.save_state()");
+    const saved = "localStorage.getItem('oasis-os.state')";
+    const before = await page.eval(saved);
+    // A stand-in for a panic, which leaves WASM as this error.
+    await page.eval(`window.__ticks = 0;
+      window.__oasis.save_state = () => localStorage.setItem('oasis-os.state', 'broken');
+      window.__oasis.tick = () => { window.__ticks++; throw new WebAssembly.RuntimeError("unreachable"); }`);
+    await page.until("the card appears", () => page.eval("!!document.getElementById('boot-reload')"));
+    await sleep(200);
+    check(await page.eval("window.__ticks") === 1, "the loop runs on after a crash");
+    check(await page.eval("document.activeElement.id") === "boot-reload", "Enter does not reload");
+    await page.shot("crash");
+    page.errors = page.errors.filter((e) => !e.includes("OASIS_OS stopped"));
+    await page.reload();
+    check(await page.eval(saved) === before, "the crashed shell saved its files");
+    check((await page.eval("window.__oasis.send_command('cat /home/user/before.txt')")).includes("mine"),
+      "a file saved before the crash is gone");
+  },
+
   /** A terminal-only skin rests in the terminal. */
   async "corrupted"(page) {
     await page.boot("corrupted");
@@ -731,6 +778,13 @@ const FLOWS = {
     await page.key("Escape");
     await sleep(100);
     check((await page.state()).mode === "Terminal", "Escape left the only screen there is");
+    const looks = new Set();
+    for (let i = 0; i < 20; i++) {
+      looks.add(await page.eval(`window.__oasis.read_pixels().reduce((h, v) => (h * 31 + v) | 0, 0)`));
+      await sleep(30);
+    }
+    // (A blinking caret makes two.)
+    check(looks.size > 3, "the skin does not glitch");
   },
 
   /** Holding a finger down is the right click. */

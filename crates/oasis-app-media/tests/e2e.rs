@@ -839,6 +839,9 @@ fn photo_zoom_rotate_and_slideshow() {
         h.press(Button::Square);
         assert_eq!(browsing(&h).rotation(), want);
     }
+    // Square has no key of its own.
+    h.key(Key::Char('r'));
+    assert_eq!(browsing(&h).rotation(), 90);
     // Zoomed-in images overflow their area but stay inside the window.
     h.press(Button::Triangle);
     h.press(Button::Triangle);

@@ -24,6 +24,7 @@ mod prompt;
 mod render;
 pub mod tools;
 
+use oasis_app_core::unsaved_prompt::UnsavedChoice;
 use oasis_app_core::{App, AppAction, ContentState};
 use oasis_i18n::{Locale, get_locale, tr};
 use oasis_skin::ActiveTheme;
@@ -420,13 +421,13 @@ impl PaintApp {
         self.dragging_shape = false;
     }
 
-    /// Display name of the current file (`untitled` before first save).
+    /// Display name of the current file ("Untitled" before the first save).
     fn file_label(&self) -> String {
         let name = self
             .file_path
             .as_deref()
             .and_then(|p| p.rsplit('/').next())
-            .unwrap_or("untitled");
+            .unwrap_or(tr!("ui.untitled"));
         let star = if self.modified { "*" } else { "" };
         format!("{name}{star}")
     }
@@ -700,7 +701,7 @@ impl App for PaintApp {
 
     fn handle_key(&mut self, key: &Key, mods: Modifiers, vfs: &dyn Vfs) -> Option<AppAction> {
         if self.prompt_open {
-            return self.prompt_key(key, mods, vfs);
+            return Some(self.prompt_key(key, mods, vfs));
         }
         if self.picker.is_some() {
             // Arrows / Enter / Esc reach the picker via their d-pad twins.
@@ -745,7 +746,7 @@ impl App for PaintApp {
                 PaintIo::SaveAs => self.save_as_to_vfs(vfs),
             };
             let saved = result.is_ok();
-            self.report(result.map(|p| format!("Saved {p}")));
+            self.report(result.map(|p| tr!("paint.saved", path = p)));
             self.after_save(saved);
             changed = true;
         }
@@ -778,6 +779,7 @@ impl App for PaintApp {
         }
         self.content_size = (cw, ch);
         let l = self.layout_at(0, 0, cw, ch);
+        self.menu.set_room(ch.saturating_sub(l.menu.h));
         self.pan = l.pan_to_show(self.pan, self.cursor_x, self.cursor_y);
         self.picker_rows = l.picker_rows();
     }
@@ -927,8 +929,8 @@ impl PaintApp {
 
         // 0. The unsaved-changes prompt is modal.
         if self.prompt_open {
-            return match l.prompt_button_at(lx, ly) {
-                Some(i) => self.prompt_choose(prompt::CHOICES[i]),
+            return match UnsavedChoice::at(l.prompt_area(), lx, ly) {
+                Some(choice) => self.prompt_choose(choice),
                 None => AppAction::None,
             };
         }

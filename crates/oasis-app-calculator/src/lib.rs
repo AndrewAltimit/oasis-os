@@ -273,8 +273,8 @@ impl CalculatorApp {
                 self.input_buffer.clear();
             },
             Err(e) => {
-                self.error_message = Some(e.to_string());
-                self.display = e.to_string();
+                self.error_message = Some(e.message().to_string());
+                self.display = e.message().to_string();
             },
         }
         self.refresh_lines();
@@ -528,30 +528,47 @@ impl CalculatorApp {
 
         // Input / result area.
         if self.input_buffer.is_empty() {
-            lines.push(format!("  Result: {}", self.display));
+            lines.push(format!(
+                "  {}",
+                tr!("calculator.result", value = self.display)
+            ));
         } else {
-            lines.push(format!("  Input: {}", self.input_buffer));
+            lines.push(format!(
+                "  {}",
+                tr!("calculator.input", value = self.input_buffer)
+            ));
             if let Some(ref err) = self.error_message {
-                lines.push(format!("  Error: {err}"));
+                lines.push(format!("  {}", tr!("calculator.error", reason = err)));
             } else if let Some(result) = self.last_result {
-                lines.push(format!("  Last: {}", format_number(result)));
+                lines.push(format!(
+                    "  {}",
+                    tr!("calculator.last", value = format_number(result))
+                ));
             }
         }
 
         // Keypad cursor (d-pad selects, Confirm presses).
         let key = KEYS.get(self.cursor).map_or("", |d| d.key.label());
         lines.push(format!(
-            "  Key: [{key}]    Memory: {}",
-            format_number(self.memory)
+            "  {}",
+            tr!(
+                "calculator.key",
+                key = key,
+                value = format_number(self.memory)
+            )
         ));
 
         lines.push(separator.clone());
 
         // History section.
         if self.history.is_empty() {
-            lines.push("  History: (empty)".to_string());
+            lines.push(format!(
+                "  {}: {}",
+                tr!("calculator.history"),
+                tr!("calculator.empty")
+            ));
         } else {
-            lines.push("  History:".to_string());
+            lines.push(format!("  {}:", tr!("calculator.history")));
             // Show most recent entries last (up to 10).
             let start = self.history.len().saturating_sub(10);
             for entry in &self.history[start..] {
@@ -566,8 +583,8 @@ impl CalculatorApp {
         lines.push(separator);
 
         // Controls help.
-        lines.push("  [D-pad]=Move  [Confirm]=Press  [Square]=DEL".to_string());
-        lines.push("  [Triangle]=C  [Start]=AC  [Select]=Recall".to_string());
+        lines.push(format!("  {}", tr!("calculator.hint_press")));
+        lines.push(format!("  {}", tr!("calculator.hint_clear")));
 
         lines
     }

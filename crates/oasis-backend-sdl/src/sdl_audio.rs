@@ -1161,11 +1161,12 @@ mod tests {
 
         assert!(backend.seek(500).is_err(), "nothing plays");
         let track = backend.load_track(&wav).unwrap();
-        backend.play(track).unwrap();
-        assert_eq!(backend.duration_ms(), 2000);
+        let played = backend.play(track);
         if backend.stream_owner.is_none() {
-            return; // No audio device: nothing queues.
+            return; // No audio device (CI): nothing queues.
         }
+        played.unwrap();
+        assert_eq!(backend.duration_ms(), 2000);
         backend.pause().unwrap();
         backend.seek(1500).unwrap();
         assert!(!backend.is_playing(), "still paused");

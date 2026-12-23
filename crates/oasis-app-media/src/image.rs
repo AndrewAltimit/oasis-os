@@ -39,8 +39,9 @@ fn rgba_len(w: u32, h: u32) -> usize {
 }
 
 /// Decode a PNG, JPEG or BMP from bytes, returning `None` for unsupported
-/// formats or corrupt data (never panics — we catch decode panics from
-/// the underlying crates).
+/// formats or corrupt data. The `catch_unwind` is a second net: release and
+/// WASM builds abort on a panic, so the decoders must not (see the test
+/// `damaged_images_are_refused_without_a_panic`).
 pub fn decode(data: &[u8]) -> Option<DecodedImage> {
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if data.len() >= 8 && &data[..8] == b"\x89PNG\r\n\x1a\n" {
@@ -150,6 +151,13 @@ fn oriented(img: DecodedImage, orientation: u16) -> DecodedImage {
     img
 }
 
+/// Whether the palette, if there is one, is whole colors: the `png` crate
+/// panics on any other when it expands the first row.
+fn palette_ok(info: &png::Info) -> bool {
+    let len = info.palette.as_ref().map_or(0, |p| p.len());
+    len.is_multiple_of(3) && len <= 256 * 3
+}
+
 fn decode_png(data: &[u8]) -> Option<DecodedImage> {
     let mut decoder = png::Decoder::new(data);
     // EXPAND: promote palettes and sub-byte grayscale to 8-bit channels.
@@ -160,7 +168,7 @@ fn decode_png(data: &[u8]) -> Option<DecodedImage> {
     let info = reader.info();
     let (w, h) = (info.width, info.height);
     // Checked before `output_buffer_size()` is allocated.
-    if !source_size_ok(w, h) {
+    if !source_size_ok(w, h) || !palette_ok(info) {
         return None;
     }
     // Use the post-transformation color type so palette-indexed PNGs
@@ -567,5 +575,96 @@ mod tests {
         let out = fit_within(img, 1000);
         assert!(out.rgba.chunks(4).all(|p| p == [127, 127, 127, 255]));
         assert_eq!(out.source_size, (2000, 2));
+    }
+
+    /// Make the checksums of a PNG good again: nearly every change to one
+    /// would stop there.
+    fn restore_checksums(out: &mut [u8]) {
+        let mut at = 8;
+        while out.starts_with(b"\x89PNG") && at + 12 <= out.len() {
+            let len = [out[at], out[at + 1], out[at + 2], out[at + 3]];
+            let end = (at + 8).saturating_add(u32::from_be_bytes(len) as usize);
+            if end > out.len() - 4 {
+                break;
+            }
+            let crc = out[at + 4..end].iter().fold(!0u32, |crc, b| {
+                (0..8).fold(crc ^ u32::from(*b), |c, _| {
+                    (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+                })
+            });
+            out[end..end + 4].copy_from_slice(&(!crc).to_be_bytes());
+            at = end + 4;
+        }
+    }
+
+    /// `data` with up to four bytes changed, or cut short.
+    fn damaged(data: &[u8], seed: &mut u32) -> Vec<u8> {
+        let mut next = |n: usize| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 17;
+            *seed ^= *seed << 5;
+            *seed as usize % n
+        };
+        let mut out = data.to_vec();
+        for _ in 0..=next(4) {
+            let at = next(out.len());
+            out[at] = [0, 0xFF, 0x7F, next(256) as u8][next(4)];
+        }
+        if next(8) == 0 {
+            out.truncate(next(data.len()));
+        }
+        restore_checksums(&mut out);
+        out
+    }
+
+    /// Release and WASM builds abort on a panic, so `catch_unwind` protects
+    /// neither: the decoders themselves have to refuse damaged files.
+    #[test]
+    fn damaged_images_are_refused_without_a_panic() {
+        let rounds = std::env::var("OASIS_FUZZ_ROUNDS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(400);
+        macro_rules! fixture {
+            ($name:literal) => {
+                include_bytes!(concat!("../../oasis-browser/tests/fixtures/images/", $name))
+                    .as_slice()
+            };
+        }
+        type Decode = fn(&[u8]) -> Option<DecodedImage>;
+        let files: [(&[u8], Decode); 5] = [
+            (fixture!("small.jpg"), decode_jpeg),
+            (fixture!("small_progressive.jpg"), decode_jpeg),
+            (fixture!("small_gray.jpg"), decode_jpeg),
+            (fixture!("small_palette.png"), decode_png),
+            (fixture!("small_rgba.png"), decode_png),
+        ];
+        for (file, (data, decode)) in files.into_iter().enumerate() {
+            assert!(decode(data).is_some());
+            let mut seed = 0x9E37_79B9;
+            for round in 0..rounds {
+                let damaged = damaged(data, &mut seed);
+                let run = std::panic::AssertUnwindSafe(|| decode(&damaged).is_some());
+                assert!(
+                    std::panic::catch_unwind(run).is_ok(),
+                    "file {file}, round {round}: the decoder panicked"
+                );
+            }
+        }
+    }
+
+    /// Found by the test above: a palette cut within a color.
+    #[test]
+    fn png_with_a_broken_palette_is_refused() {
+        let good = include_bytes!("../../oasis-browser/tests/fixtures/images/small_palette.png");
+        let at = good.windows(4).position(|w| w == b"PLTE").unwrap();
+        let len = usize::from(good[at - 1]);
+        for cut in [1, 2] {
+            let mut png = good.to_vec();
+            png[at - 1] -= cut as u8;
+            png.drain(at + 4 + len - cut..at + 4 + len);
+            restore_checksums(&mut png);
+            assert!(decode_png(&png).is_none());
+        }
     }
 }

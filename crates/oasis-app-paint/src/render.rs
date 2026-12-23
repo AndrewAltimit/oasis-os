@@ -5,6 +5,7 @@
 //! agree; all colors come from the active theme via [`PaintColors`].
 
 use oasis_app_core::render::draw_status_strip;
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{BatchRect, Color, SdiBackend};
 use oasis_types::color::contrast_ratio;
@@ -157,19 +158,19 @@ impl PaintApp {
             colors.frame,
         )?;
         let from = match self.drag_start {
-            Some((sx, sy)) => format!(" from ({sx},{sy})"),
+            Some((sx, sy)) => format!(" {}", tr!("paint.from", pos = format!("({sx},{sy})"))),
             None => String::new(),
         };
         let layer = self.canvas.active_layer();
         let hidden = if self.canvas.layer_visible(layer) {
-            ""
+            String::new()
         } else {
-            " (hidden)"
+            format!(" ({})", tr!("paint.hidden"))
         };
         let info = format!(
-            "{}  Size {}  L{}/{}{hidden}  ({},{}){from}",
+            "{}  {}  L{}/{}{hidden}  ({},{}){from}",
             self.tool.name(),
-            self.brush_size,
+            tr!("paint.size", n = self.brush_size),
             layer + 1,
             self.canvas.layer_count(),
             self.cursor_x,
@@ -319,7 +320,7 @@ impl PaintApp {
         outline(backend, p, colors.frame)?;
         backend.fill_rect(p.x, p.y, p.w, PICKER_ROW_H, colors.picker_header_bg)?;
         backend.draw_text(
-            &format!("Open picture from {}", crate::io::PICTURES_DIR),
+            &tr!("paint.open_from", dir = crate::io::PICTURES_DIR),
             p.x + 4,
             p.y + 1,
             at.font_hint,
@@ -328,7 +329,7 @@ impl PaintApp {
         let files = match &picker.files {
             None => {
                 return backend.draw_text(
-                    "Loading...",
+                    tr!("ui.loading"),
                     p.x + 4,
                     p.y + PICKER_ROW_H as i32 + 1,
                     at.font_hint,
@@ -337,7 +338,7 @@ impl PaintApp {
             },
             Some(f) if f.is_empty() => {
                 return backend.draw_text(
-                    "No .bmp files yet - save one first",
+                    tr!("paint.no_files"),
                     p.x + 4,
                     p.y + PICKER_ROW_H as i32 + 1,
                     at.font_hint,

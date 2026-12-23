@@ -1071,6 +1071,7 @@ mod tests {
         let vfs = make_vfs();
         let mut app = GamesApp::new("/apps/games");
         app.handle_input(&Button::Confirm, &vfs); // Launch snake.
+        app.handle_input(&Button::Right, &vfs); // Off it goes.
         app.snake.speed = 1;
         let old_head = app.snake.snake[0];
         assert!(app.tick(17, &vfs), "a moving snake must request a redraw");
@@ -1126,6 +1127,7 @@ mod tests {
         let vfs = make_vfs();
         let mut app = GamesApp::new("/apps/games");
         app.handle_input(&Button::Confirm, &vfs);
+        app.handle_input(&Button::Right, &vfs); // Off it goes.
         let start = app.snake.snake[0].0;
         let mut t = 0;
         while t < total_ms {
@@ -1209,6 +1211,7 @@ mod tests {
         let mut vfs = make_vfs();
         let mut app = GamesApp::new("/apps/games");
         app.handle_input(&Button::Confirm, &vfs);
+        app.handle_input(&Button::Right, &vfs); // Off it goes.
         app.snake.score = 3;
         // Run right into the wall (10 cells at 100 ms each).
         for _ in 0..40 {

@@ -15,6 +15,7 @@ pub mod id3;
 pub mod render;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod unsaved_prompt;
 pub mod vfs_util;
 
 pub use app_trait::{App, AppRequest, AsAny, ContentState, MAX_WHEEL_STEPS};

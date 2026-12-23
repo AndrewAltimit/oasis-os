@@ -88,7 +88,9 @@ fn start_menu_press(
     }
     match state.ui.start_menu.press(x, y) {
         StartMenuPress::Miss => return None,
-        StartMenuPress::Picked(StartMenuAction::Exit) => return Some(InputResult::Quit),
+        StartMenuPress::Picked(StartMenuAction::Exit) => {
+            return Some(overlay::quit(state, sdi, vfs));
+        },
         StartMenuPress::Picked(action) => handle_start_menu_action(&action, state, sdi, vfs),
         StartMenuPress::Toggled if on_button => state.ui_sounds.push(UiSound::Click),
         StartMenuPress::Toggled => {},
@@ -139,7 +141,7 @@ fn start_menu_button(
     }
     let action = state.ui.start_menu.handle_input(&btn);
     if action == StartMenuAction::Exit {
-        return InputResult::Quit;
+        return overlay::quit(state, sdi, vfs);
     }
     if action != StartMenuAction::None {
         handle_start_menu_action(&action, state, sdi, vfs);

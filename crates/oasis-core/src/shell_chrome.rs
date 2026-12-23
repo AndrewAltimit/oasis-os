@@ -7,8 +7,9 @@
 use oasis_i18n::{tr, translate_app_title};
 
 use crate::active_theme::ActiveTheme;
+use crate::backend::{Color, SdiBackend};
 use crate::dashboard::DashboardState;
-use crate::input::{Key, Modifiers};
+use crate::input::{InputEvent, Key, KeyTwinFilter, Modifiers};
 use crate::mode::Mode;
 use crate::popup::{PopupAnchor, PopupChoice, PopupItem, PopupList};
 use crate::sdi::SdiRegistry;
@@ -73,6 +74,65 @@ pub fn shell_shortcut(key: Key, mods: Modifiers) -> Option<ShellShortcut> {
         },
         _ => return None,
     })
+}
+
+/// Draw the window manager's drag-to-snap preview: a translucent, outlined
+/// rectangle (tinted with the skin's active titlebar color) showing where
+/// the dragged window will land if released now. No-op when no window is
+/// being dragged into a snap zone.
+pub fn draw_snap_preview(
+    wm: &WindowManager,
+    backend: &mut dyn SdiBackend,
+) -> crate::error::Result<()> {
+    let Some(p) = wm.snap_preview() else {
+        return Ok(());
+    };
+    let theme = wm.theme();
+    let (fill, edge) = snap_preview_colors(theme.titlebar_active_color);
+    // Inset slightly so the outline stays visible at screen edges.
+    let inset = 4;
+    let (x, y) = (p.x + inset, p.y + inset);
+    let w = p.width.saturating_sub(inset as u32 * 2);
+    let h = p.height.saturating_sub(inset as u32 * 2);
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
+    let radius = theme.frame_border_radius.max(4);
+    backend.fill_rounded_rect(x, y, w, h, radius, fill)?;
+    backend.stroke_rounded_rect(x, y, w, h, radius, 2, edge)
+}
+
+/// Fill and outline colors for the snap preview, derived from `base`.
+fn snap_preview_colors(base: Color) -> (Color, Color) {
+    (
+        Color::rgba(base.r, base.g, base.b, 70),
+        Color::rgba(base.r, base.g, base.b, 200),
+    )
+}
+
+/// Tells which device the user plays the shell with, so that key hints name
+/// its keys (`oasis_i18n::hint!`). A keyboard backend sends a key's gamepad
+/// twin right after the key: that is still the keyboard.
+#[derive(Debug, Default)]
+pub struct HintDevice {
+    twin: KeyTwinFilter,
+}
+
+impl HintDevice {
+    /// Note an input event, before anything handles it.
+    pub fn observe(&mut self, event: &InputEvent) {
+        let is_twin = self.twin.should_drop(event);
+        match event {
+            InputEvent::Key { key, mods } => {
+                self.twin.suppress_twin(*key, *mods);
+                oasis_i18n::set_keyboard_hints(true);
+            },
+            InputEvent::ButtonPress(_) | InputEvent::TriggerPress(_) if !is_twin => {
+                oasis_i18n::set_keyboard_hints(false);
+            },
+            _ => {},
+        }
+    }
 }
 
 /// Bring an already-open window back to the user: restore it if it is
@@ -271,5 +331,12 @@ mod tests {
             Some(&PopupChoice::LaunchApp("Settings".to_string()))
         );
         assert!(menu(at.screen_w as i32 - 5, 200, false).is_none());
+    }
+
+    #[test]
+    fn snap_preview_colors_are_translucent_tint_of_base() {
+        let (fill, edge) = snap_preview_colors(Color::rgb(10, 20, 30));
+        assert_eq!((fill.r, fill.g, fill.b), (10, 20, 30));
+        assert!(fill.a < edge.a && edge.a < 255);
     }
 }

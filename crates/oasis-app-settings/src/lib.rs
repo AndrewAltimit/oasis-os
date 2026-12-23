@@ -13,7 +13,7 @@ use oasis_skin::ActiveTheme;
 use oasis_skin::builtin::builtin_names;
 use oasis_skin::theme::{contrast_ratio, parse_hex_color};
 use oasis_skin::{SkinTheme, SkinVariant, resolve_skin};
-use oasis_types::backend::{Color, SdiBackend};
+use oasis_types::backend::{Color, SdiBackend, bitmap_measure_text};
 use oasis_types::input::{Button, Key, Modifiers};
 use oasis_vfs::Vfs;
 
@@ -472,7 +472,7 @@ impl SettingsApp {
             cy,
             cw,
             ch,
-            Category::ALL.len(),
+            &Category::ALL.map(|c| bitmap_measure_text(c.label(), m.font_hint)),
             m.font_body,
             m.font_hint,
         )

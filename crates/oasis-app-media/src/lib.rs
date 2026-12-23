@@ -12,7 +12,7 @@ use oasis_app_core::file_viewer::{
 };
 use oasis_app_core::render::draw_content_windowed;
 use oasis_app_core::{App, AppAction, AppRequest, ContentState};
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::SimpleRng;
 use oasis_types::backend::{SdiBackend, TextureId};
 use oasis_types::input::{Button, Key, Modifiers};
@@ -120,7 +120,7 @@ impl BrowsingApp {
             content.lines = vec![
                 format!("({not_found_msg})"),
                 String::new(),
-                format!("Create {start_dir}/ and add files."),
+                tr!("media.create_dir", dir = start_dir),
             ];
         }
         let mut app = Self {
@@ -175,7 +175,7 @@ impl BrowsingApp {
             "Music Player",
             path,
             "/home/user/music",
-            "Music directory not found",
+            tr!("media.no_music_dir"),
             ViewerMode::Audio,
             vfs,
         )
@@ -187,7 +187,7 @@ impl BrowsingApp {
             "Photo Viewer",
             path,
             "/home/user/photos",
-            "Photos directory not found",
+            tr!("media.no_photo_dir"),
             ViewerMode::Image,
             vfs,
         )
@@ -201,7 +201,7 @@ impl BrowsingApp {
             "Music Player",
             path,
             parent_dir(file_path).as_str(),
-            "Music directory not found",
+            tr!("media.no_music_dir"),
             ViewerMode::Audio,
             vfs,
         );
@@ -215,7 +215,7 @@ impl BrowsingApp {
             "Photo Viewer",
             path,
             parent_dir(file_path).as_str(),
-            "Photos directory not found",
+            tr!("media.no_photo_dir"),
             ViewerMode::Image,
             vfs,
         );
@@ -482,8 +482,8 @@ impl BrowsingApp {
             Ok(d) => d,
             Err(e) => {
                 self.content.lines = vec![
-                    format!("Error reading file: {e}"),
-                    tr!("ui.hint_back").to_string(),
+                    tr!("files.error", msg = e),
+                    hint!("ui.hint_back").to_string(),
                 ];
                 return;
             },
@@ -736,7 +736,7 @@ impl App for BrowsingApp {
         true
     }
 
-    /// `+` / `-` / `0` zoom a photo in / out / to fit. Music: `+` / `-` set
+    /// `+` / `-` / `0` zoom a photo in / out / to fit, `R` turns it. Music: `+` / `-` set
     /// the volume, `[` / `]` jump ten seconds.
     fn handle_key(&mut self, key: &Key, mods: Modifiers, _vfs: &dyn Vfs) -> Option<AppAction> {
         if matches!(self.viewer_mode, ViewerMode::Audio) && !mods.ctrl() && !mods.alt() {
@@ -757,6 +757,10 @@ impl App for BrowsingApp {
             return None;
         }
         let zoom = match key {
+            Key::Char('r') => {
+                self.rotate_cw();
+                return Some(AppAction::None);
+            },
             Key::Char('+' | '=') => self.zoom_level * 2,
             Key::Char('-') => self.zoom_level / 2,
             Key::Char('0') => 1,

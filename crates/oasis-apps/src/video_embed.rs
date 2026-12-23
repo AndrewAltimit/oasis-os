@@ -17,7 +17,7 @@ use oasis_core::active_theme::ActiveTheme;
 use oasis_core::backend::SdiBackend;
 use oasis_core::input::Button;
 use oasis_core::vfs::Vfs;
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_types::backend::TextureId;
 use oasis_types::error::Result;
 
@@ -527,7 +527,7 @@ impl App for VideoEmbedApp {
                 )?;
                 text_fit(
                     backend,
-                    tr!("youtube.hint_search"),
+                    hint!("youtube.hint_search"),
                     cx + 8,
                     hint_y + 14,
                     at.font_hint,
@@ -554,7 +554,7 @@ impl App for VideoEmbedApp {
                 )?;
                 text_fit(
                     backend,
-                    tr!("youtube.hint_playing"),
+                    hint!("youtube.hint_playing"),
                     cx + 6,
                     cy + ch as i32 - 14,
                     at.font_hint,
@@ -617,7 +617,7 @@ fn draw_results_grid(
             )?;
             text_fit(
                 backend,
-                tr!("youtube.try_again"),
+                hint!("youtube.try_again"),
                 cx + 8,
                 status_y + 14,
                 at.font_hint,
@@ -718,7 +718,7 @@ fn draw_results_grid(
     }
 
     // Footer with paging hint.
-    let hint = tr!("youtube.hint_results");
+    let hint = hint!("youtube.hint_results");
     let footer = if app.results.status == SearchStatus::Ready && !app.results.results.is_empty() {
         let page = tr!(
             "youtube.page",

@@ -72,7 +72,16 @@ impl WmShortcut {
     /// The toast text for [`Self::Tiled`].
     pub fn tiling_message(layout: Option<TilingLayout>) -> String {
         match layout {
-            Some(layout) => oasis_i18n::tr!("shell.tiling", layout = format!("{layout:?}")),
+            Some(layout) => {
+                let name = match layout {
+                    TilingLayout::MasterStack => oasis_i18n::tr!("shell.tile_main"),
+                    TilingLayout::Grid => oasis_i18n::tr!("shell.tile_grid"),
+                    TilingLayout::Columns => oasis_i18n::tr!("shell.tile_columns"),
+                    TilingLayout::Rows => oasis_i18n::tr!("shell.tile_rows"),
+                    TilingLayout::Monocle => oasis_i18n::tr!("shell.tile_single"),
+                };
+                oasis_i18n::tr!("shell.tiling", layout = name)
+            },
             None => oasis_i18n::tr!("shell.tiling_off").to_string(),
         }
     }
