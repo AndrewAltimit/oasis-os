@@ -57,8 +57,24 @@ pub struct SoftwareShaderRenderer {
     scale: u32,
     pixel_buf: Vec<u8>,
     lo_buf: Vec<[u8; 4]>,
+    /// Whether the kernels enlarge their result into `pixel_buf`.
+    enlarge: bool,
     /// Set after the first unknown-name fallback so it is logged once.
     warned_unknown: bool,
+}
+
+/// A shaded frame before enlargement (see
+/// [`SoftwareShaderRenderer::render_cells`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ShaderCells<'a> {
+    /// `width * height` RGBA cells, top row first.
+    pub rgba: &'a [u8],
+    /// Cells per row.
+    pub width: u32,
+    /// Rows.
+    pub height: u32,
+    /// Output pixels per cell, each way.
+    pub cell: u32,
 }
 
 impl SoftwareShaderRenderer {
@@ -70,6 +86,7 @@ impl SoftwareShaderRenderer {
             scale: RENDER_SCALE,
             pixel_buf: Vec::new(),
             lo_buf: Vec::new(),
+            enlarge: true,
             warned_unknown: false,
         };
         r.resize(width, height);
@@ -129,6 +146,30 @@ impl SoftwareShaderRenderer {
             BuiltinShader::MatrixRain => self.render_matrix_rain(time, params),
         }
     }
+
+    /// Render a shader by skin name without enlarging the result, for hosts
+    /// that can scale an image themselves: the cells as tightly packed RGBA
+    /// rows and how many output pixels each stands for. Pixel `(x, y)` of
+    /// [`render_shader`](Self::render_shader) is cell
+    /// `(x / cell, y / cell)`.
+    pub fn render_cells(
+        &mut self,
+        name: &str,
+        time: f32,
+        params: &ShaderParams,
+    ) -> ShaderCells<'_> {
+        self.enlarge = false;
+        self.render_shader(name, time, params);
+        self.enlarge = true;
+        let (width, height, _) = self.lo_dims();
+        ShaderCells {
+            rgba: self.lo_buf.as_flattened(),
+            width,
+            height,
+            cell: self.scale,
+        }
+    }
+
     // -- helpers --
 
     fn lo_dims(&self) -> (u32, u32, f32) {
@@ -140,6 +181,9 @@ impl SoftwareShaderRenderer {
     }
 
     fn upscale(&mut self, iw: u32, ih: u32) -> &[u8] {
+        if !self.enlarge {
+            return &[];
+        }
         upscale_nn(
             &self.lo_buf,
             &mut self.pixel_buf,

@@ -1,11 +1,13 @@
 //! `SdiBackend` implementation using the Canvas 2D API.
+//!
+//! Callers pass virtual pixels; every draw converts them to device pixels
+//! (see `device.rs`), and render targets have the same density.
 
 use std::collections::HashMap;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData};
 
-use oasis_rasterize::GlyphCacheKey;
 use oasis_types::backend::{
     BlendMode, Color, RenderTargetId, SdiCore, SdiRenderTarget, SdiText, SdiVector, TextureId,
     clamp_sweep, render_target_not_found, texture_not_found, validate_rgba_data,
@@ -13,8 +15,10 @@ use oasis_types::backend::{
 use oasis_types::error::{OasisError, Result};
 use oasis_types::geometry::ClipRect;
 
-use crate::clip::SurfaceClip;
+use crate::clip::{ScaledContext, SurfaceClip};
+use crate::device::DeviceScale;
 use crate::font;
+use crate::glyphs::{GlyphAtlas, GlyphRun, Lookup};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -22,6 +26,39 @@ use crate::font;
 
 pub(crate) fn js_err<E: std::fmt::Debug>(e: E) -> OasisError {
     OasisError::Backend(format!("{e:?}").into())
+}
+
+/// `getImageData` of a rectangle in virtual pixels: at a higher density, one
+/// device pixel out of each virtual one (read through a copy of its own,
+/// which a tainted source may taint).
+fn virtual_pixels(
+    canvas: &HtmlCanvasElement,
+    ctx: &CanvasRenderingContext2d,
+    scale: DeviceScale,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> std::result::Result<ImageData, JsValue> {
+    if scale.is_one() {
+        return ctx.get_image_data(x, y, w, h);
+    }
+    let s = scale.get();
+    let (_copy, small) =
+        make_canvas(w as u32, h as u32).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    small.set_image_smoothing_enabled(false);
+    small.draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+        canvas,
+        x * s,
+        y * s,
+        w * s,
+        h * s,
+        0.0,
+        0.0,
+        w,
+        h,
+    )?;
+    small.get_image_data(0.0, 0.0, w, h)
 }
 
 /// Whether a thrown JS value is a `SecurityError` `DOMException`.
@@ -32,7 +69,7 @@ fn is_security_error(e: &wasm_bindgen::JsValue) -> bool {
         .is_some_and(|name| name == "SecurityError")
 }
 
-fn get_2d_context(canvas: &HtmlCanvasElement) -> Result<CanvasRenderingContext2d> {
+pub(crate) fn get_2d_context(canvas: &HtmlCanvasElement) -> Result<CanvasRenderingContext2d> {
     canvas
         .get_context("2d")
         .map_err(js_err)?
@@ -41,10 +78,32 @@ fn get_2d_context(canvas: &HtmlCanvasElement) -> Result<CanvasRenderingContext2d
         .map_err(js_err)
 }
 
+/// An offscreen `<canvas>` of `w` x `h` pixels and its context.
+pub(crate) fn make_canvas(w: u32, h: u32) -> Result<(HtmlCanvasElement, CanvasRenderingContext2d)> {
+    let doc = web_sys::window()
+        .ok_or_else(|| OasisError::Backend("no window".into()))?
+        .document()
+        .ok_or_else(|| OasisError::Backend("no document".into()))?;
+    let el = doc.create_element("canvas").map_err(js_err)?;
+    let canvas = el.dyn_into::<HtmlCanvasElement>().map_err(js_err)?;
+    canvas.set_width(w);
+    canvas.set_height(h);
+    let ctx = get_2d_context(&canvas)?;
+    Ok((canvas, ctx))
+}
+
+fn color_key(c: Color) -> u32 {
+    u32::from_be_bytes([c.r, c.g, c.b, c.a])
+}
+
 /// Return cached CSS color string, allocating only on first use per color.
 pub(crate) fn cached_css_color(cache: &mut HashMap<u32, String>, c: Color) -> &str {
-    let key = (c.r as u32) << 24 | (c.g as u32) << 16 | (c.b as u32) << 8 | c.a as u32;
-    cache.entry(key).or_insert_with(|| {
+    // Fades and animated colors produce new values for as long as the page
+    // is open; start over rather than keep them all.
+    if cache.len() >= MAX_COLOR_CACHE_SIZE {
+        cache.clear();
+    }
+    cache.entry(color_key(c)).or_insert_with(|| {
         if c.a == 255 {
             format!("rgb({},{},{})", c.r, c.g, c.b)
         } else {
@@ -59,7 +118,16 @@ pub(crate) fn cached_css_color(cache: &mut HashMap<u32, String>, c: Color) -> &s
 
 pub(crate) struct TextureData {
     pub(crate) canvas: HtmlCanvasElement,
+    /// Whether the pixels are ours and never change (`load_texture`), as
+    /// opposed to a canvas someone else paints into (video, thumbnails).
+    fixed: bool,
+    /// The size a large fixed texture was last smoothly scaled to, and a
+    /// copy at that size once it is wanted a second time.
+    scaled: Option<(u32, u32, Option<HtmlCanvasElement>)>,
 }
+
+/// Scaled textures of at least this many device pixels are kept.
+const MIN_SCALED_COPY_PIXELS: f64 = 256.0 * 256.0;
 
 /// The reusable offscreen canvas tinted blits compose in (see
 /// `WasmBackend::blit_tinted_region`). It only grows, so steady-state
@@ -73,8 +141,8 @@ pub(crate) struct TintScratch {
 // WasmBackend
 // ---------------------------------------------------------------------------
 
-/// Maximum number of cached glyphs before LRU eviction kicks in.
-const MAX_GLYPH_CACHE_SIZE: usize = 2048;
+/// Cached CSS color strings before the cache starts over.
+const MAX_COLOR_CACHE_SIZE: usize = 4096;
 
 /// A single offscreen render target: its canvas element plus a
 /// cached 2D context so we don't pay `getContext("2d")` per bind.
@@ -83,6 +151,8 @@ pub(crate) struct RenderTargetData {
     pub(crate) ctx: CanvasRenderingContext2d,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Density the target was created at.
+    scale: DeviceScale,
 }
 
 /// Saved framebuffer state pushed onto the bind stack during
@@ -93,6 +163,7 @@ struct SavedSurface {
     ctx: CanvasRenderingContext2d,
     width: u32,
     height: u32,
+    scale: DeviceScale,
     /// The parent's clip + translate state (its `ctx` keeps its clip save
     /// level while the target is bound).
     clip: SurfaceClip,
@@ -101,16 +172,27 @@ struct SavedSurface {
 pub struct WasmBackend {
     pub(crate) canvas: HtmlCanvasElement,
     pub(crate) ctx: CanvasRenderingContext2d,
+    /// Size of the bound surface in virtual pixels.
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Device pixels per virtual pixel of the bound surface.
+    pub(crate) scale: DeviceScale,
     pub(crate) textures: HashMap<u64, TextureData>,
     pub(crate) next_texture_id: u64,
     /// Clip + translate stacks of the bound surface and the clip applied
     /// on `ctx` (one `save()` level; see [`crate::clip`]).
     pub(crate) clip: SurfaceClip,
     pub(crate) color_cache: HashMap<u32, String>,
-    /// Rendered glyph canvases, least recently used evicted first.
-    glyph_cache: crate::lru::LruMap<GlyphCacheKey, HtmlCanvasElement>,
+    /// Rendered glyphs, created with the first text.
+    glyphs: Option<GlyphAtlas>,
+    /// Glyphs collected for the next `drawImage` loop.
+    glyph_run: GlyphRun,
+    /// The solid color `ctx.fillStyle` is known to hold, so consecutive
+    /// fills of one color set it once. Forgotten whenever the context's
+    /// state changes some other way (`restore()`, a gradient, a rebind).
+    fill: Option<u32>,
+    /// What `ctx.imageSmoothingEnabled` is known to hold.
+    smoothing: Option<bool>,
     pub(crate) gradient_cache: HashMap<crate::gradients::GradientCacheKey, web_sys::CanvasGradient>,
     /// Offscreen render targets (compositor PR4). Each is a
     /// separate `<canvas>` element plus cached context.
@@ -128,29 +210,25 @@ pub struct WasmBackend {
 impl WasmBackend {
     /// Create a new WASM backend attached to a `<canvas>` element.
     pub fn new(canvas: HtmlCanvasElement) -> Result<Self> {
-        let ctx = canvas
-            .get_context("2d")
-            .map_err(js_err)?
-            .ok_or_else(|| OasisError::Backend("failed to get 2d context".into()))?
-            .dyn_into::<CanvasRenderingContext2d>()
-            .map_err(js_err)?;
+        let ctx = get_2d_context(&canvas)?;
 
         let width = canvas.width();
         let height = canvas.height();
-
-        // Disable image smoothing for crisp pixel art scaling.
-        ctx.set_image_smoothing_enabled(false);
 
         Ok(Self {
             canvas,
             ctx,
             width,
             height,
+            scale: DeviceScale::ONE,
             textures: HashMap::new(),
             next_texture_id: 1,
             clip: SurfaceClip::default(),
             color_cache: HashMap::new(),
-            glyph_cache: crate::lru::LruMap::new(MAX_GLYPH_CACHE_SIZE),
+            glyphs: None,
+            glyph_run: GlyphRun::default(),
+            fill: None,
+            smoothing: None,
             gradient_cache: HashMap::new(),
             render_targets: HashMap::new(),
             render_target_bind_stack: Vec::new(),
@@ -160,18 +238,130 @@ impl WasmBackend {
         })
     }
 
-    /// Get the underlying canvas element.
-    pub fn canvas(&self) -> &HtmlCanvasElement {
-        &self.canvas
+    /// Draw the page canvas at `requested` device pixels per virtual pixel
+    /// from now on. Returns whether that changed anything; if so the canvas
+    /// is blank and every render target the caller kept is of the old
+    /// density. Call it between frames, with no render target bound.
+    pub(crate) fn set_device_scale(&mut self, requested: f64) -> bool {
+        let scale = DeviceScale::for_screen(requested, self.width, self.height);
+        if scale == self.scale || !self.render_target_bind_stack.is_empty() {
+            return false;
+        }
+        self.scale = scale;
+        self.size_canvas();
+        true
     }
 
-    /// Get the 2D rendering context (used by shader bridge for `putImageData`).
-    pub fn ctx(&self) -> &web_sys::CanvasRenderingContext2d {
-        &self.ctx
+    /// Give the page canvas its backing-store size. Resizing a canvas
+    /// resets its whole 2D context state (save stack and clip included), so
+    /// everything known about that state starts over too.
+    fn size_canvas(&mut self) {
+        let (w, h) = self.scale.surface(self.width, self.height);
+        self.canvas.set_width(w);
+        self.canvas.set_height(h);
+        self.clip.forget();
+        self.forget_context_state();
+        self.gradient_cache.clear();
+        self.tint_scratch = None;
     }
 
+    /// The bound surface's context stopped being in a known state.
+    fn forget_context_state(&mut self) {
+        self.fill = None;
+        self.smoothing = None;
+    }
+
+    /// `ctx.fillStyle` was set to something other than a tracked color.
+    pub(crate) fn forget_fill(&mut self) {
+        self.fill = None;
+    }
+
+    /// Change the clip on the bound context (which may `restore()` it).
+    pub(crate) fn change_clip(&mut self, f: impl FnOnce(&mut SurfaceClip, &ScaledContext<'_>)) {
+        f(&mut self.clip, &ScaledContext::new(&self.ctx, self.scale));
+        self.forget_context_state();
+    }
+
+    /// The CSS string for `color`.
+    pub(crate) fn css(&mut self, color: Color) -> &str {
+        cached_css_color(&mut self.color_cache, color)
+    }
+
+    /// Set `ctx.fillStyle` to `color`.
+    pub(crate) fn set_fill(&mut self, color: Color) {
+        let key = color_key(color);
+        if self.fill != Some(key) {
+            let css = cached_css_color(&mut self.color_cache, color);
+            self.ctx.set_fill_style_str(css);
+            self.fill = Some(key);
+        }
+    }
+
+    /// Set the stroke color and the line width in device pixels.
+    pub(crate) fn set_stroke(&mut self, color: Color, line_width: f64) {
+        let css = cached_css_color(&mut self.color_cache, color);
+        self.ctx.set_stroke_style_str(css);
+        self.ctx.set_line_width(line_width);
+    }
+
+    /// The translated position of `(x, y)` in virtual pixels.
     pub(crate) fn translate(&self, x: i32, y: i32) -> (f64, f64) {
         self.clip.translate.translate_f64(x, y)
+    }
+
+    /// `(x, y)`, moved by `nudge` virtual pixels each way, on the backing
+    /// store. Not rounded: for curves and diagonals.
+    pub(crate) fn device_point(&self, x: i32, y: i32, nudge: f64) -> (f64, f64) {
+        let (x, y) = self.translate(x, y);
+        (self.scale.len(x + nudge), self.scale.len(y + nudge))
+    }
+
+    /// A rectangle on the backing store, on whole device pixels.
+    pub(crate) fn device_rect(&self, x: i32, y: i32, w: u32, h: u32) -> (f64, f64, f64, f64) {
+        let (x, y) = self.translate(x, y);
+        self.scale.rect(x, y, f64::from(w), f64::from(h))
+    }
+
+    /// Whether an image of `src` pixels should be smoothed when drawn over
+    /// `dst` device pixels: always, except at whole multiples, where the
+    /// nearest pixel *is* the image, enlarged.
+    fn wants_smoothing(src: (f64, f64), dst: (f64, f64)) -> bool {
+        let whole = |s: f64, d: f64| s > 0.0 && d >= s && (d / s).fract() == 0.0;
+        !(whole(src.0, dst.0) && whole(src.1, dst.1))
+    }
+
+    /// `drawImage` the `src` rectangle of `image` over the device rectangle
+    /// `dst`.
+    pub(crate) fn draw_image(
+        &mut self,
+        image: &HtmlCanvasElement,
+        src: (f64, f64, f64, f64),
+        dst: (f64, f64, f64, f64),
+    ) -> Result<()> {
+        let smooth = Self::wants_smoothing((src.2, src.3), (dst.2, dst.3));
+        if self.smoothing != Some(smooth) {
+            self.ctx.set_image_smoothing_enabled(smooth);
+            self.smoothing = Some(smooth);
+        }
+        self.ctx
+            .draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                image, src.0, src.1, src.2, src.3, dst.0, dst.1, dst.2, dst.3,
+            )
+            .map_err(js_err)
+    }
+
+    /// Draw `image` from the top left corner over `size` virtual pixels.
+    pub(crate) fn draw_screen_image(&mut self, image: &HtmlCanvasElement, size: (f64, f64)) {
+        let src = (
+            0.0,
+            0.0,
+            f64::from(image.width()),
+            f64::from(image.height()),
+        );
+        let dst = self.scale.rect(0.0, 0.0, size.0, size.1);
+        if let Err(e) = self.draw_image(image, src, dst) {
+            log::warn!("wallpaper: {e}");
+        }
     }
 
     /// `drawImage` render target `id` scaled to `dst` with a blend mode
@@ -187,74 +377,39 @@ impl WasmBackend {
             .render_targets
             .get(&id.0)
             .ok_or_else(|| render_target_not_found(id))?;
-        let prev_op = self.ctx.global_composite_operation().map_err(js_err)?;
-        let prev_alpha = self.ctx.global_alpha();
+        let (x, y, w, h) = dst;
+        let mut dst = self
+            .scale
+            .rect(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+        let canvas = target.canvas.clone();
+        let mut src = (
+            0.0,
+            0.0,
+            f64::from(canvas.width()),
+            f64::from(canvas.height()),
+        );
+        // Drawn at its own size the target is copied pixel for pixel: the
+        // rounded destination can be a pixel off its size, and stretching
+        // over that would blur everything in it.
+        if (w, h) == (target.width, target.height) && target.scale == self.scale {
+            (src.2, src.3) = (src.2.min(dst.2), src.3.min(dst.3));
+            (dst.2, dst.3) = (src.2, src.3);
+        }
         self.ctx
             .set_global_composite_operation(canvas_composite_op(blend))
             .map_err(js_err)?;
         self.ctx
             .set_global_alpha(f64::from(opacity.clamp(0.0, 1.0)));
-        let (x, y, w, h) = dst;
-        let r = self
-            .ctx
-            .draw_image_with_html_canvas_element_and_dw_and_dh(
-                &target.canvas,
-                f64::from(x),
-                f64::from(y),
-                f64::from(w),
-                f64::from(h),
-            )
-            .map_err(js_err);
+        let r = self.draw_image(&canvas, src, dst);
         // Restore state unconditionally before propagating draw errors.
+        // Nothing else leaves these two set between draws.
+        self.ctx.set_global_alpha(1.0);
         self.ctx
-            .set_global_composite_operation(&prev_op)
+            .set_global_composite_operation("source-over")
             .map_err(js_err)?;
-        self.ctx.set_global_alpha(prev_alpha);
         r
     }
 
-    /// Look up a glyph canvas by its cache key. Used by batched text
-    /// submission to walk pre-resolved glyphs without re-running the
-    /// LRU bookkeeping on the second pass.
-    pub(crate) fn glyph_canvas(&self, key: &GlyphCacheKey) -> Option<&HtmlCanvasElement> {
-        self.glyph_cache.peek(key)
-    }
-
-    /// Ensure the glyph for `(ch, font_size, color, bold, italic)` is in
-    /// the cache, evicting LRU entries if at capacity, and touch its
-    /// access timestamp. Shared by `draw_text_impl` and the batched text
-    /// submission path so cache bookkeeping stays in one place.
-    pub(crate) fn ensure_glyph(
-        &mut self,
-        ch: char,
-        font_size: u16,
-        color: Color,
-        bold: bool,
-        italic: bool,
-    ) -> Result<()> {
-        let key = GlyphCacheKey::new(ch, font_size, color, bold, italic);
-        if self.glyph_cache.touch(&key) {
-            return Ok(());
-        }
-        let canvas = self.render_glyph_to_canvas(ch, font_size, color, bold, italic)?;
-        self.glyph_cache.insert(key, canvas);
-        Ok(())
-    }
-
-    /// Create an offscreen `<canvas>` for texture operations.
-    fn make_offscreen(&self, w: u32, h: u32) -> Result<HtmlCanvasElement> {
-        let doc = web_sys::window()
-            .ok_or_else(|| OasisError::Backend("no window".into()))?
-            .document()
-            .ok_or_else(|| OasisError::Backend("no document".into()))?;
-        let el = doc.create_element("canvas").map_err(js_err)?;
-        let c = el.dyn_into::<HtmlCanvasElement>().map_err(js_err)?;
-        c.set_width(w);
-        c.set_height(h);
-        Ok(c)
-    }
-
-    /// Pre-render RGBA data onto an offscreen canvas (used at load_texture time).
     /// The tint scratch canvas, at least `w` x `h` pixels.
     pub(crate) fn tint_scratch(&mut self, w: u32, h: u32) -> Result<&TintScratch> {
         let fits = self
@@ -266,8 +421,7 @@ impl WasmBackend {
                 .tint_scratch
                 .as_ref()
                 .map_or((0, 0), |s| (s.canvas.width(), s.canvas.height()));
-            let canvas = self.make_offscreen(w.max(ow), h.max(oh))?;
-            let ctx = get_2d_context(&canvas)?;
+            let (canvas, ctx) = make_canvas(w.max(ow), h.max(oh))?;
             ctx.set_image_smoothing_enabled(false);
             self.tint_scratch = Some(TintScratch { canvas, ctx });
         }
@@ -276,9 +430,9 @@ impl WasmBackend {
             .ok_or_else(|| OasisError::Backend("tint scratch canvas missing".into()))
     }
 
+    /// Pre-render RGBA data onto an offscreen canvas (used at load_texture time).
     fn rgba_to_offscreen(&self, width: u32, height: u32, rgba: &[u8]) -> Result<HtmlCanvasElement> {
-        let offscreen = self.make_offscreen(width, height)?;
-        let off_ctx = get_2d_context(&offscreen)?;
+        let (offscreen, off_ctx) = make_canvas(width, height)?;
         let image_data =
             ImageData::new_with_u8_clamped_array_and_sh(wasm_bindgen::Clamped(rgba), width, height)
                 .map_err(js_err)?;
@@ -288,50 +442,10 @@ impl WasmBackend {
         Ok(offscreen)
     }
 
-    /// Render a single glyph character to an offscreen canvas.
-    ///
-    /// The coverage comes from `oasis_rasterize::glyph_mask`, the one
-    /// definition of the bitmap font's scaled / bold / italic pixels that
-    /// the SDL and software backends draw too, so text looks the same on
-    /// every backend. (The canvas used to be painted per source bit here,
-    /// with its own italic cell width and a bold that only filled pixels
-    /// inside the scaled bit at sizes of 16 px and up.)
-    fn render_glyph_to_canvas(
-        &self,
-        ch: char,
-        font_size: u16,
-        color: Color,
-        bold: bool,
-        italic: bool,
-    ) -> Result<HtmlCanvasElement> {
-        let mut mask = Vec::new();
-        let (cw, ch_height) = oasis_rasterize::glyph_mask(ch, font_size, bold, italic, &mut mask);
-
-        let offscreen = self.make_offscreen(cw, ch_height)?;
-        let off_ctx = get_2d_context(&offscreen)?;
-
-        let css = if color.a == 255 {
-            format!("rgb({},{},{})", color.r, color.g, color.b)
-        } else {
-            format!(
-                "rgba({},{},{},{})",
-                color.r,
-                color.g,
-                color.b,
-                f64::from(color.a) / 255.0
-            )
-        };
-        off_ctx.set_fill_style_str(&css);
-        oasis_rasterize::mask_runs(&mask, cw, |y, x0, x1| {
-            off_ctx.fill_rect(f64::from(x0), f64::from(y), f64::from(x1 - x0), 1.0);
-        });
-        Ok(offscreen)
-    }
-
-    /// Shared glyph-rendering implementation for both `draw_text` and
-    /// `draw_text_styled`.
+    /// Collect the glyphs of `text` for [`Self::flush_text`]. Glyphs land on
+    /// whole device pixels, so the same letter always looks the same.
     #[allow(clippy::too_many_arguments)]
-    fn draw_text_impl(
+    pub(crate) fn queue_text(
         &mut self,
         text: &str,
         x: i32,
@@ -344,21 +458,53 @@ impl WasmBackend {
         if text.is_empty() || color.a == 0 || font_size == 0 {
             return Ok(());
         }
-        let (tx, ty) = self.translate(x, y);
-        let mut cx = tx as i32;
-
+        let (x, y) = self.translate(x, y);
+        let y = self.scale.edge(y);
+        let mut x = x as i32;
+        if color.a != 255 {
+            // The run in progress is opaque.
+            self.flush_text()?;
+        }
+        let opaque = Color::rgb(color.r, color.g, color.b);
+        let css = cached_css_color(&mut self.color_cache, opaque);
+        if self.glyphs.as_ref().is_none_or(|a| a.scale() != self.scale) {
+            // (Runs never outlive a surface, so nothing of the old atlas's
+            // is still queued.)
+            self.glyphs = Some(GlyphAtlas::new(self.scale)?);
+        }
+        let Some(atlas) = self.glyphs.as_mut() else {
+            return Ok(());
+        };
+        if color.a != 255 {
+            self.ctx.set_global_alpha(f64::from(color.a) / 255.0);
+        }
         for ch in text.chars() {
-            self.ensure_glyph(ch, font_size, color, bold, italic)?;
-            let key = GlyphCacheKey::new(ch, font_size, color, bold, italic);
-            let Some(glyph_canvas) = self.glyph_cache.peek(&key) else {
-                continue;
+            let slot = loop {
+                match atlas.slot(ch, font_size, opaque, bold, italic, css) {
+                    Lookup::At(slot) => break slot,
+                    Lookup::Full => {
+                        self.glyph_run.draw(&self.ctx, atlas)?;
+                        atlas.reset();
+                    },
+                }
             };
-            self.ctx
-                .draw_image_with_html_canvas_element(glyph_canvas, cx as f64, ty)
-                .map_err(js_err)?;
-            cx += font::glyph_advance_scaled(ch, font_size) as i32;
+            self.glyph_run.push(slot, self.scale.edge(f64::from(x)), y);
+            x = x.saturating_add(font::glyph_advance_scaled(ch, font_size) as i32);
+        }
+        if color.a != 255 {
+            let drawn = self.flush_text();
+            self.ctx.set_global_alpha(1.0);
+            return drawn;
         }
         Ok(())
+    }
+
+    /// Draw the glyphs collected by [`Self::queue_text`].
+    pub(crate) fn flush_text(&mut self) -> Result<()> {
+        match &self.glyphs {
+            Some(atlas) => self.glyph_run.draw(&self.ctx, atlas),
+            None => Ok(()),
+        }
     }
 }
 
@@ -374,16 +520,12 @@ impl SdiCore for WasmBackend {
         }
         self.width = width;
         self.height = height;
-        // Resizing a canvas resets its whole 2D context state (save stack
-        // and clip included), so the Rust-side clip state starts over too.
-        self.canvas.set_width(width);
-        self.canvas.set_height(height);
-        self.ctx.set_image_smoothing_enabled(false);
-        self.clip.forget();
-        self.glyph_cache.clear();
+        // A new screen starts at one device pixel per virtual pixel; the
+        // page asks for more with `set_device_scale`.
+        self.scale = DeviceScale::ONE;
+        self.size_canvas();
+        self.glyphs = None;
         self.color_cache.clear();
-        self.gradient_cache.clear();
-        self.tint_scratch = None;
         Ok(())
     }
 
@@ -392,18 +534,19 @@ impl SdiCore for WasmBackend {
     /// opaque or translucent color painted over transparent black, which
     /// leaves exactly that color.
     fn clear(&mut self, color: Color) -> Result<()> {
-        let (w, h) = (f64::from(self.width), f64::from(self.height));
+        let (w, h) = self.scale.surface(self.width, self.height);
+        let (w, h) = (f64::from(w), f64::from(h));
         let ctx = &self.ctx;
         let color_cache = &mut self.color_cache;
-        self.clip.unclipped(ctx, || {
-            ctx.clear_rect(0.0, 0.0, w, h);
-            if color.a > 0 {
-                let css = cached_css_color(color_cache, color);
-                ctx.set_fill_style_str(css);
-                ctx.fill_rect(0.0, 0.0, w, h);
-            }
-        });
-        self.gradient_cache.clear();
+        self.clip
+            .unclipped(&ScaledContext::new(ctx, self.scale), || {
+                ctx.clear_rect(0.0, 0.0, w, h);
+                if color.a > 0 {
+                    ctx.set_fill_style_str(cached_css_color(color_cache, color));
+                    ctx.fill_rect(0.0, 0.0, w, h);
+                }
+            });
+        self.forget_context_state();
         Ok(())
     }
 
@@ -416,10 +559,9 @@ impl SdiCore for WasmBackend {
         if w == 0 || h == 0 || color.a == 0 {
             return Ok(());
         }
-        let (tx, ty) = self.translate(x, y);
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_fill_style_str(css);
-        self.ctx.fill_rect(tx, ty, w as f64, h as f64);
+        let (x, y, w, h) = self.device_rect(x, y, w, h);
+        self.set_fill(color);
+        self.ctx.fill_rect(x, y, w, h);
         Ok(())
     }
 
@@ -431,21 +573,22 @@ impl SdiCore for WasmBackend {
         font_size: u16,
         color: Color,
     ) -> Result<()> {
-        self.draw_text_impl(text, x, y, font_size, color, false, false)
+        self.draw_text_styled(text, x, y, font_size, color, false, false)
     }
 
     fn blit(&mut self, tex: TextureId, x: i32, y: i32, w: u32, h: u32) -> Result<()> {
-        let td = self
-            .textures
-            .get(&tex.0)
-            .ok_or_else(|| texture_not_found(tex))?;
-        let (tx, ty) = self.translate(x, y);
-        self.ctx
-            .draw_image_with_html_canvas_element_and_dw_and_dh(
-                &td.canvas, tx, ty, w as f64, h as f64,
-            )
-            .map_err(js_err)?;
-        Ok(())
+        let canvas = self.texture_canvas(tex)?;
+        let src = (
+            0.0,
+            0.0,
+            f64::from(canvas.width()),
+            f64::from(canvas.height()),
+        );
+        let dst = self.device_rect(x, y, w, h);
+        if let Some(copy) = self.scaled_copy(tex, dst.2, dst.3) {
+            return self.draw_image(&copy, (0.0, 0.0, dst.2, dst.3), dst);
+        }
+        self.draw_image(&canvas, src, dst)
     }
 
     fn load_texture(&mut self, width: u32, height: u32, rgba_data: &[u8]) -> Result<TextureId> {
@@ -453,7 +596,14 @@ impl SdiCore for WasmBackend {
         let canvas = self.rgba_to_offscreen(width, height, rgba_data)?;
         let id = self.next_texture_id;
         self.next_texture_id += 1;
-        self.textures.insert(id, TextureData { canvas });
+        self.textures.insert(
+            id,
+            TextureData {
+                canvas,
+                fixed: true,
+                scaled: None,
+            },
+        );
         Ok(TextureId(id))
     }
 
@@ -471,12 +621,12 @@ impl SdiCore for WasmBackend {
     /// was saved, popping a `push_clip_rect` level and desynchronizing
     /// the clip stack.
     fn set_clip_rect(&mut self, x: i32, y: i32, w: u32, h: u32) -> Result<()> {
-        self.clip.set(&self.ctx, ClipRect { x, y, w, h });
+        self.change_clip(|clip, ctx| clip.set(ctx, ClipRect { x, y, w, h }));
         Ok(())
     }
 
     fn reset_clip_rect(&mut self) -> Result<()> {
-        self.clip.reset(&self.ctx);
+        self.change_clip(|clip, ctx| clip.reset(ctx));
         Ok(())
     }
 
@@ -489,10 +639,9 @@ impl SdiCore for WasmBackend {
         // getImageData throws SecurityError if the canvas is tainted by a
         // cross-origin video frame: return opaque black in that case. Any
         // other failure is a real error.
-        match self
-            .ctx
-            .get_image_data(x as f64, y as f64, w as f64, h as f64)
-        {
+        let (canvas, w, h) = (&self.canvas, f64::from(w), f64::from(h));
+        let (x, y) = (f64::from(x), f64::from(y));
+        match virtual_pixels(canvas, &self.ctx, self.scale, x, y, w, h) {
             Ok(data) => Ok(data.data().to_vec()),
             Err(e) if is_security_error(&e) => Ok([0, 0, 0, 255].repeat(pixels)),
             Err(e) => Err(js_err(e)),
@@ -504,10 +653,10 @@ impl SdiCore for WasmBackend {
         while !self.render_target_bind_stack.is_empty() {
             self.unbind_render_target()?;
         }
-        self.clip.clear(&self.ctx);
+        self.change_clip(|clip, ctx| clip.clear(ctx));
         self.render_targets.clear();
         self.textures.clear();
-        self.glyph_cache.clear();
+        self.glyphs = None;
         self.color_cache.clear();
         self.gradient_cache.clear();
         Ok(())
@@ -523,21 +672,54 @@ impl SdiCore for WasmBackend {
 // SdiVector: Vector graphics primitives
 // -------------------------------------------------------------------
 
+impl WasmBackend {
+    /// Trace a closed polygon, its points moved by `nudge` virtual pixels.
+    fn trace_polygon(&self, points: &[(i32, i32)], nudge: f64) {
+        self.ctx.begin_path();
+        for (i, &(x, y)) in points.iter().enumerate() {
+            let (x, y) = self.device_point(x, y, nudge);
+            if i == 0 {
+                self.ctx.move_to(x, y);
+            } else {
+                self.ctx.line_to(x, y);
+            }
+        }
+        self.ctx.close_path();
+    }
+
+    /// Add an arc around the middle of pixel `(cx, cy)` to the path. One
+    /// turn at most, like the trait defaults, and a negative sweep runs
+    /// anticlockwise (Canvas `arc` would wrap it clockwise).
+    fn trace_arc(&self, cx: i32, cy: i32, radius: u16, start: f32, end: f32) -> Result<()> {
+        let end = clamp_sweep(start, end);
+        let (x, y) = self.device_point(cx, cy, 0.5);
+        self.ctx
+            .arc_with_anticlockwise(
+                x,
+                y,
+                self.scale.len(f64::from(radius)),
+                f64::from(start),
+                f64::from(end),
+                end < start,
+            )
+            .map_err(js_err)
+    }
+}
+
+/// How far the middle of a `width` pixel line lies from the corner of the
+/// pixels it goes through: the brush of an odd width is centred on the
+/// pixel, that of an even one on its edge (`rasterize::thick_line_rows`).
+pub(crate) fn brush_nudge(width: u16) -> f64 {
+    if width.max(1) % 2 == 1 { 0.5 } else { 0.0 }
+}
+
 impl SdiVector for WasmBackend {
     fn fill_polygon(&mut self, points: &[(i32, i32)], color: Color) -> Result<()> {
         if points.len() < 3 || color.a == 0 {
             return Ok(());
         }
-        self.ctx.begin_path();
-        let (tx0, ty0) = self.translate(points[0].0, points[0].1);
-        self.ctx.move_to(tx0, ty0);
-        for &(x, y) in &points[1..] {
-            let (tx, ty) = self.translate(x, y);
-            self.ctx.line_to(tx, ty);
-        }
-        self.ctx.close_path();
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_fill_style_str(css);
+        self.trace_polygon(points, 0.0);
+        self.set_fill(color);
         self.ctx.fill();
         Ok(())
     }
@@ -546,17 +728,8 @@ impl SdiVector for WasmBackend {
         if points.len() < 2 || color.a == 0 {
             return Ok(());
         }
-        self.ctx.begin_path();
-        let (tx0, ty0) = self.translate(points[0].0, points[0].1);
-        self.ctx.move_to(tx0, ty0);
-        for &(x, y) in &points[1..] {
-            let (tx, ty) = self.translate(x, y);
-            self.ctx.line_to(tx, ty);
-        }
-        self.ctx.close_path();
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_stroke_style_str(css);
-        self.ctx.set_line_width(f64::from(width.max(1)));
+        self.trace_polygon(points, brush_nudge(width));
+        self.set_stroke(color, self.scale.len(f64::from(width.max(1))));
         self.ctx.stroke();
         Ok(())
     }
@@ -573,25 +746,12 @@ impl SdiVector for WasmBackend {
         if color.a == 0 || radius == 0 {
             return Ok(());
         }
-        let (tcx, tcy) = self.translate(cx, cy);
+        let (x, y) = self.device_point(cx, cy, 0.5);
         self.ctx.begin_path();
-        self.ctx.move_to(tcx, tcy);
-        // One turn at most, like the trait defaults, and a negative sweep
-        // runs anticlockwise (Canvas `arc` would wrap it clockwise).
-        let end_angle = clamp_sweep(start_angle, end_angle);
-        self.ctx
-            .arc_with_anticlockwise(
-                tcx,
-                tcy,
-                f64::from(radius),
-                f64::from(start_angle),
-                f64::from(end_angle),
-                end_angle < start_angle,
-            )
-            .map_err(js_err)?;
+        self.ctx.move_to(x, y);
+        self.trace_arc(cx, cy, radius, start_angle, end_angle)?;
         self.ctx.close_path();
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_fill_style_str(css);
+        self.set_fill(color);
         self.ctx.fill();
         Ok(())
     }
@@ -609,24 +769,9 @@ impl SdiVector for WasmBackend {
         if color.a == 0 || radius == 0 {
             return Ok(());
         }
-        let (tcx, tcy) = self.translate(cx, cy);
         self.ctx.begin_path();
-        // One turn at most, like the trait defaults, and a negative sweep
-        // runs anticlockwise (Canvas `arc` would wrap it clockwise).
-        let end_angle = clamp_sweep(start_angle, end_angle);
-        self.ctx
-            .arc_with_anticlockwise(
-                tcx,
-                tcy,
-                f64::from(radius),
-                f64::from(start_angle),
-                f64::from(end_angle),
-                end_angle < start_angle,
-            )
-            .map_err(js_err)?;
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_stroke_style_str(css);
-        self.ctx.set_line_width(f64::from(width.max(1)));
+        self.trace_arc(cx, cy, radius, start_angle, end_angle)?;
+        self.set_stroke(color, self.scale.len(f64::from(width.max(1))));
         self.ctx.stroke();
         Ok(())
     }
@@ -645,25 +790,17 @@ impl SdiVector for WasmBackend {
         if color.a == 0 {
             return Ok(());
         }
-        let (tx1, ty1) = self.translate(x1, y1);
-        let (tx2, ty2) = self.translate(x2, y2);
         // Canvas 2D has native dash support via setLineDash.
         let dash_array = js_sys::Array::new();
-        dash_array.push(&wasm_bindgen::JsValue::from(f64::from(dash)));
-        dash_array.push(&wasm_bindgen::JsValue::from(f64::from(gap)));
+        for len in [dash, gap] {
+            dash_array.push(&JsValue::from(self.scale.len(f64::from(len))));
+        }
         self.ctx.set_line_dash(&dash_array).map_err(js_err)?;
-        self.ctx.begin_path();
-        self.ctx.move_to(tx1, ty1);
-        self.ctx.line_to(tx2, ty2);
-        let css = cached_css_color(&mut self.color_cache, color);
-        self.ctx.set_stroke_style_str(css);
-        self.ctx.set_line_width(f64::from(width.max(1)));
-        self.ctx.stroke();
+        self.stroke_segment((x1, y1), (x2, y2), width, color, "butt");
         // Reset dash pattern.
         self.ctx
             .set_line_dash(&js_sys::Array::new())
-            .map_err(|e| OasisError::Backend(format!("{e:?}").into()))?;
-        Ok(())
+            .map_err(js_err)
     }
 }
 
@@ -682,7 +819,8 @@ impl SdiText for WasmBackend {
         bold: bool,
         italic: bool,
     ) -> Result<()> {
-        self.draw_text_impl(text, x, y, font_size, color, bold, italic)
+        self.queue_text(text, x, y, font_size, color, bold, italic)?;
+        self.flush_text()
     }
     // Line metrics: the `SdiText` defaults (the bitmap font's line box,
     // shared with the SDL and software backends).
@@ -727,9 +865,9 @@ impl SdiRenderTarget for WasmBackend {
                 format!("create_render_target: zero dimension ({w}x{h})").into(),
             ));
         }
-        let target_canvas = self.make_offscreen(w, h)?;
-        let target_ctx = get_2d_context(&target_canvas)?;
-        target_ctx.set_image_smoothing_enabled(false);
+        // As dense as the surface it will be drawn onto.
+        let (dw, dh) = self.scale.surface(w, h);
+        let (target_canvas, target_ctx) = make_canvas(dw, dh)?;
         let id = self.next_render_target_id;
         self.next_render_target_id += 1;
         self.render_targets.insert(
@@ -739,6 +877,7 @@ impl SdiRenderTarget for WasmBackend {
                 ctx: target_ctx,
                 width: w,
                 height: h,
+                scale: self.scale,
             },
         );
         Ok(RenderTargetId(id))
@@ -757,12 +896,15 @@ impl SdiRenderTarget for WasmBackend {
         let saved_ctx = std::mem::replace(&mut self.ctx, target.ctx);
         let saved_width = std::mem::replace(&mut self.width, target.width);
         let saved_height = std::mem::replace(&mut self.height, target.height);
+        let saved_scale = std::mem::replace(&mut self.scale, target.scale);
+        self.forget_context_state();
         self.render_target_bind_stack.push(SavedSurface {
             prev_id: self.current_render_target,
             canvas: saved_canvas,
             ctx: saved_ctx,
             width: saved_width,
             height: saved_height,
+            scale: saved_scale,
             clip: self.clip.bind(),
         });
         self.current_render_target = Some(id.0);
@@ -779,9 +921,12 @@ impl SdiRenderTarget for WasmBackend {
         let target_ctx = std::mem::replace(&mut self.ctx, saved.ctx);
         let target_w = std::mem::replace(&mut self.width, saved.width);
         let target_h = std::mem::replace(&mut self.height, saved.height);
+        let target_scale = std::mem::replace(&mut self.scale, saved.scale);
+        self.forget_context_state();
         // Leave no clip level on the target's context for its next bind,
         // and restore the parent's clip state.
-        self.clip.unbind(&target_ctx, saved.clip);
+        self.clip
+            .unbind(&ScaledContext::new(&target_ctx, target_scale), saved.clip);
         debug_assert!(
             self.current_render_target.is_some(),
             "unbind_render_target called without active target"
@@ -794,6 +939,7 @@ impl SdiRenderTarget for WasmBackend {
                     ctx: target_ctx,
                     width: target_w,
                     height: target_h,
+                    scale: target_scale,
                 },
             );
         }
@@ -850,20 +996,24 @@ impl SdiRenderTarget for WasmBackend {
         // A target a cross-origin TV frame was drawn into is tainted, and
         // `getImageData` throws `SecurityError`: read opaque black, as
         // `read_pixels` does, instead of failing the backdrop filter.
-        let image_data =
-            match target
-                .ctx
-                .get_image_data(0.0, 0.0, target.width as f64, target.height as f64)
-            {
-                Ok(data) => data,
-                Err(e) if is_security_error(&e) => {
-                    for px in dst.as_chunks_mut::<4>().0 {
-                        *px = [0, 0, 0, 255];
-                    }
-                    return Ok(());
-                },
-                Err(e) => return Err(js_err(e)),
-            };
+        let image_data = match virtual_pixels(
+            &target.canvas,
+            &target.ctx,
+            target.scale,
+            0.0,
+            0.0,
+            f64::from(target.width),
+            f64::from(target.height),
+        ) {
+            Ok(data) => data,
+            Err(e) if is_security_error(&e) => {
+                for px in dst.as_chunks_mut::<4>().0 {
+                    *px = [0, 0, 0, 255];
+                }
+                return Ok(());
+            },
+            Err(e) => return Err(js_err(e)),
+        };
         let data = image_data.data();
         if data.len() != expected {
             return Err(OasisError::Backend(
@@ -906,6 +1056,44 @@ impl SdiRenderTarget for WasmBackend {
 // ---------------------------------------------------------------------------
 
 impl WasmBackend {
+    /// The canvas holding texture `tex`.
+    pub(crate) fn texture_canvas(&self, tex: TextureId) -> Result<HtmlCanvasElement> {
+        self.textures
+            .get(&tex.0)
+            .map(|td| td.canvas.clone())
+            .ok_or_else(|| texture_not_found(tex))
+    }
+
+    /// A copy of a large fixed texture at `w` x `h` device pixels, from the
+    /// second draw at that size on: smoothing the wallpaper over the whole
+    /// screen for every frame is most of the cost of drawing it. `None`
+    /// when the texture should be drawn directly.
+    fn scaled_copy(&mut self, tex: TextureId, w: f64, h: f64) -> Option<HtmlCanvasElement> {
+        let td = self.textures.get_mut(&tex.0)?;
+        let src = (f64::from(td.canvas.width()), f64::from(td.canvas.height()));
+        if !td.fixed || w * h < MIN_SCALED_COPY_PIXELS || !Self::wants_smoothing(src, (w, h)) {
+            return None;
+        }
+        let size = (w as u32, h as u32);
+        match &mut td.scaled {
+            Some((sw, sh, copy)) if (*sw, *sh) == size => {
+                if copy.is_none() {
+                    let (canvas, ctx) = make_canvas(size.0, size.1).ok()?;
+                    ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
+                        &td.canvas, 0.0, 0.0, w, h,
+                    )
+                    .ok()?;
+                    *copy = Some(canvas);
+                }
+                copy.clone()
+            },
+            other => {
+                *other = Some((size.0, size.1, None));
+                None
+            },
+        }
+    }
+
     /// Register an existing offscreen `<canvas>` as a texture.
     ///
     /// The caller keeps a clone of the `HtmlCanvasElement` reference so it can
@@ -914,7 +1102,14 @@ impl WasmBackend {
     pub fn register_canvas_as_texture(&mut self, canvas: HtmlCanvasElement) -> TextureId {
         let id = self.next_texture_id;
         self.next_texture_id += 1;
-        self.textures.insert(id, TextureData { canvas });
+        self.textures.insert(
+            id,
+            TextureData {
+                canvas,
+                fixed: false,
+                scaled: None,
+            },
+        );
         TextureId(id)
     }
 
@@ -927,7 +1122,7 @@ impl WasmBackend {
         width: u32,
         height: u32,
     ) -> Result<(TextureId, HtmlCanvasElement)> {
-        let canvas = self.make_offscreen(width, height)?;
+        let (canvas, _) = make_canvas(width, height)?;
         let id = self.register_canvas_as_texture(canvas.clone());
         Ok((id, canvas))
     }
@@ -1001,95 +1196,6 @@ mod tests {
         cached_css_color(&mut cache, c1);
         cached_css_color(&mut cache, c2);
         assert_eq!(cache.len(), 2);
-    }
-
-    // -----------------------------------------------------------------------
-    // GlyphCacheKey
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn glyph_key_unique_for_different_chars() {
-        let c = Color::rgba(255, 255, 255, 255);
-        let k1 = GlyphCacheKey::new('A', 12, c, false, false);
-        let k2 = GlyphCacheKey::new('B', 12, c, false, false);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_unique_for_different_sizes() {
-        let c = Color::rgba(255, 255, 255, 255);
-        let k1 = GlyphCacheKey::new('A', 12, c, false, false);
-        let k2 = GlyphCacheKey::new('A', 16, c, false, false);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_unique_for_different_colors() {
-        let c1 = Color::rgba(255, 0, 0, 255);
-        let c2 = Color::rgba(0, 255, 0, 255);
-        let k1 = GlyphCacheKey::new('A', 12, c1, false, false);
-        let k2 = GlyphCacheKey::new('A', 12, c2, false, false);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_unique_for_bold_vs_normal() {
-        let c = Color::rgba(255, 255, 255, 255);
-        let k1 = GlyphCacheKey::new('A', 12, c, false, false);
-        let k2 = GlyphCacheKey::new('A', 12, c, true, false);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_unique_for_italic_vs_normal() {
-        let c = Color::rgba(255, 255, 255, 255);
-        let k1 = GlyphCacheKey::new('A', 12, c, false, false);
-        let k2 = GlyphCacheKey::new('A', 12, c, false, true);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_equal_for_same_params() {
-        let c = Color::rgba(128, 64, 32, 200);
-        let k1 = GlyphCacheKey::new('Z', 24, c, true, true);
-        let k2 = GlyphCacheKey::new('Z', 24, c, true, true);
-        assert_eq!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_unicode_char() {
-        let c = Color::rgba(255, 255, 255, 255);
-        // Unicode character should be packed into the 21-bit field.
-        let k = GlyphCacheKey::new('\u{1F600}', 12, c, false, false);
-        // Should not panic and should produce a valid key.
-        assert_ne!(k.0, 0);
-    }
-
-    #[test]
-    fn glyph_key_alpha_channel_distinction() {
-        // Colors that differ only in alpha should produce different keys.
-        let c1 = Color::rgba(128, 128, 128, 100);
-        let c2 = Color::rgba(128, 128, 128, 200);
-        let k1 = GlyphCacheKey::new('A', 12, c1, false, false);
-        let k2 = GlyphCacheKey::new('A', 12, c2, false, false);
-        assert_ne!(k1, k2);
-    }
-
-    #[test]
-    fn glyph_key_bold_italic_all_combinations() {
-        let c = Color::rgba(255, 255, 255, 255);
-        let keys: Vec<GlyphCacheKey> = vec![
-            GlyphCacheKey::new('X', 10, c, false, false),
-            GlyphCacheKey::new('X', 10, c, true, false),
-            GlyphCacheKey::new('X', 10, c, false, true),
-            GlyphCacheKey::new('X', 10, c, true, true),
-        ];
-        // All four combinations must produce distinct keys.
-        for i in 0..keys.len() {
-            for j in (i + 1)..keys.len() {
-                assert_ne!(keys[i], keys[j], "keys[{i}] == keys[{j}]");
-            }
-        }
     }
 
     // -----------------------------------------------------------------------

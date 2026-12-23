@@ -5,14 +5,15 @@ animated wallpapers. Each shader has two implementations:
 
 - A **Rust software renderer** (`software/`) that evaluates the shader math
   per pixel on the CPU. It is always compiled (there is no feature flag for
-  it) and it is **the implementation every shipping backend draws with**:
-  the SDL, WASM, UE5/FFI and PSP backends all use
-  `SoftwareShaderRenderer`. The optional `parallel` feature shades its rows
+  it) and it is **the reference every backend can draw with**: the SDL,
+  UE5/FFI and PSP backends use `SoftwareShaderRenderer`, the WASM backend
+  where the browser has no hardware WebGL2. The optional `parallel` feature shades its rows
   on a rayon pool (desktop only).
 - A **GLSL fragment shader** (`shaders/*.frag`), the GPU twin of each CPU
-  kernel, rendered via `glow` (OpenGL on desktop, WebGL2 in the browser)
-  behind the `gl-native` feature. No in-tree backend
-  instantiates `ShaderRenderer` today; it is kept for GPU hosts.
+  kernel. The WASM backend compiles these sources with WebGL2 itself
+  (`oasis-backend-wasm/src/shader_bridge.rs`). `ShaderRenderer`, behind the
+  `gl-native` feature, renders them via `glow`; no in-tree backend
+  instantiates it today, it is kept for GPU hosts.
 
 The CPU port is canonical (skins are tuned against it and the golden
 checksums pin it); the GLSL follows it. The two share:
@@ -127,7 +128,8 @@ multi-pass support today.
 1. Compute size at `RENDER_SCALE = 3` reduction.
 2. Loop pixel-by-pixel evaluating the per-shader math in Rust.
 3. Upscale nearest-neighbour to the target dimensions (`upscale` /
-   `upscale_nn` in `software/mod.rs`).
+   `upscale_nn` in `software/mod.rs`). `render_cells` skips this step and
+   returns the reduced picture, for hosts that scale images themselves.
 
 `golden_output_checksums` pins every kernel's output bit-for-bit. It runs
 only on x86_64 Linux (the CI container), where the goldens were captured:
