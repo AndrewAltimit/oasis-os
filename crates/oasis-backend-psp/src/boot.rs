@@ -1,6 +1,5 @@
 //! Boot splash screen rendering.
 
-use oasis_backend_psp::render::{FONT_ATLAS_H, FONT_ATLAS_W};
 use oasis_backend_psp::{Color, PspBackend, SCREEN_HEIGHT, SCREEN_WIDTH};
 use psp::gu_ext::SpriteBatch;
 
@@ -89,21 +88,12 @@ pub(crate) fn show_boot_screen(backend: &mut PspBackend, status: &str, progress:
     // SAFETY: Within an active GU display list; font atlas pointer is
     // valid and non-null (set during backend.init()).
     unsafe {
-        use psp::sys::{
-            self, MipmapLevel, TextureColorComponent, TextureEffect, TexturePixelFormat,
-        };
-        use std::ffi::c_void;
-        let uncached_atlas = psp::cache::UncachedPtr::from_cached_addr(backend.font_atlas())
-            .as_ptr() as *const c_void;
-        sys::sceGuTexMode(TexturePixelFormat::Psm8888, 0, 0, 0);
-        sys::sceGuTexImage(
-            MipmapLevel::None,
-            FONT_ATLAS_W as i32,
-            FONT_ATLAS_H as i32,
-            FONT_ATLAS_W as i32,
-            uncached_atlas,
+        use psp::sys;
+        backend.bind_font_atlas();
+        sys::sceGuTexFunc(
+            sys::TextureEffect::Modulate,
+            sys::TextureColorComponent::Rgba,
         );
-        sys::sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgba);
         sys::sceGuTexFlush();
         sys::sceGuTexSync();
         batch.flush();

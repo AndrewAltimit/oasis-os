@@ -277,7 +277,7 @@ impl BrowserWidget {
         if let Some(doc) = &self.document {
             self.styles =
                 css::cascade::style_tree(doc, &all_sheets, &self.cached_inline_styles, &ctx);
-            *self.js_styles.borrow_mut() = self.styles.clone();
+            self.share_styles_with_js(&self.styles);
             // Rebuild href_map (NodeId -> href) from the mutated DOM so
             // anchor fragment lookups see newly-inserted <a> elements.
             // Note: link_map (the Vec<LinkRegion> used by click hit-testing)

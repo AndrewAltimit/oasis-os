@@ -31,15 +31,7 @@ pub(crate) fn update_settings(
 ) {
     let mut buf = String::with_capacity(32);
     let accent = at.app.selected_text;
-    update_list_bg(
-        sdi,
-        &mut buf,
-        "settings_",
-        "THEME",
-        accent,
-        at,
-        Some("X = Apply, O = Back"),
-    );
+    update_list_bg(sdi, &mut buf, "settings_", "THEME", accent, at, None);
 
     let total = PspSkinPreset::ALL.len();
     let end = (scroll + LIST_ROWS).min(total);

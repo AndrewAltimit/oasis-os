@@ -25,6 +25,7 @@ impl BrowserWidget {
         } else {
             html_source
         };
+        self.release_page();
 
         // 1. Tokenize and build DOM, reusing the previous document's
         //    arena allocation when available to avoid reallocations.
@@ -205,11 +206,8 @@ impl BrowserWidget {
             None
         };
 
-        // Update shared computed styles for JS getComputedStyle().
         #[cfg(feature = "javascript")]
-        {
-            *self.js_styles.borrow_mut() = styles.clone();
-        }
+        self.share_styles_with_js(&styles);
 
         // 4b. Register CSS animations with the animation engine using
         //     the final styles (after any container-query restyle).
@@ -280,6 +278,22 @@ impl BrowserWidget {
         self.diag("[BR] load_html done");
     }
 
+    /// Free what the page on display takes (all but its DOM arena, which the
+    /// next document is built in), so that a small device never has to hold
+    /// two pages at once.
+    fn release_page(&mut self) {
+        self.layout_root = None;
+        self.styles = Vec::new();
+        self.display_list = crate::paint::display_list::DisplayList::new();
+        #[cfg(feature = "javascript")]
+        {
+            self.js_engine = None;
+            self.js_doc = None;
+            self.js_styles.replace(Vec::new());
+            self.canvas_states.borrow_mut().clear();
+        }
+    }
+
     /// Run the page's inline scripts against `doc` and keep the engine
     /// (and its shared document) for event dispatch; returns the
     /// document as the scripts left it.
@@ -290,10 +304,15 @@ impl BrowserWidget {
     #[cfg(feature = "javascript")]
     fn run_page_scripts(&mut self, doc: html::dom::Document, url: &str) -> html::dom::Document {
         self.console_output.clear();
-        // Drop any previously retained engine before loading a new page.
-        self.js_engine = None;
-        self.js_doc = None;
         let (scripts, deferred) = Self::collect_scripts(&doc, &self.csp);
+        // Nothing to run: spare the page the engine, and the copies of the
+        // document and its styles that scripts work on. (The PSP cannot
+        // hold a long page three times.)
+        if scripts.is_empty() && deferred.is_empty() && !js_dom::has_script_hooks(&doc) {
+            self.deferred_scripts.clear();
+            self.js_dom_dirty.set(false);
+            return doc;
+        }
         // Deferred scripts run after parsing: under the full policy.
         self.deferred_scripts = deferred.into_iter().map(|(_, text)| text).collect();
         // Each script runs under the policies of the metas before it.

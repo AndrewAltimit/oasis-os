@@ -146,8 +146,9 @@ pub fn take_pending_browse() -> Option<String> {
     guard.take()
 }
 
-/// Request a browser navigation from the TCP server thread.
-fn request_browse(url: &str) {
+/// Request a browser navigation (from the TCP server thread or an autorun
+/// script). `ms0:/` paths load a page from the Memory Stick.
+pub fn request_browse(url: &str) {
     let mut guard = PENDING_BROWSE.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(url.to_string());
 }
@@ -553,6 +554,8 @@ fn kiosk_name(id: u8) -> &'static str {
         5 => "browser",
         6 => "radio",
         7 => "tv_guide",
+        8 => "settings",
+        9 => "games",
         _ => "unknown",
     }
 }

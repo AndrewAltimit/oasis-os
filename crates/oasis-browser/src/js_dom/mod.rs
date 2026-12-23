@@ -262,6 +262,24 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
     out
 }
 
+/// Whether a page without scripts still needs an engine: for an inline event
+/// handler attribute, or for the site-compat shims.
+pub fn has_script_hooks(doc: &Document) -> bool {
+    active_elements(doc).into_iter().any(|id| {
+        let NodeKind::Element(elem) = &doc.nodes[id].kind else {
+            return false;
+        };
+        INLINE_HANDLERS
+            .iter()
+            .any(|(attr, _)| elem.get_attribute(attr).is_some())
+            || elem.get_attribute("class").is_some_and(|classes| {
+                classes
+                    .split_ascii_whitespace()
+                    .any(|c| compat_shims::WIRED_CLASSES.contains(&c))
+            })
+    })
+}
+
 /// Walk the DOM and register inline event handler attributes
 /// (e.g. `onclick="..."`) as `addEventListener` calls on the JS side.
 ///

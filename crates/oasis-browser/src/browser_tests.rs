@@ -707,6 +707,22 @@ fn paint_chrome_normal_mode_shows_url() {
     );
 }
 
+#[test]
+fn chrome_labels_fit_a_low_url_bar() {
+    let vfs = test_vfs();
+    let mut browser = make_browser();
+    browser.set_window(0, 0, 480, 272);
+    browser.navigate_vfs("vfs://sites/home/index.html", &vfs);
+    for (bar, font) in [(28, 14), (14, 8)] {
+        browser.config.url_bar_height = bar;
+        let mut backend = oasis_test_backend::RecordingBackend::new(480, 272);
+        browser.paint_chrome(&mut backend).unwrap();
+        let sizes: Vec<u16> = backend.text_positions().iter().map(|t| t.3).collect();
+        // Back, forward, URL, bookmark, home.
+        assert_eq!(sizes, [font; 5], "{bar} px bar");
+    }
+}
+
 // ===============================================================
 // Extended test fixtures
 // ===============================================================
@@ -3459,6 +3475,26 @@ fn js_budget_comes_from_browser_config() {
     assert!(start.elapsed() < std::time::Duration::from_millis(2_000));
     let engine = browser.js_engine.as_ref().expect("javascript engine");
     assert_eq!(engine.max_exec_ms(), 80);
+}
+
+#[cfg(feature = "javascript")]
+#[test]
+fn pages_without_scripts_get_no_js_engine_or_style_copy() {
+    let mut browser = make_browser();
+    browser.set_window(0, 0, 480, 272);
+    let mut load = |body: &str| {
+        browser.load_html(&format!("<html><body>{body}</body></html>"), "test://js");
+        (
+            browser.js_engine.is_some(),
+            !browser.js_styles.borrow().is_empty(),
+        )
+    };
+    assert_eq!(load("<p onclick=\"go()\">x</p>"), (true, true));
+    assert_eq!(load("<p>x</p>"), (false, false));
+    assert_eq!(load("<p>x</p><script>1</script>"), (true, true));
+    assert_eq!(load("<p>x</p><script defer>1</script>"), (true, true));
+    // Never fetched, so there is nothing to run.
+    assert_eq!(load("<script src=\"a.js\"></script>"), (false, false));
 }
 
 #[cfg(feature = "javascript")]

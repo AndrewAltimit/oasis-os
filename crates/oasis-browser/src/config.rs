@@ -213,6 +213,12 @@ impl BrowserConfig {
         self.features.max_cache_mb * 1024 * 1024
     }
 
+    /// Font size of the URL bar and its buttons: 14 px where the bar has room
+    /// for it, the caret and a border, else the font's own 8 px (the PSP).
+    pub fn chrome_font_size(&self) -> u16 {
+        if self.url_bar_height >= 20 { 14 } else { 8 }
+    }
+
     /// Content area height (viewport minus chrome).
     pub fn content_height(&self, window_height: u32) -> u32 {
         window_height

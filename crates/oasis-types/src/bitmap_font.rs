@@ -398,6 +398,9 @@ static EXTENDED_GLYPHS: &[(u32, [u8; 8])] = &[
     (0x2717, [0x00, 0x42, 0x24, 0x18, 0x24, 0x42, 0x00, 0x00]), // ✗ ballot X
 ];
 
+/// Drawn for characters without a glyph: an empty box.
+static FALLBACK: [u8; 8] = [0x7E, 0x42, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x00];
+
 /// Number of extended glyphs.
 const EXTENDED_COUNT: usize = EXTENDED_GLYPHS.len();
 
@@ -420,6 +423,31 @@ fn extended_glyph(code: u32) -> Option<&'static [u8; 8]> {
     None
 }
 
+/// Cells a texture atlas of the whole font needs: every glyph, then the box
+/// drawn for characters without one.
+pub const ATLAS_CELLS: usize = FONT_DATA.len() + EXTENDED_COUNT + 1;
+
+/// The atlas cell of `ch`; the last one if the font has no glyph for it.
+pub fn atlas_cell(ch: char) -> usize {
+    let code = ch as u32;
+    if code >= FIRST_CHAR as u32 && code <= LAST_CHAR as u32 {
+        return (code - FIRST_CHAR as u32) as usize;
+    }
+    match EXTENDED_GLYPHS.binary_search_by_key(&code, |(cp, _)| *cp) {
+        Ok(i) => FONT_DATA.len() + i,
+        Err(_) => ATLAS_CELLS - 1,
+    }
+}
+
+/// The bitmap that belongs in atlas cell `cell` (see [`atlas_cell`]).
+pub fn atlas_glyph(cell: usize) -> &'static [u8; 8] {
+    FONT_DATA
+        .iter()
+        .chain(EXTENDED_GLYPHS.iter().map(|(_, bits)| bits))
+        .nth(cell)
+        .unwrap_or(&FALLBACK)
+}
+
 /// Returns `true` if the bitmap font has a glyph for `ch`.
 pub fn has_glyph(ch: char) -> bool {
     let code = ch as u32;
@@ -439,8 +467,6 @@ pub fn glyph(ch: char) -> &'static [u8; 8] {
     if let Some(g) = extended_glyph(code) {
         return g;
     }
-    // Fallback: outlined tofu box (empty rectangle).
-    static FALLBACK: [u8; 8] = [0x7E, 0x42, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x00];
     &FALLBACK
 }
 
@@ -691,6 +717,22 @@ pub fn is_smooth_triangle(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn atlas_cells_hold_the_glyphs_of_their_chars() {
+        let mut seen = [false; ATLAS_CELLS];
+        for ch in ('\u{0}'..='\u{FFFF}').filter(|&c| has_glyph(c)) {
+            let cell = atlas_cell(ch);
+            assert_eq!(atlas_glyph(cell), glyph(ch), "{ch:?}");
+            assert!(!seen[cell], "{ch:?} shares a cell");
+            seen[cell] = true;
+        }
+        let fallback = atlas_cell('\u{4E00}');
+        assert_eq!(fallback, ATLAS_CELLS - 1);
+        assert_eq!(atlas_glyph(fallback), glyph('\u{4E00}'));
+        assert!(!seen[fallback]);
+        assert!(seen[..fallback].iter().all(|&s| s), "no unused cells");
+    }
+
     #[test]
     fn bitmap_line_metrics() {
         use super::{bitmap_ascent, bitmap_line_height};

@@ -12,8 +12,8 @@ use oasis_core::dashboard::DashboardState;
 use oasis_core::skin::SkinFeatures;
 
 use crate::app_states::{
-    BrowserState, FileManagerState, MusicPlayerState, PhotoViewerState, RadioState, SettingsState,
-    TvGuideState,
+    BrowserState, FileManagerState, GamesState, MusicPlayerState, PhotoViewerState, RadioState,
+    SettingsState, TvGuideState,
 };
 use crate::commands;
 use crate::desktop;
@@ -45,6 +45,7 @@ pub(super) fn dispatch_dashboard_confirm(
     radio: &mut RadioState,
     tv: &mut TvGuideState,
     settings: &mut SettingsState,
+    games: &mut GamesState,
     current_preset: &skins::PspSkinPreset,
     backend: &mut PspBackend,
     dbg_log: &dyn Fn(&str),
@@ -155,6 +156,11 @@ pub(super) fn dispatch_dashboard_confirm(
             desktop::open_app_window(wm, sdi, "tvguide", "TV Guide", true);
             *kiosk_app = KioskApp::TvGuide;
         },
+        "Games" => {
+            games.open();
+            desktop::open_app_window(wm, sdi, "games", "Games", true);
+            *kiosk_app = KioskApp::Games;
+        },
         _ => {
             // Apps without a kiosk view: open as regular windowed app.
             if let Some(app) = APPS.iter().find(|a| a.title == title) {
@@ -258,9 +264,8 @@ pub(super) fn dispatch_terminal_confirm(
             )
         },
         _ if cmd.trim().starts_with("play ") => {
-            let path = cmd.trim().strip_prefix("play ").unwrap().trim();
-            audio.send(AudioCmd::LoadAndPlay(path.to_string()));
-            mp.file_name = path.to_string();
+            let path = cmd.trim().trim_start_matches("play ").trim();
+            mp.play_path(path, audio);
             (vec![format!("Playing: {}", path)], false)
         },
         "pause" => {
@@ -288,8 +293,12 @@ pub(super) fn dispatch_terminal_confirm(
             (out, false)
         },
         _ if cmd.trim().starts_with("skin ") => {
-            let key = cmd.trim().strip_prefix("skin ").unwrap().trim();
-            let preset = skins::PspSkinPreset::from_key(key);
+            let key = cmd.trim().trim_start_matches("skin ").trim();
+            let Some(preset) = skins::PspSkinPreset::from_key(key) else {
+                term.lines
+                    .push(format!("No skin '{key}'. 'skin' lists them."));
+                return;
+            };
             if skins::apply_skin_preset(
                 preset,
                 current_preset,

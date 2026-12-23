@@ -32,8 +32,12 @@ pub(crate) fn update_radio(
     for row in 0..visible {
         let i = scroll + row;
         let station = &RADIO_STATIONS[i];
-        let br_str = format!("{}k", station.bitrate);
-        let br_x = 480 - (br_str.len() as i32 * CHAR_W) - 4;
+        // Archive collections have no fixed bitrate.
+        let br_str = match station.bitrate {
+            0 => String::new(),
+            kbps => format!("{kbps}k"),
+        };
+        let br_x = 480 - text_width(&br_str) - 4;
         update_list_row(
             sdi,
             &mut buf,

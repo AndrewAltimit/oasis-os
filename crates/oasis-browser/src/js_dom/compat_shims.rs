@@ -19,6 +19,11 @@ pub(crate) fn install_site_compat_shims(engine: &oasis_js::JsEngine) {
     let _ = engine.eval(COMPAT_SHIMS_JS);
 }
 
+/// Classes of the elements the shims attach listeners to by themselves, in
+/// pages with no script or handler of their own (`compat_shims.js`: the
+/// selectors of its `wire*` functions).
+pub(crate) const WIRED_CLASSES: &[&str] = &["midcol", "thing", "tabmenu"];
+
 /// JavaScript source of the site-compat shims (see
 /// [`install_site_compat_shims`]).
 const COMPAT_SHIMS_JS: &str = include_str!("compat_shims.js");

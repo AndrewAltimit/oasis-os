@@ -60,6 +60,17 @@ impl BrowserWidget {
         (immediate, deferred)
     }
 
+    /// Give the page's scripts a copy of the computed styles, for
+    /// `getComputedStyle()`. Without scripts there is nobody to read it.
+    #[cfg(feature = "javascript")]
+    pub(crate) fn share_styles_with_js(&self, styles: &[Option<css::values::ComputedStyle>]) {
+        let mut shared = self.js_styles.borrow_mut();
+        *shared = match self.js_engine {
+            Some(_) => styles.to_vec(),
+            None => Vec::new(),
+        };
+    }
+
     /// Returns `true` if the script `type` attribute indicates JavaScript
     /// (or is absent/empty, which defaults to JS per the HTML spec).
     #[cfg(feature = "javascript")]

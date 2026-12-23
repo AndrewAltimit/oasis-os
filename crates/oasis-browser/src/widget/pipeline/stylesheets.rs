@@ -456,9 +456,7 @@ impl BrowserWidget {
         self.pending_external_css_apply = true;
         self.apply_external_stylesheets_if_pending();
         #[cfg(feature = "javascript")]
-        {
-            *self.js_styles.borrow_mut() = self.styles.clone();
-        }
+        self.share_styles_with_js(&self.styles);
     }
 
     /// Interleave cached inline `<style>` sheets and fetched external

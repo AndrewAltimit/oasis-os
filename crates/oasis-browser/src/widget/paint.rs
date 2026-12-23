@@ -486,10 +486,8 @@ impl BrowserWidget {
         let themed = self.config.use_themed_chrome;
         let r: u16 = 4; // Chrome element border radius.
 
-        // Font size for chrome labels. 14 fits comfortably in the 28-px
-        // bar and is tall enough that the caret/selection don't clip.
-        const LABEL_FS: u16 = 14;
-        let label_h = LABEL_FS as i32;
+        let label_fs = self.config.chrome_font_size();
+        let label_h = i32::from(label_fs);
 
         // Vertical center for label baselines inside the chrome bar.
         let label_y = self.window_y + (h as i32 - label_h) / 2;
@@ -537,7 +535,7 @@ impl BrowserWidget {
             } else {
                 backend.fill_rect(x, self.window_y, bw, h, fill)?;
             }
-            let label_w = bitmap_measure_text(label, LABEL_FS) as i32;
+            let label_w = bitmap_measure_text(label, label_fs) as i32;
             let tx = x + (bw as i32 - label_w) / 2;
             let text_color = if enabled {
                 self.config.chrome_text
@@ -551,7 +549,7 @@ impl BrowserWidget {
                     110,
                 )
             };
-            backend.draw_text(label, tx, label_y, LABEL_FS, text_color)?;
+            backend.draw_text(label, tx, label_y, label_fs, text_color)?;
             Ok(())
         };
 
@@ -602,12 +600,12 @@ impl BrowserWidget {
         if self.focus == Focus::UrlBar {
             // Truncate the buffer to fit the visible bar, preserving
             // UTF-8 boundaries.
-            let display = truncate_to_pixels(&self.url_input, LABEL_FS, text_max_w);
+            let display = truncate_to_pixels(&self.url_input, label_fs, text_max_w);
 
             // Selection highlight (behind the text).
             if let Some((lo, hi)) = self.url_selection_range() {
-                let lo_px = bitmap_measure_text(&self.url_input[..lo], LABEL_FS) as i32;
-                let hi_px = bitmap_measure_text(&self.url_input[..hi], LABEL_FS) as i32;
+                let lo_px = bitmap_measure_text(&self.url_input[..lo], label_fs) as i32;
+                let hi_px = bitmap_measure_text(&self.url_input[..hi], label_fs) as i32;
                 let sel_x = (text_x + lo_px).max(text_x);
                 let sel_end = (text_x + hi_px).min(url_x + url_w as i32 - 4);
                 let sel_w = (sel_end - sel_x).max(0);
@@ -622,12 +620,11 @@ impl BrowserWidget {
                 }
             }
 
-            backend.draw_text(display, text_x, label_y, LABEL_FS, self.config.url_bar_text)?;
+            backend.draw_text(display, text_x, label_y, label_fs, self.config.url_bar_text)?;
 
-            // Caret: 2-px wide vertical bar so it's actually visible at
-            // 14-px font height.
+            // Caret: a 2-px wide vertical bar, to be visible.
             let cursor_px =
-                bitmap_measure_text(&self.url_input[..self.url_cursor], LABEL_FS) as i32;
+                bitmap_measure_text(&self.url_input[..self.url_cursor], label_fs) as i32;
             let caret_x = text_x + cursor_px;
             if caret_x < url_x + url_w as i32 - 4 {
                 backend.fill_rect(
@@ -640,12 +637,12 @@ impl BrowserWidget {
             }
         } else {
             let url_text = self.nav.current_url().unwrap_or("about:blank");
-            let display_url = truncate_to_pixels(url_text, LABEL_FS, text_max_w);
+            let display_url = truncate_to_pixels(url_text, label_fs, text_max_w);
             backend.draw_text(
                 display_url,
                 text_x,
                 label_y,
-                LABEL_FS,
+                label_fs,
                 self.config.url_bar_text,
             )?;
         }
