@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 37508,
-   "files": 70,
+   "loc": 37721,
+   "files": 71,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -297,8 +297,8 @@
     "skin-ttf",
     "tls-rustls"
    ],
-   "loc": 30480,
-   "files": 80,
+   "loc": 30979,
+   "files": 81,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -877,8 +877,8 @@
     "web-fonts",
     "webp"
    ],
-   "loc": 73550,
-   "files": 124,
+   "loc": 74535,
+   "files": 128,
    "deps": [
     {
      "name": "oasis-css",
@@ -941,7 +941,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12020,
+   "loc": 12028,
    "files": 22,
    "deps": []
   },
@@ -961,8 +961,8 @@
     "scripting",
     "web-fonts"
    ],
-   "loc": 32935,
-   "files": 48,
+   "loc": 33019,
+   "files": 49,
    "deps": [
     {
      "name": "oasis-html",
@@ -1035,8 +1035,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 23619,
-   "files": 70,
+   "loc": 29866,
+   "files": 80,
    "deps": [
     {
      "name": "oasis-net",
@@ -1075,8 +1075,8 @@
     "h264",
     "symphonia"
    ],
-   "loc": 7847,
-   "files": 26,
+   "loc": 7974,
+   "files": 27,
    "deps": []
   },
   {
@@ -1091,7 +1091,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 9329,
+   "loc": 9335,
    "files": 27,
    "deps": [
     {
@@ -1120,7 +1120,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3017,
+   "loc": 3009,
    "files": 10,
    "deps": [
     {
@@ -1319,8 +1319,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4535,
-   "files": 8,
+   "loc": 4635,
+   "files": 9,
    "deps": [
     {
      "name": "oasis-types",
@@ -1364,7 +1364,7 @@
     "tls-rustls",
     "vfs"
    ],
-   "loc": 7377,
+   "loc": 7469,
    "files": 16,
    "deps": [
     {
@@ -1438,7 +1438,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 13204,
+   "loc": 13246,
    "files": 41,
    "deps": []
   },
@@ -1529,8 +1529,8 @@
    "features": [
     "wasm-youtube"
    ],
-   "loc": 12204,
-   "files": 31,
+   "loc": 12397,
+   "files": 32,
    "deps": [
     {
      "name": "oasis-apps",
@@ -1625,9 +1625,13 @@
     "kernel-mode",
     "kernel-volatile"
    ],
-   "loc": 21868,
-   "files": 69,
+   "loc": 22013,
+   "files": 70,
    "deps": [
+    {
+     "name": "oasis-app-games",
+     "kind": "normal"
+    },
     {
      "name": "oasis-app-tv-guide",
      "kind": "normal"
@@ -1690,7 +1694,7 @@
     "oasis-recovery-psp"
    ],
    "features": [],
-   "loc": 660,
+   "loc": 671,
    "files": 2,
    "deps": [
     {

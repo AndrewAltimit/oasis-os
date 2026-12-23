@@ -139,7 +139,14 @@ pub(super) fn receive_deploy(cfd: i32, size: u32, leftover: &[u8], expected_crc:
     // Rename temp -> final (atomic-ish on FAT).
     io_remove(EBOOT_PATH);
     // SAFETY: both paths are NUL-terminated byte strings.
-    unsafe { psp::sys::sceIoRename(EBOOT_TEMP_PATH.as_ptr(), EBOOT_PATH.as_ptr()) };
+    let ret = unsafe { psp::sys::sceIoRename(EBOOT_TEMP_PATH.as_ptr(), EBOOT_PATH.as_ptr()) };
+    if ret < 0 {
+        // The upload is intact under the temp name; say so instead of "ok",
+        // because without a file at EBOOT_PATH the shell will not start.
+        log_msg(&format!("[CMD] deploy: rename failed ({ret:#x})"));
+        send_response(cfd, b"err: rename failed, upload kept as EBOOT.PBP.tmp\n");
+        return;
+    }
     log_msg("[CMD] deploy: OK");
     send_response(cfd, format!("ok {crc:08x}\n").as_bytes());
 }

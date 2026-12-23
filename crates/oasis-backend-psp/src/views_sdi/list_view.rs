@@ -88,7 +88,7 @@ pub(crate) fn update_list_bg(
             } else {
                 sub.to_string()
             };
-            obj.x = 4 + (title.len() as i32 + 2) * CHAR_W;
+            obj.x = 4 + text_width(title) + 12;
             obj.y = CONTENT_TOP as i32 + 2;
             set_text(&mut obj.text, &display);
             obj.font_size = 8;

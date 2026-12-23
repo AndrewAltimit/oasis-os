@@ -1,7 +1,6 @@
-//! Font rendering: system TrueType fonts (via `psp::font`) with 8x8 bitmap
-//! fallback.
+//! The PSP's system TrueType font (via `psp::font`), for dashboard labels.
 //!
-//! The bitmap fallback is the shared 8x8 table in
+//! All other text uses the shared 8x8 bitmap font in
 //! `oasis_core::bitmap_font` (`oasis-types`); `render.rs` builds its glyph
 //! atlas from it.
 //!
@@ -27,6 +26,9 @@ pub struct SystemFont {
     renderer: Option<FontRenderer<'static>>,
     _font: Pin<Box<Font>>,
     _fontlib: FontLib,
+    /// Advances of the printable ASCII characters: asking the firmware takes
+    /// a call per character, too slow for measuring labels every frame.
+    ascii_advances: [f32; 95],
 }
 
 impl SystemFont {
@@ -48,8 +50,13 @@ impl SystemFont {
         // reference remains valid for the entire lifetime of `renderer`.
         let font_ref: &'static Font = unsafe { &*(font.as_ref().get_ref() as *const Font) };
         let renderer = FontRenderer::new(font_ref, atlas_vram, 12.0);
+        let ascii_advances = std::array::from_fn(|i| {
+            let ch = (b' ' + i as u8) as char;
+            renderer.measure_text(ch.encode_utf8(&mut [0; 4]))
+        });
 
         Some(Self {
+            ascii_advances,
             renderer: Some(renderer),
             _font: font,
             _fontlib: fontlib,
@@ -65,12 +72,17 @@ impl SystemFont {
 
     /// Measure the width of a text string in pixels.
     pub fn measure_text(&self, text: &str) -> f32 {
-        self.renderer.as_ref().map_or(0.0, |r| r.measure_text(text))
-    }
-
-    /// Get the line height in pixels.
-    pub fn line_height(&self) -> f32 {
-        self.renderer.as_ref().map_or(12.0, |r| r.line_height())
+        let advance = |ch: char| {
+            let cached = (ch as usize)
+                .checked_sub(0x20)
+                .and_then(|i| self.ascii_advances.get(i));
+            match (cached, &self.renderer) {
+                (Some(&advance), _) => advance,
+                (None, Some(r)) => r.measure_text(ch.encode_utf8(&mut [0; 4])),
+                (None, None) => 0.0,
+            }
+        };
+        text.chars().map(advance).sum()
     }
 
     /// Submit all queued glyph sprites to the GU.

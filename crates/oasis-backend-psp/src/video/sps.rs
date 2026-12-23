@@ -60,6 +60,9 @@ pub(super) fn parse_sps_info(sps: &[u8]) -> Option<SpsInfo> {
                     for _ in 0..size {
                         if next_scale != 0 {
                             let delta = reader.read_se()?;
+                            if !(-128..=127).contains(&delta) {
+                                return None; // outside the standard's range
+                            }
                             next_scale = (last_scale + delta + 256) % 256;
                         }
                         last_scale = if next_scale == 0 {

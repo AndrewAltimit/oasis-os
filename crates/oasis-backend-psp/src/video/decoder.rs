@@ -94,7 +94,8 @@ impl NalDecoder {
             .as_ref()
             .map_or((480, 272), |i| (i.width, i.height));
         let max_ref_frames = sps_info.as_ref().map_or(4, |i| i.max_ref_frames);
-        let dpb_total = (width * height * 3 / 2) as usize * (max_ref_frames as usize + 1);
+        let dpb_total = ((width * height * 3 / 2) as usize)
+            .saturating_mul((max_ref_frames as usize).saturating_add(1));
         vlog(&format!(
             "[VIDEO] NAL: {width}x{height} refs={max_ref_frames} \
              dpb={dpb_total}B (2MB workspace={})",

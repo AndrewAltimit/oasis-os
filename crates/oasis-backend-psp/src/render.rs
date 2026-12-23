@@ -11,6 +11,7 @@ use psp::sys::{
 };
 
 use oasis_core::backend::Color;
+use oasis_core::bitmap_font;
 
 use crate::gu_mem::{self, coord};
 use crate::{PspBackend, SCREEN_WIDTH};
@@ -45,9 +46,16 @@ pub(crate) const TEXTURED_COLOR_VTYPE: VertexType = VertexType::from_bits_trunca
 
 /// Font atlas dimensions.
 pub const FONT_ATLAS_W: u32 = 128;
-pub const FONT_ATLAS_H: u32 = 64;
+pub const FONT_ATLAS_H: u32 = 256;
+/// Bytes per atlas pixel (`Psm5551`: glyphs are either ink or nothing).
+pub const FONT_ATLAS_BPP: u32 = 2;
 /// Glyphs per row in the atlas.
 const ATLAS_COLS: u32 = 16;
+
+// Every glyph, plus the white texel in the last cell.
+const _: () = assert!(
+    bitmap_font::ATLAS_CELLS < (ATLAS_COLS * FONT_ATLAS_H / bitmap_font::GLYPH_HEIGHT) as usize
+);
 
 /// Fully opaque white, as a `0xAABBGGRR` color (used for untinted texture
 /// sampling).
@@ -58,61 +66,71 @@ const COLOR_WHITE_ABGR: u32 = 0xFFFF_FFFF;
 // ---------------------------------------------------------------------------
 
 impl PspBackend {
-    /// Build the 128x64 font atlas in a RAM buffer.
-    ///
-    /// 16 glyphs per row, 6 rows (95 glyphs for ASCII 32-126).
-    /// Each glyph is 8x8. White where bit is set, transparent elsewhere.
+    /// Build the font atlas in a RAM buffer: the whole bitmap font, 16 glyphs
+    /// per row in 8x8 cells ([`bitmap_font::atlas_cell`]).
     ///
     /// # Safety
     ///
     /// `buf` must point to a valid, 16-byte-aligned allocation of at least
-    /// `FONT_ATLAS_W * FONT_ATLAS_H * 4` bytes.
+    /// `FONT_ATLAS_W * FONT_ATLAS_H * FONT_ATLAS_BPP` bytes.
     pub(crate) unsafe fn build_font_atlas(&self, buf: *mut u8) {
-        let pixels = buf as *mut u32;
-        let stride = FONT_ATLAS_W;
+        const INK: u16 = 0xFFFF;
         let total = (FONT_ATLAS_W * FONT_ATLAS_H) as usize;
+        // SAFETY: `buf` is an aligned allocation of `total` u16s (caller
+        // contract), zeroed before the slice is made.
+        let pixels = unsafe {
+            ptr::write_bytes(buf, 0, total * FONT_ATLAS_BPP as usize);
+            std::slice::from_raw_parts_mut(buf.cast::<u16>(), total)
+        };
 
-        // Zero the entire atlas first (deliberately a manual loop rather
-        // than `write_bytes`).
-        for i in 0..total {
-            // SAFETY: i < total, the atlas size in u32s (caller contract).
-            unsafe { pixels.add(i).write(0u32) };
-        }
+        // A solid white texel in the bottom-right corner. Used by
+        // fill_rect_inner to draw colored rectangles without toggling
+        // Texture2D state (white texel * vertex color = fill color).
+        pixels[total - 1] = INK;
 
-        // Write a solid white pixel at the bottom-right corner of the atlas.
-        // Used by fill_rect_inner to draw colored rectangles without toggling
-        // Texture2D state (sample white texel * vertex color = fill color).
-        let white_offset = ((FONT_ATLAS_H - 1) * stride + (FONT_ATLAS_W - 1)) as usize;
-        // SAFETY: the last pixel of the atlas.
-        unsafe { pixels.add(white_offset).write(COLOR_WHITE_ABGR) };
-
-        for idx in 0u32..95 {
-            let col = idx % ATLAS_COLS;
-            let row = idx / ATLAS_COLS;
-            let glyph_data = oasis_core::bitmap_font::glyph((idx + 32) as u8 as char);
-
-            for gy in 0..8u32 {
-                let bits = glyph_data[gy as usize];
-                for gx in 0..8u32 {
+        for cell in 0..bitmap_font::ATLAS_CELLS {
+            let origin = cell / ATLAS_COLS as usize * 8 * FONT_ATLAS_W as usize
+                + cell % ATLAS_COLS as usize * 8;
+            for (gy, bits) in bitmap_font::atlas_glyph(cell).iter().enumerate() {
+                for gx in 0..8 {
                     if bits & (0x80 >> gx) != 0 {
-                        let px = col * 8 + gx;
-                        let py = row * 8 + gy;
-                        let offset = (py * stride + px) as usize;
-                        // SAFETY: 95 glyphs in 16 columns x 6 rows of 8x8
-                        // cells fit inside the 128x64 atlas.
-                        unsafe { pixels.add(offset).write(COLOR_WHITE_ABGR) };
+                        pixels[origin + gy * FONT_ATLAS_W as usize + gx] = INK;
                     }
                 }
             }
         }
 
         // The GE samples the atlas through the uncached mirror, so the
-        // writes above must reach RAM (the white texel, written early, may
-        // otherwise still sit in the data cache).
-        // SAFETY: `buf` is the atlas allocation of `total` u32s (caller
-        // contract).
+        // writes above must reach RAM.
+        // SAFETY: `buf` is the atlas allocation (caller contract).
         unsafe {
-            psp::cache::dcache_writeback_range(buf as *const c_void, (total * 4) as u32);
+            psp::cache::dcache_writeback_range(buf as *const c_void, total as u32 * FONT_ATLAS_BPP);
+        }
+    }
+
+    /// Make the font atlas the current texture (if there is one).
+    ///
+    /// # Safety
+    ///
+    /// Call within an open display list.
+    pub unsafe fn bind_font_atlas(&self) {
+        if self.font_atlas_ptr.is_null() {
+            return;
+        }
+        // SAFETY: the atlas is a live RAM allocation of the size given here,
+        // read by the GE through the uncached mirror; the display list is
+        // open (caller contract).
+        unsafe {
+            let uncached_atlas = psp::cache::UncachedPtr::from_cached_addr(self.font_atlas_ptr)
+                .as_ptr() as *const c_void;
+            sys::sceGuTexMode(TexturePixelFormat::Psm5551, 0, 0, 0);
+            sys::sceGuTexImage(
+                MipmapLevel::None,
+                FONT_ATLAS_W as i32,
+                FONT_ATLAS_H as i32,
+                FONT_ATLAS_W as i32,
+                uncached_atlas,
+            );
         }
     }
 
@@ -131,6 +149,9 @@ impl PspBackend {
     /// Uses a 1x1 white texel instead of toggling Texture2D state, avoiding
     /// expensive GE state changes on every call.
     pub fn fill_rect_inner(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color) {
+        if self.font_atlas_ptr.is_null() {
+            return;
+        }
         // SAFETY: gu_mem::alloc returns display-list memory for 2 vertices,
         // valid until the GE has run the frame. We write exactly 2 TexturedColorVertex
         // structs, sampling the solid white texel at the bottom-right corner
@@ -142,22 +163,7 @@ impl PspBackend {
             };
 
             // Bind the font atlas; the white texel is at the bottom-right corner.
-            // Validate that the atlas pointer is in cached KSEG0 range before
-            // converting to uncached KSEG1 (ORing with 0x4000_0000).
-            debug_assert!(
-                !self.font_atlas_ptr.is_null(),
-                "font_atlas_ptr must be initialized before rendering"
-            );
-            let uncached_atlas = psp::cache::UncachedPtr::from_cached_addr(self.font_atlas_ptr)
-                .as_ptr() as *const c_void;
-            sys::sceGuTexMode(TexturePixelFormat::Psm8888, 0, 0, 0);
-            sys::sceGuTexImage(
-                MipmapLevel::None,
-                FONT_ATLAS_W as i32,
-                FONT_ATLAS_H as i32,
-                FONT_ATLAS_W as i32,
-                uncached_atlas,
-            );
+            self.bind_font_atlas();
 
             let abgr = color.to_abgr();
             let white_u = (FONT_ATLAS_W - 1) as i16;
@@ -198,33 +204,53 @@ impl PspBackend {
         }
     }
 
-    /// Draw text using system TrueType fonts (if available) or the 8x8
-    /// bitmap font as fallback.
+    /// Draw text in the 8x8 bitmap font.
+    ///
+    /// This is the font every layout is computed with (`measure_text`, the
+    /// SDI bars, the browser), so all of `SdiCore::draw_text` goes through
+    /// it. The 12 px system font is for [`Self::draw_label`] only.
     pub fn draw_text_inner(&mut self, text: &str, x: i32, y: i32, font_size: u16, color: Color) {
+        if !text.is_empty() {
+            self.draw_text_bitmap(text, x, y, font_size, color.to_abgr());
+        }
+    }
+
+    /// Width of `text` as [`Self::draw_label`] draws it within `max_w`.
+    pub fn measure_label(&self, text: &str, max_w: i32) -> i32 {
+        match self.label_font_width(text, max_w) {
+            Some(w) => w,
+            None => oasis_core::backend::bitmap_measure_text(text, 8) as i32,
+        }
+    }
+
+    /// Draw a one-line label in the system TrueType font (anti-aliased,
+    /// 12 px), or in the bitmap font when there is no system font or the
+    /// label would be wider than `max_w` in it.
+    pub fn draw_label(&mut self, text: &str, x: i32, y: i32, max_w: i32, color: Color) {
         if text.is_empty() {
             return;
         }
-
-        let abgr = color.to_abgr();
-
-        // System font path: anti-aliased TrueType via VRAM glyph atlas.
-        if !self.force_bitmap_font
-            && let Some(sf) = &mut self.system_font
-        {
-            // Up to one sprite (2 vertices) per char, plus the CLUT and
-            // texture state its flush emits.
-            if !gu_mem::has_room(text.len() * 2 * size_of::<SpriteVertex>() + 512, "text") {
-                return;
-            }
-            sf.draw_text(x as f32, y as f32, abgr, text);
-            // SAFETY: Within an active GU display list (between
-            // sceGuStart and sceGuFinish in the main frame loop).
-            unsafe { sf.flush() };
+        if self.label_font_width(text, max_w).is_none() {
+            self.draw_text_bitmap(text, x, y, 8, color.to_abgr());
             return;
         }
+        // Up to one sprite (2 vertices) per char, plus the CLUT and texture
+        // state its flush emits.
+        if !gu_mem::has_room(text.len() * 2 * size_of::<SpriteVertex>() + 512, "label") {
+            return;
+        }
+        if let Some(sf) = &mut self.system_font {
+            sf.draw_text(x as f32, y as f32, color.to_abgr(), text);
+            // SAFETY: inside the display list the main loop keeps open
+            // between `sceGuStart` and `sceGuFinish`.
+            unsafe { sf.flush() };
+        }
+    }
 
-        // Bitmap font fallback: 8x8 glyphs via SpriteBatch.
-        self.draw_text_bitmap(text, x, y, font_size, abgr);
+    /// Width of `text` in the system font if there is one and it fits.
+    fn label_font_width(&self, text: &str, max_w: i32) -> Option<i32> {
+        let w = self.system_font.as_ref()?.measure_text(text).ceil() as i32;
+        (w <= max_w).then_some(w)
     }
 
     /// Draw text using the embedded 8x8 bitmap font via the GU font atlas.
@@ -234,12 +260,11 @@ impl PspBackend {
     /// stores each glyph at a fixed 8x8 cell; advance widths vary per
     /// character (e.g. space = 4px, 'W' = 8px at base scale).
     fn draw_text_bitmap(&mut self, text: &str, x: i32, y: i32, font_size: u16, abgr: u32) {
-        let scale = if font_size >= 8 {
-            (font_size / 8) as f32
-        } else {
-            1.0
-        };
-        let glyph_h = 8.0 * scale;
+        if self.font_atlas_ptr.is_null() {
+            return;
+        }
+        // Smaller than 8 px, rows and columns of the glyphs would go missing.
+        let scale = f32::from(font_size.max(8)) / 8.0;
 
         let mut batch = psp::gu_ext::SpriteBatch::new(text.len());
 
@@ -251,30 +276,23 @@ impl PspBackend {
             if cx >= SCREEN_WIDTH as f32 {
                 break;
             }
-            let idx = (ch as u32).wrapping_sub(32);
-            let (u0, v0) = if idx < 95 {
-                let col = idx % ATLAS_COLS;
-                let row = idx / ATLAS_COLS;
-                ((col * 8) as f32, (row * 8) as f32)
-            } else {
-                (0.0, 0.0)
-            };
+            let cell = bitmap_font::atlas_cell(ch) as u32;
+            let (u0, v0) = (
+                (cell % ATLAS_COLS * 8) as f32,
+                (cell / ATLAS_COLS * 8) as f32,
+            );
 
-            // Use proportional advance width so character spacing matches
-            // `bitmap_measure_text`. This fixes space characters (advance=4)
-            // rendering at full 8px width.
-            let advance = oasis_core::bitmap_font::glyph_advance_scaled(ch, font_size) as f32;
-
-            // Blit the full 8x8 atlas cell but only advance by the
-            // proportional width. The atlas cell's rightmost columns are
-            // blank for narrow glyphs, so the visual result is correct.
-            let blit_w = (oasis_core::bitmap_font::GLYPH_WIDTH as f32) * scale;
+            // As `bitmap_measure_text` and the other backends have it: the
+            // glyph starts at its first inked column, and the pen moves on by
+            // its proportional width.
+            let pad = f32::from(bitmap_font::glyph_metrics(ch).0);
+            let advance = bitmap_font::glyph_advance_scaled(ch, font_size) as f32;
             batch.draw_rect(
                 cx,
                 y as f32,
-                blit_w,
-                glyph_h,
-                u0,
+                (8.0 - pad) * scale,
+                8.0 * scale,
+                u0 + pad,
                 v0,
                 u0 + 8.0,
                 v0 + 8.0,
@@ -288,21 +306,12 @@ impl PspBackend {
         }
 
         // SAFETY: Binds the font atlas texture (RAM pointer via uncached
-        // mirror) and flushes the batched sprites. font_atlas_ptr is
-        // checked non-null during init(), its contents were written back to
+        // mirror) and flushes the batched sprites. font_atlas_ptr was
+        // checked non-null above, its contents were written back to
         // RAM by build_font_atlas, and `has_room` above reserved display-list
         // space for the batch's vertices.
         unsafe {
-            let uncached_atlas = psp::cache::UncachedPtr::from_cached_addr(self.font_atlas_ptr)
-                .as_ptr() as *const c_void;
-            sys::sceGuTexMode(TexturePixelFormat::Psm8888, 0, 0, 0);
-            sys::sceGuTexImage(
-                MipmapLevel::None,
-                FONT_ATLAS_W as i32,
-                FONT_ATLAS_H as i32,
-                FONT_ATLAS_W as i32,
-                uncached_atlas,
-            );
+            self.bind_font_atlas();
             sys::sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgba);
 
             batch.flush();

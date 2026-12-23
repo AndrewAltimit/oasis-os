@@ -282,28 +282,7 @@ impl PspBackend {
         if w == 0 || h == 0 {
             return;
         }
-        // Corner colors: top-left, top-right, bottom-left, bottom-right.
-        let [tl, tr, bl, br] = match *gradient {
-            GradientStyle::Vertical { top, bottom } => {
-                let (t, b) = (top.to_abgr(), bottom.to_abgr());
-                [t, t, b, b]
-            },
-            GradientStyle::Horizontal { left, right } => {
-                let (l, r) = (left.to_abgr(), right.to_abgr());
-                [l, r, l, r]
-            },
-            GradientStyle::FourCorner {
-                top_left,
-                top_right,
-                bottom_left,
-                bottom_right,
-            } => [
-                top_left.to_abgr(),
-                top_right.to_abgr(),
-                bottom_left.to_abgr(),
-                bottom_right.to_abgr(),
-            ],
-        };
+        let [tl, tr, bl, br] = gradient_corners(gradient).map(Color::to_abgr);
         let x2 = x.saturating_add_unsigned(w);
         let y2 = y.saturating_add_unsigned(h);
 
@@ -323,11 +302,73 @@ impl PspBackend {
             draw_untextured(GuPrimitive::Triangles, verts, 6);
         }
     }
+
+    /// Draw a gradient-filled rectangle with rounded corners: the straight
+    /// middle as one quad, the rows of the corners one by one.
+    pub fn fill_rounded_rect_gradient_inner(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        radius: u16,
+        gradient: &GradientStyle,
+    ) {
+        let (iw, ih) = (w.min(i32::MAX as u32) as i32, h.min(i32::MAX as u32) as i32);
+        let r = i32::from(radius).min(iw / 2).min(ih / 2);
+        if r == 0 {
+            self.fill_rect_gradient_inner(x, y, w, h, gradient);
+            return;
+        }
+        let [tl, tr, bl, br] = gradient_corners(gradient);
+        // The rows `from..to`, `inset` pixels in from both sides.
+        let mut rows = |from: i32, to: i32, inset: i32| {
+            let at = |px: i32, py: i32| {
+                let (u, v) = (px as f32 / iw as f32, py as f32 / ih as f32);
+                tl.lerp(tr, u).lerp(bl.lerp(br, u), v)
+            };
+            let part = GradientStyle::FourCorner {
+                top_left: at(inset, from),
+                top_right: at(iw - inset, from),
+                bottom_left: at(inset, to),
+                bottom_right: at(iw - inset, to),
+            };
+            self.fill_rect_gradient_inner(
+                x.saturating_add(inset),
+                y.saturating_add(from),
+                (iw - 2 * inset).max(0) as u32,
+                (to - from) as u32,
+                &part,
+            );
+        };
+        let on_screen = |dy: i32| (0..SCREEN_HEIGHT as i32).contains(&y.saturating_add(dy));
+        for dy in (0..r).chain(ih - r..ih).filter(|&dy| on_screen(dy)) {
+            rows(dy, dy + 1, rounded_rect_inset(dy, ih, r));
+        }
+        if ih > 2 * r {
+            rows(r, ih - r, 0);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// The colors of a gradient's corners: top-left, top-right, bottom-left,
+/// bottom-right.
+fn gradient_corners(gradient: &GradientStyle) -> [Color; 4] {
+    match *gradient {
+        GradientStyle::Vertical { top, bottom } => [top, top, bottom, bottom],
+        GradientStyle::Horizontal { left, right } => [left, right, left, right],
+        GradientStyle::FourCorner {
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+        } => [top_left, top_right, bottom_left, bottom_right],
+    }
+}
 
 /// Write a `ColorVertex` at `verts[index]` (coordinates saturated to the
 /// GE's 16-bit range).

@@ -21,6 +21,8 @@ pub mod cmd_server;
 pub mod entropy;
 pub mod filesystem;
 pub mod font;
+#[cfg(feature = "autorun-script")]
+pub mod frame_stats;
 mod gu_mem;
 pub mod input;
 pub mod network;
@@ -90,8 +92,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use psp::sys::{
     self, BlendFactor, BlendOp, DisplayPixelFormat, GuContextType, GuState, GuSyncBehavior,
-    GuSyncMode, MatrixMode, TextureColorComponent, TextureEffect, TextureFilter,
-    TexturePixelFormat,
+    GuSyncMode, GuTexWrapMode, MatrixMode, ShadingModel, TextureColorComponent, TextureEffect,
+    TextureFilter, TexturePixelFormat,
 };
 use psp::vram_alloc::get_vram_allocator;
 
@@ -180,9 +182,6 @@ pub struct PspBackend {
     pub(crate) system_font: Option<crate::font::SystemFont>,
     /// Volatile memory bump allocator (PSP-2000+ extra 4MB).
     pub(crate) volatile_alloc: Option<VolatileAllocator>,
-    /// When true, `draw_text_inner` skips the system font and uses the
-    /// 8x8 bitmap font. Set before drawing content that needs smaller text.
-    pub force_bitmap_font: bool,
     /// Clip rectangle stack (uses GU scissor for hardware-accelerated clipping).
     clip_stack: ClipStack,
     /// Translation offset stack (applied to all rendering coordinates).
@@ -216,7 +215,6 @@ impl PspBackend {
             font_atlas_ptr: ptr::null_mut(),
             system_font: None,
             volatile_alloc: None,
-            force_bitmap_font: false,
             clip_stack: ClipStack::default(),
             translate_stack: TranslateStack::new(),
             video_tex: None,
@@ -253,15 +251,13 @@ impl PspBackend {
             let fbp1_zero = fbp1.as_mut_ptr_from_zero() as *mut c_void;
 
             // Font atlas in RAM (16-byte aligned).
-            let atlas_size = (render::FONT_ATLAS_W * render::FONT_ATLAS_H * 4) as usize;
+            let atlas_size =
+                (render::FONT_ATLAS_W * render::FONT_ATLAS_H * render::FONT_ATLAS_BPP) as usize;
             let atlas_layout = Layout::from_size_align(atlas_size, 16).unwrap();
             let atlas_ptr = alloc(atlas_layout);
-            if atlas_ptr.is_null() {
-                // Out of memory at boot: nothing sensible to draw text with.
-                self.force_bitmap_font = true;
-            } else {
-                self.font_atlas_ptr = atlas_ptr;
-            }
+            // Null (out of memory at boot) leaves `font_atlas_ptr` null, and
+            // fills and text draw nothing.
+            self.font_atlas_ptr = atlas_ptr;
 
             // GU initialization.
             sys::sceGuInit();
@@ -353,6 +349,8 @@ impl PspBackend {
         // SAFETY: GU frame lifecycle calls. DISPLAY_LIST is exclusively
         // accessed from the single-threaded main loop (init/swap_buffers).
         unsafe {
+            #[cfg(feature = "autorun-script")]
+            frame_stats::frame_built(gu_mem::used());
             sys::sceGuFinish();
             // Vsync first: GE renders in parallel while CPU waits for vblank.
             sys::sceDisplayWaitVblankStart();
@@ -361,6 +359,8 @@ impl PspBackend {
             sys::sceGuSwapBuffers();
             sys::sceGuStart(GuContextType::Direct, &raw mut DISPLAY_LIST as *mut c_void);
         }
+        #[cfg(feature = "autorun-script")]
+        frame_stats::frame_started();
     }
 
     /// Restore the full GU rendering state after a utility dialog.
@@ -405,15 +405,6 @@ impl PspBackend {
             .raw()
             .buttons
             .intersects(psp::sys::CtrlButtons::from_bits_truncate(!exclude.bits()))
-    }
-
-    /// Raw pointer to the bitmap font atlas texture in RAM.
-    ///
-    /// The atlas is a 128x64 RGBA8888 image, 16-byte aligned, built during
-    /// `init()`. Use via `psp::cache::UncachedPtr::from_cached_addr` for
-    /// GE texture binding.
-    pub fn font_atlas(&self) -> *mut u8 {
-        self.font_atlas_ptr
     }
 
     /// Query volatile memory cache status.
@@ -461,6 +452,12 @@ unsafe fn apply_gu_state() {
         sys::sceGuEnable(GuState::Texture2D);
         sys::sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgba);
         sys::sceGuTexFilter(TextureFilter::Nearest, TextureFilter::Nearest);
+        // The default (repeat) makes a scaled blit blend its last column
+        // with its first one.
+        sys::sceGuTexWrap(GuTexWrapMode::Clamp, GuTexWrapMode::Clamp);
+
+        // Blend vertex colors (gradients); the default is flat shading.
+        sys::sceGuShadeModel(ShadingModel::Smooth);
 
         // Projection: orthographic 2D.
         sys::sceGumMatrixMode(MatrixMode::Projection);
@@ -629,6 +626,20 @@ impl SdiGradients for PspBackend {
     ) -> OasisResult<()> {
         let (tx, ty) = self.translate_stack.translate(x, y);
         self.fill_rect_gradient_inner(tx, ty, w, h, gradient);
+        Ok(())
+    }
+
+    fn fill_rounded_rect_gradient(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        radius: u16,
+        gradient: &oasis_core::backend::GradientStyle,
+    ) -> OasisResult<()> {
+        let (tx, ty) = self.translate_stack.translate(x, y);
+        self.fill_rounded_rect_gradient_inner(tx, ty, w, h, radius, gradient);
         Ok(())
     }
 }

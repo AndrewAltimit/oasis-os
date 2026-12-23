@@ -25,6 +25,7 @@ impl BrowserWidget {
         } else {
             html_source
         };
+        self.release_page();
 
         // 1. Tokenize and build DOM, reusing the previous document's
         //    arena allocation when available to avoid reallocations.
@@ -280,6 +281,22 @@ impl BrowserWidget {
         self.diag("[BR] load_html done");
     }
 
+    /// Free what the page on display takes (all but its DOM arena, which the
+    /// next document is built in), so that a small device never has to hold
+    /// two pages at once.
+    fn release_page(&mut self) {
+        self.layout_root = None;
+        self.styles = Vec::new();
+        self.display_list = crate::paint::display_list::DisplayList::new();
+        #[cfg(feature = "javascript")]
+        {
+            self.js_engine = None;
+            self.js_doc = None;
+            self.js_styles.replace(Vec::new());
+            self.canvas_states.borrow_mut().clear();
+        }
+    }
+
     /// Run the page's inline scripts against `doc` and keep the engine
     /// (and its shared document) for event dispatch; returns the
     /// document as the scripts left it. A page without scripts and event
@@ -291,9 +308,6 @@ impl BrowserWidget {
     #[cfg(feature = "javascript")]
     fn run_page_scripts(&mut self, doc: html::dom::Document, url: &str) -> html::dom::Document {
         self.console_output.clear();
-        // Drop any previously retained engine before loading a new page.
-        self.js_engine = None;
-        self.js_doc = None;
         let (scripts, deferred) = Self::collect_scripts(&doc, &self.csp);
         // Most pages of plain HTML have nothing to run: an engine would
         // cost them its start, its heap and a second copy of the document.

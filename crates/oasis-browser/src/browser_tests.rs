@@ -707,6 +707,22 @@ fn paint_chrome_normal_mode_shows_url() {
     );
 }
 
+#[test]
+fn chrome_labels_fit_a_low_url_bar() {
+    let vfs = test_vfs();
+    let mut browser = make_browser();
+    browser.set_window(0, 0, 480, 272);
+    browser.navigate_vfs("vfs://sites/home/index.html", &vfs);
+    for (bar, font) in [(28, 14), (14, 8)] {
+        browser.config.url_bar_height = bar;
+        let mut backend = oasis_test_backend::RecordingBackend::new(480, 272);
+        browser.paint_chrome(&mut backend).unwrap();
+        let sizes: Vec<u16> = backend.text_positions().iter().map(|t| t.3).collect();
+        // Back, forward, URL, bookmark, home.
+        assert_eq!(sizes, [font; 5], "{bar} px bar");
+    }
+}
+
 // ===============================================================
 // Extended test fixtures
 // ===============================================================

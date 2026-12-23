@@ -3,7 +3,11 @@
 //! Collects the scattered `let mut` state variables for each app into
 //! organized structs so the main loop is cleaner.
 
-use oasis_backend_psp::{FileEntry, TextureId};
+use oasis_app_games::{GamesApp, HIGH_SCORES_PATH};
+use oasis_backend_psp::{AudioHandle, Button, FileEntry, SdiBackend, TextureId};
+use oasis_core::active_theme::ActiveTheme;
+use oasis_core::apps::{AppAction, AppRunner};
+use oasis_core::vfs::{MemoryVfs, Vfs};
 
 // ---------------------------------------------------------------------------
 // Terminal
@@ -135,6 +139,9 @@ pub(crate) struct MusicPlayerState {
     pub(crate) scroll: usize,
     pub(crate) loaded: bool,
     pub(crate) file_name: String,
+    /// The songs being played through (full paths) and the current one.
+    queue: Vec<String>,
+    queue_pos: usize,
 }
 
 impl MusicPlayerState {
@@ -146,6 +153,190 @@ impl MusicPlayerState {
             scroll: 0,
             loaded: false,
             file_name: String::new(),
+            queue: Vec::new(),
+            queue_pos: 0,
+        }
+    }
+
+    /// Play the selected song, then the ones after it in the list.
+    pub(crate) fn play_selected(&mut self, audio: &AudioHandle) {
+        let Some(selected) = self.entries.get(self.selected) else {
+            return;
+        };
+        let name = selected.name.clone();
+        let sep = if self.path.ends_with('/') { "" } else { "/" };
+        self.queue = self
+            .entries
+            .iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| format!("{}{sep}{}", self.path, e.name))
+            .collect();
+        self.queue_pos = self
+            .entries
+            .iter()
+            .filter(|e| !e.is_dir)
+            .position(|e| e.name == name)
+            .unwrap_or(0);
+        self.play_current(audio);
+    }
+
+    /// Play one file by path.
+    pub(crate) fn play_path(&mut self, path: &str, audio: &AudioHandle) {
+        self.queue = vec![path.to_string()];
+        self.queue_pos = 0;
+        self.play_current(audio);
+    }
+
+    /// Go on to the next song. `false` (and nothing changes) after the last.
+    pub(crate) fn play_next(&mut self, audio: &AudioHandle) -> bool {
+        if self.queue_pos + 1 >= self.queue.len() {
+            return false;
+        }
+        self.queue_pos += 1;
+        self.play_current(audio);
+        true
+    }
+
+    /// Back to the start of the song or, within its first seconds, to the
+    /// song before it.
+    pub(crate) fn play_previous(&mut self, audio: &AudioHandle) {
+        const RESTART_AFTER_MS: u64 = 3_000;
+        if audio.position_ms() < RESTART_AFTER_MS {
+            self.queue_pos = self.queue_pos.saturating_sub(1);
+        }
+        self.play_current(audio);
+    }
+
+    /// "2 / 14": place of the current song in the queue.
+    pub(crate) fn queue_label(&self) -> String {
+        format!("{} / {}", self.queue_pos + 1, self.queue.len().max(1))
+    }
+
+    fn play_current(&mut self, audio: &AudioHandle) {
+        let Some(path) = self.queue.get(self.queue_pos) else {
+            return;
+        };
+        self.file_name = path.rsplit('/').next().unwrap_or(path).to_string();
+        oasis_backend_psp::vlog_force(&format!("[MUSIC] {}: {path}", self.queue_label()));
+        audio.play_file(path.clone());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Games
+// ---------------------------------------------------------------------------
+
+/// The shared Games app, hosted fullscreen.
+pub(crate) struct GamesState {
+    /// Created when the app is first opened.
+    runner: Option<AppRunner>,
+    /// Holds the high-score file the app reads and writes; mirrored to
+    /// [`GAMES_SCORES_PATH`].
+    vfs: MemoryVfs,
+    saved_scores: Vec<u8>,
+    /// How long the D-pad direction held now has been down.
+    held: Option<(Button, u32)>,
+}
+
+/// Where the high scores live on the Memory Stick.
+const GAMES_SCORES_PATH: &str = "ms0:/PSP/GAME/OASISOS/games.toml";
+/// D-pad auto-repeat: delay and interval (ms).
+const REPEAT_DELAY_MS: u32 = 250;
+const REPEAT_EVERY_MS: u32 = 70;
+
+impl GamesState {
+    pub(crate) fn new() -> Self {
+        Self {
+            runner: None,
+            vfs: MemoryVfs::new(),
+            saved_scores: Vec::new(),
+            held: None,
+        }
+    }
+
+    /// Create the app if this is the first time it is opened.
+    pub(crate) fn open(&mut self) {
+        if self.runner.is_some() {
+            return;
+        }
+        let _ = self.vfs.mkdir("/home");
+        let _ = self.vfs.mkdir("/home/user");
+        if let Ok(scores) = psp::io::read_to_vec(GAMES_SCORES_PATH) {
+            let _ = self.vfs.write(HIGH_SCORES_PATH, &scores);
+            self.saved_scores = scores;
+        }
+        // SAFETY: argument-less clock read.
+        let seed = unsafe { psp::sys::sceKernelGetSystemTimeWide() } as u64;
+        let app = GamesApp::with_seed("/apps/games", seed);
+        self.runner = Some(AppRunner::from_delegate(Box::new(app)));
+    }
+
+    /// Hand a button to the app. `true` when it wants to close.
+    pub(crate) fn press(&mut self, button: Button) -> bool {
+        let Some(runner) = self.runner.as_mut() else {
+            return true;
+        };
+        self.held = matches!(
+            button,
+            Button::Up | Button::Down | Button::Left | Button::Right
+        )
+        .then_some((button, 0));
+        let exit = matches!(runner.handle_input(&button, &self.vfs), AppAction::Exit);
+        self.save_scores();
+        exit
+    }
+
+    pub(crate) fn release(&mut self, button: Button) {
+        if self.held.is_some_and(|(b, _)| b == button) {
+            self.held = None;
+        }
+    }
+
+    /// Advance the game, repeating a held direction.
+    pub(crate) fn tick(&mut self, dt_ms: u32) {
+        let Some(runner) = self.runner.as_mut() else {
+            return;
+        };
+        if let Some((button, ms)) = &mut self.held {
+            *ms += dt_ms;
+            if *ms >= REPEAT_DELAY_MS + REPEAT_EVERY_MS {
+                *ms -= REPEAT_EVERY_MS;
+                runner.handle_input(button, &self.vfs);
+            }
+        }
+        runner.tick(dt_ms, &self.vfs);
+        self.save_scores();
+    }
+
+    /// Stop repeating (the app is no longer in front).
+    pub(crate) fn release_all(&mut self) {
+        self.held = None;
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        (x, y, w, h): (i32, i32, u32, u32),
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+    ) -> oasis_backend_psp::OasisResult<()> {
+        match &mut self.runner {
+            Some(runner) => runner.draw_windowed(x, y, w, h, backend, at),
+            None => Ok(()),
+        }
+    }
+
+    fn save_scores(&mut self) {
+        if let Some(runner) = self.runner.as_mut() {
+            runner.apply_vfs_ops(&mut self.vfs);
+        }
+        let Ok(scores) = self.vfs.read(HIGH_SCORES_PATH) else {
+            return;
+        };
+        if scores != self.saved_scores {
+            if let Err(e) = psp::io::write_bytes(GAMES_SCORES_PATH, &scores) {
+                oasis_backend_psp::vlog_force(&format!("[GAMES] scores not saved: {e:?}"));
+            }
+            self.saved_scores = scores;
         }
     }
 }

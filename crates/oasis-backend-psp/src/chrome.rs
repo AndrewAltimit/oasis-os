@@ -1,13 +1,10 @@
-//! Dashboard + shell chrome rendering (status bar, bottom bar, icons).
-#![allow(dead_code)]
+//! Dashboard icons, button hints and view headers.
 
-use oasis_backend_psp::{AudioHandle, Color, PspBackend, SCREEN_WIDTH, WindowManager};
+use oasis_backend_psp::{Color, PspBackend, SCREEN_WIDTH};
 
 use crate::theme::*;
 use crate::types::{APPS, AppEntry};
 
-use oasis_backend_psp::StatusBarInfo;
-use oasis_backend_psp::SystemInfo;
 use oasis_core::active_theme::ActiveTheme;
 
 // ---------------------------------------------------------------------------
@@ -33,12 +30,12 @@ pub(crate) fn draw_dashboard(backend: &mut PspBackend, page: usize, at: &ActiveT
         // Label below icon. Drop-shadow only when the theme calls for one
         // (light text on dark bg looks better unshadowed).
         let label_y = iy + ICON_H as i32 + ICON_LABEL_PAD;
-        let text_width = (app.title.len() as i32) * CHAR_W;
-        let label_x = cell_x + (CELL_W - text_width) / 2;
+        let max_w = CELL_W - 2;
+        let label_x = cell_x + (CELL_W - backend.measure_label(app.title, max_w)) / 2;
         if let Some(shadow) = at.icon.label_shadow {
-            backend.draw_text_inner(app.title, label_x + 1, label_y + 1, 8, shadow);
+            backend.draw_label(app.title, label_x + 1, label_y + 1, max_w, shadow);
         }
-        backend.draw_text_inner(app.title, label_x, label_y, 8, at.icon.label_color);
+        backend.draw_label(app.title, label_x, label_y, max_w, at.icon.label_color);
     }
 
     // Icon selection is now cursor-based (no grid selector box).
@@ -157,300 +154,29 @@ fn draw_icon_graphic(backend: &mut PspBackend, app_id: &str, gx: i32, gy: i32, g
             backend.fill_rect_inner(cx - 5, cy - 3, 2, 5, s);
             backend.fill_rect_inner(cx + 4, cy - 3, 2, 5, s);
         },
+        "tvguide" => {
+            // TV set: antenna, screen frame, stand.
+            backend.fill_rect_inner(cx - 3, cy - 6, 1, 2, s);
+            backend.fill_rect_inner(cx + 2, cy - 6, 1, 2, s);
+            backend.fill_rect_inner(cx - 7, cy - 4, 14, 1, s);
+            backend.fill_rect_inner(cx - 7, cy + 3, 14, 1, s);
+            backend.fill_rect_inner(cx - 7, cy - 3, 1, 6, s);
+            backend.fill_rect_inner(cx + 6, cy - 3, 1, 6, s);
+            backend.fill_rect_inner(cx - 3, cy + 5, 6, 1, s);
+        },
+        "games" => {
+            // Gamepad: body, D-pad, two buttons.
+            let gap = Color::rgba(0, 0, 0, 160);
+            backend.fill_rect_inner(cx - 7, cy - 3, 14, 6, s);
+            backend.fill_rect_inner(cx - 7, cy + 3, 4, 2, s);
+            backend.fill_rect_inner(cx + 3, cy + 3, 4, 2, s);
+            backend.fill_rect_inner(cx - 5, cy - 1, 3, 1, gap);
+            backend.fill_rect_inner(cx - 4, cy - 2, 1, 3, gap);
+            backend.fill_rect_inner(cx + 1, cy, 1, 1, gap);
+            backend.fill_rect_inner(cx + 4, cy - 1, 1, 1, gap);
+        },
         _ => {},
     }
-}
-
-// ---------------------------------------------------------------------------
-// Status bar rendering
-// ---------------------------------------------------------------------------
-
-pub(crate) fn draw_status_bar(
-    backend: &mut PspBackend,
-    status: &StatusBarInfo,
-    sysinfo: &SystemInfo,
-) {
-    backend.fill_rect_inner(0, 0, SCREEN_WIDTH, STATUSBAR_H, STATUSBAR_BG);
-    // Gradient simulation: highlight strips at top.
-    backend.fill_rect_inner(0, 0, SCREEN_WIDTH, 1, Color::rgba(255, 255, 255, 20));
-    backend.fill_rect_inner(0, 1, SCREEN_WIDTH, 1, Color::rgba(255, 255, 255, 10));
-    backend.fill_rect_inner(0, STATUSBAR_H as i32 - 1, SCREEN_WIDTH, 1, SEPARATOR);
-
-    // -- Left side: battery percentage + charging bolt + WiFi + CPU MHz --
-
-    // Battery percentage (color-coded).
-    let bat_label = if status.battery_percent >= 0 {
-        format!("{}%", status.battery_percent)
-    } else if status.ac_power {
-        String::from("AC")
-    } else {
-        String::from("---")
-    };
-    let bat_color = if status.battery_charging || status.ac_power {
-        BATTERY_CLR
-    } else if status.battery_percent < 20 {
-        Color::rgb(255, 80, 80)
-    } else {
-        BATTERY_CLR
-    };
-    backend.draw_text_inner(&bat_label, 6, 5, 8, bat_color);
-    let bat_w = bat_label.len() as i32 * CHAR_W;
-
-    // Charging bolt indicator (Z shape) when battery is charging.
-    let mut next_x = 6 + bat_w + 4;
-    if status.battery_charging {
-        let bolt_clr = Color::rgb(255, 220, 60);
-        backend.fill_rect_inner(next_x + 1, 5, 3, 2, bolt_clr);
-        backend.fill_rect_inner(next_x, 7, 3, 2, bolt_clr);
-        backend.fill_rect_inner(next_x - 1, 9, 3, 2, bolt_clr);
-        next_x += 7;
-    }
-
-    // WiFi indicator square.
-    let wifi_x = next_x;
-    if status.wifi_on {
-        backend.fill_rect_inner(wifi_x, 7, 5, 5, Color::rgb(100, 200, 255));
-    } else {
-        let off = Color::rgb(100, 100, 100);
-        backend.fill_rect_inner(wifi_x, 7, 5, 1, off);
-        backend.fill_rect_inner(wifi_x, 11, 5, 1, off);
-        backend.fill_rect_inner(wifi_x, 7, 1, 5, off);
-        backend.fill_rect_inner(wifi_x + 4, 7, 1, 5, off);
-    }
-
-    // CPU MHz with filled-square indicator.
-    let mhz_x = wifi_x + 8;
-    backend.fill_rect_inner(mhz_x, 7, 5, 5, Color::WHITE);
-    let mhz_label = format!("{} MHZ", sysinfo.cpu_mhz);
-    backend.draw_text_inner(&mhz_label, mhz_x + 8, 5, 8, Color::WHITE);
-
-    // -- Right side: time + day-of-week + full date --
-    let date_label = format!(
-        "{:02}:{:02} {} {} {}, {}",
-        status.hour,
-        status.minute,
-        status.day_of_week,
-        status.month_name(),
-        status.day,
-        status.year,
-    );
-    let date_w = date_label.len() as i32 * CHAR_W;
-    let date_x = SCREEN_WIDTH as i32 - date_w - 6;
-    backend.draw_text_inner(&date_label, date_x, 5, 8, Color::WHITE);
-}
-
-// ---------------------------------------------------------------------------
-// Bottom bar rendering
-// ---------------------------------------------------------------------------
-
-pub(crate) fn draw_bottom_bar(
-    backend: &mut PspBackend,
-    audio: &AudioHandle,
-    viz_frame: u32,
-    status: &StatusBarInfo,
-    url_text: &str,
-    desktop_wm: Option<&WindowManager>,
-) {
-    // Full 32px bottom bar background with gradient simulation.
-    backend.fill_rect_inner(0, BOTTOMBAR_Y, SCREEN_WIDTH, BOTTOMBAR_H, BAR_BG);
-    backend.fill_rect_inner(0, BOTTOMBAR_Y, SCREEN_WIDTH, 1, SEPARATOR);
-    backend.fill_rect_inner(
-        0,
-        BOTTOMBAR_Y + 1,
-        SCREEN_WIDTH,
-        1,
-        Color::rgba(255, 255, 255, 15),
-    );
-
-    // -- Upper row (y=BOTTOM_UPPER_Y, 16px): URL bezel | Visualizer --
-
-    // URL chrome bezel (left, 140px).
-    let url_bx = 2i32;
-    let url_bw = 140u32;
-    let ubz_y = BOTTOM_UPPER_Y + 1;
-    let ubz_h = BOTTOM_UPPER_H - 2;
-    draw_chrome_bezel(backend, url_bx, ubz_y, url_bw, ubz_h);
-    // Truncate URL text to fit bezel (max 16 chars).
-    let max_url = 16;
-    let display_url = if url_text.len() > max_url {
-        &url_text[..url_text.floor_char_boundary(max_url)]
-    } else {
-        url_text
-    };
-    backend.draw_text_inner(display_url, 6, BOTTOM_UPPER_Y + 4, 8, URL_CLR);
-
-    // Visualizer (center of upper row).
-    draw_visualizer(backend, audio, viz_frame);
-
-    // -- Lower row (y=BOTTOM_LOWER_Y, 16px) --
-    backend.fill_rect_inner(
-        0,
-        BOTTOM_LOWER_Y,
-        SCREEN_WIDTH,
-        1,
-        Color::rgba(255, 255, 255, 20),
-    );
-
-    if let Some(wm) = desktop_wm {
-        // Desktop mode: show window tab buttons in lower row.
-        draw_desktop_taskbar_row(backend, wm);
-    } else {
-        // Classic mode: transport | USB | battery bar.
-        draw_transport_controls(backend, audio);
-        backend.draw_text_inner("USB", 250, BOTTOM_LOWER_Y + 4, 8, USB_CLR);
-        draw_battery_bar(backend, status);
-    }
-}
-
-/// Draw animated music visualizer bars in center of upper bottom row.
-fn draw_visualizer(backend: &mut PspBackend, audio: &AudioHandle, viz_frame: u32) {
-    let total_viz_w = VIZ_BAR_COUNT * (VIZ_BAR_W + VIZ_BAR_GAP) - VIZ_BAR_GAP;
-    let viz_x = (SCREEN_WIDTH as i32 - total_viz_w) / 2;
-    let viz_base_y = BOTTOM_UPPER_Y + BOTTOM_UPPER_H as i32 - 2;
-    let playing = audio.is_playing() && !audio.is_paused();
-
-    for i in 0..VIZ_BAR_COUNT {
-        let bar_h = if playing {
-            // Composite waveform: two sine waves per bar.
-            let t = viz_frame as f32 * 0.12;
-            let freq1 = 0.7 + (i as f32) * 0.3;
-            let freq2 = 1.4 + (i as f32) * 0.15;
-            let phase = (i as f32) * 1.1;
-            let val =
-                libm::sinf(t * freq1 + phase) * 0.6 + libm::sinf(t * freq2 + phase * 0.7) * 0.4;
-            let norm = (val + 1.0) * 0.5;
-            VIZ_BAR_MIN_H + ((VIZ_BAR_MAX_H - VIZ_BAR_MIN_H) as f32 * norm) as i32
-        } else {
-            VIZ_BAR_MIN_H
-        };
-        let bx = viz_x + i * (VIZ_BAR_W + VIZ_BAR_GAP);
-        let by = viz_base_y - bar_h;
-        // Per-bar color tint for visual interest.
-        let r = (120 + ((i * 4) as u8).min(40)) as u8;
-        let b = (160 + ((i * 3) as u8).min(30)) as u8;
-        let bar_clr = Color::rgba(r, 60, b, 200);
-        backend.fill_rect_inner(bx, by, VIZ_BAR_W as u32, bar_h as u32, bar_clr);
-        // Peak highlight (top 1px).
-        if bar_h > 1 {
-            backend.fill_rect_inner(bx, by, VIZ_BAR_W as u32, 1, VIZ_BAR_PEAK);
-        }
-    }
-}
-
-/// Draw transport controls in the lower bottom row.
-fn draw_transport_controls(backend: &mut PspBackend, audio: &AudioHandle) {
-    let y = BOTTOM_LOWER_Y + 4;
-    let mut tx = 36i32;
-    let playing = audio.is_playing();
-    let paused = audio.is_paused();
-
-    // Rewind.
-    backend.draw_text_inner("<<", tx, y, 8, TRANSPORT_CLR);
-    tx += 20;
-
-    // Pause (two 2x8 bars, highlighted green when paused).
-    let pause_clr = if playing && paused {
-        TRANSPORT_ACTIVE
-    } else {
-        TRANSPORT_CLR
-    };
-    backend.fill_rect_inner(tx, y, 2, 8, pause_clr);
-    backend.fill_rect_inner(tx + 4, y, 2, 8, pause_clr);
-    tx += 12;
-
-    // Play arrow (highlighted green when playing and not paused).
-    let play_clr = if playing && !paused {
-        TRANSPORT_ACTIVE
-    } else {
-        TRANSPORT_CLR
-    };
-    backend.draw_text_inner(">", tx, y, 8, play_clr);
-    tx += 14;
-
-    // Forward.
-    backend.draw_text_inner(">>", tx, y, 8, TRANSPORT_CLR);
-    tx += 20;
-
-    // Stop (6x6 filled square, highlighted green when stopped).
-    let stop_clr = if !playing {
-        TRANSPORT_ACTIVE
-    } else {
-        TRANSPORT_CLR
-    };
-    backend.fill_rect_inner(tx, y + 1, 6, 6, stop_clr);
-}
-
-/// Draw horizontal battery bar in the lower bottom row.
-fn draw_battery_bar(backend: &mut PspBackend, status: &StatusBarInfo) {
-    let bar_x = 310i32;
-    let bar_y = BOTTOM_LOWER_Y + 4;
-    let bar_w = 60u32;
-    let bar_h = 8u32;
-
-    // Outline.
-    backend.fill_rect_inner(bar_x, bar_y, bar_w, 1, Color::rgba(200, 200, 200, 140));
-    backend.fill_rect_inner(
-        bar_x,
-        bar_y + bar_h as i32 - 1,
-        bar_w,
-        1,
-        Color::rgba(200, 200, 200, 140),
-    );
-    backend.fill_rect_inner(bar_x, bar_y, 1, bar_h, Color::rgba(200, 200, 200, 140));
-    backend.fill_rect_inner(
-        bar_x + bar_w as i32 - 1,
-        bar_y,
-        1,
-        bar_h,
-        Color::rgba(200, 200, 200, 140),
-    );
-
-    // Dark bg fill.
-    backend.fill_rect_inner(
-        bar_x + 1,
-        bar_y + 1,
-        bar_w - 2,
-        bar_h - 2,
-        Color::rgba(20, 20, 20, 180),
-    );
-
-    // Battery nub on right side.
-    backend.fill_rect_inner(
-        bar_x + bar_w as i32,
-        bar_y + 2,
-        2,
-        4,
-        Color::rgba(200, 200, 200, 140),
-    );
-
-    // Colored fill proportional to battery_percent.
-    let pct = if status.battery_percent >= 0 {
-        status.battery_percent.min(100) as u32
-    } else {
-        0
-    };
-    let fill_w = ((bar_w - 2) * pct) / 100;
-    if fill_w > 0 {
-        let fill_clr = if pct >= 50 {
-            Color::rgb(120, 255, 120)
-        } else if pct >= 20 {
-            Color::rgb(255, 200, 80)
-        } else {
-            Color::rgb(255, 80, 80)
-        };
-        backend.fill_rect_inner(bar_x + 1, bar_y + 1, fill_w, bar_h - 2, fill_clr);
-    }
-}
-
-/// Draw a chrome/metallic bezel (fill + 4 corner-trimmed edges).
-pub(crate) fn draw_chrome_bezel(backend: &mut PspBackend, x: i32, y: i32, w: u32, h: u32) {
-    backend.fill_rect_inner(x, y, w, h, BEZEL_FILL);
-    // Top/bottom edges trimmed 1px each side for pseudo-rounded corners.
-    backend.fill_rect_inner(x + 1, y, w - 2, 1, BEZEL_TOP);
-    backend.fill_rect_inner(x + 1, y + h as i32 - 1, w - 2, 1, BEZEL_BOTTOM);
-    // Left/right edges trimmed 1px each end.
-    backend.fill_rect_inner(x, y + 1, 1, h - 2, BEZEL_LEFT);
-    backend.fill_rect_inner(x + w as i32 - 1, y + 1, 1, h - 2, BEZEL_RIGHT);
 }
 
 // ---------------------------------------------------------------------------
@@ -464,9 +190,9 @@ pub(crate) fn draw_button_hints(backend: &mut PspBackend, hints: &[(&str, &str)]
     let mut x = 6i32;
     for (btn, label) in hints {
         backend.draw_text_inner(btn, x, y + 1, 8, HINT_BTN_CLR);
-        x += btn.len() as i32 * 8 + 2;
+        x += text_width(btn) + 3;
         backend.draw_text_inner(label, x, y + 1, 8, HINT_TEXT_CLR);
-        x += label.len() as i32 * 8 + 10;
+        x += text_width(label) + 10;
     }
 }
 
@@ -479,7 +205,7 @@ pub(crate) fn draw_view_header(
 ) {
     backend.draw_text_inner(title, 4, CONTENT_TOP as i32 + 3, 8, title_clr);
     if let Some(p) = path {
-        let path_x = 4 + title.len() as i32 * 8 + 8;
+        let path_x = 4 + text_width(title) + 12;
         backend.draw_text_inner(
             p,
             path_x,
@@ -495,29 +221,4 @@ pub(crate) fn draw_view_header(
         1,
         Color::rgba(255, 255, 255, 40),
     );
-}
-
-/// Draw desktop window tabs in the bottom bar lower row.
-fn draw_desktop_taskbar_row(backend: &mut PspBackend, wm: &WindowManager) {
-    let y = BOTTOM_LOWER_Y + 2;
-
-    let active_id = wm.active_window();
-    let mut tx = 8i32;
-
-    for app in APPS {
-        if wm.get_window(app.id).is_some() {
-            let is_active = active_id == Some(app.id);
-            let label_clr = if is_active {
-                Color::WHITE
-            } else {
-                Color::rgb(160, 160, 160)
-            };
-            if is_active {
-                let label_w = (app.title.len() as i32 * 8 + 8) as u32;
-                backend.fill_rect_inner(tx - 2, y, label_w, 12, Color::rgba(60, 90, 160, 140));
-            }
-            backend.draw_text_inner(app.title, tx + 2, y + 1, 8, label_clr);
-            tx += app.title.len() as i32 * 8 + 12;
-        }
-    }
 }
