@@ -460,6 +460,10 @@ impl App for TextEditorApp {
         self.handle_text_impl(ch);
     }
 
+    fn has_unsaved_changes(&self) -> bool {
+        self.modified
+    }
+
     fn on_close_requested(&mut self, _vfs: &dyn Vfs) -> AppAction {
         // Same as Cancel at top level: unsaved changes raise the prompt.
         self.menu.close();

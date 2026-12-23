@@ -6,7 +6,7 @@
 use oasis_app::Mode;
 use oasis_app::harness::Harness;
 use oasis_core::bottombar::MediaTab;
-use oasis_core::input::{Button, Key, Modifiers, Trigger};
+use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::skin::builtin::builtin_names;
 use oasis_core::toast::ToastLevel;
 
@@ -392,15 +392,32 @@ fn dashboard_pages_turn_by_dot_wheel_key_and_dpad() {
 #[test]
 fn media_tabs_are_clickable() {
     let mut h = boot("classic");
-    if !h.state().skin.features.show_media_tabs {
-        return;
-    }
-    let (x, y, _, hh) = h.find_sdi_text("AUDIO").expect("AUDIO tab");
-    let at = (x + 4, y + hh.max(8) as i32 / 2);
-    h.click(at.0, at.1);
+    h.state_mut().skin.features.show_media_tabs = true;
+    h.settle();
+    click_object(&mut h, "bar_btab_0");
     h.settle();
     assert_eq!(h.state().ui.bottom_bar.active_tab, MediaTab::Audio);
-    h.click(at.0, at.1);
+    click_object(&mut h, "bar_btab_0");
+    h.settle();
+    assert_eq!(h.state().ui.bottom_bar.active_tab, MediaTab::None);
+}
+
+/// A media page hides the icons. Most skins draw no tab to leave it by, so
+/// it looked as if every app was gone.
+#[test]
+fn a_media_page_is_left_with_escape_and_with_the_skin() {
+    let mut h = boot("xp");
+    h.send(&[InputEvent::TriggerPress(Trigger::Right)]);
+    h.settle();
+    assert_eq!(h.state().ui.bottom_bar.active_tab, MediaTab::Audio);
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.quit_requested(), "Escape goes back to the icons first");
+    assert_eq!(h.state().ui.bottom_bar.active_tab, MediaTab::None);
+
+    let mut h = boot("psix-hifi");
+    h.send(&[InputEvent::TriggerPress(Trigger::Right)]);
+    h.terminal("skin xp");
     h.settle();
     assert_eq!(h.state().ui.bottom_bar.active_tab, MediaTab::None);
 }
@@ -431,6 +448,40 @@ fn minimized_windows_stay_reachable_from_the_dashboard() {
         h.key(Key::Escape);
         assert!(h.quit_requested(), "{skin}: the second Escape quits");
     }
+}
+
+/// Closing the host's window quit on the spot, unsaved work and all.
+#[test]
+fn closing_the_host_window_asks_about_unsaved_work() {
+    let mut h = boot("xp");
+    h.open_app("Text Editor");
+    h.settle();
+    h.type_text("draft");
+    h.key_with(Key::Down, Modifiers::SUPER);
+    h.open_app("Calculator");
+    h.settle();
+    h.send(&[InputEvent::Quit]);
+    h.settle();
+    assert!(!h.quit_requested(), "the first close asks");
+    assert_eq!(h.active_window().as_deref(), Some("text_editor"));
+    assert!(!h.find_window("Text Editor").unwrap().minimized);
+    assert!(
+        h.text_drawn_contains("Unsaved changes"),
+        "{:?}",
+        h.frame_text()
+    );
+    h.key(Key::Char('d'));
+    h.settle();
+    assert!(h.find_window("Text Editor").is_none());
+    h.send(&[InputEvent::Quit]);
+    assert!(h.quit_requested(), "nothing unsaved is left");
+
+    let mut h = boot("xp");
+    h.open_app("Text Editor");
+    h.settle();
+    h.type_text("draft");
+    h.send(&[InputEvent::Quit, InputEvent::Quit]);
+    assert!(h.quit_requested(), "closing again insists");
 }
 
 /// Found by the fuzz: the terminal opened behind the fullscreen app, and the

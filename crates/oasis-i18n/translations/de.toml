@@ -138,6 +138,12 @@ snap_left = "Links andocken"
 snap_right = "Rechts andocken"
 arrange_icons = "Symbole anordnen"
 quit_open_windows = "Offene Fenster: {count}. Escape erneut zum Beenden."
+files_not_saved = "Dateien lassen sich in diesem Browser nicht speichern"
+file_too_big = "Zu groß, geht beim Neuladen verloren: {name}"
+fixed_size = "Die Browser-Version läuft in der Größe des Skins"
+no_custom_skins = "Eigene Skins lassen sich in der Browser-Version nicht speichern"
+tiling = "Kacheln: {layout}"
+tiling_off = "Kacheln aus"
 
 [date]
 month_1 = "Januar"

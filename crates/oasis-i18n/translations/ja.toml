@@ -138,6 +138,12 @@ snap_left = "左に寄せる"
 snap_right = "右に寄せる"
 arrange_icons = "アイコンの整列"
 quit_open_windows = "{count} 個のウィンドウが開いています。もう一度 Escape で終了します。"
+files_not_saved = "このブラウザーではファイルを保存できません"
+file_too_big = "大きすぎるため再読み込み後に残りません: {name}"
+fixed_size = "ブラウザー版はスキン本来のサイズで動作します"
+no_custom_skins = "ブラウザー版ではカスタムスキンを保存できません"
+tiling = "タイル表示: {layout}"
+tiling_off = "タイル表示オフ"
 
 [date]
 month_1 = "1月"

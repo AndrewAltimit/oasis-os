@@ -207,6 +207,9 @@ click on a taskbar button does.
 A right click (`InputEvent::ContextClick`), or a long press in the browser, on
 a titlebar or taskbar button opens the window menu. With every window minimized the
 dashboard is back, its taskbar still there; Escape then warns before quitting.
+On a media page (R trigger, or E) Escape first goes back to the icons.
+Closing the host's own window brings an app with unsaved changes to the front
+with its prompt; closing it again within a few seconds quits regardless.
 
 The taskbar gives every window a button while they fit at their minimum
 width. The rest are behind "+N"; the active window always has a button.
