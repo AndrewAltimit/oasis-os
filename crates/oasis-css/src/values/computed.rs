@@ -8,17 +8,18 @@ use oasis_types::backend::Color;
 
 use super::types::{
     AlignContent, AlignItems, AlignSelf, Animation, Appearance, BackfaceVisibility, BackgroundBox,
-    BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, BlendMode,
-    BorderCollapse, BorderRadius, BorderStyle, BoxShadow, BoxSizing, Clear, ClipPath, ColorScheme,
-    ContainerType, ContentVisibility, Cursor, Dimension, Display, FieldSizing, FilterFunction,
-    FlexDirection, FlexWrap, Float, FontFamily, FontKerning, FontStretch, FontStyle, FontVariant,
-    FontWeight, GridLine, GridTemplate, GridTrackSize, Hyphens, ImageRendering, Isolation,
-    JustifyContent, JustifySelf, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
-    Overflow, OverflowWrap, OverscrollBehavior, PerspectiveOrigin, PointerEvents, Position,
-    ROOT_FONT_SIZE, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, TextAlign,
-    TextAlignLast, TextDecoration, TextDirection, TextJustify, TextOverflow, TextRendering,
-    TextShadow, TextTransform, TextUnderlinePosition, TextWrap, TouchAction, TransformOrigin,
-    TransformStyle, Transition, UserSelect, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    BackgroundImage, BackgroundLayer, BackgroundPosition, BackgroundRepeat, BackgroundSize,
+    BlendMode, BorderCollapse, BorderRadius, BorderStyle, BoxShadow, BoxSizing, Clear, ClipPath,
+    ColorScheme, ContainerType, ContentVisibility, Cursor, Dimension, Display, FieldSizing,
+    FilterFunction, FlexDirection, FlexWrap, Float, FontFamily, FontKerning, FontStretch,
+    FontStyle, FontVariant, FontWeight, GridLine, GridTemplate, GridTrackSize, Hyphens,
+    ImageRendering, Isolation, JustifyContent, JustifySelf, ListStylePosition, ListStyleType,
+    MAX_BACKGROUND_LAYERS, MoreBackgrounds, ObjectFit, ObjectPosition, Overflow, OverflowWrap,
+    OverscrollBehavior, PerspectiveOrigin, PointerEvents, Position, ROOT_FONT_SIZE, Resize,
+    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, TextAlign, TextAlignLast, TextDecoration,
+    TextDirection, TextJustify, TextOverflow, TextRendering, TextShadow, TextTransform,
+    TextUnderlinePosition, TextWrap, TouchAction, TransformOrigin, TransformStyle, Transition,
+    UserSelect, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Largest computed `tab-size` (in spaces). Larger values are clamped:
@@ -172,6 +173,9 @@ pub struct ComputedStyle {
     pub background_size: BackgroundSize,
     pub background_position: BackgroundPosition,
     pub background_repeat: BackgroundRepeat,
+    /// The layers under the first one, when there are any (see
+    /// [`Self::background_layers`]).
+    pub more_backgrounds: Option<Arc<MoreBackgrounds>>,
 
     // -- Generated content (::before/::after) ---------------------------
     pub content: Option<String>,
@@ -278,6 +282,8 @@ pub struct ComputedStyle {
 
     // -- Accent / caret colors -----------------------------------------
     pub accent_color: Option<Color>,
+    /// `-webkit-text-fill-color`; `None` for `currentcolor`. Inherited.
+    pub text_fill_color: Option<Color>,
     pub caret_color: Option<Color>,
 
     // -- Color scheme --------------------------------------------------
@@ -520,6 +526,7 @@ impl Default for ComputedStyle {
             background_size: BackgroundSize::Auto,
             background_position: BackgroundPosition::default(),
             background_repeat: BackgroundRepeat::Repeat,
+            more_backgrounds: None,
 
             // Generated content
             content: None,
@@ -594,6 +601,7 @@ impl Default for ComputedStyle {
             line_clamp_prefixed: false,
             webkit_box: false,
             accent_color: None,
+            text_fill_color: None,
             caret_color: None,
             color_scheme: ColorScheme::Normal,
             isolation: Isolation::Auto,
@@ -656,6 +664,62 @@ impl Default for ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Set the values after the first of one `background-*` list.
+    pub(super) fn set_more_backgrounds<T>(
+        &mut self,
+        list: impl Fn(&mut MoreBackgrounds) -> &mut Vec<T>,
+        values: Vec<T>,
+    ) {
+        // (Nearly always there are none, and were none.)
+        if values.is_empty() && self.more_backgrounds.is_none() {
+            return;
+        }
+        let more = self.more_backgrounds.get_or_insert_default();
+        *list(Arc::make_mut(more)) = values;
+    }
+
+    /// Whether any layer of the background has an image.
+    pub fn has_background_image(&self) -> bool {
+        let is_image = |image: &BackgroundImage| !matches!(image, BackgroundImage::None);
+        is_image(&self.background_image)
+            || (self.more_backgrounds.is_some() && self.background_images().any(is_image))
+    }
+
+    /// The images of the background, the topmost one first.
+    pub fn background_images(&self) -> impl Iterator<Item = &BackgroundImage> {
+        let more = self.more_backgrounds.as_ref();
+        std::iter::once(&self.background_image)
+            .chain(more.into_iter().flat_map(|m| &m.images))
+            .take(MAX_BACKGROUND_LAYERS)
+    }
+
+    /// The layers of the background, the topmost one first: one for each
+    /// image. A list with fewer values starts again.
+    pub fn background_layers(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = BackgroundLayer<'_>> + ExactSizeIterator {
+        fn nth<T: Copy>(first: T, more: Option<&Vec<T>>, i: usize) -> T {
+            match (more, more.map_or(0, |m| i % (m.len() + 1))) {
+                (Some(more), n) if n > 0 => more[n - 1],
+                _ => first,
+            }
+        }
+        let more = self.more_backgrounds.as_deref();
+        let images = more.map_or(&[][..], |m| &m.images);
+        (0..(images.len() + 1).min(MAX_BACKGROUND_LAYERS)).map(move |i| BackgroundLayer {
+            image: if i == 0 {
+                &self.background_image
+            } else {
+                &images[i - 1]
+            },
+            size: nth(self.background_size, more.map(|m| &m.sizes), i),
+            position: nth(self.background_position, more.map(|m| &m.positions), i),
+            repeat: nth(self.background_repeat, more.map(|m| &m.repeats), i),
+            clip: nth(self.background_clip, more.map(|m| &m.clips), i),
+            origin: nth(self.background_origin, more.map(|m| &m.origins), i),
+        })
+    }
+
     /// How many lines of its content the box shows (`line-clamp`), if it
     /// is limited.
     pub fn clamped_lines(&self) -> Option<u32> {
@@ -763,16 +827,21 @@ impl ComputedStyle {
             }
             .into(),
             "border-radius" => {
-                if self.border_radius.is_uniform() {
-                    format!("{}px", self.border_radius.top_left)
+                // (Percentages are stored as negative numbers.)
+                let text = |r: f32| {
+                    if r < 0.0 {
+                        format!("{}%", -r)
+                    } else {
+                        format!("{r}px")
+                    }
+                };
+                let r = &self.border_radius;
+                if r.is_uniform() {
+                    text(r.top_left)
                 } else {
-                    format!(
-                        "{}px {}px {}px {}px",
-                        self.border_radius.top_left,
-                        self.border_radius.top_right,
-                        self.border_radius.bottom_right,
-                        self.border_radius.bottom_left,
-                    )
+                    [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+                        .map(text)
+                        .join(" ")
                 }
             },
             "float" => match self.float {
@@ -851,6 +920,7 @@ impl ComputedStyle {
             line_height: parent.line_height,
             line_height_factor: parent.line_height_factor,
             letter_spacing: parent.letter_spacing,
+            text_fill_color: parent.text_fill_color,
             word_spacing: parent.word_spacing,
             white_space: parent.white_space,
             text_wrap: parent.text_wrap,
@@ -914,6 +984,7 @@ impl ComputedStyle {
                 self.line_height_factor = parent.line_height_factor;
             },
             "letter-spacing" => self.letter_spacing = parent.letter_spacing,
+            "-webkit-text-fill-color" => self.text_fill_color = parent.text_fill_color,
             "word-spacing" => self.word_spacing = parent.word_spacing,
             "white-space" => self.white_space = parent.white_space,
             "text-wrap" => self.text_wrap = parent.text_wrap,
@@ -1034,12 +1105,54 @@ impl ComputedStyle {
                 self.border_radius.bottom_left = parent.border_radius.bottom_left;
             },
             "background-color" => self.background_color = parent.background_color,
-            "background-image" => self.background_image = parent.background_image.clone(),
-            "background-size" => self.background_size = parent.background_size,
-            "background-position" => self.background_position = parent.background_position,
-            "background-repeat" => self.background_repeat = parent.background_repeat,
-            "background-clip" => self.background_clip = parent.background_clip,
-            "background-origin" => self.background_origin = parent.background_origin,
+            "background-image" => {
+                self.background_image = parent.background_image.clone();
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.images,
+                    more.map(|m| m.images.clone()).unwrap_or_default(),
+                );
+            },
+            "background-size" => {
+                self.background_size = parent.background_size;
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.sizes,
+                    more.map(|m| m.sizes.clone()).unwrap_or_default(),
+                );
+            },
+            "background-position" => {
+                self.background_position = parent.background_position;
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.positions,
+                    more.map(|m| m.positions.clone()).unwrap_or_default(),
+                );
+            },
+            "background-repeat" => {
+                self.background_repeat = parent.background_repeat;
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.repeats,
+                    more.map(|m| m.repeats.clone()).unwrap_or_default(),
+                );
+            },
+            "background-clip" => {
+                self.background_clip = parent.background_clip;
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.clips,
+                    more.map(|m| m.clips.clone()).unwrap_or_default(),
+                );
+            },
+            "background-origin" => {
+                self.background_origin = parent.background_origin;
+                let more = parent.more_backgrounds.as_ref();
+                self.set_more_backgrounds(
+                    |m| &mut m.origins,
+                    more.map(|m| m.origins.clone()).unwrap_or_default(),
+                );
+            },
             "float" => self.float = parent.float,
             "clear" => self.clear = parent.clear,
             "overflow" => {

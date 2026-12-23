@@ -67,8 +67,6 @@ const MAX_PATTERN_TILES: i64 = 4096;
 /// Half-extent of the screen-space square strokes are clipped to before
 /// they are stepped: a line to `x2="1e9"` used to issue ~1e9 rects.
 const STROKE_CLIP: f64 = 16_384.0;
-/// Longest `fill-rule: evenodd` outline triangulated by ear clipping.
-const MAX_EAR_CLIP_POINTS: usize = 2048;
 
 /// Paint a single SVG shape.
 pub(super) fn paint_shape(
@@ -264,6 +262,7 @@ pub(super) fn paint_shape(
         },
         SvgShape::Path {
             points,
+            subpaths,
             fill,
             stroke,
             stroke_width,
@@ -271,8 +270,23 @@ pub(super) fn paint_shape(
             stroke_linecap,
             stroke_linejoin,
             opacity,
-        }
-        | SvgShape::Polygon {
+        } => {
+            paint_polygon_shape(
+                points,
+                Some(subpaths),
+                fill,
+                stroke,
+                *stroke_width,
+                *fill_rule,
+                *stroke_linecap,
+                *stroke_linejoin,
+                *opacity,
+                backend,
+                xf,
+                defs,
+            )?;
+        },
+        SvgShape::Polygon {
             points,
             fill,
             stroke,
@@ -284,6 +298,7 @@ pub(super) fn paint_shape(
         } => {
             paint_polygon_shape(
                 points,
+                None,
                 fill,
                 stroke,
                 *stroke_width,
@@ -328,9 +343,12 @@ pub(super) fn xf_point(x: f32, y: f32, xf: &SvgTransform) -> (i32, i32) {
 }
 
 /// Paint a filled and/or stroked polygon (used by Path and Polygon shapes).
+/// A path has `subpaths`, the points each starts at, which are stroked one
+/// by one; without them the outline is closed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_polygon_shape(
     points: &[(f32, f32)],
+    subpaths: Option<&[usize]>,
     fill: &SvgPaint,
     stroke: &SvgPaint,
     stroke_width: f32,
@@ -350,21 +368,15 @@ pub(super) fn paint_polygon_shape(
     match fill {
         SvgPaint::Color(fc) => {
             let fc = apply_opacity(*fc, opacity);
-            // Ear clipping is O(n^3) worst case; long outlines fall back
-            // to the backend's polygon fill.
-            if fill_rule == FillRule::EvenOdd
-                && (3..=MAX_EAR_CLIP_POINTS).contains(&screen_pts.len())
-            {
-                let float_pts: Vec<(f32, f32)> = screen_pts
+            // (`fill_polygon` leaves the rule to the backend. The lines
+            // between subpaths go there and back, which cancels out.)
+            if fill_rule == FillRule::EvenOdd {
+                let points: Vec<_> = screen_pts
                     .iter()
                     .map(|&(x, y)| (x as f32, y as f32))
                     .collect();
-                let triangles = crate::transform::ear_clip_triangulate(&float_pts);
-                for tri in &triangles {
-                    let p0 = screen_pts[tri[0]];
-                    let p1 = screen_pts[tri[1]];
-                    let p2 = screen_pts[tri[2]];
-                    backend.fill_polygon(&[p0, p1, p2], fc)?;
+                for (x, y, w, h) in crate::paint::region::polygon(&points, true) {
+                    backend.fill_rect(x, y, w, h, fc)?;
                 }
             } else {
                 backend.fill_polygon(&screen_pts, fc)?;
@@ -388,53 +400,47 @@ pub(super) fn paint_polygon_shape(
     if let Some(sc) = stroke.as_color() {
         let sc = apply_opacity(sc, opacity);
         let sw = (stroke_width * xf.sx.min(xf.sy)).max(1.0) as u32;
-        for window in screen_pts.windows(2) {
-            stroke_line_bresenham(
-                backend,
-                window[0].0,
-                window[0].1,
-                window[1].0,
-                window[1].1,
-                sw,
-                sc,
-            )?;
+        let starts = subpaths.unwrap_or(&[0]);
+        for (i, &start) in starts.iter().enumerate() {
+            let end = starts.get(i + 1).copied().unwrap_or(screen_pts.len());
+            let Some(part) = screen_pts.get(start..end) else {
+                continue;
+            };
+            for window in part.windows(2) {
+                let (a, b) = (window[0], window[1]);
+                stroke_line_bresenham(backend, a.0, a.1, b.0, b.1, sw, sc)?;
 
-            // Line join at vertices (skip first segment).
-            if linejoin == LineJoin::Round {
-                let r = (sw / 2).max(1) as u16;
-                backend.fill_circle(window[1].0, window[1].1, r, sc)?;
+                // Line join at vertices (skip first segment).
+                if linejoin == LineJoin::Round {
+                    let r = (sw / 2).max(1) as u16;
+                    backend.fill_circle(b.0, b.1, r, sc)?;
+                }
             }
-        }
-        // Close the path (last → first).
-        if let (Some(last), Some(first)) = (screen_pts.last(), screen_pts.first())
-            && last != first
-        {
-            stroke_line_bresenham(backend, last.0, last.1, first.0, first.1, sw, sc)?;
-        }
+            let (Some(first), Some(last)) = (part.first(), part.last()) else {
+                continue;
+            };
+            // Close the outline (last → first).
+            if last != first && subpaths.is_none() {
+                stroke_line_bresenham(backend, last.0, last.1, first.0, first.1, sw, sc)?;
+            }
 
-        // Line caps at endpoints.
-        match linecap {
-            LineCap::Round => {
-                let r = (sw / 2).max(1) as u16;
-                if let Some(first) = screen_pts.first() {
-                    backend.fill_circle(first.0, first.1, r, sc)?;
+            // Line caps at endpoints.
+            for end in [first, last] {
+                match linecap {
+                    LineCap::Round => {
+                        let r = (sw / 2).max(1) as u16;
+                        backend.fill_circle(end.0, end.1, r, sc)?;
+                    },
+                    LineCap::Square => {
+                        // Square cap extends by half stroke width beyond
+                        // endpoints. Approximated by drawing a small rect at
+                        // each endpoint.
+                        let half = (sw / 2).max(1) as i32;
+                        backend.fill_rect(end.0 - half, end.1 - half, sw, sw, sc)?;
+                    },
+                    LineCap::Butt => {}, // Default: no extension
                 }
-                if let Some(last) = screen_pts.last() {
-                    backend.fill_circle(last.0, last.1, r, sc)?;
-                }
-            },
-            LineCap::Square => {
-                // Square cap extends by half stroke width beyond endpoints.
-                // Approximated by drawing a small rect at each endpoint.
-                let half = (sw / 2).max(1);
-                if let Some(first) = screen_pts.first() {
-                    backend.fill_rect(first.0 - half as i32, first.1 - half as i32, sw, sw, sc)?;
-                }
-                if let Some(last) = screen_pts.last() {
-                    backend.fill_rect(last.0 - half as i32, last.1 - half as i32, sw, sw, sc)?;
-                }
-            },
-            LineCap::Butt => {}, // Default: no extension
+            }
         }
     }
     Ok(())

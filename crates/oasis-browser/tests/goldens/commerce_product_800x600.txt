@@ -117,20 +117,28 @@ draw_text "comes ", 340, 409, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "with ", 376, 409, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "90-day ", 406, 409, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "warranty.", 448, 409, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 643, 102, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 643, 101, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 643, 351, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 646, 98, 125, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 646, 354, 125, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 644, 100, 129, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 644, 352, 129, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 644, 99, 129, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 644, 353, 129, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 643, 103, 131, 248, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 642, 97, 133, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 774, 97, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 642, 355, 133, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 642, 97, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 642, 101, 133, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 642, 100, 133, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 642, 352, 133, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 645, 97, 127, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 645, 355, 127, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 643, 99, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 643, 353, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 643, 98, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 643, 354, 131, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 642, 102, 133, 250, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 645, 97, 127, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 644, 98, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 772, 98, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 773, 98, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 774, 100, 1, 253, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 773, 353, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 644, 354, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 772, 354, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 645, 355, 127, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 643, 98, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 642, 100, 1, 253, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 643, 353, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
 draw_text "$139.99", 659, 114, 28, Color { r: 177, g: 39, b: 4, a: 255 }
 draw_text "FREE ", 659, 156, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "delivery", 689, 156, 14, Color { r: 0, g: 118, b: 0, a: 255 }
@@ -247,4 +255,4 @@ draw_text "L.", 66, 589, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text "L.", 67, 589, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text " ", 84, 589, 13, Color { r: 85, g: 85, b: 85, a: 255 }
 draw_text "★★★★★", 90, 589, 13, Color { r: 255, g: 164, b: 28, a: 255 }
-# totals fill_rect=133 draw_text=115 other=0
+# totals fill_rect=141 draw_text=115 other=0

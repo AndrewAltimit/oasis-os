@@ -660,12 +660,13 @@ pub(super) fn parse_shape_inner(
         }),
         "path" => {
             let d = elem.get_attribute("d").unwrap_or("");
-            let points = flatten_path_data(d);
+            let (points, subpaths) = flatten_path_data(d);
             if points.len() < 2 {
                 return None;
             }
             Some(SvgShape::Path {
                 points,
+                subpaths,
                 fill: fill_paint(elem),
                 stroke: stroke_paint(elem),
                 stroke_width: sw(elem),

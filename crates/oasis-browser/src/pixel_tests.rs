@@ -13,6 +13,7 @@ use crate::paint::display_list::DisplayItem;
 
 mod generated;
 mod links;
+mod painting;
 mod positioned;
 
 const W: u32 = 300;

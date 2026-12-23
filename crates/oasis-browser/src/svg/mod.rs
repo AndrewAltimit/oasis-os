@@ -22,6 +22,7 @@ use oasis_types::backend::Color;
 mod paint;
 mod parse;
 mod path;
+pub(crate) mod raster;
 #[cfg(test)]
 mod tests;
 
@@ -255,6 +256,8 @@ pub enum SvgShape {
     /// SVG `<path>` element — flattened to polygon points.
     Path {
         points: Vec<(f32, f32)>,
+        /// Where in `points` each subpath starts.
+        subpaths: Vec<usize>,
         fill: SvgPaint,
         stroke: SvgPaint,
         stroke_width: f32,

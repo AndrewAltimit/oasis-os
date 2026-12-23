@@ -27,12 +27,10 @@ small enough for a focused PR.
 
 - **Text under a rotation uses the bitmap font.** No backend can draw
   rotated text, so glyphs are drawn pixel by pixel from the bitmap font
-  (`paint/projected.rs`), also under a skin with a TTF font. SVG and
-  canvas under a transform ignore a translucent `opacity` layer.
+  (`paint/projected.rs`), also under a skin with a TTF font.
 - **Hit testing ignores an ancestor's `perspective`** and
   `preserve-3d`: clicks use the element's own transform chain only
   (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
-- **`clip-path` clips to the bounding box** of its shape.
 - **Absolutely positioned boxes do not escape `overflow`.** One whose
   containing block is outside a static `overflow: hidden` / `auto`
   ancestor is still clipped by it and scrolls with it (only boxes fixed
@@ -40,24 +38,26 @@ small enough for a focused PR.
   clipped by the boxes in between too.
 - **The static position of an absolutely positioned inline element**
   ignores `text-align`.
-- **One background layer.** Of a `background` with several layers the
-  first `url()` is painted, else the first gradient, else the first
-  layer, over the colour; `conic-gradient()` is not painted.
-  `background-attachment: fixed` is accepted and scrolls;
-  `background-clip: text` paints the border box; `round` and `space`
-  repeat without adjusting. `data:` images do not load. An image under a
-  rounded border keeps its square corners.
-- **Gradient details.** Radial gradients ignore a size and `at
-  <position>`, and `repeating-radial-gradient()` is not painted. Linear
-  ones take `to top left` for `to top`. A stop position is a percentage
-  or in px (other units count as none), and hints between two colours are
-  skipped.
+- **Background details.** `background-attachment: fixed` is accepted and
+  scrolls; `round` and `space` repeat without adjusting;
+  `background-clip: text` fills the text from the colour and gradients,
+  not from a `url()`, in steps of a few pixels.
+- **Gradient details.** Hints between two colours are skipped, and the
+  colour space of an `in <space>` is ignored: colours mix in sRGB.
+- **Corners are circles.** The vertical radii after the `/` of a
+  `border-radius` are dropped, and clipped or rounded edges are not
+  antialiased. The corners of a border are square under a rotation.
+- **One `text-shadow`**, drawn without its blur.
+- **SVG images** (`<img>`, CSS images) are drawn once, at their own size
+  (small ones at twice that), and scaled from there. `<style>` in them is
+  ignored.
 - **Generated content** knows strings, `attr()`, `counter()` and
   `counters()`: not `url()` or the quote keywords, nor the implicit
   `list-item` counter. A name defined by `@counter-style` counts in
   decimal there.
-- **`backdrop-filter` is not sampled.** It only isolates the element into
-  a compositing layer; the backdrop is never read or filtered.
+- **`backdrop-filter` needs a surface it can read** (`read_pixels`): on
+  the PSP the element is painted without it. Nor is it applied inside a
+  rotation, and inside an isolated layer it sees that layer only.
 - **Formatting contexts beside floats look at one line only.** The band
   a table or `overflow: hidden` box gets is measured at its top edge
   (`slot_beside_floats`), so a box taller than the float it starts beside
@@ -92,8 +92,6 @@ small enough for a focused PR.
 - **`innerHTML` uses the pre-tokenized path** (`js_dom/node_api.rs`), not
   fragment parsing: states are chosen by tag name and there is no
   context element.
-- **Named character references** come from a ~300-entry table (HTML 4
-  plus common HTML5 names), not the full 2 231-name HTML list.
 
 ### Network and security
 
