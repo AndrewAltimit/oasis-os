@@ -937,6 +937,8 @@ impl<B: ShellBackend> Shell<B> {
         // Remote / MCP / IPC / app actions above may have switched modes.
         input::end_drags_on_mode_change(state, sdi, vfs, &mut self.drag_mode);
 
+        input::sync_window_mode(state);
+
         // Update SDI scene graph for the active mode.
         render::update_sdi(state, sdi, vfs);
 
@@ -1467,6 +1469,9 @@ fn build_ui_layer(
         start_menu: StartMenuState::new_with_theme(StartMenuState::default_items(at), at),
         mouse_cursor,
         desktops: oasis_core::wm::DesktopManager::new(1),
+        popup: None,
+        switcher: oasis_core::window_switcher::WindowSwitcher::default(),
+        quit_warned_at: None,
     }
 }
 

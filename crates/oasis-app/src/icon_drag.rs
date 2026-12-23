@@ -39,6 +39,25 @@ fn persist(state: &mut AppState, vfs: &mut MemoryVfs, released: IconRelease) {
     }
 }
 
+/// Put the icons of the current skin back in their default places and forget
+/// the persisted ones.
+pub fn arrange(state: &mut AppState, vfs: &mut MemoryVfs) {
+    if !state.ui.dashboard.arrange_icons() {
+        return;
+    }
+    let prefix = position_key(&state.skin.manifest.name, "");
+    let keys: Vec<String> = state
+        .settings
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    for key in keys {
+        state.settings.remove(&key);
+    }
+    state.settings.save(vfs);
+}
+
 /// Settings key for one icon's stored position.
 fn position_key(skin: &str, app_path: &str) -> String {
     format!("icon_positions.{skin}.{app_path}")

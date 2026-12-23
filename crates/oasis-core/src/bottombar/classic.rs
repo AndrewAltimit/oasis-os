@@ -78,8 +78,24 @@ impl BottomBar {
         } else {
             crate::taskbar::Taskbar::taskbar_start_x(at, features.start_menu)
         };
-        let end = (right_content_x - 8).min(at.screen_w as i32 * 2 / 3);
+        let end = right_content_x - 8;
         self.taskbar_span.set((start, end.max(start)));
+    }
+
+    /// The dashboard page whose dot is at `(x, y)`, on the bar as last drawn
+    /// into `sdi`. A dot answers over the bar's full height and up to
+    /// halfway to its neighbours: the dots themselves are only 6 px.
+    pub fn page_dot_at(&self, sdi: &SdiRegistry, x: i32, y: i32) -> Option<usize> {
+        let bar = sdi.get("bar_bottom").ok().filter(|bar| bar.visible)?;
+        if y < bar.y || y >= bar.y + bar.h as i32 {
+            return None;
+        }
+        PAGE_DOT_NAMES.iter().position(|name| {
+            sdi.get(name).is_ok_and(|dot| {
+                let reach = (dot_step(dot.w as i32) - dot.w as i32) / 2;
+                dot.visible && x >= dot.x - reach && x < dot.x + dot.w as i32 + reach
+            })
+        })
     }
 
     /// Page dots (rounded for circular appearance, with lerp transition).
@@ -93,7 +109,7 @@ impl BottomBar {
     /// indicate either.
     ///
     /// Returns the right edge of the dots, or `dots_x` when none are shown.
-    fn sync_page_dots(
+    pub(super) fn sync_page_dots(
         &self,
         sdi: &mut SdiRegistry,
         at: &ActiveTheme,
@@ -105,6 +121,8 @@ impl BottomBar {
             hide_objects(sdi, &PAGE_DOT_NAMES);
             return dots_x;
         }
+        let size = dot_size(at);
+        let step = dot_step(size);
         let shown = self.total_pages.min(theme::MAX_PAGE_DOTS);
         for (i, name) in PAGE_DOT_NAMES.iter().enumerate().take(shown) {
             // Proximity: 1.0 when this dot is the visual page, 0.0 when far.
@@ -113,15 +131,25 @@ impl BottomBar {
             ensure_rounded_fill(
                 sdi,
                 name,
-                dots_x + (i as i32) * 12,
-                geo.y + (geo.h as i32 - 6) / 2,
-                6,
-                6,
+                dots_x + (i as i32) * step,
+                geo.y + (geo.h as i32 - size) / 2,
+                size as u32,
+                size as u32,
                 dot_color,
-                3,
+                size as u16 / 2,
             );
         }
         hide_objects(sdi, &PAGE_DOT_NAMES[shown..]);
-        dots_x + (shown as i32 - 1) * 12 + 6
+        dots_x + (shown as i32 - 1) * step + size
     }
+}
+
+/// Dot diameter: 6 px at the 8 px bar font.
+fn dot_size(at: &ActiveTheme) -> i32 {
+    (i32::from(at.font_small) * 3 / 4).max(6)
+}
+
+/// Distance between the left edges of neighbouring dots.
+fn dot_step(size: i32) -> i32 {
+    size * 2
 }

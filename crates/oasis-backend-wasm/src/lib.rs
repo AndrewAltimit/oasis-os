@@ -427,7 +427,12 @@ impl OasisWasm {
             cwd: "/".to_string(),
             shell,
             output_lines: vec![
-                "OASIS_OS v1.0.0 -- Type 'help' for commands".to_string(),
+                concat!(
+                    "OASIS_OS v",
+                    env!("CARGO_PKG_VERSION"),
+                    " -- Type 'help' for commands"
+                )
+                .to_string(),
                 "F1=terminal  F2=on-screen keyboard".to_string(),
                 String::new(),
             ],

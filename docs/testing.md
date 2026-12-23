@@ -261,7 +261,9 @@ Observation
   (keyboard focus, text vs. gamepad twins, WM shortcuts, Escape per app,
   start menu, OSK, pointer, taskbar, window drag/resize/snap, resolution
   changes), `e2e_soak.rs` (leak baselines over open/close, skin and
-  resolution cycles; seeded random-input fuzz; idle-frame counts),
+  resolution cycles; seeded random-input fuzz, a short one over every skin; idle-frame counts),
+  `e2e_chrome.rs` (start menu search, full taskbars, window switcher,
+  context menus, dashboard pages, minimized windows, toasts),
   `e2e_media.rs`, `e2e_apps.rs` (the app registry: `open <app> [file]`,
   plugin apps, the Network app's live state), `e2e_plugins.rs` (plugin
   lifecycle through the shell: scene objects, per-frame `update`,

@@ -9,6 +9,7 @@
 
 use sdl3::event::Event;
 use sdl3::keyboard::{Keycode, Mod};
+use sdl3::mouse::MouseButton;
 
 use oasis_types::input::{InputEvent, Key, Modifiers};
 
@@ -81,6 +82,21 @@ pub(crate) fn map_sdl_event(event: Event, state: &mut InputState, out: &mut Vec<
             x: x as i32,
             y: y as i32,
         }),
+        // The right button asks for a context menu (it used to click, so a
+        // right click on an icon launched it).
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Right,
+            x,
+            y,
+            ..
+        } => Some(InputEvent::ContextClick {
+            x: x as i32,
+            y: y as i32,
+        }),
+        Event::MouseButtonUp {
+            mouse_btn: MouseButton::Right,
+            ..
+        } => None,
         Event::MouseButtonDown { x, y, .. } => Some(InputEvent::PointerClick {
             x: x as i32,
             y: y as i32,

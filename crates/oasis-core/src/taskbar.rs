@@ -4,6 +4,11 @@
 //! Each button represents an open window; clicking focuses, minimizes, or
 //! restores the window. Buttons resize dynamically to fit all open windows.
 //!
+//! Windows that do not fit are behind a "+N" button at the end
+//! ([`Taskbar::overflow_hit`]; the active window always keeps its own
+//! button). A button whose title is cut shows it in full while the pointer
+//! rests on it.
+//!
 //! Also displays a virtual desktop indicator (e.g. "< 1/4 >") in the
 //! right portion of the bottom bar when more than one desktop exists.
 
@@ -19,6 +24,17 @@ fn text_px(s: &str, font_size: u16) -> i32 {
         .map(|c| glyph_advance_scaled(c, font_size) as i32)
         .sum()
 }
+
+/// Frames the pointer rests on a button before its full title shows.
+const TIP_DELAY_FRAMES: u32 = 24;
+
+/// SDI objects of the "+N" button and the title tip.
+const EXTRA_OBJECTS: [&str; 4] = [
+    "taskbar_more",
+    "taskbar_more_text",
+    "taskbar_tip",
+    "taskbar_tip_text",
+];
 
 /// Truncate `title` so its rendered width fits within `max_px`, appending "..."
 /// if truncated. Borrows the title when it already fits (the common case,
@@ -85,6 +101,8 @@ struct TaskbarButton {
     window_id: String,
     x: i32,
     width: u32,
+    /// The title did not fit.
+    cut: bool,
 }
 
 /// Pre-computed SDI object names for one taskbar button slot
@@ -113,6 +131,10 @@ pub struct Taskbar {
     buttons: Vec<TaskbarButton>,
     /// Index of the currently hovered button (for visual feedback).
     hover_index: Option<usize>,
+    /// Frames the pointer has rested on the hovered button.
+    hover_frames: u32,
+    /// `(x, width)` of the "+N" button while windows are hidden behind it.
+    overflow: Option<(i32, i32)>,
     /// Number of SDI button objects created (for cleanup).
     sdi_count: usize,
     /// Cached bar Y position for hit testing.
@@ -140,6 +162,8 @@ impl Taskbar {
         Self {
             buttons: Vec::new(),
             hover_index: None,
+            hover_frames: 0,
+            overflow: None,
             sdi_count: 0,
             bar_y: 0,
             bar_h: 0,
@@ -230,8 +254,24 @@ impl Taskbar {
         // Widths grow with the bar font so a larger font keeps the titles.
         let font_scaled = |px: i32| px * i32::from(font.max(8)) / 8;
         let (min_w, preferred_w) = (font_scaled(MIN_WIDTH), font_scaled(PREFERRED_WIDTH));
-        let count = self.order.len().min(MAX_BUTTONS);
+        let total = self.order.len();
         let available = (max_x - start_x).max(min_w);
+        let fitting = |width: i32| (((width + BUTTON_GAP) / (min_w + BUTTON_GAP)).max(1)) as usize;
+        let mut count = total.min(MAX_BUTTONS).min(fitting(available));
+        // Too many windows for even minimum-width buttons (they used to run
+        // on over the clock): the rest go behind a "+N" button.
+        let more_w = text_px("+99", font) + BUTTON_PAD * 2;
+        let available = if count < total {
+            let rest = available - more_w - BUTTON_GAP;
+            count = count.min(fitting(rest));
+            rest.max(min_w)
+        } else {
+            available
+        };
+        // The active window keeps a button: it takes the last one.
+        let active_pos = active_id
+            .and_then(|id| self.order.iter().position(|o| o == id))
+            .filter(|&pos| pos >= count);
         let total_gaps = if count > 1 {
             (count as i32 - 1) * BUTTON_GAP
         } else {
@@ -248,7 +288,9 @@ impl Taskbar {
         // capacity frame-over-frame.
         let mut button_count = 0usize;
         let mut cx = start_x;
-        for (i, win_id) in self.order.iter().take(MAX_BUTTONS).enumerate() {
+        for i in 0..count {
+            let pos = active_pos.filter(|_| i + 1 == count).unwrap_or(i);
+            let win_id = &self.order[pos];
             let win = match windows.iter().find(|w| w.id == *win_id) {
                 Some(w) => w,
                 None => continue,
@@ -292,6 +334,7 @@ impl Taskbar {
             let max_text_w = btn_w - BUTTON_PAD * 2;
             let title = oasis_i18n::translate_app_title(&win.title);
             let label = truncate_title(title, font, max_text_w);
+            let cut = matches!(label, std::borrow::Cow::Owned(_)) || label != title;
             ensure_text(
                 sdi,
                 &names.text,
@@ -331,11 +374,13 @@ impl Taskbar {
                 btn.window_id.push_str(&win.id);
                 btn.x = cx;
                 btn.width = btn_w as u32;
+                btn.cut = cut;
             } else {
                 self.buttons.push(TaskbarButton {
                     window_id: win.id.to_string(),
                     x: cx,
                     width: btn_w as u32,
+                    cut,
                 });
             }
             button_count += 1;
@@ -343,6 +388,8 @@ impl Taskbar {
             cx += btn_w + BUTTON_GAP;
         }
         self.buttons.truncate(button_count);
+        self.update_overflow(sdi, at, total - count, (cx, more_w));
+        self.update_tip(sdi, at, windows);
 
         // Hide any leftover buttons from a previous frame with more windows.
         for i in count..self.sdi_count.min(MAX_BUTTONS) {
@@ -356,8 +403,104 @@ impl Taskbar {
         self.sdi_count = count;
     }
 
+    /// The "+N" button at `x` for the `hidden` windows without a button.
+    fn update_overflow(
+        &mut self,
+        sdi: &mut SdiRegistry,
+        at: &ActiveTheme,
+        hidden: usize,
+        (x, w): (i32, i32),
+    ) {
+        if hidden == 0 {
+            self.overflow = None;
+            hide_objects(sdi, &EXTRA_OBJECTS[..2]);
+            return;
+        }
+        self.overflow = Some((x, w));
+        ensure_rounded_fill(
+            sdi,
+            "taskbar_more",
+            x,
+            self.bar_y + 2,
+            w as u32,
+            self.bar_h.saturating_sub(4),
+            at.taskbar_btn_inactive,
+            2,
+        );
+        let font = at.font_small;
+        let label = format!("+{hidden}");
+        ensure_text(
+            sdi,
+            "taskbar_more_text",
+            x + (w - text_px(&label, font)) / 2,
+            self.bar_y + (self.bar_h as i32 - i32::from(font)) / 2,
+            font,
+            at.taskbar_text_color,
+        );
+        if let Ok(obj) = sdi.get_mut("taskbar_more_text") {
+            obj.set_text(&label);
+        }
+    }
+
+    /// The full title of the button the pointer rests on, above the bar,
+    /// when the button had no room for it.
+    fn update_tip(
+        &mut self,
+        sdi: &mut SdiRegistry,
+        at: &ActiveTheme,
+        windows: &[crate::wm::window::Window],
+    ) {
+        let hovered = self.hover_index.and_then(|i| self.buttons.get(i));
+        let tip = hovered.filter(|btn| btn.cut).and_then(|btn| {
+            let win = windows.iter().find(|w| w.id == btn.window_id)?;
+            Some((btn.x, oasis_i18n::translate_app_title(&win.title)))
+        });
+        let Some((x, title)) = tip else {
+            hide_objects(sdi, &EXTRA_OBJECTS[2..]);
+            return;
+        };
+        self.hover_frames = self.hover_frames.saturating_add(1);
+        if self.hover_frames < TIP_DELAY_FRAMES {
+            hide_objects(sdi, &EXTRA_OBJECTS[2..]);
+            return;
+        }
+        let font = at.font_small;
+        let pad = i32::from(font) / 2;
+        let screen_w = at.screen_w as i32;
+        let room = (screen_w - 2 * pad - 4).max(0) as u32;
+        let text = crate::text_fit::ellipsize(title, room, font);
+        let w = text_px(&text, font) + 2 * pad;
+        let h = i32::from(font) + 2 * pad;
+        let x = x.min(screen_w - w - 2).max(0);
+        let y = self.bar_y - h - 3;
+        let bg = oasis_types::color::with_alpha(at.menu.panel_bg, 255);
+        ensure_rounded_fill(sdi, "taskbar_tip", x, y, w as u32, h as u32, bg, 2);
+        if let Ok(obj) = sdi.get_mut("taskbar_tip") {
+            obj.stroke_width = Some(1);
+            obj.stroke_color = Some(at.menu.panel_border);
+            obj.z = 960;
+        }
+        let color = at.menu.item_text;
+        ensure_text(sdi, "taskbar_tip_text", x + pad, y + pad, font, color);
+        if let Ok(obj) = sdi.get_mut("taskbar_tip_text") {
+            obj.set_text(&text);
+            obj.z = 961;
+        }
+    }
+
+    /// Whether `(x, y)` is on the "+N" button (hosts open
+    /// [`crate::window_switcher::window_list`]), and its left edge.
+    pub fn overflow_hit(&self, x: i32, y: i32) -> Option<i32> {
+        let (left, w) = self.overflow?;
+        let on_bar = y >= self.bar_y && y < self.bar_y + self.bar_h as i32;
+        (on_bar && x >= left && x < left + w).then_some(left)
+    }
+
     /// Hide all taskbar SDI objects.
     pub fn hide_sdi(&mut self, sdi: &mut SdiRegistry) {
+        self.overflow = None;
+        self.hover_index = None;
+        hide_objects(sdi, &EXTRA_OBJECTS);
         // Legacy cleanup: hide old separate-bar objects if they exist.
         hide_objects(sdi, &["taskbar_bg", "taskbar_sep"]);
         for i in 0..self.sdi_count.min(MAX_BUTTONS) {
@@ -552,12 +695,17 @@ impl Taskbar {
             || x < self.start_x
         {
             self.hover_index = None;
+            self.hover_frames = 0;
             return;
         }
-        self.hover_index = self
+        let hovered = self
             .buttons
             .iter()
             .position(|btn| x >= btn.x && x < btn.x + btn.width as i32);
+        if self.hover_index != hovered {
+            self.hover_frames = 0;
+        }
+        self.hover_index = hovered;
     }
 }
 

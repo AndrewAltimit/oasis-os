@@ -3,12 +3,17 @@
 //! Displays a 2-column grid of app categories anchored above the bottom bar.
 //! The start button is always visible in Dashboard mode; the popup appears
 //! when toggled open.
+//!
+//! The menu opens on a handful of pinned items. A host that gives it the full
+//! app list ([`StartMenuState::set_apps`]) also gets an "All apps" row below
+//! them, and typing while the menu is open searches that list.
 
 use crate::active_theme::ActiveTheme;
 use crate::backend::Color;
 use crate::input::Button;
 use crate::sdi::SdiRegistry;
 use crate::sdi::helpers::{ensure_border, ensure_rounded_fill, ensure_text, hide_objects};
+use crate::text_fit::ellipsize;
 use oasis_types::bitmap_font::glyph_advance_scaled;
 use oasis_types::color::{darken, with_alpha};
 use oasis_types::easing::ease_out_cubic;
@@ -37,10 +42,22 @@ const BEVEL_EDGES: [&str; 4] = [
     "start_btn_bevel_r",
 ];
 
-/// Maximum items supported (for SDI object naming).
-const MAX_ITEMS: usize = 12;
+/// Maximum items on screen at once (for SDI object naming); a longer app
+/// list scrolls.
+const MAX_ITEMS: usize = 32;
+/// Least opacity of the panel.
+const MIN_PANEL_ALPHA: u8 = 245;
 /// Maximum separator rows.
-const MAX_SEP_ROWS: usize = 6;
+const MAX_SEP_ROWS: usize = 16;
+
+/// Objects of the "All apps" / search row and the app list's scroll thumb.
+const APPS_ROW_OBJECTS: [&str; 5] = [
+    "sm_apps_line",
+    "sm_apps_hl",
+    "sm_apps_text",
+    "sm_empty",
+    "sm_scroll",
+];
 
 // -- Types --------------------------------------------------------------------
 
@@ -72,8 +89,24 @@ pub struct StartMenuItem {
 pub struct StartMenuState {
     /// Whether the menu popup is currently visible.
     pub open: bool,
-    /// Menu items displayed in the popup.
+    /// The pinned items the menu opens on.
     pub items: Vec<StartMenuItem>,
+    /// Every app, for the "All apps" list and search (empty: the host has
+    /// not offered any, and the menu shows only `items`).
+    apps: Vec<StartMenuItem>,
+    /// Indices into `apps` that match `query`, best match first.
+    found: Vec<usize>,
+    /// What was typed to search the app list.
+    query: String,
+    /// Whether the app list (all, or the search results) replaces `items`.
+    listing_apps: bool,
+    /// Whether the keyboard selection is on the "All apps" row.
+    on_apps_row: bool,
+    /// First visible row of the app list.
+    scroll_row: usize,
+    /// Whether the last thing that moved the selection was the keyboard or
+    /// d-pad: the selection is highlighted then, the pointer's item otherwise.
+    keyboard: bool,
     /// Currently selected item index (drives Enter / keyboard activation).
     pub selected: usize,
     /// Item index currently under the mouse pointer, if any. Drives the
@@ -109,8 +142,6 @@ impl StartMenuState {
 
     /// Create a new start menu with geometry derived from the active theme.
     pub fn new_with_theme(items: Vec<StartMenuItem>, at: &ActiveTheme) -> Self {
-        let cols = at.menu.columns.max(1);
-        let rows = items.len().div_ceil(cols);
         let header_h = if at.menu.header_text.is_some() && at.menu.header_height > 0 {
             at.menu.header_height
         } else {
@@ -121,23 +152,26 @@ impl StartMenuState {
         } else {
             0
         };
-        let pad = at.menu.pad_inner;
-        let menu_h =
-            header_h + (pad + rows as i32 * at.menu.item_row_height + pad) as u32 + footer_h;
         let bar_y = crate::bottombar::bottom_bar_y(at);
         // Centred in the bar (3 px down on the default 24 px bar with an
         // 18 px button; a tall dock bar no longer top-aligns it).
         let btn_slack = at.bottombar_height as i32 - at.menu.button_height as i32;
         let btn_y = bar_y + (btn_slack / 2).max(0);
-        let menu_y = bar_y - menu_h as i32 - 2;
-        Self {
+        let mut menu = Self {
             open: false,
             items,
+            apps: Vec::new(),
+            found: Vec::new(),
+            query: String::new(),
+            listing_apps: false,
+            on_apps_row: false,
+            scroll_row: 0,
+            keyboard: false,
             selected: 0,
             hovered: None,
             at: at.clone(),
-            menu_h,
-            menu_y,
+            menu_h: 0,
+            menu_y: 0,
             btn_y,
             header_h,
             footer_h,
@@ -145,7 +179,272 @@ impl StartMenuState {
             anim_target_open: false,
             visual_row: 0.0,
             visual_col: 0.0,
+        };
+        menu.layout();
+        menu
+    }
+
+    /// Offer every app in the menu: an "All apps" row, and search by typing.
+    /// Hosts call this when they open the menu, so apps registered since the
+    /// last time are in it.
+    pub fn set_apps(&mut self, apps: Vec<StartMenuItem>) {
+        self.apps = apps;
+        self.refilter();
+    }
+
+    /// Menu items launching the apps titled `titles`, labelled and sorted in
+    /// the active locale, for [`Self::set_apps`].
+    pub fn app_items<'a>(
+        titles: impl IntoIterator<Item = &'a str>,
+        at: &ActiveTheme,
+    ) -> Vec<StartMenuItem> {
+        let colors = &at.menu.item_colors;
+        let mut items: Vec<StartMenuItem> = titles
+            .into_iter()
+            .map(|title| StartMenuItem {
+                label: oasis_i18n::translate_app_title(title).to_string(),
+                action: StartMenuAction::LaunchApp(title.to_string()),
+                color: at.menu.item_fallback_color,
+            })
+            .collect();
+        items.sort_by_key(|item| item.label.to_lowercase());
+        for (item, color) in items.iter_mut().zip(colors.iter().cycle()) {
+            item.color = *color;
         }
+        items
+    }
+
+    /// Item columns: the skin's for the pinned items, one for the app list,
+    /// whose longer names would not fit in more (icon tiles keep their grid).
+    fn columns(&self) -> usize {
+        let tiles = self.at.menu.layout_mode == "tiles";
+        if self.listing_apps && !tiles {
+            1
+        } else {
+            self.at.menu.columns.max(1)
+        }
+    }
+
+    /// Number of items in the current view (pinned, or the app list).
+    fn shown_len(&self) -> usize {
+        if self.listing_apps {
+            self.found.len()
+        } else {
+            self.items.len()
+        }
+    }
+
+    /// Item `idx` of the current view.
+    fn shown(&self, idx: usize) -> Option<&StartMenuItem> {
+        if self.listing_apps {
+            self.found.get(idx).and_then(|&i| self.apps.get(i))
+        } else {
+            self.items.get(idx)
+        }
+    }
+
+    /// Labels of the items on offer right now, in order: the pinned items,
+    /// or the apps matching the search.
+    pub fn shown_labels(&self) -> Vec<&str> {
+        (0..self.shown_len())
+            .filter_map(|i| self.shown(i))
+            .map(|item| item.label.as_str())
+            .collect()
+    }
+
+    /// The text typed to search for an app.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Whether the app list (or a search in it) replaces the pinned items.
+    pub fn is_listing_apps(&self) -> bool {
+        self.listing_apps
+    }
+
+    /// Height of the "All apps" / search row (0 without an app list).
+    fn apps_row_h(&self) -> u32 {
+        if self.apps.is_empty() {
+            0
+        } else {
+            u32::from(self.at.font_small) * 2
+        }
+    }
+
+    /// Item rows the panel has room for in the current view.
+    fn visible_rows(&self) -> usize {
+        let cols = self.columns();
+        let pinned = self.items.len().div_ceil(self.at.menu.columns.max(1));
+        if !self.listing_apps {
+            return pinned;
+        }
+        // The app list keeps one height while the search narrows it, and
+        // leaves the top third of the screen free.
+        let chrome = self.header_h + self.footer_h + self.apps_row_h();
+        let room = self.at.screen_h as i32 * 2 / 3
+            - self.at.bottombar_height as i32
+            - chrome as i32
+            - 2 * self.at.menu.pad_inner;
+        let fit = (room / self.at.menu.item_row_height.max(1)).max(1) as usize;
+        self.apps
+            .len()
+            .div_ceil(cols)
+            .min(fit)
+            .max(pinned)
+            .min((MAX_ITEMS / cols).max(1))
+    }
+
+    /// Recompute the panel's size and position for the current view.
+    fn layout(&mut self) {
+        let pad = self.at.menu.pad_inner;
+        let rows = self.visible_rows() as i32;
+        let items_h = (2 * pad + rows * self.at.menu.item_row_height).max(0) as u32;
+        self.menu_h = self.header_h + items_h + self.apps_row_h() + self.footer_h;
+        self.menu_y = crate::bottombar::bottom_bar_y(&self.at) - self.menu_h as i32 - 2;
+    }
+
+    /// Show the pinned items again.
+    fn show_pinned(&mut self) {
+        self.listing_apps = false;
+        self.query.clear();
+        self.on_apps_row = false;
+        self.selected = 0;
+        self.refilter();
+    }
+
+    /// Replace the pinned items with the list of all apps.
+    fn show_apps(&mut self) {
+        if self.apps.is_empty() {
+            return;
+        }
+        self.listing_apps = true;
+        self.on_apps_row = false;
+        self.selected = 0;
+        self.refilter();
+    }
+
+    /// Recompute the search results: apps whose name starts with the query,
+    /// then those with a word that does, then those containing it anywhere.
+    /// The English title matches as well as the label shown.
+    fn refilter(&mut self) {
+        let query = self.query.to_lowercase();
+        let rank = |item: &StartMenuItem| -> Option<u8> {
+            let of = |name: &str| {
+                let name = name.to_lowercase();
+                if name.starts_with(&query) {
+                    Some(0)
+                } else if name.split_whitespace().any(|w| w.starts_with(&query)) {
+                    Some(1)
+                } else {
+                    name.contains(&query).then_some(2)
+                }
+            };
+            let title = match &item.action {
+                StartMenuAction::LaunchApp(title) => of(title),
+                _ => None,
+            };
+            of(&item.label).into_iter().chain(title).min()
+        };
+        let mut ranked: Vec<(u8, usize)> = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| Some((rank(item)?, i)))
+            .collect();
+        ranked.sort_unstable();
+        self.found = ranked.into_iter().map(|(_, i)| i).collect();
+        self.selected = self.selected.min(self.shown_len().saturating_sub(1));
+        self.scroll_row = 0;
+        self.hovered = None;
+        self.layout();
+        self.scroll_to_selected();
+    }
+
+    /// Scroll the app list so the selected item is on screen.
+    fn scroll_to_selected(&mut self) {
+        let row = self.selected / self.columns();
+        let rows = self.visible_rows().max(1);
+        self.scroll_row = self.scroll_row.clamp((row + 1).saturating_sub(rows), row);
+    }
+
+    /// Whether the menu is open and taking input (not closing).
+    pub fn accepts_input(&self) -> bool {
+        self.open && self.anim_target_open
+    }
+
+    /// A character was typed while the menu is open: search the apps for it.
+    pub fn handle_text(&mut self, ch: char) {
+        if !self.accepts_input() || self.apps.is_empty() || ch.is_control() {
+            return;
+        }
+        if ch == ' ' && self.query.is_empty() {
+            return;
+        }
+        self.query.push(ch);
+        self.keyboard = true;
+        self.show_apps();
+    }
+
+    /// Backspace while the menu is open: shorten the search, and with
+    /// nothing left to delete go back to the pinned items.
+    pub fn handle_backspace(&mut self) {
+        if !self.accepts_input() || !self.listing_apps {
+            return;
+        }
+        if self.query.pop().is_some() && !self.query.is_empty() {
+            self.show_apps();
+        } else {
+            self.show_pinned();
+        }
+    }
+
+    /// The wheel over the open menu scrolls the app list.
+    pub fn scroll(&mut self, delta: i32) {
+        let rows = self.shown_len().div_ceil(self.columns());
+        let max = rows.saturating_sub(self.visible_rows());
+        self.scroll_row = self
+            .scroll_row
+            .saturating_add_signed(delta.signum() as isize)
+            .min(max);
+        self.hovered = None;
+    }
+
+    /// Open the menu from the keyboard: the first item is highlighted.
+    pub fn open_with_keyboard(&mut self) {
+        if !self.accepts_input() {
+            self.toggle();
+        }
+        self.keyboard = true;
+    }
+
+    /// A click at `(x, y)` while the menu is open: picks an item (the menu
+    /// closes and its action is returned), opens the app list, or closes the
+    /// menu when it is outside the panel.
+    pub fn handle_click(&mut self, x: i32, y: i32) -> StartMenuAction {
+        if let Some(action) = self.hit_test_item(x, y) {
+            self.close();
+            return action;
+        }
+        if self.hit_apps_row(x, y) {
+            if self.listing_apps {
+                self.show_pinned();
+            } else {
+                self.show_apps();
+            }
+        } else if !self.hit_test_panel(x, y) {
+            self.close();
+        }
+        StartMenuAction::None
+    }
+
+    /// Top edge of the "All apps" / search row.
+    fn apps_row_y(&self) -> i32 {
+        self.menu_y + self.menu_h as i32 - (self.footer_h + self.apps_row_h()) as i32
+    }
+
+    fn hit_apps_row(&self, x: i32, y: i32) -> bool {
+        let top = self.apps_row_y();
+        self.hit_test_panel(x, y) && y >= top && y < top + self.apps_row_h() as i32
     }
 
     /// Default set of start menu items with colors derived from the theme.
@@ -206,7 +505,8 @@ impl StartMenuState {
             // Start opening.
             self.anim_target_open = true;
             self.open = true;
-            self.selected = 0;
+            self.keyboard = false;
+            self.show_pinned();
         }
     }
 
@@ -223,6 +523,9 @@ impl StartMenuState {
     /// hovered is `Some`.
     pub fn set_hover(&mut self, x: i32, y: i32) {
         self.hovered = self.cell_index_at(x, y);
+        if self.hovered.is_some() {
+            self.keyboard = false;
+        }
     }
 
     /// Compute the item index for a panel-relative cell hit, or `None`.
@@ -245,18 +548,18 @@ impl StartMenuState {
         if rel_y < 0 || rel_x < 0 {
             return None;
         }
-        let cols = self.at.menu.columns.max(1);
+        let cols = self.columns();
         let col_w = (menu_w - pad * 2) / cols as i32;
         if col_w <= 0 || self.at.menu.item_row_height <= 0 {
             return None;
         }
         let row = rel_y / self.at.menu.item_row_height;
         let col = rel_x / col_w;
-        if col >= cols as i32 {
+        if col >= cols as i32 || row as usize >= self.visible_rows() {
             return None;
         }
-        let idx = row as usize * cols + col as usize;
-        if idx < self.items.len() {
+        let idx = (row as usize + self.scroll_row) * cols + col as usize;
+        if idx < self.shown_len() {
             Some(idx)
         } else {
             None
@@ -281,7 +584,7 @@ impl StartMenuState {
             self.open = false;
         }
         // Lerp visual row/col toward current selected position.
-        let cols = self.at.menu.columns.max(1);
+        let cols = self.columns();
         let target_row = (self.selected / cols) as f32;
         let target_col = (self.selected % cols) as f32;
         let speed = self.at.start_menu_anim_speed;
@@ -299,41 +602,54 @@ impl StartMenuState {
     /// Returns an action if an item was activated, or `None`.
     /// Input is ignored during close animation.
     pub fn handle_input(&mut self, button: &Button) -> StartMenuAction {
-        if !self.open || !self.anim_target_open {
+        if !self.accepts_input() {
             return StartMenuAction::None;
         }
-        let cols = self.at.menu.columns.max(1);
+        let cols = self.columns();
         let row = self.selected / cols;
         let col = self.selected % cols;
+        let len = self.shown_len();
+        self.keyboard = true;
 
         match button {
+            // The "All apps" row sits below the last row of pinned items.
+            Button::Up if self.on_apps_row => self.on_apps_row = false,
+            Button::Confirm if self.on_apps_row => self.show_apps(),
+            Button::Down | Button::Left | Button::Right if self.on_apps_row => {},
             Button::Up if row > 0 => {
                 self.selected -= cols;
             },
             Button::Down => {
-                let new_idx = self.selected + cols;
-                if new_idx < self.items.len() {
-                    self.selected = new_idx;
+                if self.selected + cols < len {
+                    self.selected += cols;
+                } else if row + 1 < len.div_ceil(cols) {
+                    // The last row is short: its last item is the nearest.
+                    self.selected = len - 1;
+                } else if !self.listing_apps && !self.apps.is_empty() {
+                    self.on_apps_row = true;
                 }
             },
             Button::Left if col > 0 => {
                 self.selected -= 1;
             },
-            Button::Right if col + 1 < cols && self.selected + 1 < self.items.len() => {
+            Button::Right if col + 1 < cols && self.selected + 1 < len => {
                 self.selected += 1;
             },
             Button::Confirm => {
-                if let Some(item) = self.items.get(self.selected) {
+                if let Some(item) = self.shown(self.selected) {
                     let action = item.action.clone();
                     self.close();
                     return action;
                 }
             },
+            // Back out of the app list first.
+            Button::Cancel if self.listing_apps => self.show_pinned(),
             Button::Cancel => {
                 self.close();
             },
             _ => {},
         }
+        self.scroll_to_selected();
         StartMenuAction::None
     }
 
@@ -351,7 +667,7 @@ impl StartMenuState {
     /// on exactly the item that is highlighted under the pointer.
     pub fn hit_test_item(&self, x: i32, y: i32) -> Option<StartMenuAction> {
         self.cell_index_at(x, y)
-            .and_then(|idx| self.items.get(idx))
+            .and_then(|idx| self.shown(idx))
             .map(|item| item.action.clone())
     }
 
@@ -472,7 +788,7 @@ impl StartMenuState {
     fn update_menu_sdi(&self, sdi: &mut SdiRegistry, at: &ActiveTheme) {
         let menu_w = at.menu.panel_width;
         let menu_x = at.menu.panel_x;
-        let cols = at.menu.columns.max(1);
+        let cols = self.columns();
         let pad = at.menu.pad_inner;
         let col_w = ((menu_w as i32 - pad * 2) / cols as i32).max(1);
         let item_row_h = at.menu.item_row_height.max(1);
@@ -497,12 +813,16 @@ impl StartMenuState {
             obj.y = self.menu_y + y_offset;
             obj.w = menu_w;
             obj.h = self.menu_h;
-            obj.color = scale_alpha(at.menu.panel_bg);
+            // Themes may make the panel translucent, but the menu also opens
+            // over windows, whose text must not show through its own.
+            let solid = |c: Color| with_alpha(c, c.a.max(MIN_PANEL_ALPHA));
+            obj.color = scale_alpha(solid(at.menu.panel_bg));
             obj.visible = true;
             obj.border_radius = Some(at.menu.panel_border_radius);
             obj.shadow_level = Some(at.menu.panel_shadow_level);
-            obj.gradient_top = at.menu.panel_gradient_top.map(scale_alpha);
-            obj.gradient_bottom = at.menu.panel_gradient_bottom.map(scale_alpha);
+            obj.gradient_top = at.menu.panel_gradient_top.map(|c| scale_alpha(solid(c)));
+            let bottom = at.menu.panel_gradient_bottom;
+            obj.gradient_bottom = bottom.map(|c| scale_alpha(solid(c)));
         }
 
         // Panel border.
@@ -561,10 +881,22 @@ impl StartMenuState {
         // legacy icon-left, label-right list layout (Win95 / XP style).
         let is_tiles = at.menu.layout_mode == "tiles";
 
-        // Hover highlight: only render when the cursor is over an item.
-        // No selection-driven highlight — opening the menu shows nothing
-        // until the user actually points at something.
-        if let Some(idx) = self.hovered.filter(|i| *i < self.items.len()) {
+        let first = self.scroll_row * cols;
+        let slots = (self.visible_rows() * cols).min(MAX_ITEMS);
+
+        // Highlight the item under the pointer, or the selection once the
+        // keyboard or d-pad moved it. Opening the menu with the mouse shows
+        // nothing until the user actually points at something.
+        let highlighted = if self.keyboard {
+            (!self.on_apps_row).then_some(self.selected)
+        } else {
+            self.hovered
+        };
+        if let Some(idx) = highlighted
+            .filter(|&i| i < self.shown_len())
+            .and_then(|i| i.checked_sub(first))
+            .filter(|&i| i < slots)
+        {
             let row = idx / cols;
             let col = idx % cols;
             let hl_inset = if is_tiles { 4 } else { 0 };
@@ -596,7 +928,12 @@ impl StartMenuState {
         }
 
         // Items: icon + label.
-        for (i, item) in self.items.iter().enumerate().take(MAX_ITEMS) {
+        let mut used = 0;
+        for i in 0..slots {
+            let Some(item) = self.shown(first + i) else {
+                break;
+            };
+            used = i + 1;
             let row = i / cols;
             let col = i % cols;
             let cell_x = menu_x + pad + col as i32 * col_w;
@@ -609,7 +946,7 @@ impl StartMenuState {
                 let ix = cell_x + ((col_w - icon_size as i32) / 2).max(0);
                 let icon_top_pad = 10;
                 let iy = cell_y + icon_top_pad;
-                let tw = text_px(&item.label, at.font_small);
+                let tw = text_px(&item.label, at.font_small).min(col_w);
                 // Clamp to non-negative so labels wider than the tile don't
                 // draw to the left of the cell boundary (potentially into an
                 // adjacent tile or off-screen).
@@ -651,7 +988,7 @@ impl StartMenuState {
 
             // Text label.
             let label_name = format!("sm_item_label_{i}");
-            let text_color = if i == self.selected {
+            let text_color = if first + i == self.selected && !self.on_apps_row {
                 scale_alpha(at.menu.item_text_active)
             } else {
                 scale_alpha(at.menu.item_text)
@@ -665,14 +1002,14 @@ impl StartMenuState {
                 text_color,
             );
             if let Ok(obj) = sdi.get_mut(&label_name) {
-                obj.text = Some(item.label.clone());
-                obj.text_color = text_color;
+                let room = (cell_x + col_w - label_x).max(0) as u32;
+                obj.set_text(&ellipsize(&item.label, room, at.font_small));
                 obj.z = Z_MENU + 3;
             }
         }
 
         // Hide unused item slots.
-        for i in self.items.len()..MAX_ITEMS {
+        for i in used..MAX_ITEMS {
             for prefix in &["sm_item_icon_", "sm_item_label_"] {
                 let name = format!("{prefix}{i}");
                 if let Ok(obj) = sdi.get_mut(&name) {
@@ -681,8 +1018,10 @@ impl StartMenuState {
             }
         }
 
+        self.update_apps_row_sdi(sdi, at, y_offset, &scale_alpha);
+
         // Item separators between rows.
-        let rows = self.items.len().div_ceil(cols);
+        let rows = used.div_ceil(cols);
         if at.menu.item_separator && rows > 1 {
             for row in 1..rows.min(MAX_SEP_ROWS) {
                 let sep_y = items_top + pad + row as i32 * item_row_h;
@@ -748,7 +1087,126 @@ impl StartMenuState {
         }
     }
 
+    /// The row below the items: "All apps", or the search field while the
+    /// app list is open; plus the list's scroll thumb.
+    fn update_apps_row_sdi(
+        &self,
+        sdi: &mut SdiRegistry,
+        at: &ActiveTheme,
+        y_offset: i32,
+        scale_alpha: &dyn Fn(Color) -> Color,
+    ) {
+        if self.apps.is_empty() {
+            hide_objects(sdi, &APPS_ROW_OBJECTS);
+            return;
+        }
+        let pad = at.menu.pad_inner.max(2);
+        let (x, w) = (at.menu.panel_x, at.menu.panel_width as i32);
+        let (y, h) = (self.apps_row_y() + y_offset, self.apps_row_h());
+        let line = if at.menu.item_separator {
+            at.menu.item_separator_color
+        } else {
+            at.menu.panel_border
+        };
+        ensure_border(
+            sdi,
+            "sm_apps_line",
+            x + pad,
+            y,
+            (w - 2 * pad).max(0) as u32,
+            1,
+            scale_alpha(line),
+        );
+        if self.keyboard && self.on_apps_row {
+            ensure_rounded_fill(
+                sdi,
+                "sm_apps_hl",
+                x + pad,
+                y + 2,
+                (w - 2 * pad).max(0) as u32,
+                h.saturating_sub(4),
+                scale_alpha(at.menu.highlight_color),
+                at.menu.panel_border_radius,
+            );
+        } else {
+            hide_objects(sdi, &["sm_apps_hl"]);
+        }
+
+        let font = at.font_small;
+        let text = if !self.query.is_empty() {
+            format!("{}_", self.query)
+        } else if self.listing_apps {
+            format!("< {}", oasis_i18n::tr!("shell.type_to_search"))
+        } else {
+            format!("{} >", oasis_i18n::tr!("shell.all_apps"))
+        };
+        let color = if self.listing_apps || self.on_apps_row {
+            at.menu.item_text_active
+        } else {
+            at.menu.item_text
+        };
+        let text_x = x + pad + 2;
+        let text_y = y + (h as i32 - i32::from(font)) / 2;
+        ensure_text(
+            sdi,
+            "sm_apps_text",
+            text_x,
+            text_y,
+            font,
+            scale_alpha(color),
+        );
+        if let Ok(obj) = sdi.get_mut("sm_apps_text") {
+            obj.set_text(&ellipsize(&text, (w - 2 * pad - 4).max(0) as u32, font));
+        }
+
+        let items_y = self.menu_y + self.header_h as i32 + at.menu.pad_inner + y_offset;
+        if self.shown_len() == 0 {
+            ensure_text(
+                sdi,
+                "sm_empty",
+                text_x,
+                items_y + 4,
+                font,
+                scale_alpha(at.menu.item_text),
+            );
+            if let Ok(obj) = sdi.get_mut("sm_empty") {
+                obj.set_text(oasis_i18n::tr!("shell.no_matches"));
+            }
+        } else {
+            hide_objects(sdi, &["sm_empty"]);
+        }
+
+        let rows = self.shown_len().div_ceil(self.columns());
+        let visible = self.visible_rows();
+        if rows > visible {
+            let track = visible as i32 * at.menu.item_row_height;
+            let thumb = (track * visible as i32 / rows as i32).max(4);
+            ensure_rounded_fill(
+                sdi,
+                "sm_scroll",
+                x + w - 5,
+                items_y + track * self.scroll_row as i32 / rows as i32,
+                3,
+                thumb as u32,
+                scale_alpha(at.menu.item_text),
+                1,
+            );
+        } else {
+            hide_objects(sdi, &["sm_scroll"]);
+        }
+        for (name, z) in APPS_ROW_OBJECTS.iter().zip([2, 2, 3, 3, 3]) {
+            if let Ok(obj) = sdi.get_mut(name) {
+                obj.z = Z_MENU + z;
+            }
+        }
+    }
+
     fn hide_menu_sdi(&self, sdi: &mut SdiRegistry) {
+        // Runs every frame while the menu is closed.
+        if !sdi.get("sm_bg").is_ok_and(|bg| bg.visible) {
+            return;
+        }
+        hide_objects(sdi, &APPS_ROW_OBJECTS);
         hide_objects(
             sdi,
             &[

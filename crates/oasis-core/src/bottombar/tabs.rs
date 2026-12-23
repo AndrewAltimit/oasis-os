@@ -60,6 +60,32 @@ const _: () = assert!(BTAB_NAMES.len() == MediaTab::TABS.len());
 const _: () = assert!(BPIPE_NAMES.len() + 1 == MediaTab::TABS.len());
 
 impl BottomBar {
+    /// The media tab at `(x, y)`, on the bar as last drawn into `sdi`.
+    pub fn media_tab_at(&self, sdi: &SdiRegistry, x: i32, y: i32) -> Option<MediaTab> {
+        let bar = sdi.get("bar_bottom").ok().filter(|bar| bar.visible)?;
+        if y < bar.y || y >= bar.y + bar.h as i32 {
+            return None;
+        }
+        MediaTab::TABS
+            .iter()
+            .copied()
+            .zip(BTAB_NAMES)
+            .find_map(|(tab, name)| {
+                let label = sdi.get(name).ok().filter(|label| label.visible)?;
+                let w = text_px(tab.label(), label.font_size);
+                (x >= label.x - 4 && x < label.x + w + 4).then_some(tab)
+            })
+    }
+
+    /// Select `tab`, or go back to the icons when it is already selected.
+    pub fn toggle_tab(&mut self, tab: MediaTab) {
+        self.active_tab = if self.active_tab == tab {
+            MediaTab::None
+        } else {
+            tab
+        };
+    }
+
     /// Draw the right-aligned media category tab strip (AUDIO/VIDEO/IMAGE/
     /// FILE) ending just left of `right_edge`, and return the left x of the
     /// tab group. Shared by the classic footer and the media dock.

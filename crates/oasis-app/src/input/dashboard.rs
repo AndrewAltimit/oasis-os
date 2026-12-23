@@ -3,7 +3,6 @@
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::StartMenuAction;
 use oasis_core::transition;
 use oasis_core::vfs::MemoryVfs;
 
@@ -14,15 +13,13 @@ use oasis_core::terminal_sdi;
 
 use crate::{icon_drag, launch, terminal_input};
 
-use super::{
-    InputResult, handle_start_menu_action, home_mode, launch_dashboard_icon, start_menu_button,
-    update_dashboard_hover,
-};
+use super::overlay::{chrome_click, dashboard_cancel, dashboard_wheel};
+use super::{InputResult, home_mode, launch_dashboard_icon, update_dashboard_hover};
 
 /// Overlay a fade on dashboard page changes for skins with
 /// `[transition] page_style = "fade"` (the icon slide is suppressed by
 /// `DashboardConfig::page_style`). Default "slide" skins are untouched.
-fn apply_page_change_fade(state: &mut AppState) {
+pub(super) fn apply_page_change_fade(state: &mut AppState) {
     if state.active_theme.transition_page_style == "fade" {
         state.active_transition = Some(transition::fade_in_custom(
             state.config.screen_width,
@@ -94,16 +91,8 @@ pub fn handle_default_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
-        // An open start menu owns the d-pad, Confirm and Cancel (Cancel
-        // closes it): checked before the dashboard's own Confirm (launch
-        // the selected icon) and Cancel (quit) bindings.
-        InputEvent::ButtonPress(btn)
-            if state.mode == Mode::Dashboard && state.ui.start_menu.open =>
-        {
-            return start_menu_button(*btn, state, sdi, vfs);
-        },
         InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Dashboard => {
-            return InputResult::Quit;
+            return dashboard_cancel(state);
         },
 
         // Launch app from dashboard as floating window.
@@ -116,26 +105,10 @@ pub fn handle_default_input(
             }
         },
 
-        // Pointer click on dashboard: start menu takes priority.
+        // Pointer click on dashboard: the shell chrome takes priority.
         InputEvent::PointerClick { x, y } if state.mode == Mode::Dashboard => {
-            // A skin without a start menu never draws it: its button's hit
-            // box must not open an invisible menu that takes the d-pad.
-            if state.skin.features.start_menu && state.ui.start_menu.hit_test_button(*x, *y) {
-                state.ui.start_menu.toggle();
-                state.ui_sounds.push(UiSound::Click);
-                return InputResult::Continue;
-            }
-            if state.ui.start_menu.open {
-                if let Some(action) = state.ui.start_menu.hit_test_item(*x, *y) {
-                    state.ui.start_menu.close();
-                    if action == StartMenuAction::Exit {
-                        return InputResult::Quit;
-                    }
-                    handle_start_menu_action(&action, state, sdi, vfs);
-                } else {
-                    state.ui.start_menu.close();
-                }
-                return InputResult::Continue;
+            if let Some(result) = chrome_click(*x, *y, state, sdi, vfs) {
+                return result;
             }
             if crate::render::dashboard_icons_visible(state)
                 && let Some(idx) = state.ui.dashboard.press_icon(*x, *y)
@@ -146,6 +119,8 @@ pub fn handle_default_input(
 
         // Free-layout icon drag tracking (no-ops when nothing is armed).
         InputEvent::CursorMove { x, y } if state.mode == Mode::Dashboard => {
+            state.ui.taskbar.set_hover(*x, *y);
+            state.ui.start_menu.set_hover(*x, *y);
             state.ui.dashboard.drag_icon_to(*x, *y);
             update_dashboard_hover(state, *x, *y, true);
         },
@@ -153,6 +128,10 @@ pub fn handle_default_input(
             if let Some(idx) = icon_drag::release(state, vfs, *x, *y) {
                 launch_dashboard_icon(state, sdi, vfs, idx, true);
             }
+        },
+
+        InputEvent::MouseWheel { delta } if state.mode == Mode::Dashboard => {
+            dashboard_wheel(*delta, state);
         },
 
         InputEvent::ButtonPress(Button::Start) => {
@@ -217,13 +196,11 @@ pub fn handle_default_input(
             },
             Button::Triangle if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.next_page();
-                state.ui.bottom_bar.current_page = state.ui.dashboard.page;
                 state.ui_sounds.push_nav(state.frame_counter);
                 apply_page_change_fade(state);
             },
             Button::Square if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.prev_page();
-                state.ui.bottom_bar.current_page = state.ui.dashboard.page;
                 state.ui_sounds.push_nav(state.frame_counter);
                 apply_page_change_fade(state);
             },

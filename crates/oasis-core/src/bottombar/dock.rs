@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 
-use super::classic::PAGE_DOT_NAMES;
 use super::{BarGeometry, BottomBar, place_label, sync_url_plate, text_px, url_offset};
 use crate::active_theme::ActiveTheme;
 use crate::backend::Color;
@@ -94,10 +93,6 @@ impl BottomBar {
         features: &SkinFeatures,
         geo: &BarGeometry,
     ) {
-        // The dock omits the page dots (the URL plate is kept: PSIX's
-        // footer leads with its site plate at the left edge).
-        hide_objects(sdi, &PAGE_DOT_NAMES);
-
         // Right side: clock (optional), then media tabs, then USB.
         let right_edge = self.sync_clock(sdi, at, features, geo);
 
@@ -128,6 +123,9 @@ impl BottomBar {
             None => url_offset + 8,
         };
         let pills_end = draw_transport(sdi, at, geo, left + 4);
+        // Page dots after the pills: with a few icons per page they are the
+        // only sign that there are more, and the way there with the mouse.
+        let pills_end = self.sync_page_dots(sdi, at, features, geo, pills_end + 4);
         // With windows open the taskbar buttons take the left half of the
         // track area (they were drawn over the transport pills).
         let tracks_x = pills_end + 6;

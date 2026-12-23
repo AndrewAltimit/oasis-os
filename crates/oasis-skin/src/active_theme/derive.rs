@@ -375,7 +375,28 @@ impl ActiveTheme {
             };
         }
 
-        let taskbar = TaskbarColors::derive(skin, primary);
+        let bar = Self::derive_bar_theme(skin, status_bar_color, primary, secondary, text, dim);
+        let mut taskbar = TaskbarColors::derive(skin, primary);
+        // White labels unless the skin says otherwise: unreadable on a light
+        // bar (paper).
+        if skin
+            .bar_overrides
+            .as_ref()
+            .is_none_or(|b| b.taskbar_text_color.is_none())
+        {
+            let bg = skin.background_color();
+            let bar_bg = bar_backdrop(bar.bg, bar.gradient_top, bar.gradient_bottom, bg);
+            let lifted = readable_on(
+                taskbar.text,
+                composite_over(taskbar.btn_inactive, bar_bg),
+                3.0,
+            );
+            if lifted != taskbar.text {
+                // The active button has its own fill.
+                let active = composite_over(taskbar.btn_active, bar_bg);
+                taskbar.text = readable_on(lifted, active, 3.0);
+            }
+        }
         let transition = TransitionSettings::derive(skin);
         let motion = IconMotion::derive(skin, primary);
         let cursor = CursorSettings::derive(skin);
@@ -390,7 +411,7 @@ impl ActiveTheme {
             cursor_outline: cursor.outline,
 
             // Component themes.
-            bar: Self::derive_bar_theme(skin, status_bar_color, primary, secondary, text, dim),
+            bar,
             icon: Self::derive_icon_theme(skin, primary, text, dim),
             menu: Self::derive_start_menu_theme(skin, primary, text),
             app: Self::derive_app_screen_theme(skin, status_bar_color, primary, text, dim),
@@ -745,6 +766,11 @@ impl ActiveTheme {
     /// Derive the start menu theme from skin overrides.
     fn derive_start_menu_theme(skin: &SkinTheme, primary: Color, text: Color) -> StartMenuTheme {
         let sm = skin.start_menu_overrides.as_ref();
+        let button_bg = ov(
+            sm.and_then(|s| s.button_bg.as_ref()),
+            with_alpha(primary, 200),
+        );
+        let bar_bg = skin.background_color();
 
         StartMenuTheme {
             panel_bg: ov(
@@ -767,11 +793,13 @@ impl ActiveTheme {
                 sm.and_then(|s| s.highlight_color.as_ref()),
                 with_alpha(primary, 80),
             ),
-            button_bg: ov(
-                sm.and_then(|s| s.button_bg.as_ref()),
-                with_alpha(primary, 200),
+            button_bg,
+            // A skin whose text is close to its primary color (corrupted:
+            // magenta on magenta) would get an unreadable START label.
+            button_text: ov(
+                sm.and_then(|s| s.button_text.as_ref()),
+                readable_on(text, composite_over(button_bg, bar_bg), 3.0),
             ),
-            button_text: ov(sm.and_then(|s| s.button_text.as_ref()), text),
             panel_border_radius: sm
                 .and_then(|s| s.panel_border_radius)
                 .unwrap_or_else(|| skin.border_radius.unwrap_or(4)),

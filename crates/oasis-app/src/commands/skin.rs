@@ -51,6 +51,9 @@ pub(super) fn rebuild_dashboard(state: &mut AppState, vfs: &MemoryVfs) {
     );
     state.ui.bottom_bar.total_pages = state.ui.dashboard.page_count();
     state.ui.bottom_bar.current_page = 0;
+    // Laid out for the old theme and screen size.
+    state.ui.popup = None;
+    state.ui.switcher.finish();
     state.ui.start_menu = StartMenuState::new_with_theme(
         StartMenuState::default_items(&state.active_theme),
         &state.active_theme,
