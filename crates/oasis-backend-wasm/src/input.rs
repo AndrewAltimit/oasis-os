@@ -1,7 +1,7 @@
 //! `InputBackend` implementation using DOM event listeners.
 //!
 //! Mouse, pen and touch all arrive as Pointer Events, turned into presses,
-//! moves and releases of one button by [`PointerState`]. The DOM glue in
+//! moves and releases of one button by `PointerState`. The DOM glue in
 //! [`WasmInputBackend::new`] stays thin: every decision it makes lives in a
 //! pure function or type below that is tested off-target.
 

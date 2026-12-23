@@ -384,7 +384,7 @@ fn locale_switch_translates_the_shell_and_persists() {
     );
     // Settings itself re-renders in German.
     let drawn = drawn_in_window(&mut h, "Settings");
-    for de in ["Anzeige", "Sprache", "Barriere"] {
+    for de in ["Anzeige", "Sprache", "Bedienung"] {
         assert!(
             drawn.iter().any(|t| t.contains(de)),
             "Settings tab '{de}' painted: {drawn:?}"

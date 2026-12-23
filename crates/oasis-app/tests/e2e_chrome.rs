@@ -523,7 +523,10 @@ fn a_click_leaves_the_fullscreen_terminal() {
         assert_eq!(h.mode(), Mode::Terminal, "{skin}");
         let (x, y, w, hh) = h.sdi_rect("term_close").unwrap();
         let (_, top, ..) = h.sdi_rect("terminal_bg").unwrap();
-        assert!(y + hh as i32 <= top + 2, "{skin}: the button covers text");
+        // (The desktop skin has no status bar, so no strip above the text.)
+        if h.state().active_theme.statusbar_height > 0 {
+            assert!(y + hh as i32 <= top + 2, "{skin}: the button covers text");
+        }
         assert!(w >= 14 && hh >= 12, "{skin}: too small to hit");
         h.click(x - 20, y + 2);
         h.settle();
