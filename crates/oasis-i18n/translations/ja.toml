@@ -220,6 +220,10 @@ size_small = "サイズ: 小"
 size_medium = "サイズ: 中"
 size_large = "サイズ: 大"
 all_games = "ゲーム一覧"
+twenty48_blurb = "スライドして2048を目指す"
+hint_twenty48 = "方向キー/ドラッグ: 移動  Select: 新規"
+top_tile = "最大タイル"
+keep_going = "続ける"
 
 [media]
 now_playing = "再生中"

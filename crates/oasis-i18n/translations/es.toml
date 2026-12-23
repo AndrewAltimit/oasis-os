@@ -220,6 +220,10 @@ size_small = "Pequeño"
 size_medium = "Mediano"
 size_large = "Grande"
 all_games = "Juegos"
+twenty48_blurb = "Desliza y une hasta 2048"
+hint_twenty48 = "Cruceta/arrastrar: Mover  Select: Nueva"
+top_tile = "Ficha mayor"
+keep_going = "Seguir jugando"
 
 [media]
 now_playing = "Reproduciendo"

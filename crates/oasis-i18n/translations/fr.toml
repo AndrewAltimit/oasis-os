@@ -220,6 +220,10 @@ size_small = "Petit"
 size_medium = "Moyen"
 size_large = "Grand"
 all_games = "Tous les jeux"
+twenty48_blurb = "Glissez et fusionnez jusqu'à 2048"
+hint_twenty48 = "Croix/glisser : Déplacer  Select : Nouveau"
+top_tile = "Meilleure tuile"
+keep_going = "Continuer"
 
 [media]
 now_playing = "Lecture en cours"

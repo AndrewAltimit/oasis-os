@@ -220,6 +220,10 @@ size_small = "크기: 작게"
 size_medium = "크기: 보통"
 size_large = "크기: 크게"
 all_games = "모든 게임"
+twenty48_blurb = "밀어서 합쳐 2048 만들기"
+hint_twenty48 = "방향키/드래그: 이동  Select: 새 게임"
+top_tile = "최고 타일"
+keep_going = "계속하기"
 
 [media]
 now_playing = "재생 중"

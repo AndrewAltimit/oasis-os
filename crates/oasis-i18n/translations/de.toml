@@ -220,6 +220,10 @@ size_small = "Größe: klein"
 size_medium = "Größe: mittel"
 size_large = "Größe: groß"
 all_games = "Alle Spiele"
+twenty48_blurb = "Schieben und verschmelzen bis 2048"
+hint_twenty48 = "D-Pad/Ziehen: Schieben  Select: Neu"
+top_tile = "Höchster Stein"
+keep_going = "Weiterspielen"
 
 [media]
 now_playing = "Aktueller Titel"

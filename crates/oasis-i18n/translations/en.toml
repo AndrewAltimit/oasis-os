@@ -220,6 +220,10 @@ size_small = "Size: small"
 size_medium = "Size: medium"
 size_large = "Size: large"
 all_games = "All games"
+twenty48_blurb = "Slide and merge up to 2048"
+hint_twenty48 = "D-pad or drag: Slide  Select: New"
+top_tile = "Top tile"
+keep_going = "Keep going"
 
 [media]
 now_playing = "Now Playing"

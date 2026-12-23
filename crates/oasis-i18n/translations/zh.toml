@@ -220,6 +220,10 @@ size_small = "大小: 小"
 size_medium = "大小: 中"
 size_large = "大小: 大"
 all_games = "所有游戏"
+twenty48_blurb = "滑动合并到 2048"
+hint_twenty48 = "方向键/拖动: 移动  Select: 新游戏"
+top_tile = "最大方块"
+keep_going = "继续玩"
 
 [media]
 now_playing = "正在播放"
