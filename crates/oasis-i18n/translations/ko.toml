@@ -91,6 +91,7 @@ file_manager = "\ud30c\uc77c \uad00\ub9ac\uc790"
 network = "\ub124\ud2b8\uc6cc\ud06c"
 system_monitor = "\uc2dc\uc2a4\ud15c \ubaa8\ub2c8\ud130"
 package_manager = "\ud328\ud0a4\uc9c0 \uad00\ub9ac\uc790"
+video_embed = "YouTube"
 
 [system]
 language = "\uc5b8\uc5b4"
@@ -329,3 +330,21 @@ new_size = "새로 만들기 {w} x {h}"
 
 [editor]
 replace_file = "{name}이(가) 이미 있습니다. 바꿀까요?  [Y] 예 / [Esc] 아니요"
+
+[tv]
+volume = "음량 {pct}%"
+muted = "음소거"
+now = "지금"
+time = "시간:"
+loading = "편성표 불러오는 중..."
+loading_row = "불러오는 중..."
+unavailable = "사용할 수 없음"
+no_programmes = "프로그램 없음"
+error = "오류: {reason}"
+no_content = "콘텐츠가 없습니다"
+time_left = "{time} 남음"
+starts_in = "{time} 후"
+ended = "종료"
+hint_watch = "확인: 시청  위/아래: 채널  왼쪽/오른쪽: 시간"
+hint_tuned = "확인: 전체 화면  세모: 음소거  취소: 정지"
+hint_retry = "Select: 다시 시도"

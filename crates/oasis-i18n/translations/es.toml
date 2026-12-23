@@ -91,6 +91,7 @@ file_manager = "Gestor de archivos"
 network = "Red"
 system_monitor = "Monitor del sistema"
 package_manager = "Gestor de paquetes"
+video_embed = "YouTube"
 
 [system]
 language = "Idioma"
@@ -329,3 +330,21 @@ new_size = "Nuevo {w} x {h}"
 
 [editor]
 replace_file = "{name} ya existe. ¿Reemplazarlo?  [Y] Sí / [Esc] No"
+
+[tv]
+volume = "VOL {pct}%"
+muted = "MUDO"
+now = "AHORA"
+time = "HORA:"
+loading = "Cargando catálogo..."
+loading_row = "Cargando..."
+unavailable = "No disponible"
+no_programmes = "Sin programas"
+error = "Error: {reason}"
+no_content = "No hay contenido disponible"
+time_left = "quedan {time}"
+starts_in = "en {time}"
+ended = "terminado"
+hint_watch = "Confirmar: Ver  Arriba/Abajo: Canal  Izq./Der.: Hora"
+hint_tuned = "Confirmar: Ampliar  Triángulo: Silenciar  Cancelar: Parar"
+hint_retry = "Select: Reintentar"

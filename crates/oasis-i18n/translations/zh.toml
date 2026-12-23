@@ -91,6 +91,7 @@ file_manager = "\u6587\u4ef6\u7ba1\u7406\u5668"
 network = "\u7f51\u7edc"
 system_monitor = "\u7cfb\u7edf\u76d1\u63a7"
 package_manager = "\u8f6f\u4ef6\u5305\u7ba1\u7406\u5668"
+video_embed = "YouTube"
 
 [system]
 language = "\u8bed\u8a00"
@@ -329,3 +330,21 @@ new_size = "新建 {w} x {h}"
 
 [editor]
 replace_file = "{name} 已存在。要替换吗？  [Y] 是 / [Esc] 否"
+
+[tv]
+volume = "音量 {pct}%"
+muted = "静音"
+now = "现在"
+time = "时间:"
+loading = "正在加载节目单..."
+loading_row = "加载中..."
+unavailable = "不可用"
+no_programmes = "没有节目"
+error = "错误: {reason}"
+no_content = "没有可用内容"
+time_left = "剩余 {time}"
+starts_in = "{time} 后"
+ended = "已结束"
+hint_watch = "确认: 观看  上/下: 频道  左/右: 时间"
+hint_tuned = "确认: 全屏  三角: 静音  取消: 停止"
+hint_retry = "Select: 重试"

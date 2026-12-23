@@ -6,7 +6,7 @@
 use oasis_app_core::{App, AppAction, AppRequest};
 use oasis_skin::active_theme::ActiveTheme;
 use oasis_types::backend::SdiBackend;
-use oasis_types::input::Button;
+use oasis_types::input::{Button, Key, Modifiers};
 use oasis_vfs::Vfs;
 
 use crate::catalog::ChannelCatalog;
@@ -79,6 +79,32 @@ impl TvGuideApp {
         log::debug!("TV: refresh_text -> {} lines", self.lines.len());
     }
 
+    /// Tune to the selected channel, if it has anything on.
+    fn tune(&mut self) -> AppAction {
+        match self.guide.tune() {
+            Some(req) => {
+                self.requests.push(Self::make_tune_ipc(&req));
+                AppAction::RequestFullscreen
+            },
+            None => AppAction::None,
+        }
+    }
+
+    /// Move the channel selection; with the video filling the window, also
+    /// switch to the channel, as a remote control does.
+    fn change_channel(&mut self, down: bool) -> AppAction {
+        if down {
+            self.guide.select_down();
+        } else {
+            self.guide.select_up();
+        }
+        if self.guide.video_expanded {
+            self.tune()
+        } else {
+            AppAction::None
+        }
+    }
+
     /// Build a tune request VFS IPC payload from a tune request.
     fn make_tune_ipc(req: &crate::guide::TuneRequest) -> AppRequest {
         let url = ChannelCatalog::download_url(&req.episode);
@@ -98,55 +124,81 @@ impl App for TvGuideApp {
     }
 
     fn handle_input(&mut self, button: &Button, _vfs: &dyn Vfs) -> AppAction {
+        let mut action = AppAction::None;
         match button {
             Button::Cancel => {
-                if self.guide.tuned_channel.is_some() {
+                if self.guide.video_expanded {
+                    self.guide.video_expanded = false;
+                } else if self.guide.tuned_channel.is_some() {
                     self.guide.untune();
-                    self.lines = self.guide.text_content();
-                    AppAction::None
                 } else {
-                    AppAction::Exit
+                    action = AppAction::Exit;
                 }
             },
-            Button::Up => {
-                self.guide.select_up();
-                self.lines = self.guide.text_content();
-                AppAction::None
-            },
-            Button::Down => {
-                self.guide.select_down();
-                self.lines = self.guide.text_content();
-                AppAction::None
-            },
-            Button::Left => {
-                self.guide.scroll_left();
-                AppAction::None
-            },
-            Button::Right => {
-                self.guide.scroll_right();
-                AppAction::None
-            },
+            Button::Up => action = self.change_channel(false),
+            Button::Down => action = self.change_channel(true),
+            // With only the video in view, Left / Right are the volume.
+            Button::Left if self.guide.video_expanded => self.guide.step_volume(false),
+            Button::Right if self.guide.video_expanded => self.guide.step_volume(true),
+            Button::Left => self.guide.scroll_left(),
+            Button::Right => self.guide.scroll_right(),
             Button::Confirm => {
-                let tuned = if let Some(req) = self.guide.tune() {
-                    self.requests.push(Self::make_tune_ipc(&req));
-                    true
+                let guide = &mut self.guide;
+                if guide.tuned_channel == Some(guide.selected_channel) {
+                    guide.video_expanded = !guide.video_expanded;
                 } else {
-                    false
-                };
-                self.lines = self.guide.text_content();
-                if tuned {
-                    AppAction::RequestFullscreen
-                } else {
-                    AppAction::None
+                    action = self.tune();
                 }
             },
-            Button::Select => {
-                self.guide.reset_for_retry();
-                self.lines = self.guide.text_content();
-                AppAction::None
-            },
-            _ => AppAction::None,
+            Button::Triangle if self.guide.tuned_channel.is_some() => self.guide.toggle_mute(),
+            Button::Square => self.guide.jump_to_now(),
+            Button::Select => self.guide.reset_for_retry(),
+            _ => return AppAction::None,
         }
+        self.lines = self.guide.text_content();
+        action
+    }
+
+    fn handle_key(&mut self, key: &Key, mods: Modifiers, _vfs: &dyn Vfs) -> Option<AppAction> {
+        if mods.has_command() {
+            return None;
+        }
+        let tuned = self.guide.tuned_channel.is_some();
+        match key {
+            // `+` arrives as the unshifted `=` key.
+            Key::Char('+' | '=') if tuned => self.guide.step_volume(true),
+            Key::Char('-') if tuned => self.guide.step_volume(false),
+            Key::Char('m') if tuned => self.guide.toggle_mute(),
+            Key::Home | Key::Char('n') => self.guide.jump_to_now(),
+            Key::Char('r') => self.guide.reset_for_retry(),
+            _ => return None,
+        }
+        self.lines = self.guide.text_content();
+        Some(AppAction::None)
+    }
+
+    /// The wheel moves through the channels, or sets the volume while the
+    /// video fills the window.
+    fn handle_scroll(&mut self, delta: i32, _vfs: &dyn Vfs) -> bool {
+        for _ in 0..delta.unsigned_abs().min(oasis_app_core::MAX_WHEEL_STEPS) {
+            if self.guide.video_expanded {
+                self.guide.step_volume(delta < 0);
+            } else {
+                self.change_channel(delta > 0);
+            }
+        }
+        self.lines = self.guide.text_content();
+        delta != 0
+    }
+
+    fn handle_drag(&mut self, lx: i32, _ly: i32, _vfs: &dyn Vfs) -> bool {
+        let (cw, ch) = self.content_size;
+        self.guide.handle_drag(lx, cw, ch)
+    }
+
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        self.guide.end_drag();
+        false
     }
 
     /// Re-read the clock once a second; only a new minute (what the guide

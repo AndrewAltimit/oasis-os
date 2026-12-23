@@ -91,6 +91,7 @@ file_manager = "Dateimanager"
 network = "Netzwerk"
 system_monitor = "Systemmonitor"
 package_manager = "Paketverwaltung"
+video_embed = "YouTube"
 
 [system]
 language = "Sprache"
@@ -329,3 +330,21 @@ new_size = "Neu {w} x {h}"
 
 [editor]
 replace_file = "{name} existiert. Ersetzen?  [Y] Ja / [Esc] Nein"
+
+[tv]
+volume = "VOL {pct}%"
+muted = "STUMM"
+now = "JETZT"
+time = "ZEIT:"
+loading = "Katalog wird geladen..."
+loading_row = "Lädt..."
+unavailable = "Nicht verfügbar"
+no_programmes = "Keine Sendungen"
+error = "Fehler: {reason}"
+no_content = "Kein Inhalt verfügbar"
+time_left = "noch {time}"
+starts_in = "in {time}"
+ended = "beendet"
+hint_watch = "Bestätigen: Ansehen  Hoch/Runter: Sender  Links/Rechts: Zeit"
+hint_tuned = "Bestätigen: Vollbild  Dreieck: Stumm  Abbrechen: Stopp"
+hint_retry = "Select: Erneut versuchen"

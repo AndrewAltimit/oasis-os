@@ -91,6 +91,7 @@ file_manager = "ファイルマネージャー"
 network = "ネットワーク"
 system_monitor = "システムモニター"
 package_manager = "パッケージマネージャー"
+video_embed = "YouTube"
 
 [system]
 language = "言語"
@@ -329,3 +330,21 @@ new_size = "新規 {w} x {h}"
 
 [editor]
 replace_file = "{name} は既にあります。置き換えますか?  [Y] はい / [Esc] いいえ"
+
+[tv]
+volume = "音量 {pct}%"
+muted = "ミュート"
+now = "現在"
+time = "時刻:"
+loading = "番組表を読み込み中..."
+loading_row = "読み込み中..."
+unavailable = "利用できません"
+no_programmes = "番組なし"
+error = "エラー: {reason}"
+no_content = "コンテンツがありません"
+time_left = "残り {time}"
+starts_in = "{time} 後"
+ended = "終了"
+hint_watch = "決定: 視聴  上/下: チャンネル  左/右: 時刻"
+hint_tuned = "決定: 全画面  三角: ミュート  キャンセル: 停止"
+hint_retry = "Select: 再試行"

@@ -1128,6 +1128,7 @@ dependencies = [
  "log",
  "oasis-app-core",
  "oasis-audio",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",

@@ -57,7 +57,7 @@ The rendering itself is checked by loading the release build in a browser
 
 | Feature | Default | Effect |
 |---------|---------|--------|
-| `wasm-youtube` | Yes | Adds a **Video Embed** dashboard app with YouTube search (via Invidious) and playback in the iframe overlay; forwards `oasis-apps/video-embed` |
+| `wasm-youtube` | Yes | Adds the **YouTube** dashboard app (registered as `Video Embed`) with YouTube search (via Invidious) and playback in the iframe overlay; forwards `oasis-apps/video-embed` |
 
 Build without it via
 `wasm-pack build crates/oasis-backend-wasm --target web --no-default-features`.

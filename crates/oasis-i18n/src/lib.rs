@@ -336,6 +336,7 @@ pub fn app_title_key(title: &str) -> Option<&'static str> {
         "Network" => "app.network",
         "System Monitor" => "app.system_monitor",
         "Package Manager" => "app.package_manager",
+        "Video Embed" => "app.video_embed",
         _ => return None,
     })
 }
@@ -781,6 +782,7 @@ mod tests {
     fn test_app_title_translation() {
         assert_eq!(app_title_key("File Manager"), Some("app.file_manager"));
         assert_eq!(app_title_key("Internet Radio"), Some("app.radio"));
+        assert_eq!(translate_app_title("Video Embed"), "YouTube");
         assert_eq!(app_title_key("My Plugin"), None);
         assert_eq!(
             translate_for("app.file_manager", Locale::German),

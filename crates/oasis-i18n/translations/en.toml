@@ -91,6 +91,7 @@ file_manager = "File Manager"
 network = "Network"
 system_monitor = "System Monitor"
 package_manager = "Package Manager"
+video_embed = "YouTube"
 
 [system]
 language = "Language"
@@ -329,3 +330,21 @@ new_size = "New {w} x {h}"
 
 [editor]
 replace_file = "{name} exists. Replace it?  [Y]es / [Esc] No"
+
+[tv]
+volume = "VOL {pct}%"
+muted = "MUTED"
+now = "NOW"
+time = "TIME:"
+loading = "Loading catalog..."
+loading_row = "Loading..."
+unavailable = "Not available"
+no_programmes = "No programmes"
+error = "Error: {reason}"
+no_content = "No content available"
+time_left = "{time} left"
+starts_in = "in {time}"
+ended = "ended"
+hint_watch = "Confirm: Watch  Up/Down: Channel  Left/Right: Time"
+hint_tuned = "Confirm: Full view  Triangle: Mute  Cancel: Stop"
+hint_retry = "Select: Try again"

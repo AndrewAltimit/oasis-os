@@ -91,6 +91,7 @@ file_manager = "Gestionnaire de fichiers"
 network = "R\u00e9seau"
 system_monitor = "Moniteur syst\u00e8me"
 package_manager = "Gestionnaire de paquets"
+video_embed = "YouTube"
 
 [system]
 language = "Langue"
@@ -329,3 +330,21 @@ new_size = "Nouveau {w} x {h}"
 
 [editor]
 replace_file = "{name} existe. Remplacer ?  [Y] Oui / [Esc] Non"
+
+[tv]
+volume = "VOL {pct}%"
+muted = "MUET"
+now = "DIRECT"
+time = "HEURE :"
+loading = "Chargement du catalogue..."
+loading_row = "Chargement..."
+unavailable = "Indisponible"
+no_programmes = "Aucun programme"
+error = "Erreur : {reason}"
+no_content = "Aucun contenu disponible"
+time_left = "reste {time}"
+starts_in = "dans {time}"
+ended = "terminé"
+hint_watch = "Confirmer : Regarder  Haut/Bas : Chaîne  Gauche/Droite : Heure"
+hint_tuned = "Confirmer : Plein écran  Triangle : Muet  Annuler : Arrêter"
+hint_retry = "Select : Réessayer"
