@@ -809,8 +809,15 @@ const FLOWS = {
 
   async "touch"(page) {
     await page.boot("xp");
+    // The browser follows a tap with a mouse click, which must not take the
+    // focus from the keyboard field, even if a frame runs before it.
+    await page.eval(`document.getElementById("oasis")
+      .addEventListener("pointerup", () => window.__oasis.tick(0), { once: true })`);
     await page.tap(...middle(await page.icon("Terminal")));
     const win = await page.until("a tap opens an app", (s) => s.windows[0]);
+    await sleep(100);
+    check(await page.eval("document.activeElement.tagName === 'INPUT'"),
+      "the click after a tap took the focus from the keyboard field");
     const [x, y, w] = win.content;
     const bar = [x + Math.floor(w / 2), y - 8];
     const left = async () => (await page.state()).windows[0].content[0];
