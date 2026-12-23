@@ -148,7 +148,7 @@ fontdue = "0.9"
 rmp3 = { version = "0.3", default-features = false, features = ["simd"] }
 
 # JavaScript engine
-rquickjs = { version = "0.11", default-features = false, features = ["rust-alloc"] }
+rquickjs = { version = "0.15", default-features = false, features = ["rust-alloc"] }
 
 # Internal crates
 oasis-types = { path = "crates/oasis-types" }

@@ -153,6 +153,9 @@ software renderer, and a stricter PSP emulator test.
   can hold at most 180 cookies, so it cannot push out others'.
 - `Authorization` and `Cookie` headers stay dropped when a redirect chain that left the
   original origin leads back to it.
+- The JavaScript engine is updated to rquickjs 0.15, whose older QuickJS-NG copy had
+  use-after-free bugs that a page's script could reach (RUSTSEC-2026-0709), and `serde_json`
+  to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659).
 - A `setTimeout` / `setInterval` string that does not compile is logged instead of throwing.
 
 ### Skins and dashboard

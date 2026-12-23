@@ -303,7 +303,7 @@ impl JsEngine {
     /// the next drain.
     fn drain_jobs(&self, ctx: &rquickjs::Ctx<'_>, deadline: Instant) -> usize {
         let mut n = 0;
-        while Instant::now() < deadline && ctx.execute_pending_job() {
+        while Instant::now() < deadline && run_one_job(ctx) {
             n += 1;
             if n >= MAX_MICROTASKS_PER_DRAIN || Instant::now() >= deadline {
                 // Remaining jobs (if any) stay queued for the next drain.
@@ -440,6 +440,26 @@ fn convert_error(ctx: &rquickjs::Ctx<'_>, err: rquickjs::Error) -> JsError {
             stack: None,
         }
     }
+}
+
+/// Run the oldest pending job, if there is one. An exception it throws is
+/// dropped, not left pending for the next call.
+///
+/// `Ctx::drain_jobs` has no limit: a promise chain that keeps queuing jobs
+/// would never return to the host.
+fn run_one_job(ctx: &rquickjs::Ctx<'_>) -> bool {
+    use rquickjs::qjs;
+    let mut job_ctx = std::ptr::null_mut();
+    // SAFETY: `ctx` is alive and proves that its runtime is locked by this
+    // thread. `job_ctx` is only written to and not used.
+    let status = unsafe {
+        let rt = qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
+        qjs::JS_ExecutePendingJob(rt, &mut job_ctx)
+    };
+    if status < 0 {
+        drop(ctx.catch());
+    }
+    status != 0
 }
 
 #[cfg(test)]
