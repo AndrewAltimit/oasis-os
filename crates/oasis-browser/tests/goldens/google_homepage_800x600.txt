@@ -1,117 +1,159 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 348, Color { r: 255, g: 255, b: 255, a: 255 }
-set_clip_rect 0, 0, 800, 348
-draw_text "Gmail", 511, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
-draw_text "Images", 556, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 623, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 26, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 26, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 26, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 27, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 27, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 27, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 27, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 633, 28, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 625, 29, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 631, 29, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 625, 30, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 632, 30, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 31, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 626, 31, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 31, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 633, 31, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 31, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 32, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 627, 32, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 32, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 633, 32, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 32, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 33, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 627, 33, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 33, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 633, 33, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 33, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 34, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 627, 34, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 630, 34, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 632, 34, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 636, 34, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 625, 35, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 631, 35, 7, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 625, 36, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 632, 36, 6, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 37, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 626, 37, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 37, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 633, 37, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 637, 37, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 38, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 627, 38, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 629, 38, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 634, 38, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 637, 38, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 39, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 627, 39, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 630, 39, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 39, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 637, 39, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 623, 40, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 626, 40, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 630, 40, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 635, 40, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 637, 40, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 255, g: 255, b: 255, a: 255 }
+set_clip_rect 0, 0, 800, 353
 fill_rect 264, 72, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
 fill_rect 264, 163, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
 fill_rect 264, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
 fill_rect 535, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
 set_clip_rect 264, 72, 272, 92
 draw_text "Google", 266, 74, 8, Color { r: 31, g: 31, b: 31, a: 255 }
-set_clip_rect 0, 0, 800, 348
-draw_text "\u{a0}", 94, 165, 8, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 201, 165, 496, 25, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 201, 165, 496, 1, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 201, 165, 1, 25, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 201, 189, 496, 1, Color { r: 200, g: 200, b: 200, a: 255 }
-fill_rect 696, 165, 1, 25, Color { r: 200, g: 200, b: 200, a: 255 }
-fill_rect 206, 206, 392, 30, Color { r: 243, g: 245, b: 246, a: 255 }
-fill_rect 205, 205, 394, 1, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 598, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 205, 236, 394, 1, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 205, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 315, 206, 172, 30, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 315, 206, 172, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 315, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 315, 235, 172, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 486, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
-draw_text "Google Search", 321, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 604, 206, 392, 30, Color { r: 243, g: 245, b: 246, a: 255 }
-fill_rect 603, 205, 394, 1, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 996, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 603, 236, 394, 1, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 603, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 694, 206, 211, 30, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 694, 206, 211, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 694, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 694, 235, 211, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 904, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
-draw_text "I'm Feeling Lucky", 701, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
-draw_text "Advanced ", 614, 172, 11, Color { r: 25, g: 103, b: 210, a: 255 }
-draw_text "search", 668, 172, 11, Color { r: 25, g: 103, b: 210, a: 255 }
-draw_text "Advertising", 544, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text "Business ", 513, 308, 13, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text "Solutions", 567, 308, 13, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text "About ", 465, 328, 13, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text "Google", 501, 328, 13, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text "© ", 549, 328, 10, Color { r: 99, g: 99, b: 99, a: 255 }
-draw_text "2026 ", 567, 328, 10, Color { r: 99, g: 99, b: 99, a: 255 }
-draw_text "- ", 597, 328, 10, Color { r: 99, g: 99, b: 99, a: 255 }
-draw_text "Privacy", 609, 328, 10, Color { r: 104, g: 29, b: 168, a: 255 }
-draw_text " - ", 651, 328, 10, Color { r: 99, g: 99, b: 99, a: 255 }
-draw_text "Terms", 669, 328, 10, Color { r: 104, g: 29, b: 168, a: 255 }
+set_clip_rect 0, 0, 800, 353
+draw_text "\u{a0}", 61, 165, 8, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 135, 165, 496, 25, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 135, 165, 496, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 135, 165, 1, 25, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 135, 189, 496, 1, Color { r: 200, g: 200, b: 200, a: 255 }
+fill_rect 630, 165, 1, 25, Color { r: 200, g: 200, b: 200, a: 255 }
+fill_rect 187, 205, 177, 1, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 363, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 187, 236, 177, 1, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 187, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 188, 206, 175, 30, Color { r: 239, g: 239, b: 239, a: 255 }
+fill_rect 188, 206, 175, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 188, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 188, 235, 175, 1, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 362, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
+draw_text "Google Search", 196, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 368, 205, 215, 1, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 582, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 368, 236, 215, 1, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 368, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 369, 206, 213, 30, Color { r: 239, g: 239, b: 239, a: 255 }
+fill_rect 369, 206, 213, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 369, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 369, 235, 213, 1, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 581, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
+draw_text "I'm Feeling Lucky", 377, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
+draw_text "Advanced ", 646, 172, 11, Color { r: 25, g: 103, b: 210, a: 255 }
+draw_text "search", 700, 172, 11, Color { r: 25, g: 103, b: 210, a: 255 }
+draw_text "Advertising", 253, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text "Business ", 343, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text "Solutions", 397, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text "About ", 475, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text "Google", 511, 288, 13, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text "© ", 325, 327, 10, Color { r: 99, g: 99, b: 99, a: 255 }
+draw_text "2026 ", 343, 327, 10, Color { r: 99, g: 99, b: 99, a: 255 }
+draw_text "- ", 373, 327, 10, Color { r: 99, g: 99, b: 99, a: 255 }
+draw_text "Privacy", 385, 327, 10, Color { r: 104, g: 29, b: 168, a: 255 }
+draw_text " - ", 427, 327, 10, Color { r: 99, g: 99, b: 99, a: 255 }
+draw_text "Terms", 445, 327, 10, Color { r: 104, g: 29, b: 168, a: 255 }
 set_clip_rect 0, 0, 800, 600
-# totals fill_rect=92 draw_text=19 other=4
+set_clip_rect 0, 0, 800, 353
+draw_text "Gmail", 535, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
+draw_text "Images", 580, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 647, 22, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 22, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 22, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 23, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 23, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 23, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 24, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 24, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 24, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 24, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 657, 25, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 25, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 649, 26, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 655, 26, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 649, 27, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 656, 27, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 650, 28, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 657, 28, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 28, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 29, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 651, 29, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 29, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 657, 29, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 29, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 30, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 651, 30, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 30, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 657, 30, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 30, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 31, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 651, 31, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 654, 31, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 656, 31, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 660, 31, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 649, 32, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 655, 32, 7, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 649, 33, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 656, 33, 6, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 34, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 650, 34, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 34, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 657, 34, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 661, 34, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 35, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 651, 35, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 653, 35, 5, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 658, 35, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 661, 35, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 36, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 651, 36, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 654, 36, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 36, 1, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 661, 36, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 647, 37, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 650, 37, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 654, 37, 3, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 659, 37, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 661, 37, 2, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 689, 16, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 15, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 14, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 17, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 13, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 18, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 12, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 689, 19, 85, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 705, -4, 53, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 705, 35, 53, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 11, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 20, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 10, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 21, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 9, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 690, 22, 83, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 702, -3, 59, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 702, 34, 59, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 691, 8, 81, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 691, 23, 81, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 691, 7, 81, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 691, 24, 81, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 700, -2, 63, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 700, 33, 63, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 692, 6, 79, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 692, 25, 79, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 692, 5, 79, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 692, 26, 79, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 698, -1, 67, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 698, 32, 67, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 693, 4, 77, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 693, 27, 77, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 697, 0, 69, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 697, 31, 69, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 694, 3, 75, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 694, 28, 75, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 696, 1, 71, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 696, 30, 71, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 695, 2, 73, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+fill_rect 695, 29, 73, 1, Color { r: 11, g: 87, b: 208, a: 255 }
+draw_text "Sign ", 710, 6, 14, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "in", 740, 6, 14, Color { r: 255, g: 255, b: 255, a: 255 }
+set_clip_rect 0, 0, 800, 600
+# totals fill_rect=130 draw_text=21 other=6

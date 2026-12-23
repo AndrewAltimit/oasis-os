@@ -6,6 +6,7 @@
 
 use super::block::{TextMeasurer, layout_block, resolve_edge_sizes};
 use super::box_model::*;
+use super::flex::place_item;
 use crate::css::values::Dimension;
 
 /// Lay out children in a multi-column context.
@@ -15,9 +16,10 @@ use crate::css::values::Dimension;
 /// columns to balance total height.
 ///
 /// Returns `false`, laying nothing out, when the box resolves to a
-/// single column (or has no children): the caller then runs normal
+/// single column (or holds text): the caller then runs normal
 /// block layout. (It used to return without laying out the children at
 /// all, so a one-column multicol box rendered empty at 0 px tall.)
+#[inline(never)]
 pub fn layout_multicol(
     container: &mut LayoutBox,
     _containing_width: f32,
@@ -34,8 +36,22 @@ pub fn layout_multicol(
         container.style.column_gap,
     );
 
-    if num_cols <= 1 || container.children.is_empty() {
-        // Fall back to normal block layout.
+    // An earlier layout in lines left line fragments in `children`;
+    // distribute the original boxes.
+    if num_cols > 1
+        && let Some(source) = container.inline_source.take()
+    {
+        container.children = *source;
+    }
+
+    // Only whole boxes are distributed (blocks, inline-blocks). Lines are
+    // not: a box of text keeps one column of full width (as a box of its
+    // own, each text run would be one overflowing line of no height).
+    let is_text = |c: &LayoutBox| {
+        matches!(c.box_type, BoxType::Inline)
+            && c.text.as_deref().is_none_or(|t| !t.trim().is_empty())
+    };
+    if num_cols <= 1 || container.children.is_empty() || container.children.iter().any(is_text) {
         return false;
     }
 
@@ -83,17 +99,9 @@ pub fn layout_multicol(
 
         for &child_idx in col_children {
             let child = &mut container.children[child_idx];
-            child.dimensions.content.x = col_x
-                + child.dimensions.margin.left
-                + child.dimensions.border.left
-                + child.dimensions.padding.left;
-            child.dimensions.content.y = cursor_y
-                + child.dimensions.margin.top
-                + child.dimensions.border.top
-                + child.dimensions.padding.top;
-
-            // Re-layout at column width.
-            layout_block(child, col_width, measurer);
+            // (Moved, not laid out again: twice at every level is
+            // exponential in nested columns.)
+            place_item(child, col_x, cursor_y);
 
             let bb = child.dimensions.border_box();
             cursor_y = bb.y + bb.height + child.dimensions.margin.bottom;

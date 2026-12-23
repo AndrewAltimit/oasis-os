@@ -51,8 +51,8 @@ directly.
   DATA flow control via `WINDOW_UPDATE` (crediting padding too),
   PING/PONG, graceful GOAWAY, and `PUSH_PROMISE` refusal; request bodies
   (up to the 64 KiB default send window) go out as 16 KiB DATA frames.
-  One request per connection — no multiplexing, but unblocks every CDN
-  that hard-requires `h2` for the initial GET. DoS caps: frames over the
+  One request at a time per connection, each on a new stream
+  (`http2::H2Session`); no multiplexing. DoS caps: frames over the
   advertised 1 MiB `MAX_FRAME_SIZE` are refused (GOAWAY
   `FRAME_SIZE_ERROR`) before their payload is allocated, a HEADERS +
   CONTINUATION block over 64 KiB gets GOAWAY `ENHANCE_YOUR_CALM`, as do
@@ -68,6 +68,18 @@ directly.
   when they carry a `Content-Length`. The desktop client gives one
   response at most 60 s (each read 15 s), sets a write timeout, and
   tries every resolved address in turn.
+- **Connection reuse** (`oasis-http/src/pool.rs`, desktop) — one
+  process-wide pool of idle HTTP/1.1, HTTPS and HTTP/2 connections, keyed
+  by scheme, host, port and TLS settings (`TlsProvider::settings_id`; a
+  provider without one is never pooled). At most 2 per key and 8 in all,
+  closed after 30 s idle or with the browser. A connection goes back only after a cleanly
+  delimited response that allows it (no `Connection: close`, no
+  conflicting lengths, no bytes past the end, no GOAWAY) and is checked
+  before reuse: closed, or holding unsolicited data, means discarded.
+  Only bodyless GET / HEAD / OPTIONS / TRACE requests use the pool; one
+  that got no response byte is sent again once, on a new connection.
+  `cargo test --release -p oasis-http --test connection_reuse --
+  --ignored --nocapture` measures the saving on loopback.
 - **URLs** — network-scheme URLs are normalized at parse time: host
   lower-cased, `user:pw@` split into `Url::userinfo` (never sent),
   default port elided, `\` treated as `/`. Relative and absolute-path
@@ -85,22 +97,24 @@ directly.
   "PSL-lite" public-suffix guard), `Max-Age` / `Expires` expiry and
   deletion, `Secure` (sent over and accepted from `https:` only),
   `__Secure-` / `__Host-` prefixes, control-character and 4 KiB size
-  checks, 50-per-domain / 3000-total caps; plain http can neither
-  overwrite nor delete a `Secure` cookie. `SameSite` is enforced on send
+  checks, 50-per-domain / 180-per-site / 3000-total caps; plain http can neither
+  overwrite nor delete a `Secure` cookie. `SameSite` is enforced
   (`cookies::SameSiteContext`, from `ResourceRequest::initiator`):
-  cross-site subresources get no `Strict` / `Lax` cookies and cross-site
-  top-level navigations get `Lax` ones only with GET / HEAD; sites are
-  PSL-lite registrable domains, a missing `SameSite` behaves as `None`,
-  and GET navigations count as user-initiated (link clicks and typed
-  URLs share one path). Cookies are computed and stored **per redirect
+  cross-site subresources neither get nor set `Strict` / `Lax` cookies,
+  and cross-site top-level navigations get `Lax` ones only with GET /
+  HEAD. A missing `SameSite` means `Lax`; `SameSite=None` needs
+  `Secure`. A site is a scheme plus a PSL-lite registrable domain. Links,
+  forms and scripts navigate on behalf of their page, the URL bar,
+  bookmarks and home on behalf of the user (all cookies); the history
+  entry remembers which, for reload and back / forward. Cookies are computed and stored **per redirect
   hop**, so a cross-site redirect never carries the first site's
   cookies and a hop's `Set-Cookie` lands under the host that sent it.
   `document.cookie` is a separate per-page map (4 KiB per pair, 50
   pairs, `max-age=0` / past-`expires` deletion) that never reaches the
   network.
 - **Redirect header policy** — cache validators go on the first hop
-  only; `Cookie` / `Authorization` are dropped once a hop leaves the
-  original origin; `Referer` follows `strict-origin-when-cross-origin`
+  only; `Cookie` / `Authorization` are dropped once a redirect crosses an
+  origin, and stay dropped if a later one leads back; `Referer` follows `strict-origin-when-cross-origin`
   per hop (origin only cross-origin, nothing on an `https:` → `http:`
   downgrade); 301 / 302 / 303 rewrite POST to GET (body headers go with
   the body) while 307 / 308 keep method and body. A network response
@@ -109,18 +123,21 @@ directly.
   space and non-ASCII in the path and query (h1 request line, h2
   `:path`, PSP), and `validate_request` rejects non-token methods /
   header names and CR / LF / NUL in header values or the host before
-  connecting. Keep-alive connections are pooled only after a response
-  that ended at its framed length.
+  connecting.
 - **CSP** (`oasis-http/src/csp.rs`) — every `Content-Security-Policy` header is
-  enforced (report-only and `<meta>` policies are ignored):
+  enforced, plus `<meta http-equiv>` policies in `<head>` for what
+  follows them (`widget/pipeline/page_csp.rs`); all must pass.
+  Report-only policies are ignored.
   `script-src(-elem)` gates inline `<script>` (matching `nonce`,
-  `'sha256-…'` hash, or `'unsafe-inline'` when the list has no nonce /
+  `'sha256-…'` / `'sha384-…'` / `'sha512-…'` hash, or `'unsafe-inline'` when the list has no nonce /
   hash / `'strict-dynamic'`); `script-src-attr` gates inline event
   handlers one by one (`'unsafe-inline'`, or `'unsafe-hashes'` plus the
   hash of that handler's text); `style-src(-elem)` gates inline
   `<style>` (nonce / hash / `'unsafe-inline'`) and `<link
   rel=stylesheet>` / `@import` URLs; `style-src-attr` gates
-  parser-inserted `style=""`; `connect-src` gates script `fetch()`
+  each `style=""` from markup, `innerHTML` or `setAttribute` (CSSOM
+  writes are exempt); without `'unsafe-eval'`, `eval`, `new Function` and
+  string timers fail; `connect-src` gates script `fetch()`
   (every redirect hop, and `data:` URLs). The policy is stored with the
   cached page and restored on back / forward re-renders and `304`s.
   Scripts and handlers inside `<template>` never run.
@@ -293,44 +310,62 @@ directly.
 
 ## Layout
 
-- **Block / inline / flex / grid / table.** Float `left` / `right` per
-  CSS 2.1 §10.3.5 — floats keep their declared width, auto margins
-  compute to 0, and float descendants shift with their parent
-  post-placement so `float: right` sidebars land on the right edge
-  with their children in the right place. `width: auto` floats use
-  one-pass shrink-to-fit (`min(max-content, available)`): children
-  lay out at the containing width, then `content.width` clamps down
-  to the rightmost child border-box edge. A float inside a padded
-  parent lands at the parent's content edge. A float never starts above
-  an earlier float's top (§9.5.1 rule 5).
+- **Intrinsic sizes** (`layout/intrinsic.rs`): min-content and
+  max-content widths are computed from the box tree without a layout and
+  cached per box for one layout pass. Floats, inline-blocks,
+  `width: min-content | max-content | fit-content` and absolutely
+  positioned boxes without a width shrink to fit
+  (`min(max-content, max(min-content, available))`).
+- **Floats** (`layout/float.rs`): one `FloatContext` per block formatting
+  context, shared by all blocks in it. Lines of any later paragraph are
+  shortened beside a float, or moved below it when their first word does
+  not fit; a sibling that starts its own formatting context (table, flex,
+  grid, multi-column, `overflow: hidden`) narrows to the space beside the
+  floats or drops below them. `clear` applies to blocks, floats and
+  `<br>`; only a formatting context root (or a `clear`ing `::after`)
+  contains its floats. A float never starts above an earlier one (CSS 2.1
+  §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
+  blocks that extend under them. A float in the middle of a line of text
+  sits beside that line when it fits next to what is already on it, and
+  below it otherwise.
+- **Blocks in inline content** (CSS 2.1 §9.2.1.1): a `<div>` or `<table>`
+  inside a `<span>` splits it into the text before, the block, and the
+  text after.
+- **`line-clamp` / `-webkit-line-clamp`** keep that many lines, counted
+  across child blocks, and end the last one in an ellipsis. (Clamped
+  boxes nested more than two deep are cut off without one where that
+  takes a second layout.)
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
-  `align-items` / `align-self`, `align-content` and main-axis auto
-  margins. A definite basis (`px`, or `%` of the container's main size,
-  in the item's `box-sizing`) is the base size as is; a content-sized
-  item (`width: auto`, no basis) takes its max-content width clamped to
-  the space available (fit-content), measured from the box tree without
-  a layout (`layout/intrinsic.rs`, cached per box for one layout pass),
-  so block children no longer count as full width. Columns are as tall
-  as their items unless the container has a definite height, which
-  `flex-grow` then fills and against which a column's `flex-basis`
-  resolves; a single-line container gives its line the container's
-  cross size. Inline children (a bare text run, `<a>` / `<span>`) are
-  wrapped into anonymous items that carry their flex properties;
-  whitespace-only runs are dropped. A row item is laid out once, at its
-  resolved size (a column item again only when flexing changed its
-  height), then translated into place: nesting is linear in depth. The
-  resolved size reaches the item through `LayoutBox::sizing`, never its
-  style, so a relayout sees the author's sizes.
-- **CSS Grid.** Paren-aware track lists (`repeat(3, minmax(0, 1fr))`,
-  `repeat(2, 1fr 2fr)`, `%` / `em` / `min-content` / `max-content` /
-  `fit-content()` tracks), `repeat(auto-fill | auto-fit, ...)` resolved
-  from the container width (auto-fit collapses empty tracks), line
-  placement with `span`, negative lines and `a / b` syntax, named
-  areas, and row/column auto-flow including `dense`. Intrinsic column
-  tracks size from the items' max-content contributions (min-content is
-  not distinguished). Subgrid is not supported. See
+  `align-items` / `align-self` (with `stretch`; `baseline` aligns like
+  `flex-start`), `align-content`, `min-` / `max-` sizes and auto margins
+  on both axes. Free space is shared by the §9.7 loop, and items are not
+  shrunk below their min-content size unless they set `min-width: 0` or
+  clip their overflow (§4.5). Columns are as tall as their items unless
+  the container has a height or `min-height` to fill. Inline children (a
+  bare text run, `<a>` / `<span>`) are wrapped into anonymous items that
+  carry their flex properties; whitespace-only runs are dropped. Items of
+  a multi-line column are as wide as the container, not as their line.
+- **CSS Grid** (`layout/grid.rs`). Paren-aware track lists
+  (`repeat(3, minmax(0, 1fr))`, `repeat(2, 1fr 2fr)`, `%` / `em` /
+  `min-content` / `max-content` / `fit-content()` tracks),
+  `repeat(auto-fill | auto-fit, ...)` resolved from the container width
+  (auto-fit collapses empty tracks), line placement with `span`, negative
+  lines and `a / b` syntax, `[name]`d lines (also inside `repeat()`, with
+  `<name> <n>` and `span <name>`), named areas and the lines at their
+  edges, and row/column auto-flow including `dense`. Tracks size between
+  the items' min-content and max-content contributions, `fr` tracks
+  included (`minmax(0, 1fr)` opts out). `justify-` / `align-` `items` /
+  `self` / `content` apply on their axis; items with an `auto` size
+  stretch, images keep theirs. Subgrid is not supported. See
   `crates/oasis-browser/docs/layout.md`.
+- **Layout cost.** A flex or grid item may need its content height
+  before its final size is known. `flex::layout_item` skips a layout
+  repeated for the same sizes within a pass, and only containers are laid
+  out again for a new height, so nesting stays linear in depth
+  (`nested_flex_layout_count_is_linear_in_depth`). Sizes reach an item
+  through `LayoutBox::sizing`, never its style, so a relayout sees the
+  author's.
 - **Relayout.** `layout::block::relayout_tree` lays a built tree out
   again in place (after images decode, keeping canvas state and
   textures) with exactly the geometry of a fresh build: inline layout
@@ -338,7 +373,7 @@ directly.
   instead of re-reading its own line fragments, and a differential test
   (`src/relayout_tests.rs`) checks every corpus fixture after a
   same-width relayout, a detour through another width and an image-size
-  change. There is no partial (dirty-subtree) relayout.
+  change; `tests/pipeline_fuzz.rs` checks the first two on random pages. There is no partial (dirty-subtree) relayout.
 - **Inter-element whitespace.** A text node containing only whitespace
   between two inline siblings (`<a>x</a>\n<a>y</a>`) emits a single
   `space_width` fragment into the line flow, per CSS 2.1 §16.6.
@@ -346,17 +381,16 @@ directly.
   children are distributed across balanced columns; a box that resolves
   to a single column is laid out as a normal block.
 - **Table layout**: `colspan` / `rowspan` follow HTML's integer parsing
-  and limits (1000 / 65534; `rowspan="0"` spans to the last row), and a
-  span is clamped to the rows that exist. A table has at most 1000
+  and limits (1000 / 65534; `rowspan="0"` spans to the end of the row
+  group), and a span is clamped to the rows of its group. A table has at most 1000
   columns in total (cells past that are dropped). Occupancy is tracked per
   column, so huge spans cost nothing. Explicit pixel widths on `<td>`/`<th>`
   (pinned — not rescaled when the table has slack) and percent
   widths (`<td width="25%">`) via a pre-pass in `distribute_widths`
   that reserves each percent column's share before auto columns
-  fight over the remainder. Replaced children (`<input>`, `<img>`,
-  etc.) contribute their intrinsic dimensions to cell preferred
-  widths via `replaced_dimensions` instead of collapsing the cell
-  to 0 px. A cell's content is laid out as a block flow (children
+  fight over the remainder. Columns are sized from their cells'
+  min-content and max-content widths and never get narrower than the
+  former: the table overflows instead. A cell's content is laid out as a block flow (children
   stack, margins collapse, floats apply; its inline runs are wrapped in
   anonymous blocks that take no padding of their own). Whitespace-only
   text directly inside a table, row group or row is not rendered, even
@@ -375,8 +409,25 @@ directly.
   width-driven height; CSS ratio overrides intrinsic.
 - Nested scroll containers (`overflow: auto/scroll` with per-element
   scroll offsets).
-- Sticky element scroll caching via `PushSticky` / `PopSticky`
-  display items.
+- **`position: sticky`** (`layout/sticky.rs`) honours all four insets
+  (lengths and percentages) against the nearest scroll container, stops
+  at its containing block, and works nested and on table cells. Clicks,
+  links and the focus ring follow it; `PushSticky` / `PopSticky` display
+  items let a cached list replay at another scroll position.
+- **`position: absolute` / `fixed`** boxes are laid out for their
+  containing block once it is known (`layout/positioning.rs`,
+  `layout_absolute`): percentages, `auto` sizes that stretch between two
+  insets (`inset: 0`), shrink-to-fit, and `auto` margins that centre.
+  Inline elements become blocks. The containing block of a fixed box is
+  the viewport, or the nearest ancestor with a transform, perspective or
+  filter. Fixed boxes keep their place in the window when the page or a
+  scroll container around them scrolls, and escape its clip
+  (`PushUnclipped`), for painting, clicks and links alike.
+- **Links** are regions of everything on their lines: text, images,
+  inline SVG, inline-blocks and blocks, also when the `<a>` is inside
+  another inline element (`LayoutBox::link`). Clicks and hovering ask the
+  hit test what is topmost, so a box over a link covers it. Keyboard
+  selection and Tab stop once per link.
 - Soft hyphen (U+00AD) line breaking with visible hyphens.
 - Bidi text direction detection (Hebrew / Arabic / Syriac).
 - **Hostile-input bounds.** Layout runs in `f32`; once it finishes,
@@ -397,26 +448,52 @@ directly.
   whole parse → style → layout → paint pipeline with generated hostile
   markup and CSS (raise `PROPTEST_CASES` for a longer run).
 
+## Backgrounds
+
+The `background` shorthand sets every longhand: colour, image, position
+(1 to 4 values), `/ size`, repeat, origin and clip
+(`oasis-css/src/shorthand/background.rs`). Gradients are sized, placed and
+repeated like images (at most 512 tiles of one).
+
+Gradient stops take any colour function and up to two positions in % or
+px; stops without one share the space between their neighbours, two at the
+same place make a hard edge, and the first and last colours go on to the
+edges. `repeating-linear-gradient()` repeats at any angle, and `transparent`
+fades the colour beside it. Radial gradients are centred and reach the
+farthest corner. Backgrounds record them as strips of two-colour blends
+(`paint/record/gradient.rs`), masks as pixels, from the same stops
+(`resolve_stops`).
+
+The background is painted under the border by default. See the backlog for
+multiple layers.
+
+## Page background
+
+The background of `<html>`, or of `<body>` when that has none, covers the
+whole canvas (CSS Backgrounds 3 §2.11.2): around the body's margins, below
+a short page, and at every scroll position. An image or gradient is placed
+by the box of `<html>` (viewport wide, as tall as the page or its own
+`height`) and repeats from there.
+
 ## 2D + 3D transforms
 
 - Full 2D CSS transforms plus 3D transform functions (`rotateX/Y/Z`,
   `translate3d`, `scale3d`, `rotate3d`, `matrix3d`, `perspective()`)
   evaluated through a 4x4 `Matrix3d`.
-- A transform applies to the element's own box (background, borders,
-  overflow clip, compositing bounds, link hit region) and to its
-  descendants. Translations move the box; rotations / scales / skews
-  flatten to an `AffineTransform2D` around the screen-space
-  transform origin, and backgrounds under them paint as transformed
-  quads (borders, text and images follow the translation only).
-- 3D transforms under an ancestor `perspective:` property route
-  through a screen-space projection path that builds the full
-  `T(vp) * Persp(d) * T(-vp) * T(origin) * local * T(-origin)` matrix
-  and derives a 3-corner-fit affine via
-  `Matrix3d::project_screen_rect_affine`.
-- `transform-style: preserve-3d` propagates the parent's 4x4 matrix
-  to descendants, whose backgrounds project all four corners through
-  it (a true trapezoid); children are painted back to front by
-  projected Z, except those with an explicit `z-index`.
+- A transform applies to everything in the element: background, borders,
+  outline, shadow, text, images, SVG, canvas, clips and descendants.
+  Plain translations shift the recorded items; anything else is recorded
+  upright and replayed through an adapter backend
+  (`paint/projected.rs`) that draws fills as polygons, images in small
+  pieces and text from the bitmap font's pixels, since no backend draws
+  rotated images or text. Percentages in `translate()` are the element's
+  own size. Clicks and link regions use the same matrix.
+- `perspective:` applies to the element's children, with its
+  `perspective-origin` as the vanishing point; what passes behind the
+  camera is cut off.
+- `transform-style: preserve-3d` passes the parent's 4x4 matrix to the
+  children, which are painted back to front by projected Z, except those
+  with an explicit `z-index`. Elements that clip or need a layer flatten.
 - `transform-origin` (X/Y/Z) and `perspective-origin` parsed into
   structured types, resolved via shared helpers.
 - `backface-visibility: hidden` culls back-facing subtrees via
@@ -426,9 +503,17 @@ directly.
 
 - Hover-triggered CSS transitions — 27 numeric properties
   auto-interpolate on state change.
-- `::before` / `::after` pseudo-elements.
+- `::before` / `::after` pseudo-elements, with `content` lists of
+  strings, `attr()`, `counter()` and `counters()`. `counter-reset`,
+  `-increment` and `-set` are walked once per cascade, over the whole
+  document (`oasis-css/src/content.rs`), and only when some generated
+  content shows a counter.
 - `text-overflow: ellipsis`.
-- Z-index stacking contexts, CSS 2.1 appendix E paint order.
+- Stacking contexts, CSS 2.1 appendix E paint order: a positioned box
+  (or flex / grid item) with a `z-index` is sorted in its nearest
+  stacking context, whatever boxes are around it there. The recorder
+  collects such boxes with the state they were met in and paints them
+  after the content of the context; hit testing uses the same order.
 
 ## Canvas, SVG, compositor
 
@@ -446,20 +531,21 @@ directly.
   with fill-rule / linecap / linejoin; `<g>` transform composition and
   presentation-attribute inheritance; `<defs>` linear / radial gradients
   and patterns via `url(#id)`; `<text>` / `<tspan>` with `text-anchor`.
-  Colours use the CSS parser; `currentColor` paints black.
+  Colours use the CSS parser; `currentColor` is the element's CSS
+  `color`.
 - **One renderer: display list record + replay** (`paint/`). The
   recorder walks the layout tree in CSS 2.1 paint order and emits
   display items — including `Svg` / `Canvas` items, so inline SVG and
   `<canvas>` stack under later overlays, clip, scroll inside nested
   scroll containers and honour `visibility`. The widget caches the
-  list and replays it with a scroll delta or dirty rectangles; tests,
+  list and replays it with a scroll delta; tests,
   the visual-regression goldens and the paint bench run the same
   record + replay path (`internals::paint_page`). See
   [`crates/oasis-browser/docs/paint.md`](../crates/oasis-browser/docs/paint.md).
 - **Light compositor** — batched rect + text submission via
   `SdiBatch::submit_rect_batch` / `submit_text_batch`,
   vertical/horizontal strip merging, occluded rect elimination,
-  clip intersection, granular animation dirty tracking, and
+  clip intersection, and
   render-target layers for `mix-blend-mode`, `isolation`, box-level
   `filter` and `mask-*` (CPU filter / mask / blend passes need
   render-target readback; PSP falls back to plain opacity).

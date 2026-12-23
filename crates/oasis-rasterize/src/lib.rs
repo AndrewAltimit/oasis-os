@@ -105,6 +105,8 @@ pub struct SoftwareBuffer {
     glyph_scratch: Vec<bool>,
     /// Reused per-column colors for gradient fills.
     color_scratch: Vec<Color>,
+    /// Reused edge crossings for [`Self::fill_polygon`].
+    poly_xs: Vec<i32>,
     /// Ink runs of recently drawn bitmap glyphs, per text style.
     glyph_runs: GlyphRunCache,
 }
@@ -128,6 +130,7 @@ impl SoftwareBuffer {
             col_map: Vec::new(),
             glyph_scratch: Vec::new(),
             color_scratch: Vec::new(),
+            poly_xs: Vec::new(),
             glyph_runs: GlyphRunCache::default(),
         }
     }
@@ -348,31 +351,31 @@ impl SoftwareBuffer {
         let Some((xs, xe, ys, ye)) = self.clip_rect_to_visible(dst_x, dst_y, src_w, src_h) else {
             return;
         };
-        let multiply = mode == BlendMode::Multiply;
         let src_stride = (src_w * 4) as usize;
         for py in ys..ye {
             let row = (py - dst_y) as usize * src_stride;
             let src = &src_pixels[row + (xs - dst_x) as usize * 4..row + (xe - dst_x) as usize * 4];
             let dst = self.row_mut(py, xs, xe);
+            if mode != BlendMode::Multiply {
+                blend_row(dst, src, op);
+                continue;
+            }
             for (d, s) in dst
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
                 .zip(src.as_chunks::<4>().0)
             {
-                let a = ((s[3] as u16 * op + 127) / 255) as u8;
+                let a = div255(s[3] as u16 * op);
                 if a == 0 {
                     continue;
                 }
-                let mut c = Color::rgba(s[0], s[1], s[2], a);
-                if multiply {
-                    let ab = d[3] as u32;
-                    let mix = |cs: u8, cb: u8| {
-                        let prod = cs as u32 * cb as u32 / 255;
-                        ((cs as u32 * (255 - ab) + prod * ab + 127) / 255) as u8
-                    };
-                    c = Color::rgba(mix(s[0], d[0]), mix(s[1], d[1]), mix(s[2], d[2]), a);
-                }
+                let ab = d[3] as u32;
+                let mix = |cs: u8, cb: u8| {
+                    let prod = cs as u32 * cb as u32 / 255;
+                    ((cs as u32 * (255 - ab) + prod * ab + 127) / 255) as u8
+                };
+                let c = Color::rgba(mix(s[0], d[0]), mix(s[1], d[1]), mix(s[2], d[2]), a);
                 blend_px(d, c);
             }
         }
@@ -526,11 +529,12 @@ impl SoftwareBuffer {
         if color.a == 0 {
             return;
         }
-        let mut xs = Vec::new();
-        let bounds = self.span_bounds();
+        let mut xs = std::mem::take(&mut self.poly_xs);
+        let (b, bounds) = (self.visible_bounds(), self.span_bounds());
         polygon_rows(points, &mut xs, bounds, |y, x0, x1| {
-            self.fill_span(y, x0, x1, color)
+            self.fill_span_in(b, y, x0, x1, color);
         });
+        self.poly_xs = xs;
     }
 
     /// Fill a triangle using the shared scanline rasterizer.
@@ -989,7 +993,7 @@ impl SoftwareBuffer {
                     .min(tex.len().saturating_sub(off) / 4);
                 if cnt > 0 {
                     let dst = self.row_mut(py, xs, xe);
-                    blend_row(&mut dst[..cnt * 4], &tex[off..off + cnt * 4]);
+                    blend_row(&mut dst[..cnt * 4], &tex[off..off + cnt * 4], 255);
                 }
             }
             return;
@@ -1128,6 +1132,23 @@ fn blend_px(px: &mut [u8; 4], color: Color) {
     }
 }
 
+/// `(v + 127) / 255` for every `v <= 255 * 255`, the rounding every blend
+/// here uses. Written as a 16-bit high multiply, which vectorizes to one
+/// instruction per lane.
+#[inline(always)]
+fn div255(v: u16) -> u8 {
+    (((v + 128) as u32 * 257) >> 16) as u8
+}
+
+/// Whether every pixel of `row` has alpha 255 (branch-free, vectorizes).
+#[inline(always)]
+fn all_opaque(row: &[[u8; 4]]) -> bool {
+    row.iter()
+        .fold(u32::MAX, |acc, p| acc & u32::from_le_bytes(*p))
+        >> 24
+        == 255
+}
+
 /// Source-over blend of one translucent `color` (alpha below 255) into
 /// every pixel of `row`, exactly as [`blend_px`] would one by one.
 ///
@@ -1137,12 +1158,7 @@ fn blend_px(px: &mut [u8; 4], color: Color) {
 /// which leaves an opaque alpha at exactly 255.
 #[inline]
 fn blend_span(row: &mut [[u8; 4]], color: Color) {
-    let opaque = row
-        .iter()
-        .fold(u32::MAX, |acc, p| acc & u32::from_le_bytes(*p))
-        >> 24
-        == 255;
-    if !opaque {
+    if !all_opaque(row) {
         for px in row {
             blend_px(px, color);
         }
@@ -1156,10 +1172,17 @@ fn blend_span(row: &mut [[u8; 4]], color: Color) {
         color.b as u16 * sa,
         255 * sa,
     ];
-    for px in row {
-        for (d, s) in px.iter_mut().zip(src) {
-            *d = ((s + *d as u16 * da + 127) / 255) as u8;
+    // Four pixels at a time: fixed-size chunks are what the vectorizer
+    // turns into full-width 16-bit lanes.
+    let wide: [u16; 16] = std::array::from_fn(|i| src[i % 4]);
+    let (chunks, rest) = row.as_flattened_mut().as_chunks_mut::<16>();
+    for px in chunks {
+        for (d, s) in px.iter_mut().zip(wide) {
+            *d = div255(s + *d as u16 * da);
         }
+    }
+    for (d, s) in rest.iter_mut().zip(wide) {
+        *d = div255(s + *d as u16 * da);
     }
 }
 
@@ -1187,41 +1210,68 @@ fn blend_over_translucent(px: &mut [u8; 4], color: Color) {
     ];
 }
 
-/// Blend an RGBA source row over an equally long destination row.
+/// Blend an RGBA source row over an equally long destination row, the
+/// source alpha scaled by `op / 255`; the result is identical to
+/// [`blend_px`] pixel by pixel.
 ///
-/// Runs of fully opaque source pixels are copied with one
-/// `copy_from_slice`; everything else goes through [`blend_px`], so the
-/// result is identical to blending pixel by pixel.
+/// Works on eight pixels at a time: fully transparent groups are skipped,
+/// fully opaque ones copied, and the rest blended without branches when
+/// the destination is opaque (the framebuffer).
 #[inline]
-fn blend_row(dst: &mut [u8], src: &[u8]) {
+fn blend_row(dst: &mut [u8], src: &[u8], op: u16) {
     let d = dst.as_chunks_mut::<4>().0;
     let s = src.as_chunks::<4>().0;
     let n = d.len().min(s.len());
     let (d, s) = (&mut d[..n], &s[..n]);
     // Fully opaque rows (the common case for images and icons) are one
-    // memcpy; the branch-free AND-reduction vectorizes well.
-    if s.iter()
-        .fold(u32::MAX, |acc, p| acc & u32::from_le_bytes(*p))
-        >> 24
-        == 255
-    {
+    // memcpy.
+    if op == 255 && all_opaque(s) {
         d.copy_from_slice(s);
         return;
     }
-    let mut i = 0;
-    while i < n {
-        if s[i][3] == 255 {
-            let start = i;
-            i += 1;
-            while i < n && s[i][3] == 255 {
-                i += 1;
-            }
-            d[start..i].copy_from_slice(&s[start..i]);
-        } else {
-            let p = s[i];
-            blend_px(&mut d[i], Color::rgba(p[0], p[1], p[2], p[3]));
-            i += 1;
+    let (d8, d_rest) = d.as_chunks_mut::<8>();
+    let (s8, s_rest) = s.as_chunks::<8>();
+    for (d, s) in d8.iter_mut().zip(s8) {
+        if s.iter().fold(0, |acc, p| acc | u32::from_le_bytes(*p)) >> 24 == 0 {
+            continue;
         }
+        if op == 255 && all_opaque(s) {
+            *d = *s;
+        } else if all_opaque(d) {
+            blend_8_over_opaque(d, s, op);
+        } else {
+            blend_pixels(d, s, op);
+        }
+    }
+    blend_pixels(d_rest, s_rest, op);
+}
+
+/// [`blend_px`] for each source pixel, its alpha scaled by `op / 255`.
+#[inline]
+fn blend_pixels(dst: &mut [[u8; 4]], src: &[[u8; 4]], op: u16) {
+    for (d, s) in dst.iter_mut().zip(src) {
+        let a = div255(s[3] as u16 * op);
+        blend_px(d, Color::rgba(s[0], s[1], s[2], a));
+    }
+}
+
+/// [`blend_pixels`] for eight opaque destination pixels. The blend formula
+/// also holds at the ends (alpha 0 keeps the destination, 255 takes the
+/// source), so no pixel needs a branch.
+#[inline(always)]
+fn blend_8_over_opaque(dst: &mut [[u8; 4]; 8], src: &[[u8; 4]; 8], op: u16) {
+    let mut sa = [0u16; 32];
+    for (a, s) in sa.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+        *a = [div255(s[3] as u16 * op) as u16; 4];
+    }
+    let channels = dst.as_flattened_mut().iter_mut().zip(src.as_flattened());
+    for ((d, &s), a) in channels.zip(sa) {
+        *d = div255(s as u16 * a + *d as u16 * (255 - a));
+    }
+    // The source's own alpha byte went through the blend; the destination
+    // stays opaque.
+    for px in dst {
+        px[3] = 255;
     }
 }
 
@@ -1254,6 +1304,67 @@ struct BlitParams<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn div255_rounds_like_the_division() {
+        for v in 0..=255u16 * 255 {
+            assert_eq!(div255(v) as u32, (v as u32 + 127) / 255, "{v}");
+        }
+    }
+
+    /// The grouped span and row blends equal `blend_px` pixel by pixel,
+    /// whatever mix of transparent, translucent and opaque pixels (on
+    /// either side) falls into a group, at every length and opacity.
+    #[test]
+    fn grouped_blends_match_blend_px() {
+        let mut seed = 0x9E37_79B9u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        // Runs of one alpha class, so whole groups of each class occur.
+        let mut image = |n: usize, opaque_only: bool| {
+            let mut px: Vec<[u8; 4]> = Vec::new();
+            while px.len() < n {
+                let class = if opaque_only { 1 } else { next() % 4 };
+                for _ in 0..next() % 20 + 1 {
+                    let mut p = next().to_le_bytes();
+                    match class {
+                        0 => p[3] = 0,
+                        1 => p[3] = 255,
+                        _ => {},
+                    }
+                    px.push(p);
+                }
+            }
+            px.truncate(n);
+            px
+        };
+        for round in 0..400 {
+            let n = round % 67;
+            let (dst, src) = (image(n, round % 3 != 0), image(n, false));
+            for op in [1u16, 90, 254, 255] {
+                let mut want = dst.clone();
+                for (d, s) in want.iter_mut().zip(&src) {
+                    let a = ((s[3] as u16 * op + 127) / 255) as u8;
+                    blend_px(d, Color::rgba(s[0], s[1], s[2], a));
+                }
+                let mut got = dst.clone();
+                blend_row(got.as_flattened_mut(), src.as_flattened(), op);
+                assert_eq!(got, want, "row n={n} op={op}");
+            }
+            for a in [1u8, 77, 200, 254] {
+                let color = Color::rgba(250, 3, 128, a);
+                let mut want = dst.clone();
+                want.iter_mut().for_each(|d| blend_px(d, color));
+                let mut got = dst.clone();
+                blend_span(&mut got, color);
+                assert_eq!(got, want, "span n={n} a={a}");
+            }
+        }
+    }
 
     /// Regression: `read_pixels` computed `w * h * 4` in u32 and walked
     /// every requested pixel; off-buffer parts now stay zero and only the

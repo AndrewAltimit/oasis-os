@@ -32,7 +32,8 @@ fn window_shows_listener_and_remote_state() {
     let mut h = net(true, true);
     let text = h.screen_text();
     assert!(text.contains("Running (port 9000)"), "{text}");
-    assert!(text.contains("Remote:     Connected"), "{text}");
+    assert!(text.contains("Remote session"), "{text}");
+    assert!(text.contains("Connected"), "{text}");
     let text = net(false, false).screen_text();
     assert!(text.contains("Not running"), "{text}");
     assert!(text.contains("Not connected"), "{text}");
@@ -41,7 +42,7 @@ fn window_shows_listener_and_remote_state() {
 #[test]
 fn window_follows_the_published_state() {
     let mut h = net(false, false);
-    assert!(h.screen_text().contains("Listener:   Not running"));
+    assert!(h.screen_text().contains("Not running"));
     let st = NetState {
         listener_port: Some(9123),
         ..NetState::default()
@@ -51,41 +52,35 @@ fn window_follows_the_published_state() {
         .unwrap();
     h.frame(1000);
     let text = h.screen_text();
-    assert!(text.contains("Listener:   Running (port 9123)"), "{text}");
+    assert!(text.contains("Running (port 9123)"), "{text}");
 }
 
 #[test]
-fn cursor_moves_with_keys_and_clicks_are_harmless() {
+fn input_is_harmless_and_cancel_exits() {
     let mut h = net(false, false);
-    // The selected line is drawn with a "> " prefix.
-    let first = h.draw().find_text_containing("> ").unwrap().text.clone();
-    assert!(first.contains("Network Status"), "{first}");
     h.key(Key::Down);
-    h.key(Key::Down);
-    let sel = h.draw().find_text_containing("> ").unwrap().text.clone();
-    assert!(sel.contains("Listener"), "{sel}");
-    h.key(Key::Up);
     h.click(40, 40);
     h.click(-5, 9999);
-    let sel = h.draw().find_text_containing("> ").unwrap().text.clone();
-    // Back on the blank line under the heading; clicks do not move it.
-    assert_eq!(sel, "> ");
     assert_eq!(h.press(Button::Confirm), AppAction::None);
     assert_eq!(h.key(Key::Escape), AppAction::Exit);
 }
 
-/// Every line must be reachable in a small window: scrolling with Down
-/// has to bring the last line into view.
+/// Every row must be reachable in a small window.
 #[test]
-fn small_window_can_scroll_to_the_last_line() {
+fn small_window_can_scroll_to_the_last_row() {
     let mut h = net(false, false);
-    h.set_size(160, 80);
+    h.set_size(200, 80);
+    let text = h.screen_text();
+    assert!(!text.contains("MCP server"), "{text}");
     for _ in 0..20 {
         h.key(Key::Down);
     }
     let text = h.screen_text();
-    // The last line, ellipsized to the narrow window.
-    assert!(text.contains("> ") && text.contains("'remote'"), "{text}");
+    assert!(text.contains("MCP server"), "{text}");
+    for _ in 0..20 {
+        h.key(Key::Up);
+    }
+    assert!(h.screen_text().contains("Remote terminal"));
 }
 
 #[test]

@@ -13,6 +13,7 @@ use crate::backend::SdiBackend;
 use crate::dashboard::AppEntry;
 use crate::vfs::Vfs;
 
+use super::content_scale::draw_scaled;
 use super::registry::AppRegistry;
 use super::{App, AppAction, AppRequest};
 
@@ -193,17 +194,31 @@ impl AppRunner {
         else {
             return 0;
         };
-        let before = (simple.content.lines.len(), simple.content.scroll);
+        let before = (simple.content.lines.len(), simple.scroll_offset());
         let cloned = simple.sync_terminal_lines(output, prompt, scroll_offset);
-        if cloned > 0 || before != (simple.content.lines.len(), simple.content.scroll) {
+        if cloned > 0 || before != (simple.content.lines.len(), simple.scroll_offset()) {
             self.redraw_pending = true;
         }
         cloned
     }
 
+    /// The largest useful scroll offset of a Terminal runner (see
+    /// [`SimpleApp::max_scroll_offset`](super::simple_app::SimpleApp::max_scroll_offset));
+    /// 0 for other runners.
+    pub fn terminal_max_scroll(&self) -> usize {
+        self.delegate
+            .as_any()
+            .downcast_ref::<super::simple_app::SimpleApp>()
+            .map_or(0, super::simple_app::SimpleApp::max_scroll_offset)
+    }
+
     /// Draw the app into its window's content area (inside the clip region
     /// the window manager's `draw_with_clips` callback provides). Calls
     /// [`App::layout`] with the content size first.
+    ///
+    /// The rectangle is in screen pixels. When the theme's chrome is scaled
+    /// (`at.ui_scale`), the app is laid out and drawn at the logical size,
+    /// scaled up as it draws (see [`content_scale`](super::content_scale)).
     pub fn draw_windowed(
         &mut self,
         cx: i32,
@@ -213,8 +228,11 @@ impl AppRunner {
         backend: &mut dyn SdiBackend,
         at: &ActiveTheme,
     ) -> crate::error::Result<()> {
-        self.delegate.layout(cw, ch, at);
-        self.delegate.draw_windowed(cx, cy, cw, ch, backend, at)
+        let delegate = &mut self.delegate;
+        draw_scaled(backend, (cx, cy, cw, ch), at.ui_scale, |be, x, y, w, h| {
+            delegate.layout(w, h, at);
+            delegate.draw_windowed(x, y, w, h, be, at)
+        })
     }
 
     /// Get a reference to the delegate app, downcasting with `as_any()`.

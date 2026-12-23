@@ -36,6 +36,8 @@ pub mod http2;
 pub mod http_psp;
 #[cfg(native_net)]
 pub mod io_thread;
+#[cfg(not(target_arch = "wasm32"))]
+mod pool;
 mod url;
 pub mod vfs;
 
@@ -80,7 +82,7 @@ pub struct ResourceRequest {
     pub referrer: Option<String>,
     /// Full URL of the page that initiated the request, for `SameSite`
     /// cookie enforcement ([`cookies::SameSiteContext`]). `None` for a
-    /// navigation the user started (address bar, history), which counts
+    /// navigation the user started (address bar, bookmark), which counts
     /// as same-site. Unlike `referrer` it is never stripped or dropped.
     pub initiator: Option<String>,
 }

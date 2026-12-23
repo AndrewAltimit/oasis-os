@@ -99,7 +99,9 @@ impl DashboardConfig {
         // stretching to fill the grid area like grid cells do. The width
         // floor keeps neighbouring labels apart: labels are clipped to
         // their cell, so a cell narrower than a title word ellipsizes it.
-        let free_cell_w = (at.icon_width * 2).max(FREE_CELL_MIN_W);
+        // It grows with the label font.
+        let min_w = FREE_CELL_MIN_W * u32::from(at.font_small.max(8)) / 8;
+        let free_cell_w = (at.icon_width * 2).max(min_w);
         let free_cell_h = if is_column {
             // Taller pitch so the column reads sparse: icon + two label
             // lines + a comfortable gap. Scales with the theme's icon size

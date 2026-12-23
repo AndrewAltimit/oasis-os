@@ -11,6 +11,8 @@
 //! [`GridLayout::cell_rect`]: crate::ui::flex::GridLayout::cell_rect
 
 use super::DashboardState;
+use super::labels::LABEL_GUTTER;
+use crate::active_theme::ActiveTheme;
 
 impl DashboardState {
     /// Cell size for the active layout mode.
@@ -20,6 +22,25 @@ impl DashboardState {
         } else {
             (self.config.cell_w, self.config.cell_h)
         }
+    }
+
+    /// Widen free-layout cells so that no word of an app title is cut in
+    /// the active language ("Taschenrechner" is half as long again as
+    /// "Calculator"), up to 1.5x the skin's cell.
+    pub(super) fn fit_free_cells(&mut self, at: &ActiveTheme) {
+        if !self.config.free_layout || self.config.left_align_icons {
+            return;
+        }
+        let widest = self
+            .apps
+            .iter()
+            .flat_map(|app| oasis_i18n::translate_app_title(&app.title).split_whitespace())
+            .map(|word| crate::text_fit::text_width(word, at.font_small))
+            .max()
+            .unwrap_or(0);
+        let wanted = widest + 2 * LABEL_GUTTER + 1;
+        let base = self.free_cell_base;
+        self.config.free_cell_w = wanted.clamp(base, base + base / 2);
     }
 
     /// Cell origins (top-left, screen coords) for every icon on the
@@ -344,5 +365,24 @@ mod tests {
         // Without a drag, the later icon wins the overlap.
         // (app1 auto-flows to (16, 48), so (20, 130) only hits app0.)
         assert_eq!(dash.icon_at(20, 130), Some(0));
+    }
+
+    #[test]
+    fn free_cells_widen_for_long_words_up_to_a_cap() {
+        use crate::active_theme::ActiveTheme;
+        use crate::sdi::SdiRegistry;
+        let at = ActiveTheme::default();
+        let mut dash = DashboardState::new(free_config(), test_apps(3));
+        let mut width_with = |title: &str| {
+            dash.apps[1].title = title.to_string();
+            dash.update_sdi(&mut SdiRegistry::new(), &at);
+            dash.cell_size().0
+        };
+        assert_eq!(width_with("Calculator"), 80);
+        let wide = width_with("Taschenrechner");
+        assert!(wide > 80 && wide < 120, "{wide}");
+        assert_eq!(width_with(&"W".repeat(60)), 120);
+        // And back when the language changes again.
+        assert_eq!(width_with("Calculator"), 80);
     }
 }

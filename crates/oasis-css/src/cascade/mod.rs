@@ -50,7 +50,7 @@ use rustc_hash::FxHashMap;
 use rayon::prelude::*;
 
 use super::parser::{Declaration, Stylesheet};
-use super::values::ComputedStyle;
+use super::values::{ComputedStyle, Float, Position};
 use apply::{apply_matched, apply_matched_custom};
 use oasis_html::dom::{Document, NodeId, NodeKind};
 
@@ -338,7 +338,9 @@ pub fn style_tree(
             &par_styles,
             ctx,
         );
-        par_styles.into_inner()
+        let mut styles = par_styles.into_inner();
+        crate::content::resolve_counters(doc, &mut styles);
+        styles
     }
 
     // --- Sequential path (default) ---
@@ -374,6 +376,7 @@ pub fn style_tree(
             element_count,
         );
         cascade_progress(elements_styled, element_count);
+        crate::content::resolve_counters(doc, &mut styles);
         styles
     }
 }
@@ -699,6 +702,8 @@ pub fn compute_style(
         style.line_height = factor * element_font_size;
     }
 
+    unfloat_positioned(&mut style);
+
     // Resolve ::before and ::after pseudo-element content and styles.
     let pseudo_candidates = matching::pseudo_element_candidates(doc, node_id, index, tag_cache);
     if !pseudo_candidates.is_empty() {
@@ -732,4 +737,11 @@ pub fn compute_style(
     }
 
     style
+}
+
+/// Absolutely positioned boxes do not float (CSS 2.1 section 9.7).
+fn unfloat_positioned(style: &mut ComputedStyle) {
+    if matches!(style.position, Position::Absolute | Position::Fixed) {
+        style.float = Float::None;
+    }
 }

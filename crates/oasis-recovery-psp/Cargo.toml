@@ -18,7 +18,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-psp = { git = "https://github.com/AndrewAltimit/rust-psp", rev = "e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588", features = ["std"] }
+psp = { git = "https://github.com/AndrewAltimit/rust-psp", rev = "9a6500f5597b532e41d8274a02a98b8ff4b5a09a", features = ["std"] }
 # The PSK challenge-response (src/auth.rs): `verify_auth_line` is the exact
 # check the EBOOT command server and the desktop remote terminal run, and
 # oasis-types' SHA-256 condenses the nonces. Both are pure Rust with no

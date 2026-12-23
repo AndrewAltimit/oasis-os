@@ -492,6 +492,25 @@ pub enum ListStyleType {
     Custom(String),
 }
 
+impl ListStyleType {
+    /// The style a `list-style-type` or `counter()` keyword names.
+    pub(crate) fn from_keyword(kw: &str) -> Self {
+        match kw {
+            "none" => Self::None,
+            "disc" => Self::Disc,
+            "circle" => Self::Circle,
+            "square" => Self::Square,
+            "decimal" => Self::Decimal,
+            "decimal-leading-zero" => Self::DecimalLeadingZero,
+            "lower-alpha" | "lower-latin" => Self::LowerAlpha,
+            "upper-alpha" | "upper-latin" => Self::UpperAlpha,
+            "lower-roman" => Self::LowerRoman,
+            "upper-roman" => Self::UpperRoman,
+            other => Self::Custom(other.to_string()),
+        }
+    }
+}
+
 /// CSS `list-style-position` property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListStylePosition {
@@ -589,8 +608,10 @@ pub enum VerticalAlign {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientStop {
     pub color: Color,
-    /// Position as a fraction 0.0 ..= 1.0.
+    /// Position as a fraction of the gradient line.
     pub position: f32,
+    /// How many px further along the line than that it is.
+    pub px: f32,
 }
 
 /// CSS linear-gradient direction.
@@ -648,6 +669,8 @@ pub struct BackgroundPosition {
     pub x_is_px: bool,
     /// When `true`, `y` is in pixels rather than fraction of (container - image).
     pub y_is_px: bool,
+    /// Pixels to move it by from there (`right 10px`, `calc(50% + 4px)`).
+    pub offset: (f32, f32),
 }
 
 impl Default for BackgroundPosition {
@@ -657,6 +680,7 @@ impl Default for BackgroundPosition {
             y: 0.0,
             x_is_px: false,
             y_is_px: false,
+            offset: (0.0, 0.0),
         }
     }
 }
@@ -795,6 +819,14 @@ pub struct GridAutoRepeat {
     pub insert_at: usize,
     /// The repeated track list (one repetition).
     pub tracks: Vec<GridTrackSize>,
+    /// `[name]`s inside one repetition, as `(line, name)` with lines
+    /// counted from the repetition's first line.
+    pub line_names: Vec<(usize, String)>,
+    /// How many of [`GridTemplate::line_names`] were written before the
+    /// repeat. (A name on its first line and one on its last line both
+    /// have line `insert_at`; only the later ones move with the
+    /// repetitions.)
+    pub names_before: usize,
     /// `auto-fit` (empty repeated tracks collapse) vs `auto-fill`.
     pub fit: bool,
 }
@@ -807,6 +839,9 @@ pub struct GridAutoRepeat {
 pub struct GridTemplate {
     /// Explicit tracks, with any integer `repeat()` already expanded.
     pub tracks: Vec<GridTrackSize>,
+    /// `[name]`s of the lines between the explicit tracks, as `(0-based
+    /// line, name)` in source order.
+    pub line_names: Vec<(usize, String)>,
     /// At most one `repeat(auto-fill | auto-fit, ...)` block.
     pub auto_repeat: Option<GridAutoRepeat>,
 }
@@ -815,6 +850,7 @@ impl From<Vec<GridTrackSize>> for GridTemplate {
     fn from(tracks: Vec<GridTrackSize>) -> Self {
         Self {
             tracks,
+            line_names: Vec::new(),
             auto_repeat: None,
         }
     }
@@ -838,9 +874,16 @@ pub enum GridLine {
     Line(i32),
     /// `span <n>`.
     Span(u32),
-    /// A custom ident — resolved against `grid-template-areas`
-    /// (`<name>`, `<name>-start`, `<name>-end`).
+    /// A custom ident: the `<name>-start` / `<name>-end` line of that
+    /// `grid-template-areas` area (or explicitly so named), else the
+    /// first `[name]` line.
     Named(String),
+    /// `<integer> <name>`: the nth `[name]` line, counting from the end
+    /// of the explicit grid when negative.
+    NthNamed(String, i32),
+    /// `span <n> <name>`: up to the nth `[name]` line from the other
+    /// edge.
+    SpanNamed(String, u32),
 }
 
 /// A CSS transform function.
@@ -848,6 +891,9 @@ pub enum GridLine {
 pub enum TransformFunction {
     /// `translate(x, y)` in pixels.
     Translate(f32, f32),
+    /// The percentages of a `translate(x, y)`, as fractions of the
+    /// element's border box.
+    TranslatePercent(f32, f32),
     /// `scale(sx, sy)`.
     Scale(f32, f32),
     /// `rotate(angle)` in degrees.
@@ -881,7 +927,7 @@ pub enum TransformFunction {
 
 /// CSS `transform-origin` value.
 ///
-/// `*_pct` fields, when set, are percentages of the element's content
+/// `*_pct` fields, when set, are fractions of the element's border
 /// box (0.0..=1.0). Otherwise the bare `x`/`y`/`z` field is used as a
 /// pixel offset. The Z component has no percentage form per spec.
 #[derive(Debug, Clone, Copy, PartialEq)]

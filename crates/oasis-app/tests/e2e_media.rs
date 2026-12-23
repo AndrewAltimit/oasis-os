@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)] // Test code -- unwrap is acceptable.
 //! End-to-end media scenarios: TV Guide playback volume reaching the
-//! audio output, and the boot splash rendering.
+//! audio output, the Music Player and Games windows, and the boot splash
+//! rendering.
 
 use oasis_app::boot_splash::{BootSplash, SplashTheme};
 use oasis_app::harness::{Harness, HarnessOptions};
@@ -108,46 +109,30 @@ mod tv {
 
     /// Find the painted volume bar: returns `(x0, width, y)`.
     ///
-    /// Located from pixels, the way a user finds it: the "VOL…" label is
-    /// drawn in the fill color on the bar's row, left of the bar. The bar
-    /// is the first long run of fill-colored pixels right of the label
-    /// start (glyph strokes are only a few pixels wide), framed by 1px
-    /// border columns and followed by the track color.
+    /// Located from pixels: the "VOL..." label is drawn left of the bar,
+    /// centered on it, and ends just inside the bar's border. So on the row
+    /// above the label's glyphs the longest single-color run right of the
+    /// label's start is the bar's top border.
     fn locate_volume_bar(h: &Harness) -> (i32, u32, i32) {
         let label = h
             .frame_text_calls()
             .iter()
             .find(|t| t.text.starts_with("VOL"))
-            .unwrap_or_else(|| panic!("volume label drawn: {:?}", h.frame_text()))
-            .clone();
+            .unwrap_or_else(|| panic!("volume label drawn: {:?}", h.frame_text()));
+        let row = (label.y - 1) as u32;
         let (w, _) = h.size();
-        let w = w as i32;
+        let mut best = (0, 0);
+        let mut x = label.x as u32;
+        while x < w {
+            let color = h.pixel(x, row);
+            let len = (x..w).take_while(|&x| h.pixel(x, row) == color).count() as u32;
+            if len > best.1 {
+                best = (x, len);
+            }
+            x += len;
+        }
         let y = label.y + i32::from(label.font_size) / 2;
-        let fill = [label.color.r, label.color.g, label.color.b];
-        let rgb = |x: i32| {
-            let p = h.pixel(x as u32, y as u32);
-            [p[0], p[1], p[2]]
-        };
-        let run_end = |from: i32, color: [u8; 3]| {
-            let mut x = from;
-            while x < w && rgb(x) == color {
-                x += 1;
-            }
-            x
-        };
-        let mut x = label.x;
-        let fill_start = loop {
-            assert!(x < w, "no volume bar fill right of the label on row {y}");
-            if rgb(x) == fill && run_end(x, fill) - x >= 6 {
-                break x;
-            }
-            x += 1;
-        };
-        let track_start = run_end(fill_start, fill);
-        let right_border = run_end(track_start, rgb(track_start));
-        // `fill_start - 1` and `right_border` are the 1px border columns.
-        let x0 = fill_start - 1;
-        (x0, (right_border - x0 + 1) as u32, y)
+        (best.0 as i32, best.1, y)
     }
 
     #[test]
@@ -294,6 +279,69 @@ fn music_command_drives_playback_and_publishes_status() {
     assert!(term_shows(&h, "State: stopped"));
 }
 
+/// The Music Player's transport row in a real window: a click pauses and
+/// resumes the audio output, and the button follows the `music` command.
+#[test]
+fn music_player_play_button_pauses_and_resumes_the_output() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    h.open_app_with_file("Music Player", "/home/user/music/ambient_dawn.mp3");
+    h.settle();
+    assert!(h.state().audio_backend.is_playing());
+    h.render_now();
+    assert!(h.text_drawn_contains("Now Playing"));
+
+    let (cx, cy, cw, ch) = h.find_window("Music Player").unwrap().content;
+    // Second of the four buttons in the row at the bottom.
+    let button = (cx + cw as i32 * 3 / 8, cy + ch as i32 - 36);
+    h.click(button.0, button.1);
+    h.settle();
+    assert!(!h.state().audio_backend.is_playing(), "paused");
+    assert!(h.audio().playing.is_some(), "paused, not stopped");
+    h.render_now();
+    assert!(h.text_drawn_contains("Paused"), "{:?}", h.frame_text());
+    h.click(button.0, button.1);
+    h.settle();
+    assert!(h.state().audio_backend.is_playing(), "resumed");
+
+    h.terminal("music pause");
+    h.settle();
+    assert!(!h.state().audio_backend.is_playing());
+    assert!(h.open_app("Music Player"));
+    h.settle();
+    h.render_now();
+    assert!(h.text_drawn_contains("Paused"), "{:?}", h.frame_text());
+}
+
+/// Games by mouse in a real window: pick one from the menu, dig, close.
+#[test]
+fn games_are_played_with_the_mouse_in_a_window() {
+    let mut h = Harness::new("classic");
+    h.settle();
+    assert!(h.open_app("Games"));
+    h.settle();
+    h.render_now();
+    let (x, y) = h
+        .frame_text_calls()
+        .iter()
+        .find(|t| t.text == "Minefield")
+        .map(|t| (t.x + 4, t.y + 4))
+        .unwrap_or_else(|| panic!("menu row: {:?}", h.frame_text()));
+    h.click(x, y);
+    h.settle();
+    h.render_now();
+    assert!(!h.text_drawn_contains("Snake"), "left the menu");
+    let before = h.screenshot();
+    let (cx, cy, _, ch) = h.find_window("Games").unwrap().content;
+    h.click(cx + ch as i32 / 2, cy + ch as i32 / 2);
+    h.settle();
+    h.render_now();
+    assert_ne!(before, h.screenshot(), "the dig opened cells");
+    assert!(h.close_window("Games"));
+    h.settle();
+    assert!(h.find_window("Games").is_none());
+}
+
 /// A two-track playlist (`ambient_dawn.mp3`, then `second.mp3`), playing
 /// the first.
 fn two_track_playlist(h: &mut Harness) -> (&'static str, &'static str) {
@@ -437,11 +485,13 @@ mod tv_catalog {
         h.app_runner("TV Guide").unwrap().refresh_tv_text();
         h.settle();
         h.render_now();
-        assert!(
-            h.text_drawn_contains(error),
-            "'{error}' on screen: {:?}",
-            h.frame_text()
-        );
+        // The guide cuts a line that is wider than its window.
+        let line = format!("Error: {error}");
+        let shown = h.frame_text().iter().any(|t| {
+            let stem = t.trim_end_matches('.');
+            t == &line || (stem.len() > 20 && line.starts_with(stem))
+        });
+        assert!(shown, "'{error}' on screen: {:?}", h.frame_text());
     }
 
     #[test]

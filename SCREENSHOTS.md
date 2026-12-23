@@ -3,8 +3,8 @@
 Every skin is captured at its native virtual resolution (from `screen_width` /
 `screen_height` in `skins/<skin>/skin.toml`) by the `oasis-screenshot` binary.
 Each skin gets four images: the dashboard (or desktop), the AUDIO media tab, the
-MODS tab and the terminal. Only skins with a top tab bar (PSIX HiFi, Corrupted)
-show a distinct MODS view; in the others `03_mods_tab.png` is the dashboard again.
+MODS tab and the terminal. Only PSIX HiFi, whose top tab bar marks
+the open tab, shows a distinct MODS view; in the others `03_mods_tab.png` is the dashboard again.
 
 ## All skins
 
@@ -27,6 +27,19 @@ show a distinct MODS view; in the others `03_mods_tab.png` is the dashboard agai
 | Balatro | 800x600 | [01](screenshots/balatro/01_dashboard.png) | [02](screenshots/balatro/02_media_tab.png) | [03](screenshots/balatro/03_mods_tab.png) | [04](screenshots/balatro/04_terminal.png) |
 | Solarized | 800x600 | [01](screenshots/solarized/01_dashboard.png) | [02](screenshots/solarized/02_media_tab.png) | [03](screenshots/solarized/03_mods_tab.png) | [04](screenshots/solarized/04_terminal.png) |
 | XP | 1024x768 | [01](screenshots/xp/01_dashboard.png) | [02](screenshots/xp/02_media_tab.png) | [03](screenshots/xp/03_mods_tab.png) | [04](screenshots/xp/04_terminal.png) |
+
+## Apps
+
+The real shell with one app open, on the headless harness. The files and the
+System Monitor's readings are made-up sample data.
+
+| Games: Brickfall (Modern) | Music Player (Altimit) | System Monitor (Classic) |
+|:---:|:---:|:---:|
+| ![Brickfall](screenshots/apps/games_brickfall.png) | ![Music Player](screenshots/apps/music_player.png) | ![System Monitor](screenshots/apps/system_monitor.png) |
+
+| Games: Minefield (Win95) | File Manager (XP) | Terminal (GNOME) |
+|:---:|:---:|:---:|
+| ![Minefield](screenshots/apps/games_minefield.png) | ![File Manager](screenshots/apps/file_manager.png) | ![Terminal](screenshots/apps/terminal.png) |
 
 ## Dashboards
 
@@ -81,12 +94,17 @@ The other skins' tab views are linked from the [table above](#all-skins).
 The images are static captures: shader wallpapers render a single frame, and the
 corrupted skin's runtime glitch effect is not applied. Pin the clock, the shader
 frame and SDL's software renderer so a re-capture only changes what the code
-changed (the committed set shows `2026-10-30 22:03`):
+changed (the committed set shows `2025-06-15 12:00`; a first re-capture
+can still differ in color rounding and shader frame):
 
 ```bash
 SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
-OASIS_FIXED_TIME="2026-10-30 22:03:00" OASIS_FIXED_FRAME=0 \
+OASIS_FIXED_TIME="2025-06-15 12:00:00" OASIS_FIXED_FRAME=0 \
   cargo run -p oasis-app --bin oasis-screenshot -- --all      # all 17 skins
+
+# The app pictures (software framebuffer; the clock also picks the game boards)
+OASIS_FIXED_TIME="2025-06-15 12:00:00" \
+  cargo run -p oasis-app --bin oasis-screenshot -- --apps
 
 # ...or one skin
 cargo run -p oasis-app --bin oasis-screenshot -- psix-hifi

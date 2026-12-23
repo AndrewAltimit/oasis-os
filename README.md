@@ -14,6 +14,10 @@ https://github.com/user-attachments/assets/8e12988e-fb1a-4a4e-a0e5-e1f04d8cd433
 |:---:|:---:|:---:|:---:|:---:|
 | ![macOS](screenshots/macos/01_dashboard.png) | ![GNOME](screenshots/gnome/01_dashboard.png) | ![Balatro](screenshots/balatro/01_dashboard.png) | ![Paper](screenshots/paper/01_dashboard.png) | ![Vaporwave](screenshots/vaporwave/01_dashboard.png) |
 
+| Games | Music Player | System Monitor |
+|:---:|:---:|:---:|
+| ![Brickfall in the Modern skin](screenshots/apps/games_brickfall.png) | ![Music Player in the Altimit skin](screenshots/apps/music_player.png) | ![System Monitor in the Classic skin](screenshots/apps/system_monitor.png) |
+
 ## Platforms
 
 | Target | Backend | Build | Guide |
@@ -42,14 +46,16 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 
 **Shell and apps**
 - 15 apps: File Manager, Browser, TV Guide, Internet Radio, Music Player, Photo Viewer, Paint, Games, Calculator, Text Editor, Terminal, Settings, Network, Package Manager, System Monitor
-- Terminal with ~95 commands plus 21 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
+- Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks) and Minefield, with keyboard, gamepad and mouse control and saved best results
+- File Manager with two panes, sorting, filtering and multi-select; System Monitor with CPU, memory and frame-time graphs
+- Terminal with ~95 commands plus 21 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
 - Window manager with drag/resize, edge snapping with previews, Alt+Tab, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
-- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player shuffles, repeats and auto-advances
+- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags, shuffles, repeats and auto-advances
 
 **Browser engine** ([feature catalogue](docs/browser-engine.md))
 - HTML/CSS with the full cascade, flex, table and Grid layout, 2D + 3D transforms, `@media` / `@container` / `@layer` / `@supports`, `var()`, transitions, Canvas 2D, SVG, forms, web fonts, reader mode, Gemini
 - JavaScript via QuickJS-NG on the desktop shell (optional `javascript` feature, on by default) and on real PSP hardware: a broad DOM API, Promise-based `fetch()`, per-origin storage, and per-tick time and heap budgets so runaway scripts cannot freeze the shell
-- HTTP/1.1 + HTTP/2 over rustls with an RFC 6265 cookie jar (`SameSite` included), enforced CSP (`script-src` / `style-src` / `connect-src`) and per-hop redirect rules ([security model](docs/security.md))
+- HTTP/1.1 + HTTP/2 over rustls with connection reuse, an RFC 6265 cookie jar (`SameSite` included), enforced CSP (`script-src` / `style-src` / `connect-src`, header and `<meta>`) and per-hop redirect rules ([security model](docs/security.md))
 - Built for hostile input: DOM depth and node caps, saturating layout and paint arithmetic, bounded HTTP/2 and HPACK, and a property-based fuzz test over the whole parse-style-layout-paint pipeline
 
 **Rendering and theming**

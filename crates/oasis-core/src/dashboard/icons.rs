@@ -29,6 +29,7 @@ impl DashboardState {
             text_pad,
             left_align,
             lift,
+            selected,
         } = geo;
         let r = at.icon.border_radius as u32;
         // Clamp sub-element sizes to fit within the icon body's rounded rect.
@@ -130,6 +131,7 @@ impl DashboardState {
             iy + lift + icon_h as i32 + text_pad,
             &app.title,
             left_align.then_some(ix + icon_w as i32 / 2),
+            selected,
             &self.label_wrap_cache,
         );
     }
@@ -152,6 +154,7 @@ impl DashboardState {
             text_pad,
             left_align,
             lift,
+            selected,
         } = geo;
         use oasis_types::color::{darken, lighten};
 
@@ -199,6 +202,7 @@ impl DashboardState {
             iy + lift + icon_h as i32 + text_pad,
             &app.title,
             left_align.then_some(ix + icon_w as i32 / 2),
+            selected,
             &self.label_wrap_cache,
         );
     }
@@ -221,6 +225,7 @@ impl DashboardState {
             text_pad,
             left_align,
             lift,
+            selected,
         } = geo;
         // Hide document-specific sub-objects.
         for name in [&names.outline, &names.stripe, &names.fold, &names.gfx] {
@@ -252,6 +257,7 @@ impl DashboardState {
             iy + lift + icon_h as i32 + text_pad,
             &app.title,
             left_align.then_some(ix + icon_w as i32 / 2),
+            selected,
             &self.label_wrap_cache,
         );
     }

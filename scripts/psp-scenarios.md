@@ -1,73 +1,46 @@
 # PSP Screenshot Test Scenarios
 
-Manual review guide for PSP screenshot captures. Each scenario runs OASIS_OS
-in PPSSPPHeadless and captures a framebuffer screenshot for human review.
+Manual review guide for `scripts/psp-screenshot.sh`. Each scenario boots the
+release EBOOT in PPSSPPHeadless, presses buttons at fixed emulated times and
+saves the 480x272 screen (the PNG is 512 wide; the right 32 columns are
+padding) to `screenshots/psp/<scenario>/actual.png`.
+
+PPSSPP always provides the PSP system font, so text is drawn with it where the
+EBOOT allows; layout is measured with the bitmap font. Long labels and the clock
+can therefore run wider here than with the bitmap font.
 
 ## Scenario: dashboard
 
-**What it captures:** Initial boot state -- the OASIS_OS dashboard after startup.
+**What it captures:** the dashboard after startup.
 
 **What to verify:**
 - [ ] App icons are visible and correctly positioned in the grid
-- [ ] Status bar is present at the top (clock, battery indicator)
-- [ ] Bottom bar shows page dots / tab navigation
-- [ ] Resolution is correct (480x272, no stretching)
+- [ ] Status bar is present at the top (battery indicator, CPU clock)
+- [ ] Bottom bar shows the date and time
 - [ ] No VRAM corruption (garbage pixels, wrong stride, color banding)
 - [ ] Wallpaper renders behind the dashboard elements
-- [ ] Font rendering is legible (8x8 bitmap font)
+- [ ] Cursor is visible in the middle of the screen
+
+## Scenario: window
+
+**What it captures:** Cross pressed on the dashboard, which opens the app under
+the cursor (Sys Monitor) in a floating window.
+
+**What to verify:**
+- [ ] Window has a title bar with its three buttons, and an opaque body
+- [ ] Values are filled in (FPS near 60, CPU/Bus clock, free RAM)
+- [ ] Text stays inside the window
+- [ ] The taskbar shows the window
 
 ## Scenario: terminal
 
-**What it captures:** Terminal mode after pressing F1 from dashboard.
+**What it captures:** Start pressed on the dashboard, which opens the terminal
+fullscreen.
 
 **What to verify:**
-- [ ] Terminal background fills the content area
-- [ ] Prompt line visible at the bottom (`/home/user> _`)
-- [ ] Welcome text / status messages rendered correctly
-- [ ] Green-on-dark color scheme is readable
-- [ ] No overlap with dashboard elements (they should be hidden)
-
-**Note:** Requires input injection to press F1. Currently captures dashboard
-state (same as `dashboard` scenario until input injection patches are added).
-
-## Scenario: browser
-
-**What it captures:** Browser rendering a bundled HTML test page.
-
-**What to verify:**
-- [ ] URL bar / chrome renders at the top
-- [ ] Page content is visible and laid out correctly
-- [ ] Text is readable at PSP resolution
-- [ ] Links are distinguishable (underlined / colored)
-- [ ] No rendering artifacts or overflows
-
-**Note:** Requires navigation input to open browser. Currently captures
-dashboard state. Full browser testing requires either:
-1. Auto-launch browser via startup script in VFS
-2. Input injection patches to navigate to browser app
-
-## Scenario: input
-
-**What it captures:** Dashboard after D-pad navigation (cursor moved).
-
-**What to verify:**
-- [ ] Cursor / selection highlight has moved from initial position
-- [ ] Selection indicator is visible on the target app icon
-- [ ] No visual glitches from rapid input processing
-
-**Note:** Requires input injection. Currently captures boot state.
-
-## Scenario: audio
-
-**What it captures:** Status bar showing audio playback info.
-
-**What to verify:**
-- [ ] Status bar shows track name or "now playing" indicator
-- [ ] No crash from audio subsystem initialization
-- [ ] Volume indicator visible (if applicable)
-
-**Note:** Requires audio file in VFS and playback trigger. Currently captures
-boot state for crash verification.
+- [ ] Terminal background fills the content area between the two bars
+- [ ] Welcome text at the top and the prompt line at the bottom are readable
+- [ ] No dashboard icons show through
 
 ---
 
@@ -83,22 +56,19 @@ boot state for crash verification.
 # With HTML report
 ./scripts/psp-screenshot.sh --report
 
-# Custom timeout (longer for browser page load)
-./scripts/psp-screenshot.sh --timeout 15 browser
+# Screenshot at another emulated second (default 9)
+./scripts/psp-screenshot.sh --at 15 window
 
 # List available scenarios
 ./scripts/psp-screenshot.sh --list
 ```
 
-## Input-driven scenarios
+A new scenario is one entry in `SCENARIOS` and one in `PRESSES`. To open other
+apps, move the cursor or change the skin, build the EBOOT with the
+`autorun-script` feature and drive it from an `AUTORUN.txt`, as
+`scripts/test-settings-ppsspp.sh` and `scripts/test-all-themes-ppsspp.sh` do. See
+[`docs/psp-autorun.md`](../docs/psp-autorun.md).
 
-The terminal, browser, input and audio scenarios above still capture the
-boot state. Input injection does not need PPSSPP patches: build the EBOOT
-with the `autorun-script` feature and drive it from an `AUTORUN.txt`
-(`launch`, `press`, `cursor`, `skin`, `wait`, `screenshot`), as
-`scripts/test-settings-ppsspp.sh` does for the Settings flow. See
-[`docs/psp-autorun.md`](../docs/psp-autorun.md). Porting these scenarios to
-that runner is the remaining work.
-
-For a pass/fail boot check (boot markers, frame count, the built-in
-self-test, the recovery EBOOT) use `scripts/psp-smoke-test.sh`, which CI runs.
+For a pass/fail boot check (memory faults, boot markers, frame count, a blank or
+frozen screen, the built-in self-test, the recovery EBOOT) use
+`scripts/psp-smoke-test.sh`, which CI runs.

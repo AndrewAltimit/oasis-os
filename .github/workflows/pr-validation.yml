@@ -30,7 +30,7 @@ env:
   # installs cargo-psp from it. Bump both together, along with the nightly
   # in the crates' rust-toolchain.toml (rust-psp's CI NIGHTLY_DATE) and the
   # ARGs in docker/psp-build.Dockerfile; the pin check below fails on drift.
-  RUST_PSP_REV: e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588
+  RUST_PSP_REV: 9a6500f5597b532e41d8274a02a98b8ff4b5a09a
   # PSP builds fail on rustc warnings. Passed with `cargo psp --config`, which
   # appends to the crates' `.cargo/config.toml` build.rustflags (RUSTFLAGS
   # would replace them and drop the psp-ld linker setup).
@@ -310,14 +310,26 @@ jobs:
 
       # -- PSP Emulator Test -------------------------------------------------
       # Boots OASIS-OS (normal boot + built-in self-test); fails on a crash,
-      # an early exit or missing boot markers.
+      # an early exit, missing boot markers or a blank or frozen screen. The
+      # first run after a PPSSPP bump compiles PPSSPP.
       - name: PSP smoke test (PPSSPPHeadless)
-        timeout-minutes: 15
+        timeout-minutes: 45
         env:
           PSP_SMOKE_WORKDIR: ${{ runner.temp }}/psp-smoke
         run: >-
           scripts/psp-smoke-test.sh --backend
           crates/oasis-backend-psp/target/mipsel-sony-psp-std/release/EBOOT.PBP
+
+      - name: Upload PSP smoke test screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psp-smoke
+          path: |
+            ${{ runner.temp }}/psp-smoke/**/*.png
+            ${{ runner.temp }}/psp-smoke/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Fix Docker file ownership
         if: always()

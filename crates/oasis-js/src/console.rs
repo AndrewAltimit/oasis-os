@@ -239,31 +239,30 @@ pub(crate) fn install(
     // Callback storage happens on the JS side so we avoid the
     // rquickjs lifetime issue of mixing Ctx<'a> with Value<'b>.
     ctx.eval::<(), _>(
-        br#"
-globalThis.setTimeout = function(cb, delay) {
-    var d = (typeof delay === 'number') ? delay : 0;
-    var id = __oasis_add_timeout(d);
+        br#"(function() {
+// Store the callback of timer `id`. Source text that does not compile
+// (syntax error, or refused by the page's CSP) is reported, not thrown,
+// and the timer dropped.
+function __set_timer_cb(id, cb) {
     // ID 0: live-timer cap reached, registration refused.
     if (id === 0) return 0;
-    var gn = '__oasis_timer_cb_' + id;
-    if (typeof cb === 'function') {
-        globalThis[gn] = cb;
-    } else if (typeof cb === 'string') {
-        globalThis[gn] = new Function(cb);
+    if (typeof cb === 'string') {
+        try {
+            cb = new Function(cb);
+        } catch (e) {
+            __oasis_clear_timer(id);
+            console.error('Uncaught ' + e);
+            return id;
+        }
     }
+    if (typeof cb === 'function') globalThis['__oasis_timer_cb_' + id] = cb;
     return id;
+}
+globalThis.setTimeout = function(cb, delay) {
+    return __set_timer_cb(__oasis_add_timeout(typeof delay === 'number' ? delay : 0), cb);
 };
 globalThis.setInterval = function(cb, delay) {
-    var d = (typeof delay === 'number') ? delay : 0;
-    var id = __oasis_add_interval(d);
-    if (id === 0) return 0;
-    var gn = '__oasis_timer_cb_' + id;
-    if (typeof cb === 'function') {
-        globalThis[gn] = cb;
-    } else if (typeof cb === 'string') {
-        globalThis[gn] = new Function(cb);
-    }
-    return id;
+    return __set_timer_cb(__oasis_add_interval(typeof delay === 'number' ? delay : 0), cb);
 };
 // Pre-compiled dispatcher the host calls (with typed args) when a timer
 // fires, so firing never re-parses JS source. Non-writable so page
@@ -289,7 +288,7 @@ globalThis.clearInterval = function(id) {
     __oasis_clear_timer(id);
     delete globalThis['__oasis_timer_cb_' + id];
 };
-"#,
+})();"#,
     )?;
 
     Ok(())

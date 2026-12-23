@@ -902,6 +902,37 @@ fn static_background_layers_are_baked_once() {
     unsafe { oasis_destroy(handle) };
 }
 
+/// A skin's `[wallpaper]` is drawn (the FFI used to leave the bare clear
+/// color wherever the layout has no backdrop).
+#[test]
+fn static_wallpaper_is_drawn() {
+    let toml = |s: &str| CString::new(s).unwrap();
+    let manifest = toml(include_str!("../../../skins/xp/skin.toml"));
+    let layout = toml(include_str!("../../../skins/xp/layout.toml"));
+    let features = toml(include_str!("../../../skins/xp/features.toml"));
+    let theme = toml(include_str!("../../../skins/xp/theme.toml"));
+    let strings = toml(include_str!("../../../skins/xp/strings.toml"));
+    let handle = unsafe {
+        oasis_create_full(
+            320,
+            240,
+            manifest.as_ptr(),
+            layout.as_ptr(),
+            features.as_ptr(),
+            theme.as_ptr(),
+            strings.as_ptr(),
+        )
+    };
+    assert!(!handle.is_null());
+    unsafe { oasis_tick(handle, 1.0) };
+    let pixels = unsafe { &*handle }.backend.buffer();
+    let at = |y: usize| &pixels[(y * 320 + 310) * 4..][..3];
+    let (sky, hill) = (at(80), at(185));
+    assert!(sky[2] > 150 && sky[2] > sky[0], "sky: {sky:?}");
+    assert!(hill[1] > hill[0] && hill[1] > hill[2], "hill: {hill:?}");
+    unsafe { oasis_destroy(handle) };
+}
+
 /// Run `cmd` and return its output text.
 fn run(handle: *mut OasisInstance, cmd: &str) -> String {
     let c = CString::new(cmd).unwrap();

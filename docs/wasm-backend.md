@@ -278,7 +278,9 @@ browser tab, so in the WASM build the Browser app runs in *iframe HTTP mode*
   the status bar). OASIS still paints the window chrome.
 - The iframe's CSS rect is recomputed every frame from the window's content
   rect, the canvas letterbox offset and scale, so dragging and resizing the
-  window keeps it glued in place.
+  window keeps it glued in place. When windows are
+  [scaled](window-manager.md#scaled-windows), the URL and status bars are
+  too and the iframe fits between them; the page itself is not zoomed.
 
 Limits and behavior:
 

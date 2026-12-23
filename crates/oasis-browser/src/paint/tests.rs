@@ -360,6 +360,7 @@ fn link_highlight_draws_border() {
         },
         href: "https://example.com".to_string(),
         node: 1,
+        sticky: None,
     };
 
     paint_link_highlight(&link, &mut backend, Color::rgb(255, 255, 0)).unwrap();
@@ -443,9 +444,20 @@ fn flat_3d_child_without_perspective_uses_orthographic_path() {
 
     paint(&parent, &mut backend, test_vp(), &HashMap::new()).unwrap();
 
+    // Half as wide around the parent's middle, and still a rectangle.
     assert!(
-        backend.fill_polygon_count() > 0,
-        "expected fill_polygon for orthographically flattened rotateY",
+        matches!(
+            backend.calls[..],
+            [DrawCall::FillRect {
+                x: 30,
+                y: 10,
+                w: 40,
+                h: 80,
+                ..
+            }]
+        ),
+        "{:?}",
+        backend.calls
     );
 }
 
@@ -575,20 +587,19 @@ fn preserve_3d_propagates_without_ancestor_perspective() {
 
     paint(&parent, &mut backend, test_vp(), &HashMap::new()).unwrap();
 
-    let red_polygons: Vec<_> = backend
-        .polygon_calls()
-        .into_iter()
-        .filter(|c| {
-            matches!(
-                c,
-                DrawCall::FillPolygon { color, .. } if *color == Color::rgb(255, 0, 0)
-            )
-        })
-        .collect();
     assert!(
-        !red_polygons.is_empty(),
-        "preserve-3d parent without ancestor perspective should still propagate \
-         its 3D matrix to descendants — regression guard",
+        matches!(
+            backend.calls[..],
+            [DrawCall::FillRect {
+                x: 30,
+                y: 10,
+                w: 40,
+                h: 80,
+                ..
+            }]
+        ),
+        "the child is seen from the side too: {:?}",
+        backend.calls
     );
 }
 
@@ -840,7 +851,7 @@ fn preserve_3d_children_z_sorted_back_to_front() {
         .calls
         .iter()
         .filter_map(|c| {
-            if let DrawCall::FillPolygon { color, .. } = c {
+            if let DrawCall::FillRect { color, .. } = c {
                 Some(*color)
             } else {
                 None
@@ -1121,10 +1132,12 @@ fn mask_image_triggers_compositing_layer() {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         }),
@@ -1662,10 +1675,12 @@ fn degenerate_gradient_and_inset_shadow_record_in_bounded_time() {
                 GradientStop {
                     color: Color::rgb(255, 0, 0),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgb(0, 0, 255),
                     position: 1e-11,
+                    px: 0.0,
                 },
             ],
         }),
@@ -1897,11 +1912,10 @@ fn box_filter_approximated_per_color_without_render_targets() {
     );
 }
 
-/// The dirty-rect replay never uses render targets, so it applies the
-/// per-color approximation to everything inside the filtered layer
+/// Without render targets, replay applies the per-color approximation to everything inside the filtered layer
 /// (descendants included), innermost layer first.
 #[test]
-fn dirty_replay_approximates_nested_layer_filters() {
+fn replay_without_targets_approximates_nested_layer_filters() {
     use crate::css::values::FilterFunction;
     use crate::paint::display_list::{DisplayItem, DisplayList};
     let bounds = Rect {
@@ -1927,24 +1941,27 @@ fn dirty_replay_approximates_nested_layer_filters() {
         w: 10,
         h: 10,
         color: Color::rgb(255, 0, 0),
-        node_id: None,
     });
     dl.push(DisplayItem::PopCompositingLayer);
     dl.push(DisplayItem::PopCompositingLayer);
-    let mut backend = oasis_test_backend::RecordingBackend::new(480, 272);
-    dl.replay_dirty(&mut backend, &bounds, 0, 0, None).unwrap();
+    let mut backend = MockBackend::new();
+    dl.replay(&mut backend, 0, 0, None).unwrap();
     let expected = filters::apply_filters(
         filters::apply_filters(Color::rgb(255, 0, 0), &[FilterFunction::Invert(1.0)]),
         &[FilterFunction::Grayscale(1.0)],
     );
-    assert_eq!(backend.fill_colors(), vec![expected]);
+    assert!(
+        matches!(backend.calls[..], [DrawCall::FillRect { color, .. }] if color == expected),
+        "{:?}",
+        backend.calls
+    );
 }
 
 /// Regression: the recorder leaves `opacity` to the layer, but the
 /// replay `Gradient` arm ignored it, so a translucent element's linear
 /// gradient painted fully opaque.
 #[test]
-fn gradient_honours_layer_opacity_on_both_replay_paths() {
+fn gradient_honours_layer_opacity() {
     use crate::paint::display_list::{DisplayItem, DisplayList};
     use oasis_types::backend::GradientStyle;
     let mut dl = DisplayList::new();
@@ -1960,19 +1977,9 @@ fn gradient_honours_layer_opacity_on_both_replay_paths() {
         },
     });
     dl.push(DisplayItem::PopLayer);
-    let bounds = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 4.0,
-        height: 4.0,
-    };
     let mut full = oasis_test_backend::RecordingBackend::new(480, 272);
     dl.replay(&mut full, 0, 0, None).unwrap();
-    let mut dirty = oasis_test_backend::RecordingBackend::new(480, 272);
-    dl.replay_dirty(&mut dirty, &bounds, 0, 0, None).unwrap();
-    for backend in [&full, &dirty] {
-        let colors = backend.fill_colors();
-        assert!(!colors.is_empty(), "gradient drew nothing");
-        assert!(colors.iter().all(|c| c.a == 128), "alpha: {colors:?}");
-    }
+    let colors = full.fill_colors();
+    assert!(!colors.is_empty(), "gradient drew nothing");
+    assert!(colors.iter().all(|c| c.a == 128), "alpha: {colors:?}");
 }

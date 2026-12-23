@@ -51,37 +51,37 @@
       "id": "xp",
       "name": "XP",
       "category": "desktop",
-      "blurb": "Windows XP Luna-inspired blue theme with gradient titlebars and taskbar."
+      "blurb": "Windows XP Luna-inspired: blue sky and green hills, gradient titlebars and taskbar."
     },
     {
       "id": "win95",
       "name": "Win95",
       "category": "desktop",
-      "blurb": "Windows 95/98 classic look with raised 3D borders, system gray and blue titlebars."
+      "blurb": "Windows 95/98 classic look: plain teal desktop, raised 3D borders, system gray and blue titlebars."
     },
     {
       "id": "macos",
       "name": "macOS",
       "category": "desktop",
-      "blurb": "macOS-inspired light skin with traffic-light buttons and a dock-style app bar."
+      "blurb": "macOS-inspired light skin with sunset ribbons, traffic-light buttons and a dock-style app bar."
     },
     {
       "id": "gnome",
       "name": "GNOME",
       "category": "desktop",
-      "blurb": "GNOME/Adwaita-inspired dark theme with a top bar and rounded headerbars."
+      "blurb": "GNOME/Adwaita-inspired dark theme with blue folds, a top bar and rounded headerbars."
     },
     {
       "id": "desktop",
       "name": "Desktop",
       "category": "desktop",
-      "blurb": "Desktop-style interface with window manager and taskbar."
+      "blurb": "Desktop-style interface over a mountain range, with window manager and taskbar."
     },
     {
       "id": "modern",
       "name": "Modern",
       "category": "desktop",
-      "blurb": "Modern UI with rounded corners, gradients and shadows."
+      "blurb": "Modern UI with rounded corners, violet ribbons and shadows."
     },
     {
       "id": "balatro",

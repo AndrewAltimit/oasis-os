@@ -5,7 +5,7 @@
 //! parsing, logical-property mapping) is browseable on its own.
 
 use super::super::computed::ComputedStyle;
-use super::super::resolve::resolve_length;
+use super::super::resolve::{as_keyword, resolve_length};
 use super::super::types::{
     Animation, AnimationDirection, AnimationFillMode, AnimationPlayState, Appearance,
     BackgroundPosition, BackgroundRepeat, BackgroundSize, ColorScheme, Cursor, GridLine, Isolation,
@@ -16,7 +16,7 @@ use crate::parser::CssValue;
 
 use super::parsers::{
     parse_animation_direction, parse_animation_fill_mode, parse_animation_play_state, parse_time,
-    parse_timing_function,
+    parse_timing_function, px_and_fraction,
 };
 
 impl ComputedStyle {
@@ -215,7 +215,10 @@ impl ComputedStyle {
     pub(super) fn apply_initial(&mut self, property: &str) {
         let initial = ComputedStyle::default();
         match property {
-            "display" => self.display = initial.display,
+            "display" => {
+                self.display = initial.display;
+                self.webkit_box = false;
+            },
             "visibility" => self.visibility = initial.visibility,
             "margin" | "margin-top" => self.margin_top = 0.0,
             "margin-right" => self.margin_right = 0.0,
@@ -226,7 +229,17 @@ impl ComputedStyle {
             "padding-bottom" => self.padding_bottom = 0.0,
             "padding-left" => self.padding_left = 0.0,
             "color" => self.color = initial.color,
-            "background-color" | "background" => self.background_color = initial.background_color,
+            "background-color" => self.background_color = initial.background_color,
+            // (What the `background` shorthand expands to starts with this.)
+            "background" => {
+                self.background_color = initial.background_color;
+                self.background_image = initial.background_image;
+                self.background_position = initial.background_position;
+                self.background_size = initial.background_size;
+                self.background_repeat = initial.background_repeat;
+                self.background_origin = initial.background_origin;
+                self.background_clip = initial.background_clip;
+            },
             "font-size" => {
                 self.font_size = initial.font_size;
                 self.line_height = initial.line_height;
@@ -254,8 +267,6 @@ impl ComputedStyle {
             "transform" => self.transforms = Vec::new(),
             "transform-origin" => self.transform_origin = None,
             "filter" => self.filters = Vec::new(),
-            "counter-reset" => self.counter_reset = Vec::new(),
-            "counter-increment" => self.counter_increment = Vec::new(),
             "will-change" => self.will_change_promotes_layer = false,
             "tab-size" => self.tab_size = 8,
             "column-count" => self.column_count = 0,
@@ -284,13 +295,15 @@ impl ComputedStyle {
                 self.grid_row_end = GridLine::Auto;
             },
             "grid-area" => {
-                self.grid_area = None;
                 self.grid_column_start = GridLine::Auto;
                 self.grid_column_end = GridLine::Auto;
                 self.grid_row_start = GridLine::Auto;
                 self.grid_row_end = GridLine::Auto;
             },
             "object-fit" => self.object_fit = ObjectFit::Fill,
+            "counter-reset" | "counter-increment" | "counter-set" => {
+                self.apply_declaration(property, &CssValue::Keyword("none".into()), 0.0);
+            },
             "grid-auto-rows" => self.grid_auto_rows = Vec::new(),
             "grid-auto-columns" => self.grid_auto_columns = Vec::new(),
             "table-layout" => self.table_layout_fixed = false,
@@ -345,75 +358,78 @@ impl ComputedStyle {
         }
     }
 
-    /// Resolve a background-position value.
+    /// Resolve a background-position value: one to four keywords, lengths
+    /// and percentages (CSS Backgrounds 3, 2.6).
     pub(super) fn resolve_bg_position(
         value: &CssValue,
         parent_font_size: f32,
     ) -> BackgroundPosition {
-        fn keyword_to_frac(kw: &str) -> Option<(f32, bool)> {
-            match kw {
-                "left" | "top" => Some((0.0, false)),
-                "center" => Some((0.5, false)),
-                "right" | "bottom" => Some((1.0, false)),
-                _ => None,
-            }
-        }
+        /// Fraction of the free space, pixels.
+        type Axis = (f32, f32);
+        const CENTER: Axis = (0.5, 0.0);
 
-        match value {
-            CssValue::Keyword(kw) => {
-                if let Some((frac, _)) = keyword_to_frac(kw) {
-                    // Single keyword: horizontal position, vertical defaults to center.
-                    match kw.as_str() {
-                        "top" | "bottom" => BackgroundPosition {
-                            x: 0.5,
-                            y: frac,
-                            x_is_px: false,
-                            y_is_px: false,
-                        },
-                        _ => BackgroundPosition {
-                            x: frac,
-                            y: 0.5,
-                            x_is_px: false,
-                            y_is_px: false,
-                        },
-                    }
-                } else {
-                    BackgroundPosition::default()
-                }
-            },
-            CssValue::Percentage(p) => BackgroundPosition {
-                x: *p / 100.0,
-                y: 0.5,
-                x_is_px: false,
-                y_is_px: false,
-            },
-            CssValue::Multiple(vs) if vs.len() >= 2 => {
-                let (x, x_is_px) = match &vs[0] {
-                    CssValue::Keyword(kw) => keyword_to_frac(kw).unwrap_or((0.0, false)),
-                    CssValue::Percentage(p) => (*p / 100.0, false),
-                    other => (resolve_length(other, parent_font_size), true),
-                };
-                let (y, y_is_px) = match &vs[1] {
-                    CssValue::Keyword(kw) => keyword_to_frac(kw).unwrap_or((0.0, false)),
-                    CssValue::Percentage(p) => (*p / 100.0, false),
-                    other => (resolve_length(other, parent_font_size), true),
-                };
-                BackgroundPosition {
-                    x,
-                    y,
-                    x_is_px,
-                    y_is_px,
-                }
-            },
-            other => {
-                let px = resolve_length(other, parent_font_size);
-                BackgroundPosition {
-                    x: px,
-                    y: 0.5,
-                    x_is_px: true,
-                    y_is_px: false,
-                }
-            },
+        let values = match value {
+            CssValue::Multiple(vs) => &vs[..],
+            one => std::slice::from_ref(one),
+        };
+        let keyword = |v: &CssValue| as_keyword(v).map(str::to_ascii_lowercase);
+        let amount = |v: &CssValue| {
+            let (px, fraction) = px_and_fraction(v, parent_font_size);
+            (fraction, px)
+        };
+        // An edge, and the distance to keep from it.
+        let from_edge = |far: bool, (fraction, px): Axis| {
+            if far {
+                (1.0 - fraction, -px)
+            } else {
+                (fraction, px)
+            }
+        };
+        let (mut x, mut y): (Option<Axis>, Option<Axis>) = (None, None);
+        // (`center` and bare lengths go to the axis nothing else names.)
+        let mut unnamed = Vec::new();
+        let mut i = 0;
+        while let Some(v) = values.get(i).filter(|_| i < 4) {
+            i += 1;
+            let Some(kw) = keyword(v) else {
+                unnamed.push(amount(v));
+                continue;
+            };
+            // With three or four values, a length after an edge is its
+            // offset.
+            let offset = values
+                .get(i)
+                .filter(|v| values.len() > 2 && keyword(v).is_none())
+                .map(amount);
+            match kw.as_str() {
+                "left" | "right" => {
+                    x = Some(from_edge(kw == "right", offset.unwrap_or_default()));
+                },
+                "top" | "bottom" => {
+                    y = Some(from_edge(kw == "bottom", offset.unwrap_or_default()));
+                },
+                "center" => {
+                    unnamed.push(CENTER);
+                    continue;
+                },
+                _ => return BackgroundPosition::default(),
+            }
+            i += usize::from(offset.is_some());
+        }
+        let mut unnamed = unnamed.into_iter();
+        let x = x.or_else(|| unnamed.next()).unwrap_or(CENTER);
+        let y = y.or_else(|| unnamed.next()).unwrap_or(CENTER);
+        // Pure lengths are kept as such.
+        let (x_is_px, y_is_px) = (x.0 == 0.0 && x.1 != 0.0, y.0 == 0.0 && y.1 != 0.0);
+        BackgroundPosition {
+            x: if x_is_px { x.1 } else { x.0 },
+            y: if y_is_px { y.1 } else { y.0 },
+            x_is_px,
+            y_is_px,
+            offset: (
+                if x_is_px { 0.0 } else { x.1 },
+                if y_is_px { 0.0 } else { y.1 },
+            ),
         }
     }
 

@@ -48,6 +48,56 @@ impl ActiveTheme {
         self
     }
 
+    /// Scale the shell chrome of a skin drawn larger than it was authored
+    /// (builder pattern, after [`with_screen_size`](Self::with_screen_size)).
+    ///
+    /// `native_w` x `native_h` is the skin's own resolution. Bars, their
+    /// text, the tab row and the start menu are authored in pixels of that
+    /// resolution, so a 480x272 skin on a 1280x720 desktop used to keep
+    /// 24 px bars and 8 px labels under icons that had grown 2.7x. The
+    /// factor is the whole number of times the native size fits the screen:
+    /// the bitmap font stays crisp, and a skin at (or near) its native size
+    /// is unchanged.
+    pub fn with_chrome_scale(mut self, native_w: u32, native_h: u32) -> Self {
+        let k = (self.screen_w / native_w.max(1))
+            .min(self.screen_h / native_h.max(1))
+            .clamp(1, 8);
+        if k == 1 {
+            return self;
+        }
+        self.ui_scale = k;
+        let ki = k as i32;
+        self.statusbar_height *= k;
+        self.bottombar_height *= k;
+        self.tab_row_height *= k;
+        self.font_small = self.font_small.saturating_mul(k as u16);
+        self.bar.clock_offset_y *= ki;
+        self.tab_w = self.tab_w_override.unwrap_or(45) * ki;
+        self.tab_h = self.tab_h_override.unwrap_or(16) * ki;
+        self.tab_gap = self.tab_gap_override.unwrap_or(4) * ki;
+        self.tab_start_x = self.tab_start_x_override.unwrap_or(34) * ki;
+
+        let menu = &mut self.menu;
+        menu.button_width *= k;
+        menu.button_height *= k;
+        menu.button_x *= ki;
+        menu.panel_x *= ki;
+        menu.panel_width *= k;
+        menu.header_height *= k;
+        menu.footer_height *= k;
+        menu.item_icon_size *= k;
+        menu.item_row_height *= ki;
+        menu.pad_inner *= ki;
+        self
+    }
+
+    /// [`font_small`](Self::font_small) for text inside a window, where the
+    /// host applies [`ui_scale`](Self::ui_scale) itself.
+    pub fn content_font_small(&self) -> u16 {
+        let k = u16::try_from(self.ui_scale.max(1)).unwrap_or(u16::MAX);
+        (self.font_small / k).max(1)
+    }
+
     /// Apply skin feature flags (builder pattern).
     ///
     /// When `features.reduced_motion` is set, all decorative motion is

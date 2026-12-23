@@ -622,63 +622,72 @@ fn complex_page_with_gradients_completes_within_budget() {
         </div>
     </body></html>"#;
 
-    let start = Instant::now();
+    // Budget: parse + cascade + layout must complete in under 500ms.
+    // Typical time on modern hardware is ~1-5ms for this page. One sample
+    // also counts the time a busy machine gave to other processes, so up to
+    // five attempts may meet it: a real regression slows them all.
+    let mut attempts = Vec::new();
+    let layout = loop {
+        let start = Instant::now();
 
-    // Phase 1: Parse + cascade.
-    let doc = parse(html);
-    let ua = default_stylesheet();
-    let author_css = doc
-        .nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(id, node)| {
-            if let NodeKind::Element(data) = &node.kind {
-                if data.tag == TagName::Style {
-                    Some(doc.text_content(id))
+        // Phase 1: Parse + cascade.
+        let doc = parse(html);
+        let ua = default_stylesheet();
+        let author_css = doc
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(id, node)| {
+                if let NodeKind::Element(data) = &node.kind {
+                    if data.tag == TagName::Style {
+                        Some(doc.text_content(id))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    let author_sheets: Vec<Stylesheet> = author_css
-        .iter()
-        .map(|css| Stylesheet::parse(css))
-        .collect();
-    let mut sheets: Vec<&Stylesheet> = vec![&ua];
-    for s in &author_sheets {
-        sheets.push(s);
-    }
-    let ctx = CascadeContext::default();
-    let styles = style_tree(&doc, &sheets, &[], &ctx);
+            })
+            .collect::<Vec<_>>();
+        let author_sheets: Vec<Stylesheet> = author_css
+            .iter()
+            .map(|css| Stylesheet::parse(css))
+            .collect();
+        let mut sheets: Vec<&Stylesheet> = vec![&ua];
+        for s in &author_sheets {
+            sheets.push(s);
+        }
+        let ctx = CascadeContext::default();
+        let styles = style_tree(&doc, &sheets, &[], &ctx);
 
-    let cascade_elapsed = start.elapsed();
+        let cascade_elapsed = start.elapsed();
 
-    // Phase 2: Layout.
-    let layout = build_layout_tree(
-        &doc,
-        &styles,
-        &FixedMeasurer,
-        480.0,
-        272.0,
-        None,
-        &HashMap::new(),
-    );
+        // Phase 2: Layout.
+        let layout = build_layout_tree(
+            &doc,
+            &styles,
+            &FixedMeasurer,
+            480.0,
+            272.0,
+            None,
+            &HashMap::new(),
+        );
 
-    let total_elapsed = start.elapsed();
-
-    // Budget: parse + cascade + layout must complete in under 500ms.
-    // Typical time on modern hardware is ~1-5ms for this page.
-    assert!(
-        total_elapsed.as_millis() < 500,
-        "complex page pipeline took {}ms (cascade: {}ms, total: {}ms) \
-         — exceeds 500ms budget; likely a performance regression",
-        total_elapsed.as_millis(),
-        cascade_elapsed.as_millis(),
-        total_elapsed.as_millis(),
-    );
+        let total_elapsed = start.elapsed();
+        attempts.push(format!(
+            "{}ms (cascade: {}ms)",
+            total_elapsed.as_millis(),
+            cascade_elapsed.as_millis(),
+        ));
+        if total_elapsed.as_millis() < 500 {
+            break layout;
+        }
+        assert!(
+            attempts.len() < 5,
+            "complex page pipeline exceeded its 500ms budget every time: {attempts:?} \
+             -- likely a performance regression",
+        );
+    };
 
     // Verify layout produced meaningful content.
     assert!(

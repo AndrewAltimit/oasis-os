@@ -4,47 +4,6 @@ draw_text "Operating ", 0, 0, 14, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "Operating ", 1, 0, 14, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "system", 60, 0, 14, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "system", 61, 0, 14, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 309, 44, 161, 100, Color { r: 248, g: 249, b: 250, a: 255 }
-fill_rect 308, 43, 163, 1, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 470, 43, 1, 102, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 308, 144, 163, 1, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 308, 43, 1, 102, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 313, 49, 145, 13, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 50, 138, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 50, 60, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "Operating ", 317, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Operating ", 318, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 377, 50, 36, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "system", 377, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "system", 378, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 313, 64, 71, 13, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 66, 64, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 66, 54, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "Developer", 317, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Developer", 318, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Various", 391, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 313, 80, 71, 23, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 81, 64, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 81, 48, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "Written ", 317, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Written ", 318, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 365, 81, 12, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "in", 365, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "in", 366, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "C, ", 391, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "C++,", 409, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "assembly", 391, 92, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 313, 106, 71, 34, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 107, 64, 21, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 107, 36, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "Kernel", 317, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Kernel", 318, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 317, 118, 24, 10, Color { r: 204, g: 204, b: 255, a: 255 }
-draw_text "type", 317, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "type", 318, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Monolithic,", 391, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "microkernel,", 391, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "hybrid", 391, 128, 7, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "An ", 8, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "operating ", 26, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "operating ", 27, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
@@ -57,97 +16,104 @@ draw_text ") ", 146, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "is ", 158, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "system ", 176, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "software ", 218, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "that ", 272, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "manages ", 302, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "computer ", 350, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "hardware", 404, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "and ", 8, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "software ", 32, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "resources, ", 86, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "and ", 152, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "provides ", 176, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "common ", 230, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "services ", 272, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "for ", 326, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "computer ", 350, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "programs.", 404, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Time-sharing ", 8, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "operating ", 86, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "systems ", 146, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "schedule ", 194, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "tasks ", 248, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "for ", 284, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "efficient ", 308, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "use ", 368, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "of ", 392, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "the", 410, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "system, ", 8, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "and ", 56, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "may ", 80, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "also ", 104, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "include ", 134, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "accounting ", 182, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "software ", 248, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "for ", 302, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "cost ", 326, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "allocation ", 356, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "of", 422, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "processor ", 8, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "time, ", 68, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "mass ", 104, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "storage, ", 134, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "peripherals, ", 188, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "and ", 266, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "other ", 290, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "resources.", 326, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 9, 120, 462, 92, Color { r: 248, g: 249, b: 250, a: 255 }
-fill_rect 8, 119, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 471, 119, 1, 94, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 8, 212, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
-fill_rect 8, 119, 1, 94, Color { r: 162, g: 169, b: 177, a: 255 }
-draw_text "•", 4, 125, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "1 ", 13, 125, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "History", 25, 125, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "•", 4, 139, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "2 ", 13, 139, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "Types", 25, 139, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "•", 44, 160, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "2.1 ", 53, 160, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "Single-tasking ", 77, 160, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "and ", 167, 160, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "multi-tasking", 191, 160, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "•", 44, 173, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "2.2 ", 53, 173, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "Single- ", 77, 173, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "and ", 125, 173, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "multi-user", 149, 173, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "•", 4, 196, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "3 ", 13, 196, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-draw_text "Examples", 25, 196, 8, Color { r: 6, g: 69, b: 173, a: 255 }
-fill_rect 8, 245, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
-draw_text "History", 8, 225, 12, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "History", 9, 225, 12, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "The ", 8, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "first ", 32, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "computers ", 68, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "of ", 128, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "the ", 146, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "late ", 170, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "1940s ", 200, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "and ", 236, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "1950s ", 260, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "were ", 296, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "directly ", 326, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "programmed", 380, 256, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "either ", 8, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "with ", 50, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "plugboards ", 80, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "or ", 146, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "with ", 164, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "machine ", 194, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "code. ", 242, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "The ", 278, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "introduction ", 302, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "of ", 380, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "operating", 398, 269, 8, Color { r: 32, g: 33, b: 34, a: 255 }
-# totals fill_rect=27 draw_text=124 other=0
+draw_text "that", 272, 47, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "manages ", 8, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "computer ", 56, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "hardware ", 110, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "and ", 164, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "software", 188, 60, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "resources, ", 8, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "and ", 74, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "provides ", 98, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "common ", 152, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "services ", 194, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "for", 248, 73, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "computer ", 8, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "programs. ", 62, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Time-sharing ", 122, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "operating", 200, 86, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "systems ", 8, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "schedule ", 56, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "tasks ", 110, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "for ", 146, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "efficient ", 170, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "use ", 230, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "of ", 254, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "the", 272, 99, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "system, ", 8, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "and ", 56, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "may ", 80, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "also ", 104, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "include ", 134, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "accounting ", 182, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "software", 248, 111, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "for ", 8, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "cost ", 32, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "allocation ", 62, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "of ", 128, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "processor ", 146, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "time, ", 206, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "mass", 242, 124, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "storage, ", 8, 137, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "peripherals, ", 62, 137, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "and ", 140, 137, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "other ", 164, 137, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "resources.", 200, 137, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 9, 159, 462, 92, Color { r: 248, g: 249, b: 250, a: 255 }
+fill_rect 8, 158, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 471, 158, 1, 94, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 8, 251, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 8, 158, 1, 94, Color { r: 162, g: 169, b: 177, a: 255 }
+draw_text "•", 4, 164, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "1 ", 13, 164, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "History", 25, 164, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "•", 4, 177, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "2 ", 13, 177, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "Types", 25, 177, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "•", 44, 198, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "2.1 ", 53, 198, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "Single-tasking ", 77, 198, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "and ", 167, 198, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "multi-tasking", 191, 198, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "•", 44, 212, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "2.2 ", 53, 212, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "Single- ", 77, 212, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "and ", 125, 212, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "multi-user", 149, 212, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "•", 4, 234, 8, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "3 ", 13, 234, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+draw_text "Examples", 25, 234, 8, Color { r: 6, g: 69, b: 173, a: 255 }
+fill_rect 8, 284, 464, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+draw_text "History", 8, 264, 12, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "History", 9, 264, 12, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 309, 44, 161, 100, Color { r: 248, g: 249, b: 250, a: 255 }
+fill_rect 308, 43, 163, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 470, 43, 1, 102, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 308, 144, 163, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 308, 43, 1, 102, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 313, 49, 152, 13, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Operating ", 317, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Operating ", 318, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "system", 377, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "system", 378, 50, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 313, 64, 62, 13, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Developer", 317, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Developer", 318, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Various", 381, 66, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 313, 80, 62, 23, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Written", 317, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Written", 318, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "in", 317, 92, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "in", 318, 92, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "C, ", 381, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "C++,", 399, 81, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "assembly", 381, 92, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 313, 106, 62, 34, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Kernel", 317, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Kernel", 318, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "type", 317, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "type", 318, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Monolithic,", 381, 107, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "microkernel,", 381, 118, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "hybrid", 381, 128, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+# totals fill_rect=16 draw_text=101 other=0

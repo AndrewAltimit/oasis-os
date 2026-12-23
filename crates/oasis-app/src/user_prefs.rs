@@ -17,7 +17,6 @@
 use std::path::PathBuf;
 
 use crate::settings::{self, SettingsStore, UserPrefs, pref_keys};
-use oasis_core::active_theme::ActiveTheme;
 use oasis_core::i18n::{self, Locale};
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::resolve_skin_request;
@@ -118,9 +117,7 @@ fn rebuild_theme(state: &mut AppState) {
     prefs.patch_features(&mut state.skin.features);
     let sw = state.active_theme.screen_w;
     let sh = state.active_theme.screen_h;
-    let mut at = ActiveTheme::from_skin(&state.skin.theme)
-        .with_screen_size(sw, sh)
-        .with_features(&state.skin.features);
+    let mut at = state.skin.active_theme(sw, sh);
     prefs.apply_font_scale(&mut at);
     let (top, bottom) = oasis_core::apps::chrome_insets(&at, &state.skin.features);
     state.wm.set_placement_insets(top, bottom);

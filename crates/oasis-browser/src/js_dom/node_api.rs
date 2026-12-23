@@ -14,9 +14,11 @@ use std::rc::Rc;
 use oasis_js::rquickjs::{Ctx, Function, Result as JsResult};
 
 use super::serialize::{deep_copy_capped, serialize_node};
-use super::{NO_NODE, SharedDirty, SharedDoc, mark_dirty};
+use super::{NO_NODE, SharedCsp, SharedDirty, SharedDoc, mark_dirty};
 use crate::html::MAX_DOM_DEPTH;
 use crate::html::dom::{Document, NodeId, NodeKind};
+use crate::loader::csp::CspPolicy;
+use crate::widget::pipeline::page_csp::refuse_style_attributes;
 
 /// Node ids whose arena slots were freed by a binding since the JS side
 /// last drained the log (via `__oasis_take_freed`).
@@ -278,6 +280,7 @@ fn next_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
 pub(super) fn clone_node(doc: &mut Document, id: NodeId, deep: bool) -> NodeId {
     let kind = doc.nodes[id].kind.clone();
     let new_id = doc.add_node(kind);
+    doc.set_style_refused(new_id, doc.is_style_refused(id));
     if deep {
         let kids = doc.nodes[id].children.clone();
         for kid in kids {
@@ -315,7 +318,9 @@ fn collect_subtree(doc: &Document, id: NodeId, out: &mut Vec<NodeId>) {
 /// flattens past its own cap (see [`deep_copy_capped`]), so repeated
 /// `innerHTML` writes on the deepest node can't grow the tree without
 /// bound.
-pub(super) fn parse_into(doc: &mut Document, parent: NodeId, html: &str) {
+///
+/// `style` attributes in the markup that `csp` refuses are not applied.
+pub(super) fn parse_into(doc: &mut Document, parent: NodeId, html: &str, csp: Option<&CspPolicy>) {
     use crate::html::tokenizer::Tokenizer;
     use crate::html::tree_builder::TreeBuilder;
     if !matches!(
@@ -326,7 +331,10 @@ pub(super) fn parse_into(doc: &mut Document, parent: NodeId, html: &str) {
     }
     let wrapped = format!("<html><body>{html}</body></html>");
     let tokens = Tokenizer::new(&wrapped).tokenize();
-    let frag = TreeBuilder::build(tokens);
+    let mut frag = TreeBuilder::build(tokens);
+    if csp.is_some() {
+        refuse_style_attributes(&mut frag, |_, _| csp);
+    }
     let src_children: Vec<NodeId> = frag
         .body()
         .map(|b| frag.nodes[b].children.clone())
@@ -398,10 +406,11 @@ pub(super) fn install_node_bindings(
     dirty: &Option<SharedDirty>,
     freed: &FreedLog,
     budget: &ByteBudget,
+    csp: &SharedCsp,
 ) -> JsResult<()> {
     install_traversal_bindings(ctx, doc)?;
     install_node_data_bindings(ctx, doc, dirty, budget)?;
-    install_fragment_bindings(ctx, doc, freed, budget)?;
+    install_fragment_bindings(ctx, doc, freed, budget, csp)?;
     install_query_bindings(ctx, doc)?;
     install_freed_log_binding(ctx, freed)?;
     Ok(())
@@ -593,6 +602,7 @@ fn install_fragment_bindings(
     doc: &SharedDoc,
     freed: &FreedLog,
     budget: &ByteBudget,
+    csp: &SharedCsp,
 ) -> JsResult<()> {
     let globals = ctx.globals();
 
@@ -626,6 +636,7 @@ fn install_fragment_bindings(
     // -- __oasis_parse_fragment(html) -> i32 (detached fragment) ------
     {
         let d = Rc::clone(doc);
+        let csp = Rc::clone(csp);
         let budget = Rc::clone(budget);
         globals.set(
             "__oasis_parse_fragment",
@@ -636,7 +647,7 @@ fn install_fragment_bindings(
                     return NO_NODE;
                 }
                 let frag = doc.add_node(NodeKind::Document);
-                parse_into(&mut doc, frag, &html);
+                parse_into(&mut doc, frag, &html, csp.borrow().as_ref());
                 frag as i32
             })?,
         )?;
@@ -835,7 +846,7 @@ mod tests {
         let host = el(&mut doc, TagName::Div);
         doc.append_child(doc.root, host);
         let frag = doc.add_node(NodeKind::Document);
-        parse_into(&mut doc, frag, "<b>1</b><i>2</i>");
+        parse_into(&mut doc, frag, "<b>1</b><i>2</i>", None);
         assert_eq!(node_type(&doc, frag), DOCUMENT_FRAGMENT_NODE);
         assert_eq!(insert_node(&mut doc, host, frag, None), INSERT_OK);
         assert!(doc.nodes[frag].children.is_empty());

@@ -1,17 +1,14 @@
 //! End-to-end Games sessions driven through the `App` trait: menu
-//! navigation, real-time Snake on wall-clock ticks, Memory Match played
-//! from what is on screen, and the Sliding Puzzle, all read back from the
-//! rendered text grid.
-//!
-//! The Games app has no pointer support (`handle_click` is not
-//! implemented), so sessions use the gamepad / keyboard path.
+//! navigation, real-time Snake and Brickfall on wall-clock ticks, and
+//! Memory Match, the Sliding Puzzle and Minefield played from what is on
+//! screen (the text mirror of the board), with the gamepad and the mouse.
 #![allow(clippy::unwrap_used)]
 
 use std::collections::{HashMap, HashSet};
 
 use oasis_app_core::testing::{AppHarness, fuzz_app};
 use oasis_app_core::{App, AppAction};
-use oasis_app_games::{ActiveGame, GamesApp, HIGH_SCORES_PATH};
+use oasis_app_games::{ActiveGame, GameState, GamesApp, HIGH_SCORES_PATH, HighScores};
 use oasis_types::input::{Button, Key};
 use oasis_vfs::{MemoryVfs, Vfs};
 
@@ -27,7 +24,7 @@ fn active(h: &AppHarness) -> ActiveGame {
 }
 
 fn open(h: &mut AppHarness, index: usize) {
-    for _ in 0..3 {
+    for _ in 0..5 {
         h.press(Button::Up);
     }
     for _ in 0..index {
@@ -459,6 +456,356 @@ fn sliding_puzzle_slides_tiles_and_rejects_edge_moves() {
     assert_eq!(puzzle_moves(&h), 0);
 }
 
+// ── Brickfall ─────────────────────────────────────────────────────
+
+fn state(h: &AppHarness) -> GameState {
+    h.app_as::<GamesApp>().state()
+}
+
+fn saved(h: &AppHarness) -> HighScores {
+    let data = h.vfs().read(HIGH_SCORES_PATH).unwrap();
+    HighScores::parse(&String::from_utf8(data).unwrap())
+}
+
+/// Columns of the falling brick's cells and its lowest row.
+fn falling(h: &AppHarness) -> (Vec<usize>, usize) {
+    let mut cols = vec![];
+    let mut low = 0;
+    for (y, row) in h.app().lines()[1..17].iter().enumerate() {
+        for (x, c) in row.chars().enumerate() {
+            if c == '@' {
+                cols.push(x);
+                low = y;
+            }
+        }
+    }
+    cols.sort_unstable();
+    cols.dedup();
+    (cols, low)
+}
+
+fn locked_cells(h: &AppHarness) -> usize {
+    let rows = &h.app().lines()[1..17];
+    rows.iter().map(|r| r.matches('#').count()).sum()
+}
+
+#[test]
+fn brickfall_falls_in_wall_time_pauses_ends_and_saves_the_score() {
+    let mut h = games();
+    open(&mut h, 3);
+    assert_eq!(active(&h), ActiveGame::Brickfall);
+    let (cols, low) = falling(&h);
+
+    // One row per 800 ms on level 1, whatever the frame rate.
+    assert!(!h.frame(16), "no redraw between rows");
+    h.frames(48, 16);
+    assert_eq!(falling(&h).1, low);
+    h.frame(16);
+    assert_eq!(falling(&h).1, low + 1);
+
+    // The brick moves with the D-pad; Down lowers it at once.
+    h.press(Button::Left);
+    assert_eq!(falling(&h).0[0], cols[0] - 1);
+    h.press(Button::Right);
+    h.press(Button::Down);
+    assert_eq!(falling(&h), (cols, low + 2));
+
+    // Paused: nothing moves and nothing asks for frames.
+    h.press(Button::Start);
+    assert!(h.screen_text().contains("Paused"));
+    let before = h.app().lines().to_vec();
+    h.frame(16); // Saves the score reached so far.
+    assert_eq!(saved(&h).brickfall, 1);
+    for _ in 0..20 {
+        assert!(!h.frame(250));
+    }
+    assert!(!h.app().wants_frame());
+    h.press(Button::Left);
+    assert_eq!(h.app().lines(), before, "steered while paused");
+    h.press(Button::Confirm); // "Resume" is selected.
+    assert_eq!(state(&h), GameState::Playing);
+
+    // Stack bricks to the rim.
+    let mut drops = 0;
+    while state(&h) == GameState::Playing {
+        h.press(Button::Confirm);
+        h.frame(250);
+        drops += 1;
+        assert!(drops < 200);
+    }
+    assert!(h.screen_text().contains("Game over"));
+    let score = h.app_as::<GamesApp>().high_scores().brickfall;
+    assert!(score > 0);
+    h.frame(16);
+    assert_eq!(saved(&h).brickfall, score);
+
+    // A Confirm still aimed at the game does not start the next one...
+    let mut h2 = games();
+    open(&mut h2, 3);
+    while state(&h2) == GameState::Playing {
+        h2.press(Button::Confirm);
+        h2.frame(250);
+    }
+    h2.press(Button::Confirm);
+    assert_eq!(state(&h2), GameState::GameOver);
+    // ...a moment later it does.
+    h2.frames(3, 250);
+    h2.press(Button::Confirm);
+    assert_eq!(state(&h2), GameState::Playing);
+    assert_eq!(locked_cells(&h2), 0);
+
+    // The record survives a restart of the app.
+    h.replace_app(Box::new(GamesApp::new("/apps/Games")));
+    h.frame(16);
+    assert!(h.screen_text().contains(&format!("Best {score}")));
+}
+
+#[test]
+fn brickfall_plays_with_the_mouse() {
+    let mut h = games();
+    h.click_text("Brickfall");
+    assert_eq!(active(&h), ActiveGame::Brickfall);
+    let before = falling(&h).0;
+    // Left of the brick, in the well: it slides there.
+    let well_left = (0..480)
+        .find(|&x| {
+            h.click(x, 200);
+            falling(&h).0 != before
+        })
+        .unwrap();
+    assert_eq!(falling(&h).0[0], 0, "clicked the first column");
+    h.click(well_left + 60, 200);
+    assert!(falling(&h).0[0] > 0);
+
+    let width = falling(&h).0.len();
+    h.click_text("Turn");
+    let turned = falling(&h).0.len();
+    assert!(h.scroll(1), "the wheel turns it too");
+    assert_eq!((falling(&h).0.len(), turned != width), (width, true));
+
+    h.click_text("Drop");
+    assert!(locked_cells(&h) >= 3);
+    h.click_text("Pause");
+    assert_eq!(state(&h), GameState::Paused);
+    h.click(well_left + 60, 200);
+    h.click_text("Resume");
+    assert_eq!(state(&h), GameState::Playing);
+    h.click_text("New game");
+    assert_eq!(locked_cells(&h), 0);
+    h.click_text("All games");
+    assert_eq!(active(&h), ActiveGame::Menu);
+}
+
+/// Leaving a running game pauses it: it must not go on unseen, nor start
+/// moving the moment it is reopened.
+#[test]
+fn leaving_a_running_game_pauses_it() {
+    for (index, game) in [
+        (0, ActiveGame::Snake),
+        (3, ActiveGame::Brickfall),
+        (4, ActiveGame::Minefield),
+    ] {
+        let mut h = games();
+        open(&mut h, index);
+        h.press(Button::Cancel);
+        assert_eq!(active(&h), ActiveGame::Menu);
+        h.press(Button::Confirm);
+        assert_eq!(active(&h), game);
+        assert_eq!(state(&h), GameState::Paused);
+        assert!(!h.frame(250));
+    }
+}
+
+// ── Minefield ─────────────────────────────────────────────────────
+
+fn field(h: &AppHarness) -> Vec<Vec<char>> {
+    let lines = h.app().lines();
+    let rows = &lines[1..lines.len() - 1];
+    rows.iter().map(|r| r.chars().collect()).collect()
+}
+
+/// Closed or flagged neighbours of `(x, y)`: `(closed, flagged)`.
+fn around(f: &[Vec<char>], x: usize, y: usize) -> (Vec<(usize, usize)>, usize) {
+    let mut closed = vec![];
+    let mut flags = 0;
+    for (ny, row) in f.iter().enumerate() {
+        for (nx, c) in row.iter().enumerate() {
+            if nx.abs_diff(x) <= 1 && ny.abs_diff(y) <= 1 {
+                match c {
+                    '#' => closed.push((nx, ny)),
+                    'F' => flags += 1,
+                    _ => {},
+                }
+            }
+        }
+    }
+    (closed, flags)
+}
+
+fn mine_goto(h: &mut AppHarness, x: usize, y: usize) {
+    for _ in 0..22 {
+        h.press(Button::Left);
+        h.press(Button::Up);
+    }
+    for _ in 0..x {
+        h.press(Button::Right);
+    }
+    for _ in 0..y {
+        h.press(Button::Down);
+    }
+}
+
+/// Play by the numbers shown: flag what must be a mine, dig what cannot
+/// be one, and give up when only a guess is left.
+fn solve_field(h: &mut AppHarness) -> GameState {
+    h.press(Button::Confirm);
+    loop {
+        let f = field(h);
+        let mut step = None;
+        for (y, row) in f.iter().enumerate() {
+            for (x, c) in row.iter().enumerate() {
+                let Some(near) = c.to_digit(10) else { continue };
+                let (closed, flags) = around(&f, x, y);
+                if closed.is_empty() {
+                    continue;
+                }
+                if flags == near as usize {
+                    step = Some((closed[0], Button::Confirm));
+                } else if flags + closed.len() == near as usize {
+                    step = Some((closed[0], Button::Triangle));
+                }
+            }
+        }
+        let Some(((x, y), button)) = step else {
+            return state(h);
+        };
+        mine_goto(h, x, y);
+        h.press(button);
+        assert_ne!(state(h), GameState::GameOver, "a shown count was wrong");
+        if state(h) == GameState::Won {
+            return GameState::Won;
+        }
+    }
+}
+
+#[test]
+fn minefield_is_solved_from_its_numbers_and_saves_the_time() {
+    let mut won = None;
+    for seed in 0..40 {
+        let app = GamesApp::with_seed("/apps/Games", seed);
+        let mut h = AppHarness::new(Box::new(app));
+        open(&mut h, 4);
+        h.frame(16);
+        assert_eq!(field(&h).concat(), vec!['#'; 81]);
+        if solve_field(&mut h) == GameState::Won {
+            won = Some(h);
+            break;
+        }
+    }
+    let mut h = won.expect("no field of 40 solvable without guessing");
+    assert!(h.screen_text().contains("You win!"));
+    h.frame(16);
+    // Won without a frame in between: counts as one second, not as "none".
+    assert_eq!(saved(&h).minefield_secs, [1, 0, 0]);
+}
+
+#[test]
+fn minefield_clock_pause_and_game_over() {
+    let mut h = games();
+    open(&mut h, 4);
+    assert!(!h.frame(250), "the clock waits for the first dig");
+    h.press(Button::Confirm);
+    assert!(h.app().lines()[0].ends_with("Time: 0"));
+    let redraws = (0..100).filter(|_| h.frame(50)).count();
+    assert_eq!(redraws, 5, "one redraw per second");
+    assert!(h.screen_text().contains("0:05"));
+
+    h.press(Button::Start);
+    assert!(field(&h).concat().iter().all(|c| *c == '?'), "field hidden");
+    assert!(!h.frame(250));
+    h.press(Button::Start);
+
+    // Dig everything: sooner or later that is a mine.
+    'field: for y in 0..9 {
+        for x in 0..9 {
+            mine_goto(&mut h, x, y);
+            h.press(Button::Confirm);
+            if state(&h) == GameState::GameOver {
+                break 'field;
+            }
+        }
+    }
+    assert_eq!(state(&h), GameState::GameOver);
+    let mines = field(&h).concat().iter().filter(|c| **c == '*').count();
+    assert_eq!(mines, 10, "all mines are shown");
+    assert!(!h.frame(250));
+    h.press(Button::Select);
+    assert_eq!(field(&h).concat(), vec!['#'; 81]);
+}
+
+#[test]
+fn minefield_plays_with_mouse_keys_and_every_size() {
+    let mut h = games();
+    h.click_text("Minefield");
+    // The first click digs an area open.
+    h.click(100, 100);
+    let f = field(&h).concat();
+    assert!(f.contains(&'.'), "{:?}", h.app().lines());
+
+    // Flag mode: the same click now flags.
+    h.click_text("Flag");
+    let (w, hh) = h.size();
+    let flagged = (0..w as i32).step_by(8).any(|x| {
+        (0..hh as i32 - 40).step_by(8).any(|y| {
+            h.click(x, y);
+            assert_eq!(active(&h), ActiveGame::Minefield);
+            field(&h).concat().contains(&'F')
+        })
+    });
+    assert!(flagged);
+    // F flags the selected cell again: off.
+    h.key(Key::Char('f'));
+    assert!(!field(&h).concat().contains(&'F'));
+
+    // Sizes: from the pause panel, D-pad and Confirm only.
+    h.key(Key::Char('p'));
+    h.press(Button::Down);
+    h.press(Button::Down);
+    for cells in [16 * 10, 22 * 12, 9 * 9] {
+        h.press(Button::Confirm);
+        assert_eq!(field(&h).concat().len(), cells);
+        h.draw_all_sizes_and_themes();
+    }
+    h.press(Button::Up);
+    h.press(Button::Up);
+    h.press(Button::Confirm);
+    assert_eq!(state(&h), GameState::Playing);
+}
+
+// ── Mouse in the older games ──────────────────────────────────────
+
+#[test]
+fn memory_and_puzzle_play_with_the_mouse() {
+    let mut h = games();
+    h.click_text("Memory Match");
+    assert!(memory_grid(&h).iter().all(Option::is_none));
+    // The middle of the board area is a card (or a gap between two).
+    for d in [0, 7] {
+        h.click(190 + d, 100 + d);
+    }
+    assert!(memory_grid(&h).iter().any(Option::is_some));
+    h.click_text("All games");
+
+    h.click_text("Sliding Puzzle");
+    let before = puzzle_tiles(&h);
+    let gap = before.iter().position(|t| *t == 0).unwrap();
+    let next_to_gap = if gap % 4 > 0 { gap - 1 } else { gap + 1 };
+    h.click_text(&before[next_to_gap].to_string());
+    let after = puzzle_tiles(&h);
+    assert_eq!(after[gap], before[next_to_gap]);
+    assert_eq!(after[next_to_gap], 0);
+}
+
 // ── Common ────────────────────────────────────────────────────────
 
 #[test]
@@ -471,10 +818,13 @@ fn keyboard_twins_and_menu_rendering() {
     assert_eq!(active(&h), ActiveGame::Puzzle);
     h.key(Key::Escape);
     assert_eq!(active(&h), ActiveGame::Menu);
-    assert!(h.screen_text().contains("> Sliding Puzzle"));
-    for game in 0..3 {
+    assert!(h.app().lines().contains(&"> Sliding Puzzle".to_string()));
+    for game in 0..5 {
         open(&mut h, game);
         h.frame(250);
+        h.draw_all_sizes_and_themes();
+        // Paused / over: the side panel takes the focus.
+        h.press(Button::Start);
         h.draw_all_sizes_and_themes();
         h.press(Button::Cancel);
     }

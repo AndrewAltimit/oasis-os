@@ -174,6 +174,10 @@ order.
   ≤480p decode indefinitely (tested 8300+ frames, 0 errors). >480p
   triggers firmware deadlocks.
 
+PPSSPP cannot test the video half without Sony firmware: its built-in `sceMpeg`
+(2.0.2) only decodes PSMF streams from a ring buffer, and
+`sceMpegGetAvcNalAu`, which the NAL path starts from, is a stub.
+
 ### Key mechanisms
 
 - **Frame delivery** — pre-decode queue wait: video thread checks

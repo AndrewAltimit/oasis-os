@@ -43,6 +43,9 @@ icon_style = "vector"
 vector_preset = "solid"
 icon_container = "chip"
 cursor_style = "fill"
+# The waves behind the labels run from violet to hot pink.
+label_bg_color = "#1A0A2EB0"
+label_selected_bg_color = "#A02C80"
 
 [wallpaper]
 style = "gradient"
@@ -63,11 +66,13 @@ press_flash_duration = 6
 
 [[background_layers]]
 kind = "shader"
-shader = "city_lights"
+shader = "ocean_waves"
 
 [background_layers.shader_params]
-speed = 0.8
-size = 25.0
+color_1 = "#2D1B69"
+color_2 = "#FF71CE"
+color_3 = "#B967FF"
+speed = 0.6
 
 [app_overrides]
 app_bg = "#1A0A2E"

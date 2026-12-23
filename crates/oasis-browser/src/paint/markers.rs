@@ -2,6 +2,7 @@
 //! roman, custom `@counter-style`). The recorder (`record/text.rs`) places
 //! and draws the marker.
 
+use crate::css::content::{to_alpha, to_roman};
 use crate::css::parser::CounterStyleRule;
 use crate::layout::box_model::ListMarkerStyle;
 
@@ -27,60 +28,6 @@ pub(super) fn format_ordered_marker(
             }
         },
     }
-}
-
-/// Convert a 1-based counter to alphabetic representation (a..z, aa..az, ..).
-fn to_alpha(n: usize, upper: bool) -> String {
-    if n == 0 {
-        return "0".into();
-    }
-    let mut result = String::new();
-    let mut val = n;
-    while val > 0 {
-        val -= 1;
-        let c = if upper {
-            (b'A' + (val % 26) as u8) as char
-        } else {
-            (b'a' + (val % 26) as u8) as char
-        };
-        result.insert(0, c);
-        val /= 26;
-    }
-    result
-}
-
-/// Convert a 1-based counter to roman numeral representation.
-fn to_roman(n: usize, upper: bool) -> String {
-    if n == 0 || n > 3999 {
-        return n.to_string();
-    }
-    let table: &[(usize, &str)] = &[
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut result = String::new();
-    let mut val = n;
-    for &(value, symbol) in table {
-        while val >= value {
-            result.push_str(symbol);
-            val -= value;
-        }
-    }
-    if upper {
-        result.make_ascii_uppercase();
-    }
-    result
 }
 
 /// Format a counter value using a `@counter-style` rule.

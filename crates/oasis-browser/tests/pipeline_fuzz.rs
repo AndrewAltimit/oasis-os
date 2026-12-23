@@ -7,15 +7,17 @@
 //! canvas) and decorate them with inline styles drawn from a palette of
 //! hostile values: huge and negative lengths, `NaN`-producing `calc()`,
 //! enormous `repeat()` counts, degenerate transforms, deep nesting. The
-//! only property checked is the one a browser must never violate on
-//! untrusted input: no panic, no hang, and every painted coordinate
-//! stays finite.
+//! properties checked are the ones a browser must never violate on
+//! untrusted input: no panic, no hang, every painted coordinate stays
+//! finite, and laying the tree out again (also after a detour through
+//! another width) gives the geometry of the first layout.
 
 use std::collections::HashMap;
 
 use oasis_browser::internals::{
-    CascadeContext, LayoutBox, PaintViewport, Stylesheet, TextMeasurer, Tokenizer, TreeBuilder,
-    build_layout_tree, default_stylesheet, paint_page, style_tree,
+    CascadeContext, LayoutBox, NodeKind, PaintViewport, Stylesheet, TextMeasurer, Tokenizer,
+    TreeBuilder, build_layout_tree, default_stylesheet, paint_page, parse_inline_style,
+    relayout_tree, style_tree,
 };
 use oasis_test_backend::MockSdiCore;
 use proptest::prelude::*;
@@ -36,6 +38,17 @@ const TAGS: &[&str] = &[
 ];
 
 const DECLS: &[&str] = &[
+    "transform:rotate(1e30deg) scale(1e30)",
+    "transform:translate(-50%,calc(1e30px - 5%)) rotate(30deg)",
+    "transform:rotateY(89.99999deg)",
+    "transform:matrix3d(1,0,0,1e30,0,1,0,0,0,0,1,0,0,0,0,0)",
+    "transform:scale(3,.5)",
+    "transform-origin:bottom 1e30px",
+    "transform-style:preserve-3d",
+    "perspective:1px",
+    "backface-visibility:hidden",
+    "filter:blur(1e30px) invert(1)",
+    "clip-path:circle(1e30px)",
     "display:flex",
     "display:grid",
     "display:inline-block",
@@ -139,6 +152,75 @@ const DECLS: &[&str] = &[
     "content:counter(c)",
     "--v:var(--v)",
     "width:var(--v, 1e30px)",
+    // Ordinary sizing, to reach the alignment and intrinsic size paths.
+    "width:50%",
+    "width:120px",
+    "height:40px",
+    "height:100%",
+    "min-width:0",
+    "min-height:100px",
+    "max-width:100%",
+    "max-width:80px;margin:0 auto",
+    "width:min-content",
+    "width:max-content",
+    "width:fit-content",
+    "box-sizing:border-box;padding:5%",
+    "flex:1",
+    "align-items:center",
+    "align-self:stretch",
+    "align-content:space-around",
+    "justify-self:end",
+    "place-items:center end",
+    "place-content:space-between",
+    "margin-left:auto",
+    "margin-top:auto",
+    "overflow-wrap:anywhere",
+    "clear:left",
+    "grid-template-columns:[a] auto [b] 1fr [a]",
+    "grid-template-columns:min-content minmax(min-content, 1fr) fit-content(40px)",
+    "grid-template-columns:[b] 20px repeat(auto-fill, [c] 40px [a]) [b]",
+    "grid-template-columns:repeat(auto-fit, minmax(60px, 1fr))",
+    "grid-template-rows:auto 1fr",
+    "grid-column:a 2 / span b",
+    "grid-column:span c 2 / b -1",
+    "grid-area:b",
+    // Line clamping, floats in lines, blocks in inlines, sticky.
+    "line-clamp:2",
+    "line-clamp:1",
+    "display:-webkit-box;-webkit-line-clamp:3",
+    "display:block",
+    "display:inline",
+    "float:left;width:30px;height:20px",
+    "float:right;width:50%",
+    "position:sticky;top:0",
+    "position:sticky;bottom:10%;left:5px",
+    "position:sticky;top:1e30px;right:-1e30px",
+    "overflow:auto;height:50px",
+    // Containing blocks, stacking, backgrounds, counters.
+    "position:fixed;inset:0",
+    "position:fixed;top:10%;bottom:1e30px;width:50%",
+    "position:absolute;inset:-1e30px 0 5% 1e30px;margin:auto",
+    "position:absolute;left:0;right:0;margin:auto;width:40px",
+    "position:relative;z-index:-1",
+    "position:relative;z-index:3",
+    "z-index:1",
+    "opacity:.5",
+    "transform:translate(3px,4px)",
+    "isolation:isolate",
+    "background:url(a) no-repeat 50% 1e30px/cover, red",
+    "background:radial-gradient(red, blue) right 1px bottom 1px/3px 0.001px",
+    "background:linear-gradient(red -1e30%, blue 1e30%) 0 0/7px 1e-30px repeat-y",
+    "background:linear-gradient(45deg, red 20%, blue) calc(100% - 1e30px) 0/5px content-box",
+    "background:linear-gradient(red, blue) -1e30px 0/1e30px 2px round",
+    "background:repeating-linear-gradient(33deg, red 1e-30px, blue 1e30px, red 2px)",
+    "background:repeating-linear-gradient(-90deg, rgb(1,2,3) -1e30%, blue calc(1px) 1px)",
+    "background:repeating-linear-gradient(red 3px, transparent 3px 4px) 0 0/9px 9px",
+    "background:radial-gradient(circle, red 1e30px, transparent -5px 50%, blue)",
+    "background:radial-gradient(red 1px, transparent 1px) 0 0/3px 3px",
+    "mask-image:repeating-linear-gradient(77deg, red 3px, transparent 1e-30% 4px)",
+    "mask-image:radial-gradient(red -1e30px, transparent 1e30px)",
+    "counter-reset:c d 5",
+    "counter-set:c -2147483648",
 ];
 
 const ATTRS: &[&str] = &[
@@ -256,6 +338,45 @@ fn check_finite(b: &LayoutBox) -> Result<(), String> {
     b.children.iter().try_for_each(check_finite)
 }
 
+/// Every box's geometry, in tree order.
+fn geometry(b: &LayoutBox, out: &mut Vec<[f32; 4]>) {
+    let d = &b.dimensions.content;
+    out.push([d.x, d.y, d.width, d.height]);
+    b.children.iter().for_each(|c| geometry(c, out));
+}
+
+/// Lay `fresh` out again, directly and after another width, and compare.
+fn check_relayout(fresh: &LayoutBox, width: f32, height: f32) -> Result<(), String> {
+    let mut expected = Vec::new();
+    geometry(fresh, &mut expected);
+    for detour in [None, Some(width * 0.55 + 7.0)] {
+        let mut again = fresh.clone();
+        if let Some(w) = detour {
+            relayout_tree(&mut again, &FixedMeasurer, w, height);
+        }
+        relayout_tree(&mut again, &FixedMeasurer, width, height);
+        let mut actual = Vec::new();
+        geometry(&again, &mut actual);
+        if expected.len() != actual.len() {
+            return Err(format!(
+                "relayout (detour {detour:?}): {} boxes, was {}",
+                actual.len(),
+                expected.len()
+            ));
+        }
+        for (i, (e, a)) in expected.iter().zip(&actual).enumerate() {
+            // (`f32` itself is that coarse far out.)
+            let differ = |e: f32, a: f32| (e - a).abs() > (e.abs() * 1e-6).max(0.01);
+            if e.iter().zip(a).any(|(e, a)| differ(*e, *a)) {
+                return Err(format!(
+                    "relayout (detour {detour:?}): box {i} is {a:?}, was {e:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Run one document through the pipeline.
 ///
 /// With `PIPELINE_FUZZ_DUMP=<file>` set, each input is written to that
@@ -275,7 +396,16 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
     if let Some(s) = author.as_ref() {
         sheets.push(s);
     }
-    let styles = style_tree(&doc, &sheets, &[], &CascadeContext::default());
+    let inline: Vec<_> = doc
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(id, node)| match &node.kind {
+            NodeKind::Element(e) => Some((id, parse_inline_style(e.get_attribute("style")?))),
+            _ => None,
+        })
+        .collect();
+    let styles = style_tree(&doc, &sheets, &inline, &CascadeContext::default());
     let layout = build_layout_tree(
         &doc,
         &styles,
@@ -286,6 +416,7 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         &HashMap::new(),
     );
     check_finite(&layout)?;
+    check_relayout(&layout, width, height)?;
     let mut backend = MockSdiCore::new(width as u32, height as u32);
     let vp = PaintViewport {
         scroll_y: 0.0,
@@ -298,9 +429,25 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         focused_node: None,
         counter_styles: Vec::new(),
     };
-    paint_page(&layout, &mut backend, vp, &HashMap::new())
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let links = (0..doc.nodes.len()).map(|id| (id, "x".to_string()));
+    let links = links.collect();
+    paint_page(&layout, &mut backend, vp.clone(), &HashMap::new()).map_err(|e| e.to_string())?;
+    let scrolled = PaintViewport {
+        scroll_y: 100.0,
+        ..vp
+    };
+    let regions = paint_page(&layout, &mut backend, scrolled, &links).map_err(|e| e.to_string())?;
+    for link in regions.links {
+        let r = link.rect;
+        if ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+            return Err(format!("non-finite link region {r:?}"));
+        }
+    }
+    for i in 0..8 {
+        let at = i as f32 / 8.0;
+        layout.hit_test(width * at, height * at);
+    }
+    Ok(())
 }
 
 /// Inputs the generators found, each of which used to abort the process
@@ -346,6 +493,36 @@ fn known_hostile_inputs() {
         (
             "<svg width=10 height=10><rect width=5 height=5 fill='#\u{e9}1'/></svg>",
             "",
+        ),
+        // A second layout measured a line with a float in it as blocks.
+        (
+            "<fieldset style='float:left'>hello world<img style='float:left'></fieldset>",
+            "",
+        ),
+        // ... and moved the float of a zero-width column twice.
+        (
+            "<h1 style='columns:9'>x<svg style='float:left;width:30px;height:9px'></svg></h1>",
+            "body { width: 0 }",
+        ),
+        // A block in a table cell in a line was never laid out.
+        (
+            "<div style='float:left'><b>x</b><div style='display:table-cell'>y<hr></div></div>",
+            "",
+        ),
+        // The height of a fixed table cell stayed for the next layout.
+        (
+            "<table><td style='position:fixed;inset:0'></td></table>",
+            "td::before { content: 'x' }",
+        ),
+        // An absolutely positioned float counted as a float.
+        (
+            "<svg style='position:absolute;float:left;height:100%'></svg>",
+            "",
+        ),
+        // ... and one that was a table itself lost its text.
+        (
+            "<table><td style='position:absolute;display:table'></td></table>",
+            "td::before { content: 'x' }",
         ),
     ];
     for &(html, sheet) in cases {
@@ -395,6 +572,9 @@ proptest! {
             }
             sheet.push('}');
         }
+        sheet.push_str("li, b { counter-increment: c } ul { counter-reset: c } ");
+        sheet.push_str("::before { content: counters(c, '.', lower-roman) counter(d) }");
+        sheet.push_str("div::after { content: counter(c, upper-alpha); position: absolute }");
         let mut html = String::new();
         render(&root, &mut html);
         if let Err(e) = run(&html, Some(&sheet), 480.0, 272.0) {

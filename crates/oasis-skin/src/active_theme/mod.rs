@@ -25,5 +25,5 @@ mod tests;
 
 pub use structs::{
     ActiveTheme, AnsiPalette, AppScreenTheme, BarTheme, IconTheme, ImageLayerTheme, OskTheme,
-    ScrollbarTheme, StartMenuTheme, ToastTheme, WallpaperTheme,
+    RidgeTheme, ScrollbarTheme, StartMenuTheme, ToastTheme, WallpaperTheme,
 };

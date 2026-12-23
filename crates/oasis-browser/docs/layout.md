@@ -3,10 +3,10 @@
 The layout engine turns a styled DOM (`Document` + per-node
 `ComputedStyle`) into a `LayoutBox` tree with absolute positions and
 sizes. It is a single, recursive top-down walk. Where a container
-needs an item's intrinsic width (a content-sized flex item, an
-intrinsic grid track) it asks `intrinsic::max_content_width`, which
-computes it from the box tree without laying the item out and caches
-it per box for the current layout pass.
+needs an item's intrinsic widths (a flex item, an intrinsic grid track, a
+float or table cell) it asks `intrinsic::content_widths`, which computes
+the min-content and max-content width from the box tree without laying
+the item out and caches them per box for the current layout pass.
 
 ## Files
 
@@ -17,10 +17,12 @@ src/layout/
 ├── block/            block / inline-block / list-item layout
 │   ├── mod.rs
 │   ├── tree_builder.rs  entry points: build_layout_tree, relayout_tree
-│   ├── float.rs      float context, BFC root tracking
 │   └── tests.rs
+├── float.rs          float context, one per block formatting context
+├── positioning.rs    relative / absolute / fixed offsets
+├── sticky.rs         where a sticky box shows at a scroll position
 ├── inline.rs         inline run building, line boxes
-├── intrinsic.rs      max-content widths without layout, per-pass cache
+├── intrinsic.rs      min- / max-content widths without layout, per-pass cache
 ├── text.rs           word breaking, soft hyphen, bidi run detection
 ├── text_cache.rs     CachingMeasurer + SharedTextCache
 ├── flex.rs           CSS flexbox: main / cross axis, grow / shrink, gap
@@ -39,7 +41,7 @@ pub struct LayoutBox {
     pub dimensions: Dimensions,         // border / padding / margin / content rect
     pub children: Vec<LayoutBox>,
     pub dom_node: Option<NodeId>,       // back-reference for hit testing
-    pub sizing: SizingState,            // flex / grid forced sizes, max-content cache
+    pub sizing: SizingState,            // flex / grid forced sizes, intrinsic-width cache
     pub inline_source: Option<Box<Vec<LayoutBox>>>, // inline content an IFC was built from
     // ... line boxes, float info, scroll offset, etc.
 }
@@ -88,14 +90,19 @@ Block layout in `block/mod.rs` follows CSS 2.1:
 
 - Width is resolved against the containing block.
 - Height is resolved by stacking children, honoring margin collapsing.
-- Floats are tracked in a `FloatContext` (`block/float.rs`) and
-  influence sibling line boxes.
+- Floats are tracked in a `FloatContext` (`float.rs`), one per block
+  formatting context and shared by every block in it: all their lines
+  are shortened beside the floats, and siblings that start their own
+  formatting context are placed beside or below them.
 - `position: relative` shifts the painted box without affecting
   siblings; `position: absolute` and `position: fixed` are laid out
   against the nearest positioned ancestor (or the viewport).
-- `position: sticky` is implemented via a paint-time offset cache
-  (`PushSticky` / `PopSticky` display items) so the layout pass does
-  not need to know the current scroll position.
+- `position: sticky` leaves the box where normal flow puts it.
+  `sticky.rs` computes the shift for a scroll position from the nearest
+  scroll container and the containing block; the recorder, replay
+  (`PushSticky` / `PopSticky` display items) and hit testing share it.
+- `line-clamp` drops the lines past the limit, counted across child
+  blocks, and marks the last one for an ellipsis.
 
 ## Inline layout
 
@@ -107,6 +114,12 @@ breaking on:
 - Emergency breaks inside long words when `overflow-wrap: break-word`
   or `word-break: break-all` is set.
 - Soft hyphens (U+00AD) — the line break renders a visible `-` glyph.
+
+A block inside inline content splits it (CSS 2.1 §9.2.1.1): the tree
+builder puts the inline content before and after the block into anonymous
+blocks around it. A float met in the middle of a line is placed beside
+that line when it fits next to the text already on it, and below it
+otherwise.
 
 The line breaker is bidi-aware to the level needed for Hebrew / Arabic
 / Syriac runs (it detects the predominant direction and reverses run
@@ -133,15 +146,16 @@ which makes lookups effectively free for steady-state pages.
 - **Flex** (`flex.rs`) implements the CSS Flexible Box Module Level 1:
   `flex-direction`, `flex-wrap`, `justify-content`, `align-items`,
   `align-self`, `align-content`, `flex-grow`, `flex-shrink`,
-  `flex-basis`, `gap`, `order`. A definite basis (in the item's
-  `box-sizing`) is the base size; items without one size to fit-content,
-  their max-content width (`intrinsic.rs`) clamped to the space
-  available. A column container without a definite height is as tall as
-  its items (and ignores their basis). A row item is laid out once, at
-  its resolved size, passed as `LayoutBox::sizing.forced_width` (never
-  written into the style); a column item again only if flexing changed
-  its height. Positioning translates the laid-out subtree, so nesting
-  is linear in depth (`benches/layout_engine.rs` `layout_nested_flex`).
+  `flex-basis`, `gap`, `order`, `min-` / `max-` sizes and the
+  automatic minimum size. A definite basis (in the item's `box-sizing`)
+  is the base size; items without one start from their max-content width
+  and shrink no further than their min-content width. Main sizes come
+  from `resolve_flex_line` (§9.7). `layout_item` lays an item out at the
+  size passed in `LayoutBox::sizing` (never written into the style) and
+  skips a repeat for the same size; stretching a plain block only changes
+  its height, a nested container is laid out once more. Positioning
+  translates the laid-out subtree, so nesting is linear in depth
+  (`benches/layout_engine.rs` `layout_nested_flex`).
   It does not implement `align-tracks` / `justify-tracks`.
 - **Grid** (`grid.rs`) supports `grid-template-{columns,rows,areas}`,
   `grid-auto-{columns,rows}`, `grid-auto-flow: [row | column] || dense`,
@@ -156,13 +170,13 @@ which makes lookups effectively free for steady-state pages.
   tracks. Placement accepts line numbers (negative lines count from the
   end of the explicit grid), `span n`, the `a / b` slash syntax on
   `grid-row` / `grid-column` / `grid-area`, and area names (`grid-area:
-  main`, or `main-start` / `main-end` lines). Track sizing follows the
-  shape of §11 (base sizes, maximize, flexible tracks with minimum
+  main`, or `main-start` / `main-end` lines), and `[name]`d lines of the
+  track list, in `repeat()` too (`main`, `col 2`, `span col 2`). Track
+  sizing follows the shape of §11 (base sizes, maximize, flexible tracks with minimum
   freezing, auto-track stretch); `fr` rows resolve against a definite
-  container `height`. Intrinsic tracks size from the items' max-content
-  contributions (min-content is not distinguished); items are stretched
-  to their cell through `sizing.forced_width`. Subgrid,
-  `[line-name]` references and `align-items` stretch of grid items are
+  container `height` or `min-height`. Intrinsic tracks size from the
+  items' min- and max-content contributions. Items are aligned in their
+  areas by `justify-*` / `align-*` and stretched by default. Subgrid is
   **not** implemented.
 - **Table** (`table.rs`) implements `border-collapse: separate` and the
   HTML table model with auto-sizing columns. `border-collapse: collapse`
@@ -189,5 +203,11 @@ one that existed skipped repositioning clean subtrees, floats and
 - `src/layout/text_cache.rs` — caching invariants.
 - `tests/browser_integration.rs` — full pipeline regression tests for
   block, table, list, and gradient pages.
+- `src/sizing_tests.rs` — flex / grid sizing and alignment, named
+  lines, floats and `clear`, by element id.
+- `src/pixel_tests.rs` — rendered pages at several scroll positions:
+  sticky boxes, hover, transforms, clicks, cached vs fresh recording.
 - `src/relayout_tests.rs` — relayout vs fresh layout over the corpus.
+- `tests/pipeline_fuzz.rs` — random pages: no panic, finite geometry,
+  relayout matches the first layout.
 - `benches/layout_engine.rs` — layout build throughput, nested flex.

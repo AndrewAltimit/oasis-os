@@ -5,6 +5,7 @@
 //! the same on `MemoryVfs`, `RealVfs` and `GameAssetVfs`.
 
 use oasis_app_core::file_viewer::{join_path, parent_dir};
+use oasis_i18n::tr;
 use oasis_types::error::{OasisError, VfsError};
 use oasis_vfs::{EntryKind, Vfs};
 
@@ -30,16 +31,16 @@ pub(crate) fn is_dir(vfs: &dyn Vfs, path: &str) -> bool {
 pub(crate) fn validate_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Name cannot be empty".to_string());
+        return Err(tr!("files.name_empty").to_string());
     }
     if name == "." || name == ".." {
-        return Err(format!("\"{name}\" is not a valid name"));
+        return Err(tr!("files.name_invalid", name = name));
     }
     if name.contains('/') || name.contains('\\') || name.chars().any(char::is_control) {
-        return Err("Name cannot contain / or \\".to_string());
+        return Err(tr!("files.name_chars").to_string());
     }
     if name.chars().count() > MAX_NAME_LEN {
-        return Err(format!("Name is longer than {MAX_NAME_LEN} characters"));
+        return Err(tr!("files.name_long", n = MAX_NAME_LEN));
     }
     Ok(name)
 }
@@ -133,6 +134,18 @@ fn rename_unsupported(err: &OasisError) -> bool {
     }
 }
 
+/// Feedback for `n` operations like `op` done in one go.
+pub(crate) fn batch_message(op: &FileOp, n: usize) -> String {
+    let name = tr!("files.n_items", n = n);
+    match op {
+        FileOp::Delete(_) => tr!("files.deleted", name = name),
+        FileOp::Copy { .. } => tr!("files.copied", name = name),
+        FileOp::Move { .. } => tr!("files.moved", name = name),
+        // Never queued several at a time.
+        FileOp::Mkdir(_) | FileOp::Rename { .. } => name,
+    }
+}
+
 /// Execute `op` against `vfs`.
 ///
 /// Returns a short human-readable status line on success, or an error
@@ -144,52 +157,56 @@ pub(crate) fn apply_file_op(vfs: &mut dyn Vfs, op: &FileOp) -> Result<String, St
                 return Err("Cannot delete /".to_string());
             }
             if !vfs.exists(path) {
-                return Err(format!("{} no longer exists", file_name(path)));
+                return Err(tr!("files.gone", name = file_name(path)));
             }
             remove_recursive(vfs, path)?;
-            Ok(format!("Deleted {}", file_name(path)))
+            Ok(tr!("files.deleted", name = file_name(path)))
         },
         FileOp::Mkdir(path) => {
             let dir = parent_dir(path);
             let target = unique_path(vfs, &dir, file_name(path), true);
             vfs.mkdir(&target).map_err(|e| e.to_string())?;
-            Ok(format!("Created {}", file_name(&target)))
+            Ok(tr!("files.created", name = file_name(&target)))
         },
         FileOp::Rename { from, to } => {
             if from == to {
                 return Ok(String::new());
             }
             if !vfs.exists(from) {
-                return Err(format!("{} no longer exists", file_name(from)));
+                return Err(tr!("files.gone", name = file_name(from)));
             }
             if vfs.exists(to) {
-                return Err(format!("{} already exists", file_name(to)));
+                return Err(tr!("files.exists", name = file_name(to)));
             }
             vfs.rename(from, to).map_err(|e| e.to_string())?;
-            Ok(format!("Renamed {} -> {}", file_name(from), file_name(to)))
+            Ok(tr!(
+                "files.renamed",
+                from = file_name(from),
+                to = file_name(to)
+            ))
         },
         FileOp::Copy { from, to_dir } => {
             if !vfs.exists(from) {
-                return Err(format!("{} no longer exists", file_name(from)));
+                return Err(tr!("files.gone", name = file_name(from)));
             }
             let src_is_dir = is_dir(vfs, from);
             if src_is_dir && is_within(to_dir, from) {
-                return Err("Cannot copy a folder into itself".to_string());
+                return Err(tr!("files.copy_into_self").to_string());
             }
             let target = unique_path(vfs, to_dir, file_name(from), src_is_dir);
             copy_recursive(vfs, from, &target)?;
-            Ok(format!("Copied {}", file_name(&target)))
+            Ok(tr!("files.copied", name = file_name(&target)))
         },
         FileOp::Move { from, to_dir } => {
             if !vfs.exists(from) {
-                return Err(format!("{} no longer exists", file_name(from)));
+                return Err(tr!("files.gone", name = file_name(from)));
             }
             if parent_dir(from) == *to_dir {
                 return Ok(String::new());
             }
             let src_is_dir = is_dir(vfs, from);
             if src_is_dir && is_within(to_dir, from) {
-                return Err("Cannot move a folder into itself".to_string());
+                return Err(tr!("files.move_into_self").to_string());
             }
             let target = unique_path(vfs, to_dir, file_name(from), src_is_dir);
             match vfs.rename(from, &target) {
@@ -211,7 +228,7 @@ pub(crate) fn apply_file_op(vfs: &mut dyn Vfs, op: &FileOp) -> Result<String, St
                 },
                 Err(e) => return Err(e.to_string()),
             }
-            Ok(format!("Moved {}", file_name(&target)))
+            Ok(tr!("files.moved", name = file_name(&target)))
         },
     }
 }

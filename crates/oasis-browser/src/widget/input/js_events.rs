@@ -9,11 +9,7 @@ impl BrowserWidget {
     /// then skip default behavior like following `<a href>` links.
     #[cfg(feature = "javascript")]
     pub(super) fn dispatch_js_click(&mut self, x: i32, y: i32) -> bool {
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let node_id = self
-            .layout_root
-            .as_ref()
-            .and_then(|root| root.hit_test(lx, ly));
+        let node_id = self.node_at(x, y);
         if let (Some(nid), Some(engine)) = (node_id, &self.js_engine) {
             Self::dispatch_js_event_prevent(engine, nid, "click")
         } else {
@@ -68,11 +64,7 @@ impl BrowserWidget {
     /// the given coordinates, passing `clientX`/`clientY` as detail.
     #[cfg(feature = "javascript")]
     pub(super) fn dispatch_js_mouse_event(&mut self, x: i32, y: i32, event_type: &str) {
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let node_id = self
-            .layout_root
-            .as_ref()
-            .and_then(|root| root.hit_test(lx, ly));
+        let node_id = self.node_at(x, y);
         if let (Some(nid), Some(engine)) = (node_id, &self.js_engine) {
             Self::dispatch_js_mouse_event_to(engine, nid, x, y, event_type);
         }

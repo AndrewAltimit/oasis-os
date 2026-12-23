@@ -321,10 +321,12 @@ fn gradient_background_image_applied() {
             GradientStop {
                 color: Color::rgb(255, 0, 0),
                 position: 0.0,
+                px: 0.0,
             },
             GradientStop {
                 color: Color::rgb(0, 0, 255),
                 position: 1.0,
+                px: 0.0,
             },
         ],
         repeating: false,
@@ -798,17 +800,6 @@ fn parse_justify_self_center() {
     assert_eq!(s.justify_self, JustifySelf::Center);
 }
 
-#[test]
-fn parse_inset_shorthand_sets_all_four_sides() {
-    use crate::parser::LengthUnit;
-    let mut s = ComputedStyle::default();
-    s.apply_declaration("inset", &CssValue::Length(10.0, LengthUnit::Px), 16.0);
-    assert_eq!(s.top, Dimension::Px(10.0));
-    assert_eq!(s.right, Dimension::Px(10.0));
-    assert_eq!(s.bottom, Dimension::Px(10.0));
-    assert_eq!(s.left, Dimension::Px(10.0));
-}
-
 // -- RTL-aware logical properties ----------------------------------
 
 #[test]
@@ -1189,17 +1180,22 @@ fn length_and_number_properties_from_css() {
     assert_eq!(styled("aspect-ratio: 0 / 1").aspect_ratio, None);
 }
 
-/// `place-items` / `place-content` set both axes from one keyword.
+/// `place-items` / `place-content` set both axes from one keyword;
+/// `place-items` takes a second one for `justify-items` and leaves
+/// `justify-content` (which moved flex items) alone.
 #[test]
 fn place_shorthands_set_both_axes() {
     use super::super::types::{AlignContent, AlignItems, JustifyContent};
     let s = styled("place-items: center");
     assert_eq!(s.align_items, AlignItems::Center);
-    assert_eq!(s.justify_content, JustifyContent::Center);
+    assert_eq!(s.justify_items, JustifySelf::Center);
+    assert_eq!(s.justify_content, JustifyContent::FlexStart);
+    let s = styled("place-items: end start");
+    assert_eq!(s.align_items, AlignItems::FlexEnd);
+    assert_eq!(s.justify_items, JustifySelf::Start);
     let s = styled("place-content: space-between");
     assert_eq!(s.align_content, AlignContent::SpaceBetween);
     assert_eq!(s.justify_content, JustifyContent::SpaceBetween);
-    // `stretch` has no justify-content twin: the earlier value stays.
     let s = styled("justify-content: flex-end; place-items: stretch");
     assert_eq!(s.align_items, AlignItems::Stretch);
     assert_eq!(s.justify_content, JustifyContent::FlexEnd);
@@ -1409,4 +1405,48 @@ mod fuzz {
             prop_assert!(s.letter_spacing.is_finite(), "letter-spacing {}", s.letter_spacing);
         }
     }
+}
+
+#[test]
+fn parse_transform_lengths_and_percentages() {
+    use super::super::types::TransformFunction as T;
+    let mut s = ComputedStyle::default();
+    let mut parse = |text: &str| {
+        s.apply_declaration("transform", &CssValue::Keyword(text.into()), 10.0);
+        s.transforms.clone()
+    };
+    assert_eq!(
+        parse("translate(-50%, 2em) translateY(calc(100% - 5px))"),
+        [
+            T::Translate(0.0, 20.0),
+            T::TranslatePercent(-0.5, 0.0),
+            T::Translate(0.0, -5.0),
+            T::TranslatePercent(0.0, 1.0),
+        ]
+    );
+    assert_eq!(parse("translateX(3px)"), [T::Translate(3.0, 0.0)]);
+    assert_eq!(parse("translate3d(1px,2px,0)"), [T::Translate(1.0, 2.0)]);
+    assert_eq!(parse("none"), []);
+}
+
+#[test]
+fn parse_origin_forms() {
+    let origin = |css: &str| {
+        let rule = crate::parser::Stylesheet::parse(&format!("a{{transform-origin:{css}}}"));
+        let mut s = ComputedStyle::default();
+        s.apply_declaration(
+            "transform-origin",
+            &rule.rules[0].declarations[0].value,
+            10.0,
+        );
+        let o = s.transform_origin.expect("parsed");
+        ((o.x, o.x_pct), (o.y, o.y_pct), o.z)
+    };
+    let pct = |p: f32| (0.0, Some(p));
+    assert_eq!(origin("top left"), (pct(0.0), pct(0.0), 0.0));
+    assert_eq!(origin("left bottom"), (pct(0.0), pct(1.0), 0.0));
+    assert_eq!(origin("bottom"), (pct(0.5), pct(1.0), 0.0));
+    assert_eq!(origin("right"), (pct(1.0), pct(0.5), 0.0));
+    assert_eq!(origin("0 0"), ((0.0, None), (0.0, None), 0.0));
+    assert_eq!(origin("2em 25% 7px"), ((20.0, None), pct(0.25), 7.0));
 }

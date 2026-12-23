@@ -16,6 +16,40 @@ gradient_enabled = true
 [bar_overrides]
 text_shadow = true
 
+# Violet folds over near-black.
+[wallpaper]
+style = "gradient"
+color_stops = ["#12121C", "#1E1A36", "#3A2F78"]
+wave_enabled = false
+angle = 90
+
+[[wallpaper.ridges]]
+color = "#4A3CA0"
+color_bottom = "#241E4C"
+height = 0.6
+amplitude = 0.1
+frequency = 0.6
+phase = 0.4
+slope = 0.35
+
+[[wallpaper.ridges]]
+color = "#352B70"
+color_bottom = "#1A1632"
+height = 0.38
+amplitude = 0.09
+frequency = 0.7
+phase = 0.75
+slope = -0.25
+
+[[wallpaper.ridges]]
+color = "#262050"
+color_bottom = "#12121C"
+height = 0.18
+amplitude = 0.07
+frequency = 0.8
+phase = 0.1
+slope = 0.15
+
 [geometry]
 tab_row_height = 0
 icon_width = 26
@@ -59,8 +93,3 @@ button_radius = 8
 icon_style = "vector"
 vector_preset = "outline"
 icon_container = "chip"
-
-[[background_layers]]
-kind = "glass_shard"
-color = "#FFFFFF20"
-points = [[0.3, 0.25], [0.6, 0.1], [0.65, 0.45]]

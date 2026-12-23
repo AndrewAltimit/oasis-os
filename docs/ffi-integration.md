@@ -139,7 +139,8 @@ void oasis_destroy(OasisInstance* handle);
  * while a shader wallpaper or animated vector layer is showing, and at
  * 4 FPS otherwise (to keep the clock current). Vector animations follow
  * the accumulated delta_seconds; static background layers are baked into
- * an offscreen buffer once. A failing render stage is logged (log crate,
+ * an offscreen buffer once, and the skin's static wallpaper is generated
+ * by oasis_create. A failing render stage is logged (log crate,
  * `warn` the first time) and the other stages still draw.
  *
  * The instance clock is the sum of the deltas: a NaN, infinite or negative

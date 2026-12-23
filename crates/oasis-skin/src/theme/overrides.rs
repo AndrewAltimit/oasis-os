@@ -292,6 +292,14 @@ pub struct IconOverrides {
     /// labels over busy or bright wallpapers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_shadow_color: Option<String>,
+    /// Plate drawn behind every icon label (default: none). A translucent
+    /// color keeps labels legible over a busy wallpaper or shader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_bg_color: Option<String>,
+    /// Plate behind the selected icon's label (default: `label_bg_color`),
+    /// e.g. the solid highlight of a classic desktop selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_selected_bg_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -555,6 +563,50 @@ pub struct WallpaperConfig {
     /// Whether the wallpaper should animate (default false).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub animated: Option<bool>,
+    /// Cloud cover 0.0-1.0 painted over the base style (default 0 = none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clouds: Option<f32>,
+    /// Cloud color (default "#FFFFFF"; its alpha caps the cloud opacity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_color: Option<String>,
+    /// Rolling hills / ribbon layers (`[[wallpaper.ridges]]`), back to
+    /// front, painted over the base style and the clouds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ridges: Option<Vec<WallpaperRidge>>,
+}
+
+/// One `[[wallpaper.ridges]]` layer: everything below a smooth wavy crest,
+/// filled with a vertical gradient. Stacked, ridges make rolling hills, a
+/// mountain range or the overlapping ribbons of a modern desktop wallpaper.
+/// Lengths are fractions of the screen, so a ridge looks the same at every
+/// resolution.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize))]
+pub struct WallpaperRidge {
+    /// Hex color at the crest.
+    pub color: String,
+    /// Hex color `depth` below the crest (default: same as `color`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_bottom: Option<String>,
+    /// Mean crest height above the bottom edge, in screen heights.
+    pub height: f32,
+    /// Crest swing around `height`, in screen heights (default 0.05).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amplitude: Option<f32>,
+    /// Waves across the screen width (default 1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<f32>,
+    /// Horizontal shift of the wave, in turns (default 0.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f32>,
+    /// Rise from the left to the right edge, in screen heights (default 0;
+    /// negative falls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<f32>,
+    /// Distance over which the gradient runs, in screen heights (default:
+    /// `height`, i.e. down to the bottom edge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<f32>,
 }
 
 /// Typography scale for the widget toolkit: the font-size ladder and spacing

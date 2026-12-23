@@ -17,8 +17,6 @@
 //! The PSK never crosses the wire and a captured answer cannot be replayed.
 //! The session itself is plaintext, so use it on a trusted network.
 
-use core::sync::atomic::{AtomicU32, Ordering};
-
 use oasis_core::net::verify_auth_line;
 
 use super::wire::{recv, send_response};
@@ -35,9 +33,6 @@ const MAX_AUTH_LINE: usize = 128;
 /// Longest a peer may take to send its whole `AUTH` line, in microseconds.
 const AUTH_DEADLINE_US: i64 = 10_000_000;
 
-/// Connections answered so far; folded into every nonce.
-static NONCE_COUNTER: AtomicU32 = AtomicU32::new(0);
-
 /// Read the PSK from [`KEY_PATH`]. `None` (server stays off) when the file
 /// is missing, unreadable, or holds a key shorter than [`MIN_PSK_LEN`].
 pub(super) fn load_psk() -> Option<String> {
@@ -52,32 +47,10 @@ pub(super) fn load_psk() -> Option<String> {
 
 /// A fresh challenge nonce: 128 bits as 32 hex digits.
 ///
-/// The PSP has no OS entropy source, so this condenses the RTC wall clock,
-/// the microsecond system timer, a per-boot counter and an MT19937 draw with
-/// SHA-256. Nonces only have to be unique (so answers cannot be replayed)
-/// and hard to predict -- they are not keys.
+/// Nonces only have to be unique (so answers cannot be replayed) and hard to
+/// predict -- they are not keys. See [`crate::entropy::block`].
 fn new_nonce() -> String {
-    let count = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut tick: u64 = 0;
-    // SAFETY: `tick` is a valid out-pointer for the duration of the call.
-    unsafe { psp::sys::sceRtcGetCurrentTick(&mut tick) };
-    // SAFETY: argument-less timer read.
-    let now = unsafe { psp::sys::sceKernelGetSystemTimeWide() };
-    let mt = {
-        let mut ctx = core::mem::MaybeUninit::uninit();
-        // SAFETY: the context is initialised by Mt19937Init before the
-        // read, and both calls get a pointer to the same live context.
-        unsafe {
-            psp::sys::sceKernelUtilsMt19937Init(ctx.as_mut_ptr(), (now as u32) ^ count);
-            psp::sys::sceKernelUtilsMt19937UInt(ctx.as_mut_ptr())
-        }
-    };
-    let mut seed = [0u8; 24];
-    seed[..8].copy_from_slice(&tick.to_le_bytes());
-    seed[8..16].copy_from_slice(&now.to_le_bytes());
-    seed[16..20].copy_from_slice(&count.to_le_bytes());
-    seed[20..].copy_from_slice(&mt.to_le_bytes());
-    oasis_types::crypto::hex(&oasis_types::crypto::sha256(&seed)[..16])
+    oasis_types::crypto::hex(&crate::entropy::block()[..16])
 }
 
 /// Run the challenge-response on a fresh connection. `true` when the peer

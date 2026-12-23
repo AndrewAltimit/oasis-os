@@ -21,21 +21,24 @@
 //! - **Hygiene.** Names and values with control characters (which could
 //!   otherwise be smuggled into our `Cookie:` request header) are refused,
 //!   as is any `name=value` over [`MAX_COOKIE_SIZE`] bytes. The jar keeps
-//!   at most [`MAX_COOKIES_PER_DOMAIN`] cookies per domain and
+//!   at most [`MAX_COOKIES_PER_DOMAIN`] cookies per domain,
+//!   [`MAX_COOKIES_PER_SITE`] per registrable domain (so a site cannot
+//!   push out others' cookies by using many subdomains) and
 //!   [`MAX_COOKIES`] in total, evicting the oldest.
 //! - `Path` defaults per §5.1.4 and `Cookie:` lists longer paths first.
-//! - **`SameSite` on send.** Requests carry a [`SameSiteContext`] (the
-//!   initiating page, top-level or not, safe method or not): cross-site
-//!   subresources get no `Strict` / `Lax` cookies, cross-site top-level
-//!   navigations get `Lax` ones only with a safe method (see
-//!   [`SameSiteContext`] for the exact rule).
+//! - **`SameSite`.** Requests carry a [`SameSiteContext`] (the initiating
+//!   page, top-level or not, safe method or not): cross-site subresources
+//!   get no `Strict` / `Lax` cookies and may not set any, cross-site
+//!   top-level navigations get `Lax` ones only with a safe method (see
+//!   [`SameSiteContext`] for the exact rule). A missing or unknown
+//!   `SameSite` means `Lax`, and `SameSite=None` is refused without
+//!   `Secure` (RFC 6265bis §5.7).
 //!
 //! Not implemented: persistence (the jar lives for the browser session),
-//! `SameSite` on *store* (a cross-site response may still set `Lax` /
-//! `Strict` cookies), a missing `SameSite` defaulting to `Lax` (it is
-//! treated as `None`), schemeful same-site, and `document.cookie`
-//! integration (`js_dom/storage.rs` keeps a separate per-page map that
-//! never reaches the network).
+//! the two-minute "Lax-allowing-unsafe" grace period some browsers give
+//! cookies without `SameSite`, and `document.cookie` integration
+//! (`js_dom/storage.rs` keeps a separate per-page map that never reaches
+//! the network).
 
 use std::net::IpAddr;
 
@@ -46,6 +49,10 @@ pub const MAX_COOKIE_SIZE: usize = 4096;
 
 /// Most cookies kept for one domain (RFC 6265 §6.1 minimum is 50).
 pub const MAX_COOKIES_PER_DOMAIN: usize = 50;
+
+/// Most cookies kept for one site ([`registrable_domain`]), over all its
+/// subdomains (the limit Chrome uses).
+pub const MAX_COOKIES_PER_SITE: usize = 180;
 
 /// Most cookies kept in the whole jar (RFC 6265 §6.1 minimum is 3000).
 pub const MAX_COOKIES: usize = 3000;
@@ -151,11 +158,12 @@ pub const MULTI_LABEL_SUFFIXES: &[&str] = &[
 ];
 
 /// The `SameSite` attribute, enforced through [`SameSiteContext`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SameSite {
     /// `SameSite=Strict`.
     Strict,
-    /// `SameSite=Lax`.
+    /// `SameSite=Lax`, a missing `SameSite`, or an unknown value.
+    #[default]
     Lax,
     /// `SameSite=None`.
     None,
@@ -164,14 +172,14 @@ pub enum SameSite {
 /// Who asked for a request, for `SameSite` enforcement (RFC 6265bis
 /// §5.2 / §5.8.3, simplified).
 ///
-/// A request is *cross-site* when its URL's registrable domain (see
-/// [`registrable_domain`]; schemeless) differs from the initiator's.
-/// Cross-site requests carry only cookies without `SameSite` or with
-/// `SameSite=None` (missing is treated as `None`, the legacy
-/// behaviour), plus `SameSite=Lax` cookies on a top-level navigation
-/// with a safe method. Same-site requests and requests without an
-/// initiator (the user typed the URL) carry every matching cookie. The
-/// context applies to every redirect hop.
+/// A request is *cross-site* when its URL's scheme or registrable domain
+/// ([`is_same_site`]) differs from the initiator's. Cross-site requests
+/// carry only `SameSite=None` cookies, plus `SameSite=Lax` ones on a
+/// top-level navigation with a safe method; their responses may set
+/// `Lax` / `Strict` cookies only on a top-level navigation. Same-site
+/// requests and requests without an initiator (the user typed the URL)
+/// carry and set every matching cookie. The context applies to every
+/// redirect hop.
 #[derive(Debug, Clone, Default)]
 pub struct SameSiteContext {
     /// URL of the document that initiated the request; `None` for a
@@ -185,10 +193,22 @@ pub struct SameSiteContext {
 
 impl SameSiteContext {
     /// Context for a request from `initiator` (a URL string, as carried
-    /// by `ResourceRequest::initiator`; unparsable means none).
+    /// by `ResourceRequest::initiator`; `None` for the user). One that is
+    /// not a URL with an authority (`data:`, `about:`) is cross-site to
+    /// everything.
     pub fn new(initiator: Option<&str>, top_level: bool, method: &str) -> Self {
         Self {
-            initiator: initiator.and_then(Url::parse),
+            initiator: initiator.map(|i| {
+                Url::parse(i).unwrap_or(Url {
+                    scheme: String::new(),
+                    host: String::new(),
+                    port: None,
+                    userinfo: None,
+                    path: String::new(),
+                    query: None,
+                    fragment: None,
+                })
+            }),
             top_level,
             safe_method: matches!(method, "GET" | "HEAD"),
         }
@@ -196,17 +216,24 @@ impl SameSiteContext {
 
     /// Whether `cookie` may be sent on a request to `url` in this context.
     pub fn allows(&self, cookie: &Cookie, url: &Url) -> bool {
-        let Some(initiator) = self.initiator.as_ref() else {
-            return true;
-        };
-        if is_same_site(initiator, url) {
-            return true;
-        }
         match cookie.same_site {
-            Some(SameSite::Strict) => false,
-            Some(SameSite::Lax) => self.top_level && self.safe_method,
-            Some(SameSite::None) | None => true,
+            SameSite::None => true,
+            SameSite::Lax => (self.top_level && self.safe_method) || self.is_same_site(url),
+            SameSite::Strict => self.is_same_site(url),
         }
+    }
+
+    /// Whether a response from `url` may store `cookie` in this context
+    /// (RFC 6265bis §5.7: a cross-site subresource cannot plant `Lax` /
+    /// `Strict` cookies, any top-level navigation can).
+    fn allows_store(&self, cookie: &Cookie, url: &Url) -> bool {
+        cookie.same_site == SameSite::None || self.top_level || self.is_same_site(url)
+    }
+
+    fn is_same_site(&self, url: &Url) -> bool {
+        self.initiator
+            .as_ref()
+            .is_none_or(|from| is_same_site(from, url))
     }
 }
 
@@ -231,10 +258,12 @@ pub fn registrable_domain(host: &str) -> &str {
     host
 }
 
-/// Whether `a` and `b` are same-site (equal registrable domains).
+/// Whether `a` and `b` are same-site: equal scheme and registrable
+/// domain ("schemeful same-site": an active network attacker controls
+/// `http://bank.test`, so it is not the same site as `https://bank.test`).
 pub fn is_same_site(a: &Url, b: &Url) -> bool {
     let (ha, hb) = (a.host.to_ascii_lowercase(), b.host.to_ascii_lowercase());
-    registrable_domain(&ha) == registrable_domain(&hb)
+    a.scheme == b.scheme && registrable_domain(&ha) == registrable_domain(&hb)
 }
 
 /// A single HTTP cookie.
@@ -257,8 +286,10 @@ pub struct Cookie {
     pub http_only: bool,
     /// Absolute expiry as Unix seconds; `None` for a session cookie.
     pub expires_at: Option<u64>,
-    /// Parsed `SameSite` attribute.
-    pub same_site: Option<SameSite>,
+    /// The `SameSite` attribute ([`SameSite::Lax`] when absent).
+    pub same_site: SameSite,
+    /// [`registrable_domain`] of `domain`, for the per-site cap.
+    site: String,
     /// Insertion order, for eviction and `Cookie:` ordering.
     seq: u64,
 }
@@ -318,6 +349,17 @@ impl CookieJar {
         self.set_cookies_at(url, headers, now_secs());
     }
 
+    /// [`set_cookies`](Self::set_cookies) with `SameSite` enforced for
+    /// the response to a request made in `ctx`.
+    pub fn set_cookies_in(
+        &mut self,
+        url: &Url,
+        headers: &[(String, String)],
+        ctx: &SameSiteContext,
+    ) {
+        self.set_cookies_filtered(url, headers, now_secs(), |c| ctx.allows_store(c, url));
+    }
+
     /// Build a `Cookie` header value for the given URL.
     ///
     /// Returns `None` when no cookies match.
@@ -332,9 +374,20 @@ impl CookieJar {
     }
 
     fn set_cookies_at(&mut self, url: &Url, headers: &[(String, String)], now: u64) {
+        self.set_cookies_filtered(url, headers, now, |_| true);
+    }
+
+    fn set_cookies_filtered(
+        &mut self,
+        url: &Url,
+        headers: &[(String, String)],
+        now: u64,
+        allow: impl Fn(&Cookie) -> bool,
+    ) {
         for (name, value) in headers {
             if name.eq_ignore_ascii_case("set-cookie")
                 && let Some(cookie) = parse_set_cookie(value, url, now)
+                && allow(&cookie)
             {
                 self.insert(cookie, url.scheme == "https", now);
             }
@@ -408,12 +461,16 @@ impl CookieJar {
 
         cookie.seq = self.next_seq;
         self.next_seq += 1;
-        let domain = cookie.domain.clone();
+        let (domain, site) = (cookie.domain.clone(), cookie.site.clone());
         self.cookies.push(cookie);
 
-        // Caps: evict the oldest cookie of the domain, then overall.
+        // Caps: evict the oldest cookie of the domain, then of the site,
+        // then overall.
         if self.cookies.iter().filter(|c| c.domain == domain).count() > MAX_COOKIES_PER_DOMAIN {
             self.evict_oldest(|c| c.domain == domain);
+        }
+        if self.cookies.iter().filter(|c| c.site == site).count() > MAX_COOKIES_PER_SITE {
+            self.evict_oldest(|c| c.site == site);
         }
         if self.cookies.len() > MAX_COOKIES {
             self.evict_oldest(|_| true);
@@ -445,8 +502,8 @@ impl CookieHook for CookieJar {
 }
 
 /// A [`CookieJar`] seen through one request's [`SameSiteContext`]: the
-/// hook to hand the HTTP client so every hop's `Cookie:` header honours
-/// `SameSite`.
+/// hook to hand the HTTP client so every hop's `Cookie:` and `Set-Cookie`
+/// headers honour `SameSite`.
 pub struct ScopedJar<'a> {
     /// The jar read and written.
     pub jar: &'a mut CookieJar,
@@ -460,7 +517,7 @@ impl CookieHook for ScopedJar<'_> {
     }
 
     fn store(&mut self, url: &Url, headers: &[(String, String)]) {
-        self.jar.set_cookies(url, headers);
+        self.jar.set_cookies_in(url, headers, &self.ctx);
     }
 }
 
@@ -548,7 +605,7 @@ fn parse_set_cookie(header: &str, url: &Url, now: u64) -> Option<Cookie> {
     let mut http_only = false;
     let mut max_age: Option<i64> = None;
     let mut expires: Option<i64> = None;
-    let mut same_site = None;
+    let mut same_site = SameSite::default();
 
     for part in parts {
         let part = part.trim();
@@ -581,10 +638,9 @@ fn parse_set_cookie(header: &str, url: &Url, now: u64) -> Option<Cookie> {
             "httponly" => http_only = true,
             "samesite" => {
                 same_site = match attr_val.to_ascii_lowercase().as_str() {
-                    "strict" => Some(SameSite::Strict),
-                    "lax" => Some(SameSite::Lax),
-                    "none" => Some(SameSite::None),
-                    _ => same_site,
+                    "strict" => SameSite::Strict,
+                    "none" => SameSite::None,
+                    _ => SameSite::Lax,
                 };
             },
             _ => {},
@@ -631,6 +687,11 @@ fn parse_set_cookie(header: &str, url: &Url, now: u64) -> Option<Cookie> {
         return None;
     }
 
+    // `SameSite=None` needs `Secure` (RFC 6265bis §5.7 step 19).
+    if same_site == SameSite::None && !secure {
+        return None;
+    }
+
     let path = path.unwrap_or_else(|| default_path(url));
 
     // Cookie name prefixes (RFC 6265bis §4.1.3).
@@ -642,6 +703,7 @@ fn parse_set_cookie(header: &str, url: &Url, now: u64) -> Option<Cookie> {
         return None;
     }
 
+    let site = registrable_domain(&domain).to_string();
     Some(Cookie {
         name: name.to_string(),
         value: value.to_string(),
@@ -652,6 +714,7 @@ fn parse_set_cookie(header: &str, url: &Url, now: u64) -> Option<Cookie> {
         http_only,
         expires_at,
         same_site,
+        site,
         seq: 0,
     })
 }
@@ -904,7 +967,7 @@ mod tests {
         assert!(cookie.secure);
         assert!(cookie.http_only);
         assert_eq!(cookie.expires_at, Some(NOW + 3600));
-        assert_eq!(cookie.same_site, Some(SameSite::Lax));
+        assert_eq!(cookie.same_site, SameSite::Lax);
     }
 
     #[test]
@@ -1006,15 +1069,75 @@ mod tests {
         // User-initiated and same-site (other subdomain) requests: all.
         assert_eq!(send(None, false, "GET"), all);
         assert_eq!(send(Some("https://www.example.com/"), false, "POST"), all);
-        // Cross-site subresource: unrestricted cookies only.
-        let loose = Some("n=1; d=1".to_string());
+        // Another scheme is another site.
+        let loose = Some("n=1".to_string());
+        assert_eq!(send(Some("http://www.example.com/"), false, "GET"), loose);
+        // Cross-site subresource: `SameSite=None` only (`d` has no
+        // `SameSite`, so it is Lax).
         assert_eq!(send(Some("https://evil.test/"), false, "GET"), loose);
+        assert_eq!(send(Some("data:text/html,x"), false, "GET"), loose);
         // Cross-site top-level GET adds Lax; POST does not.
         assert_eq!(
             send(Some("https://evil.test/"), true, "GET"),
             Some("l=1; n=1; d=1".to_string())
         );
         assert_eq!(send(Some("https://evil.test/"), true, "POST"), loose);
+    }
+
+    #[test]
+    fn same_site_defaults_to_lax_and_none_needs_secure() {
+        let u = url("https://example.com/");
+        let same_site = |v: &str| parse_set_cookie(v, &u, NOW).map(|c| c.same_site);
+        assert_eq!(same_site("a=1"), Some(SameSite::Lax));
+        assert_eq!(same_site("a=1; SameSite=bogus"), Some(SameSite::Lax));
+        assert_eq!(same_site("a=1; samesite=STRICT"), Some(SameSite::Strict));
+        assert_eq!(
+            same_site("a=1; SameSite=None; Secure"),
+            Some(SameSite::None)
+        );
+        assert_eq!(same_site("a=1; SameSite=None"), None);
+    }
+
+    #[test]
+    fn cross_site_subresources_cannot_plant_same_site_cookies() {
+        let u = url("https://tracker.test/");
+        let headers: Vec<(String, String)> = [
+            "s=1; SameSite=Strict",
+            "l=1; SameSite=Lax",
+            "d=1",
+            "n=1; SameSite=None; Secure",
+        ]
+        .iter()
+        .flat_map(|c| sc(c))
+        .collect();
+        let stored = |initiator: Option<&str>, top: bool, method: &str| {
+            let mut jar = CookieJar::new();
+            jar.set_cookies_in(&u, &headers, &SameSiteContext::new(initiator, top, method));
+            jar.cookie_header(&u).unwrap_or_default()
+        };
+        assert_eq!(stored(Some("https://news.test/"), false, "GET"), "n=1");
+        let all = "s=1; l=1; d=1; n=1";
+        // Same-site subresources and any top-level navigation may.
+        assert_eq!(stored(Some("https://www.tracker.test/"), false, "GET"), all);
+        assert_eq!(stored(Some("https://news.test/"), true, "POST"), all);
+        assert_eq!(stored(None, false, "GET"), all);
+    }
+
+    #[test]
+    fn one_site_cannot_evict_others_through_subdomains() {
+        let bank = url("http://bank.test/");
+        let mut jar = jar_with("http://bank.test/", &["sid=1"]);
+        for d in 0..(MAX_COOKIES / 40) {
+            let u = url(&format!("http://s{d}.evil.test/"));
+            for i in 0..50 {
+                jar.set_cookies_at(&u, &sc(&format!("c{i}=v")), NOW);
+            }
+        }
+        assert_eq!(jar.len(), MAX_COOKIES_PER_SITE + 1);
+        assert_eq!(jar.cookie_header_at(&bank, NOW), Some("sid=1".into()));
+        // The site keeps its own newest cookies.
+        let last = url(&format!("http://s{}.evil.test/", MAX_COOKIES / 40 - 1));
+        assert!(jar.cookie_header_at(&last, NOW).is_some());
     }
 
     #[test]

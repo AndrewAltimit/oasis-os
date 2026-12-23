@@ -34,7 +34,7 @@ impl BrowserWidget {
         let options = html::tree_builder::ParseOptions {
             scripting: cfg!(feature = "javascript"),
         };
-        let doc = if let Some(old_doc) = self.document.take() {
+        let mut doc = if let Some(old_doc) = self.document.take() {
             html::tree_builder::TreeBuilder::parse_reuse(source, options, old_doc)
         } else {
             html::tree_builder::TreeBuilder::parse_with(source, options)
@@ -43,6 +43,13 @@ impl BrowserWidget {
         // The cascade below reads `hover_node`, so clear the previous
         // page's node references before it runs.
         self.clear_node_references();
+
+        // 1a. The page's CSP, now that its <meta> policies are known.
+        self.csp = PageCsp::new(self.page_csp.clone(), &doc);
+        if self.csp.full().is_some() {
+            let csp = &self.csp;
+            page_csp::refuse_style_attributes(&mut doc, |doc, id| csp.at(doc, id));
+        }
 
         // 1b. Execute inline <script> blocks (if JS enabled).
         #[cfg(feature = "javascript")]
@@ -63,8 +70,8 @@ impl BrowserWidget {
             pointer: "fine",
         };
         let (author_sheets, author_sheet_positions) =
-            Self::collect_style_sheets(&doc, media_viewport, self.page_csp.as_ref());
-        let inline_styles = Self::collect_parser_inline_styles(&doc, self.page_csp.as_ref());
+            Self::collect_style_sheets(&doc, media_viewport, &self.csp);
+        let inline_styles = Self::collect_inline_styles(&doc);
         self.diag(&format!(
             "[BR] collect stylesheets done: {} sheets, {} inline",
             author_sheets.len(),
@@ -79,7 +86,7 @@ impl BrowserWidget {
         //     bullets without this pass — the site ships essentially no
         //     inline CSS.
         let (linked_urls, linked_positions) =
-            Self::collect_linked_stylesheet_urls(&doc, url, self.page_csp.as_ref());
+            Self::collect_linked_stylesheet_urls(&doc, url, &self.csp);
         self.external_stylesheets = vec![None; linked_urls.len()];
         self.external_stylesheet_sources = vec![None; linked_urls.len()];
         self.styled_viewport = (self.window_w, self.window_h);
@@ -229,6 +236,7 @@ impl BrowserWidget {
         self.styles = styles;
         self.href_map = href_map;
         self.layout_root = Some(layout_root);
+        self.image_assign_pending = true;
         self.link_map.clear();
 
         // 7b. Rebuild form state from the fresh DOM. Without this
@@ -257,8 +265,10 @@ impl BrowserWidget {
         self.display_list_stale = true;
 
         // 8. Update navigation (skip if restoring from history).
+        let initiator = self.load_initiator.take();
         if !self.skip_nav_push {
             self.nav.navigate(url, &title);
+            self.nav.set_initiator(initiator);
         }
         self.skip_nav_push = false;
 
@@ -283,8 +293,15 @@ impl BrowserWidget {
         // Drop any previously retained engine before loading a new page.
         self.js_engine = None;
         self.js_doc = None;
-        let (scripts, deferred) = Self::collect_scripts(&doc, self.page_csp.as_ref());
-        self.deferred_scripts = deferred;
+        let (scripts, deferred) = Self::collect_scripts(&doc, &self.csp);
+        // Deferred scripts run after parsing: under the full policy.
+        self.deferred_scripts = deferred.into_iter().map(|(_, text)| text).collect();
+        // Each script runs under the policies of the metas before it.
+        let scripts: Vec<(Option<CspPolicy>, String)> = scripts
+            .into_iter()
+            .map(|(id, text)| (self.csp.at(&doc, id).cloned(), text))
+            .collect();
+        let live_csp = js_dom::SharedCsp::default();
         let shared: js_dom::SharedDoc = std::rc::Rc::new(std::cell::RefCell::new(doc));
         match oasis_js::JsEngine::new(self.config.js_memory_limit_bytes) {
             Ok(mut engine) => {
@@ -304,7 +321,7 @@ impl BrowserWidget {
                         url,
                         &nav,
                         &js_sty,
-                        self.page_csp.as_ref(),
+                        &live_csp,
                         self.tls.clone(),
                         Some(&ls),
                         Some(&dirty),
@@ -326,10 +343,18 @@ impl BrowserWidget {
                         log::warn!("Canvas bindings install failed: {}", e.message);
                     }
                 }
-                if !scripts.is_empty() {
-                    let script_refs: Vec<&str> = scripts.iter().map(String::as_str).collect();
-                    engine.eval_all(&script_refs);
+                let enforce = |policy: Option<CspPolicy>| {
+                    let allows_eval = policy.as_ref().is_none_or(CspPolicy::allows_eval);
+                    if !allows_eval && let Err(e) = engine.disable_string_compilation() {
+                        log::error!("cannot enforce CSP on eval: {}", e.message);
+                    }
+                    live_csp.replace(policy);
+                };
+                for (policy, script) in scripts {
+                    enforce(policy);
+                    let _ = engine.eval(&script);
                 }
+                enforce(self.csp.full().cloned());
                 // Install site-compat shims (togglecomment, etc.)
                 // before wiring inline handlers, so onclick bodies
                 // that reference them find defined globals. User
@@ -340,11 +365,12 @@ impl BrowserWidget {
                 // after scripts so Element class is available. CSP
                 // `script-src-attr` judges each handler's own text.
                 {
-                    let csp = self.page_csp.as_ref();
-                    let allowed = |body: &str| {
-                        csp.is_none_or(|p| p.allows_inline(InlineKind::ScriptAttribute, None, body))
-                    };
                     let doc_borrow = shared.borrow();
+                    let allowed = |id: NodeId, body: &str| {
+                        self.csp.at(&doc_borrow, id).is_none_or(|p| {
+                            p.allows_inline(InlineKind::ScriptAttribute, None, body)
+                        })
+                    };
                     js_dom::register_inline_handlers(&engine, &doc_borrow, &allowed);
                 }
                 // readystatechange -> DOMContentLoaded -> window load.

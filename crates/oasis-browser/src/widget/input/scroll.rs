@@ -15,8 +15,7 @@ impl BrowserWidget {
         // scroll. (`hover_node` is only tracked for links, so it can't
         // stand in for the pointer position over ordinary content.)
         let (x, y) = self.last_cursor?;
-        let (lx, ly) = self.screen_to_layout(x, y);
-        let mut cur = layout.hit_test(lx, ly);
+        let mut cur = self.node_at(x, y);
         while let Some(nid) = cur {
             let is_scroller = matches!(
                 self.styles.get(nid),

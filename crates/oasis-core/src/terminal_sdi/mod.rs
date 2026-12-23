@@ -13,6 +13,8 @@ use crate::active_theme::ActiveTheme;
 use crate::backend::Color;
 use crate::backend::TextureId;
 use crate::sdi::SdiRegistry;
+use crate::term_wrap;
+use oasis_types::bitmap_font::glyph_advance_scaled;
 
 /// Maximum lines retained in the scrollback buffer.
 pub const MAX_OUTPUT_LINES: usize = 2000;
@@ -84,6 +86,30 @@ pub fn visible_output_lines(at: &ActiveTheme) -> usize {
     let line_h = at.terminal_line_height as i32;
     let lines = output_area / line_h.max(1);
     (lines.max(1) as usize).min(200)
+}
+
+/// Pixel width scrollback text wraps at (inside the padding and scrollbar).
+fn output_text_width(at: &ActiveTheme) -> u32 {
+    at.screen_w.saturating_sub(16 + at.scrollbar.width)
+}
+
+/// The largest useful scroll offset of the fullscreen terminal: the one
+/// that shows the oldest line at the top (long lines wrap).
+pub fn max_scroll_offset(output_lines: &[String], at: &ActiveTheme) -> usize {
+    let advance = |c| glyph_advance_scaled(c, at.font_body);
+    let rows = visible_output_lines(at);
+    term_wrap::max_offset(output_lines, rows, output_text_width(at), &advance)
+}
+
+/// The part of the prompt line to show in `width` pixels: `line` from the
+/// byte returned, the first at which the cursor (at byte `cursor`) fits.
+fn prompt_start(line: &str, cursor: usize, width: u32, font: u16) -> usize {
+    let room = width.saturating_sub(glyph_advance_scaled('_', font));
+    line[..cursor]
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|&i| crate::backend::bitmap_measure_text(&line[i..cursor], font) <= room)
+        .unwrap_or(cursor)
 }
 
 /// Legacy constant for callers that don't have access to an `ActiveTheme`.
@@ -235,7 +261,8 @@ pub fn setup_terminal_objects_with_cursor(
         obj.visible = true;
     }
 
-    // Show visible lines from the scrollback buffer, offset by scroll.
+    // Show visible lines from the scrollback buffer, offset by scroll and
+    // wrapped to the terminal's width.
     //
     // Lines containing SGR escape sequences (see [`crate::ansi`]) are
     // split into colored runs: the first run reuses the `term_line_{i}`
@@ -248,8 +275,10 @@ pub fn setup_terminal_objects_with_cursor(
     // backends that render with a different font (skin TTF fonts, PSP
     // system font) colored runs may drift by a few pixels; plain lines
     // are unaffected.
-    let end = output_lines.len().saturating_sub(scroll_offset);
-    let start = end.saturating_sub(visible_lines);
+    let advance = |c| glyph_advance_scaled(c, at.font_body);
+    let text_w = output_text_width(at);
+    let view =
+        term_wrap::visible_rows(output_lines, scroll_offset, visible_lines, text_w, &advance);
     let output_color = colors.output;
     // Name buffers reused across the loop: this runs every frame, so a
     // format! per line (plus one per colored run) is real churn.
@@ -271,7 +300,7 @@ pub fn setup_terminal_objects_with_cursor(
             obj.h = 0;
         }
 
-        let raw = output_lines.get(start + i);
+        let raw = view.get(i).map(|row| row.text.as_ref());
         let mut extra_runs = 0usize;
         match raw {
             Some(line) if crate::ansi::has_sgr(line) => {
@@ -373,28 +402,33 @@ pub fn setup_terminal_objects_with_cursor(
     }
     // Byte offset of the cursor, or `None` when it sits at end of line.
     let mid_line = input_buf.char_indices().nth(cursor_col);
+    // A command longer than the line scrolls to keep the cursor in view.
+    let line = format!("{cwd}> {input_buf}");
+    let input_at = line.len() - input_buf.len();
+    let cursor = input_at + mid_line.map_or(input_buf.len(), |(byte, _)| byte);
+    let from = prompt_start(&line, cursor, text_w, at.font_body);
     if let Ok(obj) = sdi.get_mut("term_prompt") {
         // Rebuild the prompt in the object's own String to reuse its
         // capacity instead of allocating a fresh one every frame.
         let text = obj.text.get_or_insert_default();
         text.clear();
-        if mid_line.is_some() {
-            let _ = write!(text, "{cwd}> {input_buf}");
-        } else {
-            let cursor_char = if cursor_visible { '_' } else { ' ' };
-            let _ = write!(text, "{cwd}> {input_buf}{cursor_char}");
+        text.push_str(&line[from..]);
+        if mid_line.is_none() {
+            text.push(if cursor_visible { '_' } else { ' ' });
+        }
+        // Cut what still runs past the right edge.
+        while crate::backend::bitmap_measure_text(text, at.font_body) > bg_w {
+            text.pop();
         }
         obj.visible = true;
     }
 
     // Mid-line cursor: an underline below the character at the cursor.
     match mid_line {
-        Some((byte, ch)) => {
+        Some((_, ch)) => {
             let fs = at.font_body;
-            let prefix_w = crate::backend::bitmap_measure_text(cwd, fs)
-                + crate::backend::bitmap_measure_text("> ", fs)
-                + crate::backend::bitmap_measure_text(&input_buf[..byte], fs);
-            let glyph_w = oasis_types::bitmap_font::glyph_advance_scaled(ch, fs).max(2);
+            let prefix_w = crate::backend::bitmap_measure_text(&line[from..cursor], fs);
+            let glyph_w = glyph_advance_scaled(ch, fs).max(2);
             if !sdi.contains("term_cursor") {
                 sdi.create("term_cursor");
             }

@@ -192,6 +192,8 @@ pub struct ResponseTracker {
     framing: Option<BodyFraming>,
     /// Offset (within the body) of the next unparsed chunk-size line.
     chunk_cursor: usize,
+    /// The response head allows another request on the connection.
+    persistent: bool,
 }
 
 impl ResponseTracker {
@@ -214,6 +216,26 @@ impl ResponseTracker {
         self.body_start
     }
 
+    /// Whether the connection may carry another request, given that
+    /// [`poll`](Self::poll) reported a message of `end` bytes in `buf`
+    /// (untruncated). False when the head says so
+    /// (`allows_reuse`), when bytes follow the message (an unsolicited
+    /// response the next request would mistake for its own), and when
+    /// the chunked framing was malformed.
+    pub fn reusable(&self, buf: &[u8], end: usize) -> bool {
+        let clean_end = match (self.framing, self.body_start) {
+            (Some(BodyFraming::Length(_)), _) => true,
+            // `scan_chunked` leaves the cursor on the last chunk-size
+            // line it accepted: the zero-size one, unless it gave up.
+            (Some(BodyFraming::Chunked), Some(bs)) => buf
+                .get(bs + self.chunk_cursor..)
+                .and_then(chunk_size)
+                .is_some_and(|(size, _)| size == 0),
+            _ => false,
+        };
+        self.persistent && clean_end && buf.len() == end
+    }
+
     /// Inspect `buf` (everything received so far). Returns the complete
     /// message length once it has fully arrived, `Ok(None)` while more
     /// data is needed (including bodies delimited by connection close),
@@ -227,11 +249,14 @@ impl ResponseTracker {
             let method = if self.head_request { "HEAD" } else { "GET" };
             // A malformed status line is reported by `parse_response`;
             // here it just means "read until close".
-            self.framing = Some(
-                parse_header_block(&buf[self.head_start..end])
-                    .map(|(status, h)| response_framing(method, status, &h))
-                    .unwrap_or(BodyFraming::UntilClose),
-            );
+            let head = &buf[self.head_start..end];
+            self.framing = Some(match parse_header_block(head) {
+                Ok((status, headers)) => {
+                    self.persistent = allows_reuse(head, status, &headers);
+                    response_framing(method, status, &headers)
+                },
+                Err(_) => BodyFraming::UntilClose,
+            });
         }
         let (Some(bs), Some(framing)) = (self.body_start, self.framing) else {
             return Ok(None);
@@ -245,8 +270,48 @@ impl ResponseTracker {
     }
 }
 
+/// Whether a response head permits reusing the connection (RFC 9112
+/// §9.3): HTTP/1.1 without `Connection: close`, or an older version with
+/// `Connection: keep-alive`. A switched protocol (`101`) never does, nor
+/// does a head with conflicting body lengths (`Transfer-Encoding` plus
+/// `Content-Length`, or differing `Content-Length`s; §6.3): where its
+/// body ends is then a guess, and a wrong one would attribute leftover
+/// bytes to the next request.
+fn allows_reuse(head: &[u8], status: u16, headers: &[(String, String)]) -> bool {
+    let has_option = |option: &str| {
+        headers
+            .iter()
+            .filter(|(k, _)| k == "connection")
+            .flat_map(|(_, v)| v.split(','))
+            .any(|o| o.trim().eq_ignore_ascii_case(option))
+    };
+    let persistent = if head.starts_with(b"HTTP/1.1 ") {
+        !has_option("close")
+    } else {
+        head.starts_with(b"HTTP/1.0 ") && has_option("keep-alive") && !has_option("close")
+    };
+    let mut lengths = headers.iter().filter(|(k, _)| k == "content-length");
+    let first = lengths.next();
+    let ambiguous = first.is_some()
+        && (find_header(headers, "transfer-encoding").is_some()
+            || lengths.any(|l| Some(l) != first));
+    persistent && !ambiguous && status != 101
+}
+
 fn header_limit_error() -> OasisError {
     OasisError::Backend("HTTP headers exceed 16 KB limit".into())
+}
+
+/// The size on the chunk-size line `data` starts with, and the line's
+/// length without its CRLF. `None` when the line is incomplete or not a
+/// size.
+fn chunk_size(data: &[u8]) -> Option<(usize, usize)> {
+    let line_len = find_subsequence(data, b"\r\n")?;
+    let line = std::str::from_utf8(&data[..line_len]).ok()?;
+    let digits = line.split(';').next().unwrap_or("").trim();
+    usize::from_str_radix(digits, 16)
+        .ok()
+        .map(|size| (size, line_len))
 }
 
 /// Incrementally scan a chunked transfer-encoded body.
@@ -265,15 +330,11 @@ fn header_limit_error() -> OasisError {
 pub fn scan_chunked(data: &[u8], cursor: &mut usize) -> Option<usize> {
     loop {
         let rest = data.get(*cursor..)?;
-        let Some(line_len) = find_subsequence(rest, b"\r\n") else {
+        let Some((size, line_len)) = chunk_size(rest) else {
             // A chunk-size line is a few hex digits plus optional
             // extensions; anything this long without CRLF is garbage.
-            return (rest.len() > 1024).then_some(data.len());
-        };
-        let size_str = std::str::from_utf8(&rest[..line_len]).unwrap_or("");
-        let size_str = size_str.split(';').next().unwrap_or("").trim();
-        let Ok(size) = usize::from_str_radix(size_str, 16) else {
-            return Some(data.len());
+            let complete = find_subsequence(rest, b"\r\n").is_some();
+            return (complete || rest.len() > 1024).then_some(data.len());
         };
         let data_start = *cursor + line_len + 2;
         if size == 0 {
@@ -462,13 +523,14 @@ pub fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 // Redirect-hop header policy
 // -------------------------------------------------------------------
 
-/// Where a request hop stands relative to the originally requested URL.
+/// Where a request hop stands in its redirect chain.
 #[derive(Debug, Clone, Copy)]
 pub struct Hop<'a> {
-    /// The URL the caller asked for.
-    pub original: &'a Url,
     /// The URL this hop is sent to.
     pub current: &'a Url,
+    /// Some redirect up to this hop crossed an origin. Sticky: it stays
+    /// set when a later redirect returns to the original origin.
+    pub crossed_origin: bool,
     /// `0` for the initial request, `n` after `n` followed redirects.
     pub index: usize,
     /// The method was rewritten (POST → GET) by a redirect, so the body
@@ -482,8 +544,10 @@ pub struct Hop<'a> {
 /// - Conditional headers (`If-None-Match`, `If-Modified-Since`, ...) are
 ///   cache validators for the *original* URL and are sent on hop 0 only.
 /// - Credentials (`Cookie`, `Authorization`, `Proxy-Authorization`) are
-///   dropped as soon as a hop leaves the original origin. Cookies for the
-///   hop itself come from the client's [`super::cookies::CookieHook`].
+///   dropped as soon as a redirect crosses an origin and stay dropped
+///   (Fetch, "HTTP-redirect fetch"): on A -> B -> A the last URL was
+///   chosen by B, which must not get to aim A's credentials. Cookies for
+///   the hop itself come from the client's [`super::cookies::CookieHook`].
 /// - `Referer` follows `strict-origin-when-cross-origin` against the hop
 ///   URL: the full (already query-stripped) referrer same-origin, only
 ///   its origin cross-origin, and nothing on an `https:` → `http:`
@@ -492,7 +556,6 @@ pub struct Hop<'a> {
 ///   headers (`Content-Type`, `Content-Encoding`, `Content-Language`,
 ///   `Content-Location`) go with the body.
 pub fn hop_headers(extra: &[(&str, &str)], hop: Hop<'_>) -> Vec<(String, String)> {
-    let cross_origin = !hop.current.same_origin(hop.original);
     let mut out = Vec::with_capacity(extra.len());
     for &(name, value) in extra {
         let lower = name.to_ascii_lowercase();
@@ -502,7 +565,7 @@ pub fn hop_headers(extra: &[(&str, &str)], hop: Hop<'_>) -> Vec<(String, String)
             | "if-match"
             | "if-unmodified-since"
             | "if-range" => hop.index == 0,
-            "cookie" | "authorization" | "proxy-authorization" => !cross_origin,
+            "cookie" | "authorization" | "proxy-authorization" => !hop.crossed_origin,
             "content-type" | "content-encoding" | "content-language" | "content-location" => {
                 !hop.method_changed
             },
@@ -712,8 +775,8 @@ mod tests {
             ("Referer", "http://a.test/page"),
         ];
         let hop = Hop {
-            original: &u,
             current: &u,
+            crossed_origin: false,
             index: 0,
             method_changed: false,
         };
@@ -727,7 +790,6 @@ mod tests {
 
     #[test]
     fn cross_origin_hop_strips_credentials_and_validators() {
-        let orig = url("https://bank.test/login");
         let next = url("https://evil.test/");
         let extra = [
             ("Cookie", "sid=1"),
@@ -738,8 +800,8 @@ mod tests {
             ("Content-Type", "application/json"),
         ];
         let hop = Hop {
-            original: &orig,
             current: &next,
+            crossed_origin: true,
             index: 1,
             method_changed: true,
         };
@@ -768,16 +830,81 @@ mod tests {
 
     #[test]
     fn same_origin_redirect_keeps_cookie_but_drops_validators() {
-        let orig = url("http://a.test/old");
         let next = url("http://A.test:80/new");
         let extra = [("Cookie", "a=1"), ("If-None-Match", "\"e\"")];
         let hop = Hop {
-            original: &orig,
             current: &next,
+            crossed_origin: false,
             index: 1,
             method_changed: false,
         };
         let out = hop_headers(&extra, hop);
         assert_eq!(out, vec![("Cookie".to_string(), "a=1".to_string())]);
+    }
+
+    /// Regression: on A -> B -> A the credentials dropped for B came back.
+    #[test]
+    fn returning_to_the_original_origin_does_not_restore_credentials() {
+        let extra = [("Authorization", "Basic x"), ("Accept-Language", "en")];
+        let hop = Hop {
+            current: &url("https://a.test/chosen-by-b"),
+            crossed_origin: true,
+            index: 2,
+            method_changed: false,
+        };
+        let out = hop_headers(&extra, hop);
+        assert_eq!(out, [("Accept-Language".to_string(), "en".to_string())]);
+    }
+
+    /// Whether the connection that delivered `raw` (to a GET) is reusable.
+    fn reusable(raw: &[u8]) -> bool {
+        let mut t = ResponseTracker::new();
+        match t.poll(raw).unwrap() {
+            Some(end) => t.reusable(raw, end),
+            None => false,
+        }
+    }
+
+    #[test]
+    fn connection_reuse_follows_version_and_connection_header() {
+        assert!(reusable(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+        assert!(reusable(b"HTTP/1.1 204 No Content\r\n\r\n"));
+        assert!(!reusable(
+            b"HTTP/1.1 200 OK\r\nConnection: x-hop, Close\r\nContent-Length: 0\r\n\r\n"
+        ));
+        assert!(!reusable(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n"));
+        assert!(reusable(
+            b"HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"
+        ));
+        // Interim responses do not decide; the final head does.
+        assert!(!reusable(
+            b"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\nConnection: close\r\n\
+              Content-Length: 0\r\n\r\n"
+        ));
+    }
+
+    #[test]
+    fn connections_with_doubtful_framing_are_not_reused() {
+        // Bytes after the message: an unsolicited second response.
+        assert!(!reusable(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\n"
+        ));
+        // A `204` with a body it must not have.
+        assert!(!reusable(b"HTTP/1.1 204 No Content\r\n\r\nhi"));
+        assert!(!reusable(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 9\r\n\r\nok"
+        ));
+        assert!(!reusable(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n\
+              0\r\n\r\n"
+        ));
+        let chunked = |body: &str| {
+            let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+            reusable(format!("{head}{body}").as_bytes())
+        };
+        assert!(chunked("2\r\nok\r\n0\r\n\r\n"));
+        assert!(chunked("2\r\nok\r\n0\r\nX-Trailer: 1\r\n\r\n"));
+        // Malformed chunk size: the scan gives up, the end is unknown.
+        assert!(!chunked("2\r\nok\r\nzz\r\n"));
     }
 }

@@ -171,6 +171,7 @@ fn link(node: usize, href: &str, y: f32) -> LinkRegion {
         rect: Rect::new(10.0, y, 80.0, 16.0),
         href: href.to_string(),
         node,
+        sticky: None,
     }
 }
 

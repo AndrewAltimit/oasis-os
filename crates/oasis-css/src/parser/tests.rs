@@ -183,10 +183,9 @@ fn shorthand_border() {
 #[test]
 fn shorthand_background_color() {
     let decls = first_decls("div { background: #fff; }");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "background-color");
+    assert_eq!(decls[1].property, "background-color");
     assert_eq!(
-        decls[0].value,
+        decls[1].value,
         CssValue::Color(CssColor::new(255, 255, 255, 255))
     );
 }
@@ -793,8 +792,9 @@ fn shorthand_property() {
 #[test]
 fn color_hex_values() {
     let sheet = parse("p { color: #fff; background: #aabbcc; border-color: #12345678; }");
-    // border-color is expanded into 4 longhand properties.
-    assert_eq!(sheet.rules[0].declarations.len(), 6);
+    // border-color is expanded into 4 longhand properties, background
+    // into a reset and the colour.
+    assert_eq!(sheet.rules[0].declarations.len(), 7);
 }
 
 #[test]
@@ -2015,5 +2015,22 @@ mod field_sizing_tests {
         let decls = first_decls(r#"body { font-family: "Open Sans", Helvetica, sans-serif; }"#);
         let ff_decl = decls.iter().find(|d| d.property == "font-family");
         assert!(ff_decl.is_some(), "font-family should be in declarations");
+    }
+}
+
+/// The generic value parser keeps only the name of an unknown function,
+/// so `transform: rotate(20deg)` used to reach the cascade as `rotate()`.
+#[test]
+fn function_lists_keep_their_arguments() {
+    for (property, value) in [
+        ("transform", "translate(-50%,calc(1px + 2em)) rotate(20deg)"),
+        ("filter", "blur(2px) invert(1)"),
+        ("-webkit-backdrop-filter", "blur(2px)"),
+        ("clip-path", "circle(50% at 10px 20px)"),
+    ] {
+        let sheet = Stylesheet::parse(&format!("a {{ {property}: {value} !important }}"));
+        let decl = &sheet.rules[0].declarations[0];
+        assert_eq!(decl.value, CssValue::Keyword(value.into()));
+        assert!(decl.important);
     }
 }

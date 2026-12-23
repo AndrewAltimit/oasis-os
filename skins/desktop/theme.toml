@@ -13,7 +13,39 @@ shadow_intensity = 1
 [bar_overrides]
 text_shadow = true
 
+# Night ridgeline in the skin's blues.
+[wallpaper]
+style = "gradient"
+color_stops = ["#10122A", "#1E2A5A", "#3264C8", "#7FA6E8"]
+wave_enabled = false
+angle = 90
+
+[[wallpaper.ridges]]
+color = "#35508F"
+color_bottom = "#2A3F78"
+height = 0.34
+amplitude = 0.06
+frequency = 1.8
+phase = 0.2
+
+[[wallpaper.ridges]]
+color = "#24345F"
+color_bottom = "#1C2748"
+height = 0.24
+amplitude = 0.06
+frequency = 1.4
+phase = 0.6
+
+[[wallpaper.ridges]]
+color = "#171E3A"
+color_bottom = "#101426"
+height = 0.14
+amplitude = 0.05
+frequency = 1.1
+phase = 0.05
+
 [geometry]
+font_small = 16
 focus_ring_color = "#3264C8B0"
 toast_slide_in = true
 
@@ -35,3 +67,9 @@ titlebar_radius = 4
 frame_shadow_level = 1
 frame_border_radius = 2
 button_radius = 8
+
+[start_menu_overrides]
+button_width = 80
+panel_width = 320
+item_icon_size = 20
+item_row_height = 32

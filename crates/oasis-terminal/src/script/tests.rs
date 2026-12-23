@@ -57,6 +57,21 @@ fn split_line_continuation() {
 }
 
 #[test]
+fn split_joins_lines_after_an_operator() {
+    assert_eq!(texts("a &&\nb"), ["a && b"]);
+    assert_eq!(texts("a || # why\n\nb"), ["a ||   b"]);
+    assert_eq!(texts("a |\r\nb\nc"), ["a |\r b", "c"]);
+    // Escaped or quoted, it is an argument.
+    assert_eq!(texts("echo \\|\nb"), ["echo \\|", "b"]);
+    assert_eq!(texts("echo '|'\nb"), ["echo '|'", "b"]);
+    let lines: Vec<usize> = split_statements("a &&\nb\nc")
+        .iter()
+        .map(|s| s.line)
+        .collect();
+    assert_eq!(lines, [1, 3]);
+}
+
+#[test]
 fn is_compound_detects_keywords_only_at_statement_start() {
     assert!(is_compound("if true; then echo x; fi"));
     assert!(is_compound("echo a; for x in 1; do echo $x; done"));

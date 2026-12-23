@@ -28,6 +28,7 @@ use anyhow::Result;
 use crate::settings::{SettingsStore, UserPrefs};
 use oasis_backend_sdl::shader_bridge::SdlShaderBridge;
 use oasis_core::active_theme::ActiveTheme;
+use oasis_core::apps::content_scale::draw_scaled;
 use oasis_core::backend::SdiBackend;
 use oasis_core::bottombar::BottomBar;
 use oasis_core::browser::BrowserConfig;
@@ -479,9 +480,7 @@ impl<B: ShellBackend> Shell<B> {
         }
 
         // Derive runtime theme from the active skin, applying screen dimensions.
-        let mut active_theme = ActiveTheme::from_skin(&skin.theme)
-            .with_screen_size(config.screen_width, config.screen_height)
-            .with_features(&skin.features);
+        let mut active_theme = skin.active_theme(config.screen_width, config.screen_height);
         prefs.apply_font_scale(&mut active_theme);
         let browser_config = BrowserConfig::from_skin_theme(&skin.theme);
 
@@ -509,7 +508,7 @@ impl<B: ShellBackend> Shell<B> {
         let mut wm = WindowManager::with_theme(
             config.screen_width,
             config.screen_height,
-            skin.theme.build_wm_theme(),
+            skin.wm_theme(&active_theme),
         );
         let (top, bottom) = oasis_core::apps::chrome_insets(&active_theme, &skin.features);
         wm.set_placement_insets(top, bottom);
@@ -1066,6 +1065,7 @@ impl<B: ShellBackend> Shell<B> {
 
     /// Draw and present one frame at time `now`.
     pub fn render(&mut self, now: Instant) -> Result<()> {
+        let started = Instant::now();
         let anim_secs = self.anim_secs(now);
         let state = &mut self.state;
         let sdi = &mut self.sdi;
@@ -1083,6 +1083,7 @@ impl<B: ShellBackend> Shell<B> {
             &mut phase_clock,
             true,
         )?;
+        self.sysmon_probe.record_frame(started.elapsed());
 
         // `screenshot`: capture the finished frame before presenting it.
         if let Some(path) = self.pending_screenshot.take() {
@@ -1224,8 +1225,11 @@ fn draw_frame<B: ShellBackend>(
             |window_id, cx, cy, cw, ch, be| {
                 if window_id == BROWSER_WIN {
                     if let Some(ref mut bw) = state.content.browser {
-                        bw.set_window(cx, cy, cw, ch);
-                        bw.paint(be)
+                        let scale = state.active_theme.ui_scale;
+                        draw_scaled(be, (cx, cy, cw, ch), scale, |be, x, y, w, h| {
+                            bw.set_window(x, y, w, h);
+                            bw.paint(be)
+                        })
                     } else {
                         Ok(())
                     }

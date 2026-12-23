@@ -9,10 +9,7 @@ impl BrowserWidget {
         if self.link_map.is_empty() {
             return;
         }
-        self.selected_link += 1;
-        if self.selected_link >= self.link_map.len() as i32 {
-            self.selected_link = 0;
-        }
+        self.step_link(true);
         self.scroll_to_selected_link();
     }
 
@@ -21,11 +18,34 @@ impl BrowserWidget {
         if self.link_map.is_empty() {
             return;
         }
-        self.selected_link -= 1;
-        if self.selected_link < 0 {
-            self.selected_link = self.link_map.len() as i32 - 1;
-        }
+        self.step_link(false);
         self.scroll_to_selected_link();
+    }
+
+    /// Move the selection to the first region of the next or previous
+    /// link, around the ends of the page. (A link over several lines has
+    /// a region on each.)
+    fn step_link(&mut self, forward: bool) {
+        let len = self.link_map.len() as i32;
+        let node = |i: i32| self.link_map.get(i as usize).map(|l| l.node);
+        let from = self.selected_link.clamp(-1, len);
+        let mut to = from;
+        for _ in 0..len {
+            to = match (forward, to) {
+                (true, to) => (to + 1) % len,
+                (false, ..=0) => len - 1,
+                (false, to) => to - 1,
+            };
+            if node(to) != node(from) {
+                break;
+            }
+        }
+        if !forward {
+            while to > 0 && node(to - 1) == node(to) {
+                to -= 1;
+            }
+        }
+        self.selected_link = to;
     }
 
     /// Scroll to make the currently selected link visible.
@@ -35,9 +55,11 @@ impl BrowserWidget {
         }
         let idx = self.selected_link as usize;
         if idx < self.link_map.len() {
+            // (Regions are where the link shows in the window.)
             let link = &self.link_map[idx];
+            let (_, y) = self.screen_to_layout(0, link.rect.y as i32);
             self.scroll
-                .scroll_to_visible(link.rect.y as i32, link.rect.height as i32);
+                .scroll_to_visible(y as i32, link.rect.height as i32);
         }
     }
 
@@ -48,10 +70,7 @@ impl BrowserWidget {
         if self.link_map.is_empty() {
             return;
         }
-        self.selected_link += 1;
-        if self.selected_link >= self.link_map.len() as i32 {
-            self.selected_link = 0;
-        }
+        self.step_link(true);
         self.update_focused_node();
         self.scroll_to_selected_link();
     }
@@ -63,10 +82,7 @@ impl BrowserWidget {
         if self.link_map.is_empty() {
             return;
         }
-        self.selected_link -= 1;
-        if self.selected_link < 0 {
-            self.selected_link = self.link_map.len() as i32 - 1;
-        }
+        self.step_link(false);
         self.update_focused_node();
         self.scroll_to_selected_link();
     }
@@ -131,6 +147,7 @@ impl BrowserWidget {
         };
 
         let mut any_changed = false;
+        let mut counters_changed = false;
         let mut tag_cache = FxHashMap::<String, String>::default();
         for &nid in &affected {
             let node = &doc.nodes[nid];
@@ -138,7 +155,7 @@ impl BrowserWidget {
                 continue;
             }
             let parent_style = node.parent.and_then(|pid| self.styles[pid].as_ref());
-            let new_style = css::cascade::compute_style(
+            let mut new_style = css::cascade::compute_style(
                 doc,
                 nid,
                 parent_style,
@@ -148,12 +165,18 @@ impl BrowserWidget {
                 &ctx,
                 &mut tag_cache,
             );
+            if let Some(old) = &self.styles[nid] {
+                counters_changed |= !css::content::keep_counters(&mut new_style, old);
+            }
             if self.styles[nid].as_ref() != Some(&new_style) {
                 self.styles[nid] = Some(new_style);
                 any_changed = true;
             }
         }
 
+        if counters_changed {
+            css::content::resolve_counters(doc, &mut self.styles);
+        }
         if any_changed {
             self.layout_dirty = true;
         }
@@ -167,7 +190,7 @@ impl BrowserWidget {
         let idx = self.selected_link as usize;
         if idx < self.link_map.len() {
             let href = self.link_map[idx].href.clone();
-            self.navigate_to(&href, vfs);
+            self.follow_link(&href, vfs);
         }
     }
 }

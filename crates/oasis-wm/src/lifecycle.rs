@@ -50,7 +50,10 @@ impl WindowManager {
         let (x, y, cascaded) = match (config.x, config.y) {
             (Some(x), Some(y)) => (x, y, false),
             _ => {
-                let pos = (self.next_cascade_x, self.next_cascade_y);
+                let pos = (
+                    self.theme.px(self.next_cascade_x),
+                    self.theme.px(self.next_cascade_y),
+                );
                 self.advance_cascade();
                 (pos.0, pos.1, true)
             },
@@ -377,19 +380,26 @@ impl WindowManager {
     /// not push the frame past the right edge: pull it back, or to the
     /// left edge when it is wider than the screen. Vertically the window
     /// opens below the host's top chrome ([`Self::placement_insets`]: the
-    /// status bar and a skin's tab row) and, when it fits, above the bottom
-    /// bar; one taller than the screen below the top chrome is shortened
-    /// to fit (at 480x272 a default-size window is nearly as tall as the
-    /// screen). Without room for even [`MIN_PLACED_CONTENT_H`] it falls
-    /// back to the whole screen.
+    /// status bar and a skin's tab row) and above the bottom bar, which
+    /// draws over windows; a taller one is shortened to fit between them
+    /// (at 480x272 a default-size window is nearly as tall as the screen).
+    /// Where that leaves less than [`MIN_PLACED_CONTENT_H`] the window may
+    /// run under the bottom bar, and failing that use the whole screen.
     fn place_cascaded(&self, mut window: Window, config: &WindowConfig) -> Window {
         let (top, bottom) = self.placement_insets();
         let screen_h = self.screen_h;
         let room = screen_h.saturating_sub(top);
-        if window.outer_h > room {
+        let band = room.saturating_sub(bottom);
+        if window.outer_h > band {
             let chrome = window.outer_h.saturating_sub(config.height);
-            let fitted_h = room.saturating_sub(chrome);
-            if fitted_h >= MIN_PLACED_CONTENT_H.min(config.height) {
+            let k = self.theme.scale;
+            let min_h = (MIN_PLACED_CONTENT_H * k).min(config.height);
+            let fitted_h = [band, room]
+                // Whole content pixels: no clipped last row.
+                .map(|space| space.saturating_sub(chrome).min(config.height) / k * k)
+                .into_iter()
+                .find(|&h| h >= min_h);
+            if let Some(fitted_h) = fitted_h {
                 let fitted = WindowConfig {
                     height: fitted_h,
                     ..config.clone()
@@ -399,9 +409,7 @@ impl WindowManager {
         }
         window.x = fit_on_screen(window.x, window.outer_w, self.screen_w);
         window.y = if window.outer_h <= room {
-            // Above the bottom bar when the band holds the window, else
-            // overlapping it (the bars draw over windows).
-            let band_end = if window.outer_h <= room.saturating_sub(bottom) {
+            let band_end = if window.outer_h <= band {
                 screen_h - bottom
             } else {
                 screen_h
@@ -425,17 +433,18 @@ impl WindowManager {
         self.next_cascade_y += CASCADE_OFFSET;
 
         // Wrap when we get close to the screen edge.
-        if self.next_cascade_x > self.screen_w as i32 / 2 {
+        if self.theme.px(self.next_cascade_x) > self.screen_w as i32 / 2 {
             self.next_cascade_x = CASCADE_OFFSET;
         }
-        if self.next_cascade_y > self.screen_h as i32 / 2 {
+        if self.theme.px(self.next_cascade_y) > self.screen_h as i32 / 2 {
             self.next_cascade_y = CASCADE_OFFSET;
         }
     }
 }
 
-/// Smallest content height [`WindowManager::place_cascaded`] shortens a
-/// window to (it never grows one).
+/// Smallest content height (in unscaled theme pixels)
+/// [`WindowManager::place_cascaded`] shortens a window to (it never grows
+/// one).
 const MIN_PLACED_CONTENT_H: u32 = 120;
 
 /// `pos` moved back so a `size`-long span starting there ends within a

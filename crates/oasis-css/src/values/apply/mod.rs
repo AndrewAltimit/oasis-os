@@ -26,13 +26,14 @@ use super::types::{
     BackgroundRepeat, BackgroundSize, BorderCollapse, BorderRadius, BorderStyle, BoxSizing, Clear,
     ColorScheme, ContainerType, ContentVisibility, Cursor, Display, FieldSizing, FlexDirection,
     FlexWrap, Float, FontKerning, FontStretch, FontStyle, FontVariant, Hyphens, ImageRendering,
-    Isolation, JustifyContent, ListStylePosition, ListStyleType, ObjectFit, Overflow, OverflowWrap,
-    PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, TextAlign,
-    TextAlignLast, TextDecorationLine, TextDecorationStyle, TextDirection, TextJustify,
+    Isolation, JustifyContent, JustifySelf, ListStylePosition, ListStyleType, ObjectFit, Overflow,
+    OverflowWrap, PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    TextAlign, TextAlignLast, TextDecorationLine, TextDecorationStyle, TextDirection, TextJustify,
     TextOverflow, TextRendering, TextShadow, TextTransform, TextUnderlinePosition, TextWrap,
     TimingFunction, TouchAction, TransformStyle, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     WordBreak,
 };
+use crate::content::parse_counter_list;
 use crate::parser::CssValue;
 
 mod container;
@@ -45,9 +46,9 @@ mod tests;
 use container::{parse_container_name_list, parse_container_shorthand, will_change_promotes};
 use parsers::{
     parse_animation_direction, parse_animation_fill_mode, parse_animation_play_state,
-    parse_background_box, parse_blend_mode, parse_clip_path, parse_counter_directive, parse_filter,
-    parse_font_family_value, parse_grid_template_areas, parse_iteration_count, parse_justify_self,
-    parse_overscroll, parse_perspective_origin, parse_time, parse_timing_function, parse_transform,
+    parse_background_box, parse_blend_mode, parse_clip_path, parse_filter, parse_font_family_value,
+    parse_grid_template_areas, parse_iteration_count, parse_justify_self, parse_overscroll,
+    parse_perspective_origin, parse_time, parse_timing_function, parse_transform,
     parse_transform_origin, string_or_keyword,
 };
 
@@ -100,7 +101,7 @@ impl ComputedStyle {
             // -- Display ------------------------------------------------
             "display" => {
                 if let Some(kw) = as_keyword(value) {
-                    self.display = match kw {
+                    let display = match kw {
                         "block" => Display::Block,
                         "inline" => Display::Inline,
                         "inline-block" => Display::InlineBlock,
@@ -113,10 +114,12 @@ impl ComputedStyle {
                         "grid" => Display::Grid,
                         "inline-grid" => Display::InlineGrid,
                         "none" => Display::None,
-                        // -webkit-box is used with -webkit-line-clamp
+                        // Only seen in the `-webkit-line-clamp` idiom.
                         "-webkit-box" => Display::Block,
                         _ => return,
                     };
+                    self.display = display;
+                    self.webkit_box = kw == "-webkit-box";
                 }
             },
             "visibility" => {
@@ -644,19 +647,7 @@ impl ComputedStyle {
             // -- List ---------------------------------------------------
             "list-style-type" => {
                 if let Some(kw) = as_keyword(value) {
-                    self.list_style_type = match kw {
-                        "none" => ListStyleType::None,
-                        "disc" => ListStyleType::Disc,
-                        "circle" => ListStyleType::Circle,
-                        "square" => ListStyleType::Square,
-                        "decimal" => ListStyleType::Decimal,
-                        "decimal-leading-zero" => ListStyleType::DecimalLeadingZero,
-                        "lower-alpha" | "lower-latin" => ListStyleType::LowerAlpha,
-                        "upper-alpha" | "upper-latin" => ListStyleType::UpperAlpha,
-                        "lower-roman" => ListStyleType::LowerRoman,
-                        "upper-roman" => ListStyleType::UpperRoman,
-                        other => ListStyleType::Custom(other.to_string()),
-                    };
+                    self.list_style_type = ListStyleType::from_keyword(kw);
                 }
             },
             "list-style-position" => {
@@ -1098,15 +1089,28 @@ impl ComputedStyle {
                 self.background_position = Self::resolve_bg_position(value, parent_font_size);
             },
             "background-repeat" => {
-                if let Some(kw) = as_keyword(value) {
-                    self.background_repeat = match kw {
-                        "repeat" => BackgroundRepeat::Repeat,
-                        "no-repeat" => BackgroundRepeat::NoRepeat,
-                        "repeat-x" => BackgroundRepeat::RepeatX,
-                        "repeat-y" => BackgroundRepeat::RepeatY,
-                        _ => return,
-                    };
-                }
+                let axis = |v: &CssValue| match as_keyword(v)? {
+                    // (`round` and `space` repeat as they are.)
+                    "repeat" | "round" | "space" => Some((true, true)),
+                    "no-repeat" => Some((false, false)),
+                    "repeat-x" => Some((true, false)),
+                    "repeat-y" => Some((false, true)),
+                    _ => None,
+                };
+                let both = match value {
+                    CssValue::Multiple(vs) => match &vs[..] {
+                        [x, y] => axis(x).zip(axis(y)).map(|(x, y)| (x.0, y.1)),
+                        _ => None,
+                    },
+                    one => axis(one),
+                };
+                self.background_repeat = match both {
+                    Some((true, true)) => BackgroundRepeat::Repeat,
+                    Some((true, false)) => BackgroundRepeat::RepeatX,
+                    Some((false, true)) => BackgroundRepeat::RepeatY,
+                    Some((false, false)) => BackgroundRepeat::NoRepeat,
+                    None => return,
+                };
             },
 
             // -- Text overflow ------------------------------------------
@@ -1241,24 +1245,35 @@ impl ComputedStyle {
 
             // -- Place shorthands (grid/flex) ----------------------------
             "place-items" => {
-                if let Some(kw) = as_keyword(value) {
-                    let ai = match kw {
-                        "start" | "flex-start" => AlignItems::FlexStart,
-                        "end" | "flex-end" => AlignItems::FlexEnd,
-                        "center" => AlignItems::Center,
-                        "stretch" => AlignItems::Stretch,
-                        "baseline" => AlignItems::Baseline,
-                        _ => return,
-                    };
-                    self.align_items = ai;
-                    // justify-items maps to justify-content for our model.
-                    self.justify_content = match kw {
-                        "start" | "flex-start" => JustifyContent::FlexStart,
-                        "end" | "flex-end" => JustifyContent::FlexEnd,
-                        "center" => JustifyContent::Center,
-                        _ => self.justify_content,
-                    };
-                }
+                // `<align-items> <justify-items>?` (one value sets both).
+                let words: Vec<&str> = match value {
+                    CssValue::Multiple(parts) => parts.iter().filter_map(as_keyword).collect(),
+                    other => as_keyword(other)
+                        .map(|k| k.split_whitespace().collect())
+                        .unwrap_or_default(),
+                };
+                let (Some(&align), Some(&justify)) = (words.first(), words.last()) else {
+                    return;
+                };
+                let align = match align {
+                    "start" | "flex-start" => AlignItems::FlexStart,
+                    "end" | "flex-end" => AlignItems::FlexEnd,
+                    "center" => AlignItems::Center,
+                    "normal" | "stretch" => AlignItems::Stretch,
+                    "baseline" => AlignItems::Baseline,
+                    _ => return,
+                };
+                let justify = match justify {
+                    "normal" => JustifySelf::Stretch,
+                    // Baseline alignment falls back to start.
+                    "baseline" => JustifySelf::Start,
+                    kw => match parse_justify_self(kw) {
+                        Some(j) => j,
+                        None => return,
+                    },
+                };
+                self.align_items = align;
+                self.justify_items = justify;
             },
             "place-content" => {
                 if let Some(kw) = as_keyword(value) {
@@ -1302,12 +1317,14 @@ impl ComputedStyle {
                     self.line_clamp = *n as u32;
                 } else if let Some("none") = as_keyword(value) {
                     self.line_clamp = 0;
+                } else {
+                    return;
                 }
+                self.line_clamp_prefixed = property.starts_with('-');
             },
-            // Also recognize -webkit-box-orient for line-clamp compatibility
-            "-webkit-box-orient" => {
-                // Accepted but no separate field needed — line_clamp is sufficient.
-            },
+            // Accepted for the idiom's sake; a clamped box always stacks
+            // its content vertically.
+            "-webkit-box-orient" => {},
 
             // -- Accent color ---------------------------------------------
             "accent-color" => {
@@ -1400,6 +1417,19 @@ impl ComputedStyle {
                 },
                 _ => {},
             },
+            "counter-reset" | "counter-increment" | "counter-set" => {
+                let step = i32::from(property == "counter-increment");
+                let list = parse_counter_list(value, step);
+                if list.is_empty() && self.counters.is_none() {
+                    return;
+                }
+                let counters = self.counters_mut();
+                match property {
+                    "counter-reset" => counters.reset = list,
+                    "counter-increment" => counters.increment = list,
+                    _ => counters.set = list,
+                }
+            },
 
             // -- Outline ------------------------------------------------
             "outline-width" => {
@@ -1454,14 +1484,6 @@ impl ComputedStyle {
             // -- Filter ----------------------------------------------------
             "filter" => {
                 self.filters = parse_filter(value);
-            },
-
-            // -- Counters --------------------------------------------------
-            "counter-reset" => {
-                self.counter_reset = parse_counter_directive(value);
-            },
-            "counter-increment" => {
-                self.counter_increment = parse_counter_directive(value);
             },
 
             // -- Will-change -----------------------------------------------
@@ -1530,7 +1552,6 @@ impl ComputedStyle {
             },
             "grid-area" => {
                 let area = parse_grid_area(value);
-                self.grid_area = area.name;
                 self.grid_row_start = area.row_start;
                 self.grid_column_start = area.column_start;
                 self.grid_row_end = area.row_end;
@@ -2053,15 +2074,6 @@ impl ComputedStyle {
                 if let Some(t) = ty {
                     self.container_type = t;
                 }
-            },
-
-            // -- Inset shorthand --------------------------------------
-            "inset" => {
-                let dim = resolve_dimension(value, parent_font_size);
-                self.top = dim;
-                self.right = dim;
-                self.bottom = dim;
-                self.left = dim;
             },
 
             // Unknown properties are silently ignored (per CSS spec).

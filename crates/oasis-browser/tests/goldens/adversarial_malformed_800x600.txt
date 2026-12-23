@@ -65,50 +65,51 @@ draw_text "inside ", 134, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 134, 166, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "table ", 176, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 176, 166, 37, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "row ", 212, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 212, 166, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell ", 236, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 236, 166, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "one", 266, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 266, 166, 21, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell ", 284, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 284, 166, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "two ", 314, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 314, 166, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "with ", 338, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 338, 166, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "list ", 368, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 368, 166, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 398, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 398, 166, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell", 440, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 440, 166, 24, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "row ", 464, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 464, 166, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "two", 488, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 488, 166, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Unmatched ", 506, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 506, 166, 68, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 566, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 566, 166, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tags ", 614, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 614, 166, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in ", 644, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 644, 166, 16, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "middle ", 662, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 662, 166, 43, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "final ", 704, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 704, 166, 35, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para,", 740, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 740, 166, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "no ", 8, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 178, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 26, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 26, 178, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "html ", 74, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 74, 178, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "or ", 104, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 104, 178, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "body", 122, 172, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 122, 178, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-# totals fill_rect=33 draw_text=79 other=0
+draw_text "row", 212, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 212, 166, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell ", 13, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 13, 181, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "one", 43, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 43, 181, 21, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell ", 235, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 235, 181, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "two ", 265, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 265, 181, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "with", 289, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 289, 181, 27, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "•", 266, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "list ", 275, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 275, 201, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 305, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 305, 201, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell", 347, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 347, 201, 24, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "row ", 13, 221, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 13, 227, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "two", 37, 221, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 37, 227, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Unmatched ", 8, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 250, 68, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 68, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 68, 250, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tags ", 116, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 116, 250, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in ", 146, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 146, 250, 16, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "middle", 164, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 164, 250, 39, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "final ", 8, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 270, 35, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para, ", 44, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 44, 270, 36, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "no ", 80, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 80, 270, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 98, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 98, 270, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "html ", 146, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 146, 270, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "or ", 176, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 176, 270, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "body", 194, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 194, 270, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+# totals fill_rect=33 draw_text=80 other=0

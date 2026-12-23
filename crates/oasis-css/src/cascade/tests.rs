@@ -4062,6 +4062,21 @@ mod origins {
     }
 
     #[test]
+    fn absolutely_positioned_boxes_do_not_float() {
+        let css = "p { float: left } .a { position: absolute } .f { position: fixed } \
+                   .r { position: relative }";
+        let float = |class: &str| {
+            let html = format!(r#"<p id="t" class="{class}">x</p>"#);
+            ua_styled(&html, css, "t").float
+        };
+        use crate::values::Float;
+        assert_eq!(
+            ["", "a", "f", "r"].map(float),
+            [Float::Left, Float::None, Float::None, Float::Left]
+        );
+    }
+
+    #[test]
     fn revert_layer_finds_a_var_shorthand_in_a_lower_layer() {
         // `background: var(--bg)` stays one unexpanded shorthand until
         // computed-value time; a later longhand `revert-layer` must still
@@ -4070,6 +4085,13 @@ mod origins {
                    div { --bg: red; background-image: none; background-color: revert-layer }";
         let s = ua_styled(r#"<div id="t">x</div>"#, css, "t");
         assert_eq!(s.background_color, RED);
+        // The other longhands are what the shorthand resets them to.
+        let css = "div { background-size: cover } @layer b { div { background-size: 5px } } \
+                   @layer c { div { background: red } } \
+                   div { background-size: revert-layer; background-color: revert-layer }";
+        let s = ua_styled(r#"<div id="t">x</div>"#, css, "t");
+        assert_eq!(s.background_color, RED);
+        assert_eq!(s.background_size, crate::values::BackgroundSize::Auto);
         // A shorthand `revert-layer` (expanded to longhands at parse time)
         // likewise.
         let css = "@layer a { p { margin: var(--m) } } p { --m: 3px; margin: revert-layer }";

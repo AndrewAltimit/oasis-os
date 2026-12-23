@@ -264,3 +264,13 @@ decision itself is unchanged):
   early state; the platform that cannot open TCP sockets today is WASM
   (`WasmNetworkBackend` returns errors; the browser's own `fetch` is used
   instead).
+
+## Update (2026-12-22)
+
+- `ScaledBackend` (`oasis-types/src/backend/scaled.rs`) is an `SdiBackend`
+  that forwards to another one with an origin and a whole-number scale. It
+  implements every extension trait by hand: a method added to a trait needs a
+  forwarding there, or it silently falls back to the default built from the
+  other methods. The conformance scenarios run through it as well. The
+  reasoning is in
+  [window-manager.md](../window-manager.md#scaled-windows).

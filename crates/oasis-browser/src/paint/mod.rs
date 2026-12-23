@@ -11,8 +11,7 @@
 //! opacity stack, render-target layers and sticky offsets.
 //!
 //! [`BrowserWidget::paint`](crate::BrowserWidget::paint) caches the
-//! display list between frames and replays it with a scroll delta or a
-//! dirty rectangle. [`paint`] is the one-shot form (record + replay) used
+//! display list between frames and replays it with a scroll delta. [`paint`] is the one-shot form (record + replay) used
 //! by tests, the visual-regression goldens and the paint benchmark, so
 //! they all exercise the shipped path.
 //!
@@ -25,6 +24,8 @@ pub(crate) mod display_list;
 pub(crate) mod filter_chain;
 pub(crate) mod filters;
 mod markers;
+#[allow(clippy::too_many_arguments)]
+pub(crate) mod projected;
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
 pub(crate) mod record;
 mod replaced;
@@ -34,10 +35,12 @@ mod tests;
 mod transforms;
 
 pub(crate) use clip_path::{intersect_rects, resolve_clip_path_rect};
-pub(crate) use stacking::{creates_compositing_layer, creates_stacking_context, is_positioned};
-pub(crate) use transforms::{
-    resolve_perspective_origin, resolve_transform_origin, transforms_have_3d,
+#[cfg(test)]
+pub(crate) use stacking::creates_stacking_context;
+pub(crate) use stacking::{
+    contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
 };
+pub(crate) use transforms::{element_matrix, resolve_perspective_origin};
 
 use std::collections::HashMap;
 
@@ -86,6 +89,8 @@ pub struct LinkRegion {
     pub href: String,
     /// The DOM node this link originates from.
     pub node: NodeId,
+    /// The display list's sticky box the link moves with.
+    pub(crate) sticky: Option<usize>,
 }
 
 /// The result of a paint pass.

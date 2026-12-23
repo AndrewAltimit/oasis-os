@@ -41,6 +41,8 @@ flate2 = { workspace = true }
 proptest.workspace = true
 criterion.workspace = true
 oasis-test-backend = { workspace = true }
+# Renders pages to pixels in `src/pixel_tests.rs`.
+oasis-backend-ue5 = { workspace = true }
 # `examples/triage.rs` fans pages out over rayon under `parallel-style`.
 rayon = { workspace = true }
 oasis-net = { workspace = true, features = ["tls-rustls"] }

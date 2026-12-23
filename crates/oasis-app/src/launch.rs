@@ -24,13 +24,8 @@ pub const BROWSER_TITLE: &str = oasis_apps::titles::BROWSER;
 /// Dashboard title of the terminal.
 pub const TERMINAL_TITLE: &str = oasis_apps::titles::TERMINAL;
 
-pub use oasis_core::apps::window_id;
-
-/// Size of a newly opened app window on the current screen (see
-/// [`oasis_core::apps::default_window_size`], shared with the WASM host).
-pub fn default_window_size(at: &ActiveTheme) -> (u32, u32) {
-    oasis_core::apps::default_window_size(at.screen_w, at.screen_h)
-}
+use oasis_core::apps::content_scale::content_size;
+pub use oasis_core::apps::{default_window_size, window_id};
 
 /// Feedback for a launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +108,7 @@ pub fn launch(
         } else {
             create_window(state, sdi, BROWSER_WIN, BROWSER_TITLE);
             let (w, h) = default_window_size(&state.active_theme);
+            let (w, h) = content_size(w, h, state.active_theme.ui_scale);
             let mut bw = BrowserWidget::new(state.browser_config.clone());
             bw.set_tls_provider(Box::new(state.net.tls_provider.clone()));
             bw.set_window(0, 0, w, h);
@@ -327,13 +323,5 @@ mod tests {
     fn window_ids_of_the_host_windows() {
         assert_eq!(window_id(TERMINAL_TITLE), TERMINAL_WIN);
         assert_eq!(window_id(BROWSER_TITLE), BROWSER_WIN);
-    }
-
-    #[test]
-    fn default_window_size_follows_the_theme_screen() {
-        let mut at = ActiveTheme::default();
-        at.screen_w = 1280;
-        at.screen_h = 720;
-        assert_eq!(default_window_size(&at), (512, 324));
     }
 }

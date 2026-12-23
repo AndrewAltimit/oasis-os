@@ -5,6 +5,7 @@ use crate::input::{Button, Key, Modifiers};
 use crate::vfs::Vfs;
 
 use super::AppAction;
+use super::content_scale::{content_point, content_size};
 use super::runner::AppRunner;
 
 impl AppRunner {
@@ -57,9 +58,11 @@ impl AppRunner {
     }
 
     /// Handle a click in the app's `cw` x `ch` content area at local
-    /// `(lx, ly)`. Lays the app out for that size first (see
-    /// [`crate::apps::App::layout`]), exactly as [`Self::draw_windowed`]
-    /// does, so the app hit-tests against what it drew.
+    /// `(lx, ly)`, both in screen pixels (mapped to the app's logical
+    /// pixels here when the chrome is scaled). Lays the app out for that
+    /// size first (see [`crate::apps::App::layout`]), exactly as
+    /// [`Self::draw_windowed`] does, so the app hit-tests against what it
+    /// drew.
     pub fn handle_click(
         &mut self,
         lx: i32,
@@ -69,6 +72,8 @@ impl AppRunner {
         at: &ActiveTheme,
         vfs: &dyn Vfs,
     ) -> AppAction {
+        let (cw, ch) = content_size(cw, ch, at.ui_scale);
+        let (lx, ly) = content_point(lx, ly, at.ui_scale);
         self.delegate.layout(cw, ch, at);
         let action = self.delegate.handle_click(lx, ly, vfs);
         self.redraw_pending = true;

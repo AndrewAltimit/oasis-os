@@ -158,6 +158,10 @@ pub struct IconTheme {
     pub label_color: Color,
     /// Icon label text shadow color (None = no shadow).
     pub label_shadow: Option<Color>,
+    /// Plate behind icon labels (`None` = no plate).
+    pub label_bg: Option<Color>,
+    /// Plate behind the selected icon's label (`None` = no plate).
+    pub label_selected_bg: Option<Color>,
     /// Cursor highlight stroke color.
     pub cursor_color: Color,
     /// Icon card border radius (pixels).
@@ -385,6 +389,35 @@ pub struct WallpaperTheme {
     pub source: Option<String>,
     /// Image fit mode: "cover" (default), "contain", "stretch", "tile".
     pub fit: String,
+    /// Cloud cover 0.0-1.0 (0 = none).
+    pub clouds: f32,
+    /// Cloud color; its alpha caps the cloud opacity.
+    pub cloud_color: Color,
+    /// Hill / ribbon layers, back to front.
+    pub ridges: Vec<RidgeTheme>,
+}
+
+/// A resolved `[[wallpaper.ridges]]` layer (see
+/// [`WallpaperRidge`](crate::theme::WallpaperRidge); lengths are fractions
+/// of the screen).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RidgeTheme {
+    /// Color at the crest.
+    pub color: Color,
+    /// Color `depth` below the crest.
+    pub color_bottom: Color,
+    /// Mean crest height above the bottom edge.
+    pub height: f32,
+    /// Crest swing around `height`.
+    pub amplitude: f32,
+    /// Waves across the screen width.
+    pub frequency: f32,
+    /// Horizontal shift of the wave, in turns.
+    pub phase: f32,
+    /// Rise from the left to the right edge.
+    pub slope: f32,
+    /// Distance over which the gradient runs.
+    pub depth: f32,
 }
 
 /// An image background layer: a bitmap decal (watermark, logo) composited
@@ -590,6 +623,15 @@ pub struct ActiveTheme {
     pub screen_w: u32,
     /// Screen height (default 272, PSP native).
     pub screen_h: u32,
+
+    /// Whole-number factor the shell chrome is drawn at
+    /// ([`with_chrome_scale`](ActiveTheme::with_chrome_scale)); 1 at the
+    /// skin's native size. Windows and the content inside them use the same
+    /// factor: the bar and menu fields of this theme are already multiplied
+    /// by it, the app fields (`font_body`, `font_hint`, `font_heading`,
+    /// `terminal_line_height`, `app`, `ui_theme`) are not, because app
+    /// content is laid out at 1x and scaled as it is drawn.
+    pub ui_scale: u32,
 
     /// Clear/background color for the frame.
     pub clear_color: Color,

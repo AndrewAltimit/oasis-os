@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # PSP Screenshot Test Driver
 #
-# Runs OASIS_OS EBOOT.PBP in PPSSPPHeadless and captures screenshots
-# for manual visual review. Not CI-blocking.
+# Runs the release EBOOT.PBP in PPSSPPHeadless, presses buttons at fixed
+# emulated times and saves screenshots for manual visual review. No display or
+# special build of the EBOOT is needed. Not CI-blocking (the pass/fail boot test
+# is psp-smoke-test.sh).
 #
-# Prerequisites:
-#   - PSP EBOOT built: cd crates/oasis-backend-psp && RUST_PSP_BUILD_STD=1 cargo psp --release
-#   - PPSSPP Docker image built: docker compose --profile psp build ppsspp
+# Prerequisites: Docker, and a PSP EBOOT built with
+#   cd crates/oasis-backend-psp && RUST_PSP_BUILD_STD=1 cargo psp --release
 #
 # Usage:
 #   ./scripts/psp-screenshot.sh                  # All scenarios
@@ -15,26 +16,33 @@
 #   ./scripts/psp-screenshot.sh --report         # Generate HTML report
 #
 # Output:
-#   screenshots/psp/{scenario}/actual.png
+#   screenshots/psp/{scenario}/actual.png (and PPSSPP's output in ppsspp.log)
 #   screenshots/psp/report.html                  (with --report)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=scripts/lib-ppsspp.sh
+source "$SCRIPT_DIR/lib-ppsspp.sh"
+REPO_ROOT="$(abs_dir "$SCRIPT_DIR/..")"
 EBOOT_PATH="crates/oasis-backend-psp/target/mipsel-sony-psp-std/release/EBOOT.PBP"
 SCREENSHOT_DIR="$REPO_ROOT/screenshots/psp"
-TIMEOUT="${PSP_TIMEOUT:-8}"
+# Emulated second of the screenshot. Buttons are pressed at 6 s, when the main
+# loop has been running for about 3 s.
+SHOT_AT="${PSP_SHOT_AT:-9}"
 
-# Scenario definitions.
-# Each scenario: name, timeout_seconds, description
-declare -A SCENARIOS
+# Scenario definitions: description and PPSSPP --press script
+# (SECONDS:MASK:DURATION, PSP_CTRL_* masks).
+declare -A SCENARIOS PRESSES
 SCENARIOS=(
-    [dashboard]="Boot to dashboard and capture initial render"
-    [terminal]="Switch to terminal mode (press F1 key)"
-    [browser]="Open browser with bundled test page"
-    [input]="Navigate dashboard with D-pad inputs"
-    [audio]="Trigger audio playback, capture status bar"
+    [dashboard]="Boot to the dashboard"
+    [window]="Cross opens the app under the cursor (Sys Monitor) in a window"
+    [terminal]="Start opens the fullscreen terminal"
+)
+PRESSES=(
+    [dashboard]=""
+    [window]="6:0x4000:0.1"
+    [terminal]="6:0x0008:0.1"
 )
 
 # ---------------------------------------------------------------------------
@@ -56,98 +64,29 @@ check_prerequisites() {
         exit 1
     fi
 
-    if ! docker compose --profile psp config --quiet 2>/dev/null; then
-        echo "ERROR: Docker compose psp profile not available"
-        echo ""
-        echo "Build the PPSSPP image:"
-        echo "  docker compose --profile psp build ppsspp"
-        exit 1
-    fi
+    ppsspp_image
 }
 
-# Run PPSSPP headless with a timeout and capture a screenshot.
-#
-# Arguments:
-#   $1 - scenario name (used for output directory)
-#   $2 - timeout in seconds
-#   $3 - extra PPSSPP flags (optional)
-run_ppsspp_screenshot() {
+# Boot the EBOOT, press the scenario's buttons and save the screenshot.
+run_scenario() {
     local scenario="$1"
-    local timeout="$2"
-    local extra_flags="${3:-}"
     local out_dir="$SCREENSHOT_DIR/$scenario"
+    local flags=(--screenshot-at="$SHOT_AT:/psp/actual.png")
+    [ -z "${PRESSES[$scenario]}" ] || flags+=(--press="${PRESSES[$scenario]}")
 
-    mkdir -p "$out_dir"
+    log_info "Running scenario: $scenario (screenshot at ${SHOT_AT}s)"
+    rm -rf "$out_dir"
+    mkdir -p "$out_dir/game" "$out_dir/ms/PSP/GAME/OASISOS"
+    cp "$REPO_ROOT/$EBOOT_PATH" "$out_dir/game/EBOOT.PBP"
+    ppsspp_headless "$out_dir" "$((SHOT_AT + 1))" "${flags[@]}" \
+        >"$out_dir/ppsspp.log" 2>&1 || log_warn "PPSSPP exited with code $?"
 
-    log_info "Running scenario: $scenario (timeout=${timeout}s)"
-
-    # PPSSPPHeadless captures a framebuffer dump on exit when
-    # --screenshot is specified. The timeout causes a clean exit.
-    local screenshot_path="/screenshots/$scenario/actual.png"
-
-    # Run in the repo root so volumes resolve correctly.
-    cd "$REPO_ROOT"
-
-    # shellcheck disable=SC2086
-    if docker compose --profile psp run --rm \
-        -e PPSSPP_HEADLESS=1 \
-        ppsspp \
-        /roms/release/EBOOT.PBP \
-        --timeout="$timeout" \
-        --screenshot="$screenshot_path" \
-        $extra_flags \
-        2>/dev/null; then
-        :  # Success.
-    else
-        local exit_code=$?
-        # Timeout exit is expected (PPSSPP exits non-zero on timeout).
-        if [ $exit_code -ne 0 ]; then
-            log_warn "PPSSPP exited with code $exit_code (timeout is expected)"
-        fi
-    fi
-
-    # Check if screenshot was captured.
-    if [ -f "$out_dir/actual.png" ]; then
-        log_ok "$scenario -> $out_dir/actual.png"
-        return 0
-    else
-        # Fallback: check if PPSSPP wrote a framebuffer dump anywhere.
-        log_fail "$scenario -- no screenshot captured"
-        log_info "PPSSPPHeadless may not support --screenshot for this build."
-        log_info "Try running manually:"
-        log_info "  docker compose --profile psp run --rm -e PPSSPP_HEADLESS=1 ppsspp /roms/release/EBOOT.PBP --timeout=$timeout"
+    if [ ! -s "$out_dir/actual.png" ]; then
+        log_fail "$scenario -- no screenshot captured:"
+        tail -n 5 "$out_dir/ppsspp.log"
         return 1
     fi
-}
-
-# ---------------------------------------------------------------------------
-# Scenario runners
-# ---------------------------------------------------------------------------
-
-run_scenario_dashboard() {
-    run_ppsspp_screenshot "dashboard" "$TIMEOUT"
-}
-
-run_scenario_terminal() {
-    # Terminal mode would require input injection to press F1.
-    # For now, capture after timeout (dashboard state).
-    run_ppsspp_screenshot "terminal" "$TIMEOUT"
-}
-
-run_scenario_browser() {
-    # Browser would require navigation input. Capture dashboard state for now.
-    run_ppsspp_screenshot "browser" "$TIMEOUT"
-}
-
-run_scenario_input() {
-    # Input verification would require injecting D-pad events.
-    # Capture after timeout to verify boot didn't crash.
-    run_ppsspp_screenshot "input" "$TIMEOUT"
-}
-
-run_scenario_audio() {
-    # Audio verification captures the status bar after boot.
-    run_ppsspp_screenshot "audio" "$TIMEOUT"
+    log_ok "$scenario -> $out_dir/actual.png"
 }
 
 # ---------------------------------------------------------------------------
@@ -233,8 +172,8 @@ main() {
                 generate_report_flag=true
                 shift
                 ;;
-            --timeout|-t)
-                TIMEOUT="$2"
+            --at|-t)
+                SHOT_AT="$2"
                 shift 2
                 ;;
             --help|-h)
@@ -243,7 +182,7 @@ main() {
                 echo "Options:"
                 echo "  --list, -l       List available scenarios"
                 echo "  --report, -r     Generate HTML comparison report"
-                echo "  --timeout, -t N  Set PPSSPP timeout (default: $TIMEOUT)"
+                echo "  --at, -t N       Emulated second of the screenshot (default: $SHOT_AT)"
                 echo "  --help, -h       Show this help"
                 echo ""
                 list_scenarios
@@ -273,7 +212,6 @@ main() {
     echo "PSP Screenshot Tests"
     echo "===================="
     echo "EBOOT: $EBOOT_PATH"
-    echo "Timeout: ${TIMEOUT}s per scenario"
     echo "Output: $SCREENSHOT_DIR/"
     echo ""
 
@@ -281,7 +219,7 @@ main() {
     local failed=0
 
     for scenario in "${scenarios_to_run[@]}"; do
-        if "run_scenario_$scenario"; then
+        if run_scenario "$scenario"; then
             passed=$((passed + 1))
         else
             failed=$((failed + 1))

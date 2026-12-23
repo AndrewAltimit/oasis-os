@@ -1,5 +1,5 @@
 # viewport 800x600
-fill_rect 0, 0, 800, 2143, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 0, 800, 600, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 77, 800, 1, Color { r: 224, g: 224, b: 224, a: 255 }
 draw_text "Spare ", 364, 12, 20, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "Spare ", 365, 12, 20, Color { r: 26, g: 26, b: 26, a: 255 }
@@ -12,200 +12,200 @@ draw_text "programming ", 361, 46, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "and ", 433, 46, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "retro ", 457, 46, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "hardware", 493, 46, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "Why ", 24, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Why ", 25, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 48, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 49, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "built ", 60, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "built ", 61, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 96, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 97, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "browser ", 108, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "browser ", 109, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "engine ", 156, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "engine ", 157, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "for ", 198, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "for ", 199, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 222, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 223, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "22-year-old ", 234, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "22-year-old ", 235, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "handheld", 306, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "handheld", 307, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "The ", 24, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "PSP ", 48, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "shipped ", 72, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "in ", 120, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "2004 ", 138, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "with ", 168, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "32 ", 198, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "MB ", 216, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "of ", 234, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "RAM ", 252, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "and ", 276, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "a ", 300, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "333 ", 312, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "MHz ", 336, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "MIPS ", 360, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "CPU. ", 390, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "In ", 420, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "2026, ", 438, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "it ", 474, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "can ", 492, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "run ", 516, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "a ", 540, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "from-scratch ", 552, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "Rust", 630, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "browser ", 24, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "engine ", 72, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "with ", 114, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "working ", 144, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "JavaScript. ", 192, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "Here's ", 264, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "how.", 306, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
-fill_rect 24, 263, 680, 1, Color { r: 224, g: 224, b: 224, a: 255 }
-fill_rect 24, 332, 680, 1, Color { r: 224, g: 224, b: 224, a: 255 }
-fill_rect 24, 278, 40, 40, Color { r: 192, g: 192, b: 192, a: 255 }
-draw_text "Andrew ", 76, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Andrew ", 77, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Lee", 118, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Lee", 119, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "April ", 76, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "15, ", 112, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "2026 ", 136, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 166, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "12 ", 184, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "min ", 202, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "read", 226, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "Every ", 24, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "so ", 60, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "often ", 78, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 114, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "get ", 126, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "asked ", 150, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "why ", 186, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I'm ", 210, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "pouring ", 234, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "this ", 282, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "much ", 312, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "effort ", 342, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "into ", 384, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 414, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "handheld ", 426, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "that ", 480, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "stopped ", 510, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "shipping ", 558, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "over ", 612, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 642, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "decade", 654, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "ago. ", 24, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "The ", 54, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "honest ", 78, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "answer ", 120, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is ", 162, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "that ", 180, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 210, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "PSP ", 234, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is ", 258, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 276, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "last ", 300, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "device ", 330, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "in ", 372, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "my ", 390, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "collection ", 408, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "where ", 474, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 510, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "can ", 522, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "fit ", 546, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 570, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "entire ", 594, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "system ", 636, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "in", 678, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "my ", 24, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "head ", 42, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "— ", 72, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "no ", 96, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "hidden ", 114, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "secure ", 156, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "enclaves, ", 198, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "no ", 258, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "undocumented ", 276, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "firmware ", 354, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "blobs ", 408, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 444, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "can't ", 456, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "touch, ", 492, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "no ", 534, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "coprocessors ", 552, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "running", 630, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "blobs ", 24, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "signed ", 60, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "by ", 102, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 120, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "vendor ", 132, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "that ", 174, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "went ", 204, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "out ", 234, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "of ", 258, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "business.", 276, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "When ", 24, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Apple ", 54, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "locked ", 90, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "down ", 132, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 162, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "iPod ", 186, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "click ", 216, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "wheel, ", 252, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "I ", 294, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "lost ", 306, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 336, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "ability ", 360, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "to ", 408, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "write ", 426, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "code ", 462, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "for ", 492, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 516, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "device ", 540, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "that ", 582, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "got ", 612, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "me ", 636, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "into", 654, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "programming. ", 24, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "When ", 102, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Nintendo ", 132, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "sealed ", 186, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 228, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "3DS, ", 252, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 282, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "homebrew ", 306, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "scene ", 360, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "pivoted ", 396, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "to ", 444, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "exploits ", 462, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "instead ", 516, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "of ", 564, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "SDKs. ", 582, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "The ", 618, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "PSP ", 642, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is", 666, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 24, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "last ", 48, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "handheld ", 78, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "where ", 132, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 168, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "community ", 192, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "has ", 252, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 276, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "complete ", 288, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "toolchain, ", 342, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 408, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "working ", 420, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "custom ", 468, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "firmware, ", 510, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "and ", 570, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "documented ", 594, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "access", 660, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "to ", 24, 585, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "every ", 42, 585, 18, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "peripheral.", 78, 585, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Why ", 60, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Why ", 61, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 84, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 85, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "built ", 96, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "built ", 97, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 132, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 133, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "browser ", 144, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "browser ", 145, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "engine ", 192, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "engine ", 193, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "for ", 234, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "for ", 235, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 258, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 259, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "22-year-old ", 270, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "22-year-old ", 271, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "handheld", 342, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "handheld", 343, 126, 36, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "The ", 60, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "PSP ", 84, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "shipped ", 108, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "in ", 156, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "2004 ", 174, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "with ", 204, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "32 ", 234, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "MB ", 252, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "of ", 270, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "RAM ", 288, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "and ", 312, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "a ", 336, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "333 ", 348, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "MHz ", 372, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "MIPS ", 396, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "CPU. ", 426, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "In ", 456, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "2026, ", 474, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "it ", 510, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "can ", 528, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "run ", 552, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "a ", 576, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "from-scratch ", 588, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "Rust ", 666, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "browser", 696, 181, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "engine ", 60, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "with ", 102, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "working ", 132, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "JavaScript. ", 180, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "Here's ", 252, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "how.", 294, 210, 18, Color { r: 85, g: 85, b: 85, a: 255 }
+fill_rect 60, 263, 680, 1, Color { r: 224, g: 224, b: 224, a: 255 }
+fill_rect 60, 332, 680, 1, Color { r: 224, g: 224, b: 224, a: 255 }
+fill_rect 60, 278, 40, 40, Color { r: 192, g: 192, b: 192, a: 255 }
+draw_text "Andrew ", 112, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Andrew ", 113, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Lee", 154, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Lee", 155, 276, 14, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "April ", 112, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "15, ", 148, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "2026 ", 172, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 202, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "12 ", 220, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "min ", 238, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "read", 262, 298, 14, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "Every ", 60, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "so ", 96, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "often ", 114, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 150, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "get ", 162, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "asked ", 186, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "why ", 222, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I'm ", 246, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "pouring ", 270, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "this ", 318, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "much ", 348, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "effort ", 378, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "into ", 420, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 450, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "handheld ", 462, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "that ", 516, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "stopped ", 546, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "shipping ", 594, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "over ", 648, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 678, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "decade", 690, 365, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "ago. ", 60, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "The ", 90, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "honest ", 114, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "answer ", 156, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is ", 198, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "that ", 216, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 246, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "PSP ", 270, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is ", 294, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 312, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "last ", 336, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "device ", 366, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "in ", 408, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "my ", 426, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "collection ", 444, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "where ", 510, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 546, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "can ", 558, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "fit ", 582, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 606, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "entire ", 630, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "system ", 672, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "in", 714, 394, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "my ", 60, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "head ", 78, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "— ", 108, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "no ", 132, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "hidden ", 150, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "secure ", 192, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "enclaves, ", 234, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "no ", 294, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "undocumented ", 312, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "firmware ", 390, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "blobs ", 444, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 480, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "can't ", 492, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "touch, ", 528, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "no ", 570, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "coprocessors ", 588, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "running", 666, 423, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "blobs ", 60, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "signed ", 96, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "by ", 138, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 156, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "vendor ", 168, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "that ", 210, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "went ", 240, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "out ", 270, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "of ", 294, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "business.", 312, 452, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "When ", 60, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Apple ", 90, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "locked ", 126, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "down ", 168, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 198, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "iPod ", 222, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "click ", 252, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "wheel, ", 288, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "I ", 330, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "lost ", 342, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 372, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "ability ", 396, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "to ", 444, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "write ", 462, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "code ", 498, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "for ", 528, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 552, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "device ", 576, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "that ", 618, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "got ", 648, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "me ", 672, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "into", 690, 498, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "programming. ", 60, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "When ", 138, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Nintendo ", 168, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "sealed ", 222, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 264, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "3DS, ", 288, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 318, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "homebrew ", 342, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "scene ", 396, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "pivoted ", 432, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "to ", 480, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "exploits ", 498, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "instead ", 552, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "of ", 600, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "SDKs. ", 618, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "The ", 654, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "PSP ", 678, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is ", 702, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the", 720, 527, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "last ", 60, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "handheld ", 90, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "where ", 144, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 180, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "community ", 204, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "has ", 264, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 288, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "complete ", 300, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "toolchain, ", 354, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 420, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "working ", 432, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "custom ", 480, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "firmware, ", 522, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "and ", 582, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "documented ", 606, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "access ", 672, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "to", 714, 556, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "every ", 60, 585, 18, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "peripheral.", 96, 585, 18, Color { r: 26, g: 26, b: 26, a: 255 }
 # totals fill_rect=5 draw_text=204 other=0

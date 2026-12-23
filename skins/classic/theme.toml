@@ -21,6 +21,38 @@ text_shadow_color = "#00000080"
 # the bottom-bar label color just past the 3:1 large-text minimum.
 url_color = "#7C7C9E"
 
+# Dark blue waves: calm enough for the small labels.
+[wallpaper]
+style = "gradient"
+color_stops = ["#0A0A18", "#12142C", "#1C2A50"]
+wave_enabled = false
+angle = 90
+
+[[wallpaper.ridges]]
+color = "#24406E"
+color_bottom = "#141E3C"
+height = 0.42
+amplitude = 0.07
+frequency = 0.9
+phase = 0.15
+slope = 0.1
+
+[[wallpaper.ridges]]
+color = "#1C3058"
+color_bottom = "#10162E"
+height = 0.28
+amplitude = 0.07
+frequency = 1.0
+phase = 0.6
+
+[[wallpaper.ridges]]
+color = "#142242"
+color_bottom = "#0A0E1E"
+height = 0.15
+amplitude = 0.05
+frequency = 1.2
+phase = 0.1
+
 [geometry]
 tab_row_height = 0
 icon_width = 26

@@ -3,9 +3,21 @@
 use super::*;
 
 impl BrowserWidget {
-    /// Navigate to a URL, resolving relative references against
-    /// the current page.
+    /// Navigate to a URL the user chose (address bar, bookmarks),
+    /// resolving relative references against the current page. For
+    /// navigations the page itself asks for, see `follow_link`.
     pub fn navigate_to(&mut self, href: &str, vfs: &dyn Vfs) {
+        self.navigate_resolved(href, vfs, None);
+    }
+
+    /// [`Self::navigate_to`] on behalf of the current page (a link, a
+    /// script): a cross-site target does not get its `SameSite=Strict`
+    /// cookies.
+    pub(crate) fn follow_link(&mut self, href: &str, vfs: &dyn Vfs) {
+        self.navigate_resolved(href, vfs, self.nav.page_as_initiator());
+    }
+
+    fn navigate_resolved(&mut self, href: &str, vfs: &dyn Vfs, initiator: Option<String>) {
         let resolved = if let Some(current) = self.nav.current_url() {
             if let Some(base) = Url::parse(current) {
                 base.resolve(href)
@@ -34,12 +46,15 @@ impl BrowserWidget {
             let fragment = fragment.to_string();
             let title = self.nav.current_title().unwrap_or("").to_string();
             self.nav.update_scroll(self.scroll.scroll_y);
+            // Still the same document, so still opened by the same page.
+            let opener = self.nav.current_initiator().map(String::from);
             self.nav.navigate(&resolved, &title);
+            self.nav.set_initiator(opener);
             self.scroll_to_fragment(&fragment);
             return;
         }
 
-        self.navigate_vfs(&resolved, vfs);
+        self.navigate_vfs_inner(&resolved, vfs, true, initiator);
     }
 
     /// Whether `url` addresses the currently loaded document (whose URL

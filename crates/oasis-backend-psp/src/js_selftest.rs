@@ -119,4 +119,31 @@ pub(crate) fn run() {
         }
     });
     log("context.with ok");
+    run_engine_check();
+}
+
+/// Run a script through the browser's [`oasis_js::JsEngine`] and check its
+/// answer. It leans on what `quickjs_shim` supplies: growing strings (block
+/// sizes), object allocation, `Math.random` (entropy), and promise jobs.
+/// `scripts/psp-smoke-test.sh` looks for the `engine check: ok` line.
+fn run_engine_check() {
+    const SETUP: &str = "var s = ''; for (var i = 0; i < 3000; i++) s += i % 10; \
+        var o = []; for (var i = 0; i < 500; i++) o.push({ n: i, t: 'v' + i }); \
+        var sum = o.reduce(function (a, b) { return a + b.n; }, 0); \
+        var r = Math.random() !== Math.random(); \
+        var p = 0; Promise.resolve(20).then(function (v) { p = v + 1; })\
+            .then(function () { p *= 2; });";
+    const ANSWER: &str = "[s.length, s.slice(-3), sum, o[499].t, r, p].join()";
+    const EXPECTED: &str = "3000,789,124750,v499,true,42";
+
+    log("engine check: begin");
+    let answer = oasis_js::JsEngine::new(4 * 1024 * 1024).and_then(|js| {
+        js.eval(SETUP)?;
+        js.eval(ANSWER)
+    });
+    match answer {
+        Ok(v) if v.to_string() == EXPECTED => log("engine check: ok"),
+        Ok(v) => log(&format!("engine check: FAILED: {v}, expected {EXPECTED}")),
+        Err(e) => log(&format!("engine check: FAILED: {e}")),
+    }
 }

@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// An inline script: its element and source text.
+#[cfg(feature = "javascript")]
+type PageScript = (NodeId, String);
+
 impl BrowserWidget {
     /// Walk the DOM to collect inline `<script>` text in document order.
     /// External scripts (`<script src="...">`) and non-JavaScript types
@@ -12,15 +16,16 @@ impl BrowserWidget {
     /// with the `defer` or `async` attribute, to be executed after the
     /// first paint.
     ///
-    /// Scripts the page's CSP does not allow (`script-src-elem` /
+    /// Each script comes with its element. Those the page's CSP does not
+    /// allow at that position (`script-src-elem` /
     /// `script-src`: matching `nonce`, `'sha256-…'` hash, or
     /// `'unsafe-inline'` without nonces / hashes / `'strict-dynamic'`) are
     /// skipped.
     #[cfg(feature = "javascript")]
     pub(super) fn collect_scripts(
         doc: &html::dom::Document,
-        csp: Option<&CspPolicy>,
-    ) -> (Vec<String>, Vec<String>) {
+        csp: &PageCsp,
+    ) -> (Vec<PageScript>, Vec<PageScript>) {
         let mut immediate = Vec::new();
         let mut deferred = Vec::new();
         // Document order, skipping inert `<template>` contents.
@@ -31,7 +36,7 @@ impl BrowserWidget {
                 && Self::is_js_script_type(elem.get_attribute("type"))
             {
                 let text = doc.text_content(id);
-                if let Some(policy) = csp
+                if let Some(policy) = csp.at(doc, id)
                     && !policy.allows_inline(
                         InlineKind::ScriptElement,
                         elem.get_attribute("nonce"),
@@ -45,9 +50,9 @@ impl BrowserWidget {
                     let is_deferred = elem.get_attribute("defer").is_some()
                         || elem.get_attribute("async").is_some();
                     if is_deferred {
-                        deferred.push(text);
+                        deferred.push((id, text));
                     } else {
-                        immediate.push(text);
+                        immediate.push((id, text));
                     }
                 }
             }

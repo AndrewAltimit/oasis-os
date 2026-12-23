@@ -13,7 +13,7 @@ gradient_enabled = true
 
 [wm_theme]
 titlebar_height = 30
-border_width = 1
+border_width = 3
 titlebar_active = "#0054E3"
 titlebar_inactive = "#7B7B7B"
 titlebar_text = "#FFFFFF"
@@ -23,11 +23,11 @@ btn_close = "#C75050"
 btn_minimize = "#406BBD"
 btn_maximize = "#406BBD"
 button_size = 20
-titlebar_font_size = 14
+titlebar_font_size = 16
 titlebar_radius = 4
 titlebar_gradient = true
-titlebar_gradient_top = "#3A6EA5"
-titlebar_gradient_bottom = "#0A246A"
+titlebar_gradient_top = "#2F8CFB"
+titlebar_gradient_bottom = "#0046C8"
 titlebar_inactive_gradient_top = "#B4B4B4"
 titlebar_inactive_gradient_bottom = "#7B7B7B"
 frame_shadow_level = 1
@@ -56,29 +56,63 @@ inactive_frame_alpha = 160
 
 [bar_overrides]
 statusbar_bg = "#1F3E7B"
-statusbar_gradient_top = "#3169C6"
-statusbar_gradient_bottom = "#1F3E7B"
+statusbar_gradient_top = "#3F8CF3"
+statusbar_gradient_bottom = "#1941A5"
 bar_bg = "#1F3E7B"
-bar_gradient_top = "#3169C6"
-bar_gradient_bottom = "#1F3E7B"
+bar_gradient_top = "#3F8CF3"
+bar_gradient_bottom = "#1941A5"
 battery_color = "#FFFFFF"
 version_color = "#FFFFFF"
 clock_color = "#FFFFFF"
 separator_color = "#4080D0"
 text_shadow = true
+taskbar_btn_active = "#1E52B7"
+taskbar_btn_inactive = "#3C81F3"
+taskbar_btn_hover = "#5A9BFF"
+taskbar_text_color = "#FFFFFF"
 
+# Green hills under a summer sky, back to front.
 [wallpaper]
 style = "gradient"
-color_stops = ["#003399", "#1F5FC2", "#3A8AE0", "#5BB5FF"]
+color_stops = ["#2A62C8", "#4F8FE6", "#A9D0F7", "#DCEDFB"]
 wave_enabled = false
 angle = 90
+clouds = 0.5
+cloud_color = "#FFFFFFE6"
+
+[[wallpaper.ridges]]
+color = "#7FA0B8"
+color_bottom = "#8FB58A"
+height = 0.36
+amplitude = 0.02
+frequency = 1.6
+phase = 0.1
+depth = 0.1
+
+[[wallpaper.ridges]]
+color = "#9CCB4E"
+color_bottom = "#3F8A1E"
+height = 0.31
+amplitude = 0.07
+frequency = 0.8
+phase = 0.62
+depth = 0.3
+
+[[wallpaper.ridges]]
+color = "#7DBB35"
+color_bottom = "#1F5E12"
+height = 0.2
+amplitude = 0.08
+frequency = 0.7
+phase = 0.08
+slope = 0.06
 
 [geometry]
 statusbar_height = 30
 bottombar_height = 40
-icon_width = 48
-icon_height = 56
-font_small = 12
+icon_width = 30
+icon_height = 33
+font_small = 16
 tab_row_height = 0
 font_body = 14
 font_hint = 12
@@ -106,15 +140,18 @@ title_bar_text_shadow = true
 body_color = "#ECE9D8"
 fold_color = "#C8C2AD"
 outline_color = "#0054E380"
-label_color = "#000000E6"
-cursor_color = "#5B9BD5A0"
+label_color = "#FFFFFF"
+label_shadow_color = "#000000B0"
+# Selected icon: tinted tile with a Luna-blue label, like a desktop icon.
+label_selected_bg_color = "#0B3B9E"
+cursor_color = "#0A2F8090"
 cursor_stroke_width = 2
 icon_border_radius = 3
 cursor_border_radius = 5
 icon_style = "vector"
 vector_preset = "pixel"
 icon_container = "none"
-cursor_style = "stroke"
+cursor_style = "fill"
 
 [start_menu_overrides]
 panel_bg = "#1F3E7B"
@@ -129,12 +166,14 @@ button_text = "#FFFFFF"
 panel_border_radius = 4
 panel_shadow_level = 1
 button_label = "start"
-button_width = 80
-button_height = 30
-button_shape = "rect"
+# Runs off the left edge so only its right end is round.
+button_width = 128
+button_height = 40
+button_x = -20
+button_shape = "round"
 button_gradient = true
-button_gradient_top = "#4DA54D"
-button_gradient_bottom = "#2D852D"
+button_gradient_top = "#5EB85E"
+button_gradient_bottom = "#2A7D2A"
 panel_width = 360
 columns = 2
 header_text = "User"

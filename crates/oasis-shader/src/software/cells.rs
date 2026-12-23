@@ -51,23 +51,22 @@ impl SoftwareShaderRenderer {
             }
         }
 
+        // Cell id and position within the cell, per column and per row:
+        // `floor` is a libm call on baseline x86-64.
+        let cols: Vec<(f32, f32)> = (0..iw)
+            .map(|ix| cell_coord(uv_x(lo_to_out(ix, 0, scale_f).0)))
+            .collect();
+
         let lo = &mut self.lo_buf[..(iw * ih) as usize];
         for_each_row(lo, iw, |iy, row| {
-            for (ix, out) in row.iter_mut().enumerate() {
-                let (ox, oy) = lo_to_out(ix as u32, iy, scale_f);
-                let uvx = uv_x(ox);
-                let uvy = uv_y(oy);
-
-                let gvx = fract(uvx) - 0.5;
-                let gvy = fract(uvy) - 0.5;
-                let idx = uvx.floor();
-                let idy = uvy.floor();
+            let (idy, gvy) = cell_coord(uv_y(lo_to_out(0, iy, scale_f).1));
+            let gy0 = (idy as i32 - idy_min) as usize;
+            for (out, &(idx, gvx)) in row.iter_mut().zip(&cols) {
                 let gx0 = (idx as i32 - idx_min) as usize;
-                let gy0 = (idy as i32 - idy_min) as usize;
 
                 let mut mindist2: f32 = 1e9;
-                let mut vorv_x: f32 = 0.0;
-                let mut vorv_y: f32 = 0.0;
+                // Nearest point: its offset and its cell offset.
+                let mut near = None;
 
                 for i in -1i32..=1 {
                     for j in -1i32..=1 {
@@ -85,11 +84,16 @@ impl SoftwareShaderRenderer {
                         let dist2 = dx * dx + dy * dy;
                         if dist2 < mindist2 {
                             mindist2 = dist2;
-                            vorv_x = (idx + px + fi) / size - off_x;
-                            vorv_y = (idy + py + fj) / size - off_y;
+                            near = Some((px, py, fi, fj));
                         }
                     }
                 }
+                let (vorv_x, vorv_y) = near.map_or((0.0, 0.0), |(px, py, fi, fj)| {
+                    (
+                        (idx + px + fi) / size - off_x,
+                        (idy + py + fj) / size - off_y,
+                    )
+                });
 
                 let blend = (vorv_x * 2.2 + vorv_y).clamp(-1.0, 1.0) * 0.5 + 0.5;
                 let r = lerp(col1[0], col2[0], blend).clamp(0.0, 1.0);
@@ -191,6 +195,12 @@ impl SoftwareShaderRenderer {
 
         self.upscale(iw, ih)
     }
+}
+
+/// Split a coordinate in cells into the cell id and the position within
+/// the cell, relative to its center.
+fn cell_coord(uv: f32) -> (f32, f32) {
+    (uv.floor(), fract(uv) - 0.5)
 }
 
 /// Cell brightness for city_lights.

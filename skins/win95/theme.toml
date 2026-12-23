@@ -35,6 +35,11 @@ content_bg = "#C0C0C0"
 statusbar_bg = "#C0C0C0"
 text_color = "#000000"
 text_shadow = false
+taskbar_btn_active = "#E4E4E4"
+taskbar_btn_inactive = "#A8A8A8"
+taskbar_btn_hover = "#D0D0D0"
+taskbar_text_color = "#000000"
+taskbar_indicator = "#000080"
 gradient_top = "#C0C0C0"
 gradient_bottom = "#C0C0C0"
 # White bevel line along the bar edges: gray-on-gray bars were invisible.
@@ -46,6 +51,11 @@ icon_style = "vector"
 vector_preset = "pixel"
 icon_container = "none"
 cursor_style = "fill"
+label_color = "#FFFFFF"
+label_shadow_color = "#00000000"
+# Selected icon: navy tint and a solid navy label.
+label_selected_bg_color = "#000080"
+cursor_color = "#00008080"
 
 [wallpaper]
 style = "solid"
@@ -55,8 +65,9 @@ color_stops = ["#008080"]
 tab_row_height = 0
 statusbar_height = 24
 bottombar_height = 28
+font_small = 12
 icon_width = 32
-icon_height = 36
+icon_height = 34
 font_body = 14
 font_hint = 12
 font_heading = 16
@@ -77,6 +88,9 @@ panel_bg = "#C0C0C0"
 button_bg = "#C0C0C0"
 button_text = "#000000"
 button_gradient = false
+button_label = "Start"
+button_width = 64
+button_height = 22
 button_shape = "bevel"
 panel_width = 200
 panel_border_radius = 0

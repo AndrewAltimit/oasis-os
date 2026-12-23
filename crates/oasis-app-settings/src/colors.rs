@@ -2,13 +2,15 @@
 
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::Color;
+use oasis_types::color::{legible, over};
 
 /// Settings app color palette, populated from the active theme.
 ///
 /// Every default is sourced from the generic app-screen theme
 /// (`ActiveTheme::app`), so with no `[app_themes.settings]` section the
 /// rendered output is pixel-identical to the shared content renderer in
-/// `oasis-app-core`. Skins can override any slot via `[app_themes.settings]`
+/// `oasis-app-core`, except that text a skin leaves unreadable on the
+/// surface it lands on here is shifted to a readable shade. Skins can override any slot via `[app_themes.settings]`
 /// in theme.toml.
 #[derive(Debug, Clone)]
 pub struct SettingsColors {
@@ -20,6 +22,8 @@ pub struct SettingsColors {
     pub title_bar_text: Color,
     /// Normal content line text (tabs, labels, values, hints).
     pub text: Color,
+    /// Text of the inactive category tabs.
+    pub tab_text: Color,
     /// Text of the cursor/selected line.
     pub selected_text: Color,
     /// Selection highlight row background.
@@ -38,13 +42,18 @@ impl SettingsColors {
         let c = |key: &str, default: Color| -> Color {
             at.app_color("settings", key).unwrap_or(default)
         };
+        let bg = c("bg", at.app.bg);
+        let text = c("text", at.app.text);
+        let selected_bg = c("selected_bg", at.app.selected_bg);
+        let selected_text = c("selected_text", at.app.selected_text);
         Self {
-            bg: c("bg", at.app.bg),
+            bg,
             title_bar_bg: c("title_bar_bg", at.app.title_bar_bg),
             title_bar_text: c("title_bar_text", at.app.title_bar_text),
-            text: c("text", at.app.text),
-            selected_text: c("selected_text", at.app.selected_text),
-            selected_bg: c("selected_bg", at.app.selected_bg),
+            text,
+            tab_text: legible(text, over(at.ui_theme.surface, bg), 4.5),
+            selected_text: legible(selected_text, over(selected_bg, bg), 4.5),
+            selected_bg,
             selection_accent: c("selection_accent", at.app.selection_accent_color),
             dim_text: c("dim_text", at.app.dim_text),
             divider: c("divider", at.app.divider),
@@ -104,5 +113,23 @@ mod tests {
             .insert("bg".to_string(), magenta);
         let colors = SettingsColors::from_theme(&at);
         assert_eq!(colors.bg, at.app.bg);
+    }
+
+    /// xp drew dark tab labels on dark blue, paper gray on gray.
+    #[test]
+    fn labels_are_readable_on_every_builtin_skin() {
+        use oasis_types::color::contrast_ratio;
+        for name in oasis_skin::builtin::builtin_names() {
+            let skin = oasis_skin::resolve_skin(name).expect("builtin");
+            let at = ActiveTheme::from_skin(&skin.theme);
+            let c = SettingsColors::from_theme(&at);
+            let tab = over(at.ui_theme.surface, c.bg);
+            assert!(contrast_ratio(c.tab_text, tab) >= 4.5, "{name}: tabs");
+            let row = over(c.selected_bg, c.bg);
+            assert!(
+                contrast_ratio(c.selected_text, row) >= 4.5,
+                "{name}: selection"
+            );
+        }
     }
 }

@@ -8,6 +8,12 @@ prompt = "#FF00FF"
 output = "#CC00CC"
 error = "#FF3333"
 
+[wallpaper]
+style = "gradient"
+color_stops = ["#050005", "#12000F", "#2A0026"]
+angle = 90
+wave_enabled = false
+
 [geometry]
 toast_slide_in = false
 

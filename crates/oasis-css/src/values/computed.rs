@@ -177,6 +177,9 @@ pub struct ComputedStyle {
     pub content: Option<String>,
     pub before_content: Option<String>,
     pub after_content: Option<String>,
+    /// `counter-reset`, `-increment` and `-set`, and the counters in the
+    /// content of a pseudo-element. (Shared: text boxes copy the style.)
+    pub counters: Option<std::sync::Arc<crate::content::CounterProps>>,
 
     pub before_style: Option<Box<ComputedStyle>>,
     pub after_style: Option<Box<ComputedStyle>>,
@@ -227,10 +230,6 @@ pub struct ComputedStyle {
     // -- Filters -------------------------------------------------------
     pub filters: Vec<FilterFunction>,
 
-    // -- Counters -------------------------------------------------------
-    pub counter_reset: Vec<(String, i32)>,
-    pub counter_increment: Vec<(String, i32)>,
-
     // -- Will-change ---------------------------------------------------
     /// `will-change` declared a hint that promotes this element to its
     /// own compositing layer (and thus its own stacking context). True
@@ -252,7 +251,6 @@ pub struct ComputedStyle {
     /// `grid-auto-flow: dense` — backfill holes during auto-placement.
     pub grid_auto_flow_dense: bool,
     pub grid_template_areas: Vec<Vec<String>>,
-    pub grid_area: Option<String>,
     pub grid_auto_rows: Vec<GridTrackSize>,
     pub grid_auto_columns: Vec<GridTrackSize>,
 
@@ -269,8 +267,14 @@ pub struct ComputedStyle {
     pub appearance: Appearance,
 
     // -- Line clamp ----------------------------------------------------
-    /// Number of lines to clamp to, or 0 for no clamping.
+    /// Number of lines to clamp to, or 0 for no clamping. Layout asks
+    /// [`clamped_lines`](Self::clamped_lines).
     pub line_clamp: u32,
+    /// Whether `line_clamp` came from `-webkit-line-clamp`, which only
+    /// applies to a `display: -webkit-box`.
+    pub line_clamp_prefixed: bool,
+    /// Whether `display` is `-webkit-box` (laid out as a block).
+    pub webkit_box: bool,
 
     // -- Accent / caret colors -----------------------------------------
     pub accent_color: Option<Color>,
@@ -420,7 +424,7 @@ impl Default for ComputedStyle {
             width: Dimension::Auto,
             height: Dimension::Auto,
             max_width: Dimension::Auto,
-            min_width: Dimension::Px(0.0),
+            min_width: Dimension::Auto,
             max_height: Dimension::Auto,
             min_height: Dimension::Auto,
 
@@ -521,6 +525,7 @@ impl Default for ComputedStyle {
             content: None,
             before_content: None,
             after_content: None,
+            counters: None,
 
             before_style: None,
             after_style: None,
@@ -565,9 +570,6 @@ impl Default for ComputedStyle {
 
             filters: Vec::new(),
 
-            counter_reset: Vec::new(),
-            counter_increment: Vec::new(),
-
             will_change_promotes_layer: false,
 
             tab_size: 8,
@@ -578,7 +580,6 @@ impl Default for ComputedStyle {
             grid_auto_flow_column: false,
             grid_auto_flow_dense: false,
             grid_template_areas: Vec::new(),
-            grid_area: None,
             grid_auto_rows: Vec::new(),
             grid_auto_columns: Vec::new(),
 
@@ -590,6 +591,8 @@ impl Default for ComputedStyle {
 
             appearance: Appearance::Auto,
             line_clamp: 0,
+            line_clamp_prefixed: false,
+            webkit_box: false,
             accent_color: None,
             caret_color: None,
             color_scheme: ColorScheme::Normal,
@@ -653,6 +656,13 @@ impl Default for ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// How many lines of its content the box shows (`line-clamp`), if it
+    /// is limited.
+    pub fn clamped_lines(&self) -> Option<u32> {
+        let applies = self.webkit_box || !self.line_clamp_prefixed;
+        (self.line_clamp > 0 && applies).then_some(self.line_clamp)
+    }
+
     /// Whether this element's `color-scheme` resolves to dark mode.
     /// Used by `light-dark()` to pick the dark argument.
     pub fn is_dark_scheme(&self) -> bool {

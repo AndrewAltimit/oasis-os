@@ -63,12 +63,17 @@ impl TvGuideState {
             colors.date_text,
             header_text_w,
         )?;
+        // The channel line takes what the two hint-font lines leave of the
+        // header, so a skin with large chrome text cannot push the title
+        // into the time row.
+        let spare = header_h.saturating_sub(2 * u32::from(at.font_hint) + 8);
+        let channel_font = at.content_font_small().min(spare.max(8) as u16);
         let ch_info = self.build_channel_info();
         backend.draw_text_ellipsis(
             &ch_info,
             cx + 6,
             cy + 3 + at.font_hint as i32 + 2,
-            at.font_small,
+            channel_font,
             colors.channel_label,
             header_text_w,
         )?;
@@ -76,7 +81,7 @@ impl TvGuideState {
         backend.draw_text_ellipsis(
             &now_title,
             cx + 6,
-            cy + 3 + at.font_hint as i32 + at.font_small as i32 + 4,
+            cy + 3 + at.font_hint as i32 + channel_font as i32 + 4,
             at.font_hint,
             colors.playing_text,
             header_text_w,

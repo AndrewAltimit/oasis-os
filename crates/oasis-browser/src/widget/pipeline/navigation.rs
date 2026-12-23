@@ -30,8 +30,9 @@ impl BrowserWidget {
             referrer,
             // A form post is always page-initiated: cross-site, it gets
             // no `SameSite=Lax` / `Strict` cookies (CSRF).
-            initiator: self.nav.current_url().map(String::from),
+            initiator: self.nav.page_as_initiator(),
         };
+        self.load_initiator = request.initiator.clone();
 
         // POST requests always go to the network, so offload to IO thread.
         #[cfg(native_net)]
@@ -102,7 +103,8 @@ impl BrowserWidget {
         // Cache miss or non-HTML content — fetch from network. The
         // history entry already moved (back/forward), so the load must
         // not push a new one: that would clear the forward stack.
-        self.navigate_vfs_inner(url, vfs, false);
+        let initiator = self.nav.current_initiator().map(String::from);
+        self.navigate_vfs_inner(url, vfs, false, initiator);
     }
 
     /// Reload the current page from its source (VFS or network),
@@ -113,7 +115,8 @@ impl BrowserWidget {
         };
         let scroll_y = self.scroll.scroll_y;
         self.nav.update_scroll(scroll_y);
-        self.navigate_vfs_inner(&url, vfs, false);
+        let initiator = self.nav.current_initiator().map(String::from);
+        self.navigate_vfs_inner(&url, vfs, false, initiator);
         // Synchronous (VFS) reloads are laid out already; restore the
         // offset. Network reloads land at the top like a fresh load.
         if self.document.is_some() {
@@ -145,6 +148,8 @@ impl BrowserWidget {
         self.error_message = None;
         self.page_csp = None;
         self.reader_saved_csp = None;
+        self.csp = PageCsp::default();
+        self.load_initiator = None;
         self.page_errors.clear();
         self.document = None;
         self.layout_root = None;
@@ -176,14 +181,23 @@ impl BrowserWidget {
         self.transition_engine = css::transition::TransitionEngine::new();
     }
 
-    /// Navigate to a URL using the VFS as the resource source.
+    /// Navigate to an absolute URL on the user's behalf (address bar,
+    /// home, a host command), from the VFS or the network.
     pub fn navigate_vfs(&mut self, url: &str, vfs: &dyn Vfs) {
-        self.navigate_vfs_inner(url, vfs, true);
+        self.navigate_vfs_inner(url, vfs, true, None);
     }
 
     /// [`Self::navigate_vfs`]; `push_history` is false for loads of the
     /// current history entry (reload, back/forward cache misses).
-    pub(super) fn navigate_vfs_inner(&mut self, url: &str, vfs: &dyn Vfs, push_history: bool) {
+    /// `initiator` is the page that asked for the navigation, `None` for
+    /// the user; it decides which `SameSite` cookies the request carries.
+    pub(crate) fn navigate_vfs_inner(
+        &mut self,
+        url: &str,
+        vfs: &dyn Vfs,
+        push_history: bool,
+        initiator: Option<String>,
+    ) {
         // iframe-overlay mode (WASM): an external browser iframe paints
         // http(s) pages. The OASIS engine only needs to track the URL
         // for the chrome bar and history, so skip the sync fetch, DOM
@@ -212,6 +226,7 @@ impl BrowserWidget {
         // Consumed by `load_html` when this load (sync or from the I/O
         // thread) finishes; a later navigation overrides it.
         self.skip_nav_push = !push_history;
+        self.load_initiator = initiator.clone();
 
         // Internal pages: serve directly without hitting the VFS or
         // network. Only `vfs://bookmarks` is wired up for now — the
@@ -249,10 +264,7 @@ impl BrowserWidget {
             method: loader::HttpMethod::Get,
             body: None,
             referrer,
-            // GET navigations can't be told apart from typed URLs here,
-            // so they count as user-initiated (same-site): only the
-            // `Strict`-on-cross-site-link-click case is lost.
-            initiator: None,
+            initiator,
         };
 
         // Determine if this is a network request that can be offloaded.
@@ -453,11 +465,7 @@ impl BrowserWidget {
 
         while let Some(result) = io.poll() {
             // Apply cookie updates to the main-thread jar.
-            for (url_str, headers) in &result.cookie_updates {
-                if let Some(url) = loader::Url::parse(url_str) {
-                    self.cookie_jar.set_cookies(&url, headers);
-                }
-            }
+            result.cookie_updates.apply(&mut self.cookie_jar);
 
             match result.kind {
                 IoRequestKind::PageLoad => page_results.push(result),

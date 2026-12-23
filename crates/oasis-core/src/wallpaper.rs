@@ -3,6 +3,7 @@
 //! Generates PSIX-style gradient wallpapers as raw RGBA pixel buffers.
 //! No external PNG files needed -- keeps CI clean and the binary self-contained.
 
+use crate::active_theme::{RidgeTheme, WallpaperTheme};
 use crate::backend::Color;
 use oasis_types::color::lerp_color;
 
@@ -82,6 +83,7 @@ pub fn generate_gradient(w: u32, h: u32) -> Vec<u8> {
 /// "solid" (first stop color fill), "none" (black fill), "grid" (bg with
 /// grid lines), "scanlines" (alternate row darkening), "noise" (gradient
 /// with per-pixel noise), and "dots" (bg with dots at grid intersections).
+/// Clouds and `[[wallpaper.ridges]]` are painted over any of them.
 pub fn generate_from_config(w: u32, h: u32, at: &crate::active_theme::ActiveTheme) -> Vec<u8> {
     generate_from_config_with_phase(w, h, at, 0.0)
 }
@@ -96,6 +98,13 @@ pub fn generate_from_config_with_phase(
     at: &crate::active_theme::ActiveTheme,
     phase: f32,
 ) -> Vec<u8> {
+    let mut buf = generate_base(w, h, at, phase);
+    paint_scenery(&mut buf, w, h, &at.wallpaper);
+    buf
+}
+
+/// The `[wallpaper] style` base, before clouds and ridges.
+fn generate_base(w: u32, h: u32, at: &crate::active_theme::ActiveTheme, phase: f32) -> Vec<u8> {
     match at.wallpaper.style.as_str() {
         // "image" renders a solid base from the first stop; the caller
         // composites the bitmap on top via `generate_with_assets` so
@@ -135,6 +144,114 @@ pub fn generate_from_config_with_phase(
             )
         },
     }
+}
+
+/// Paint `[wallpaper] clouds` and `[[wallpaper.ridges]]` over the base.
+///
+/// Runs once per wallpaper generation (skin load, resolution change), so
+/// the scenery costs nothing per frame: it is baked into the texture.
+fn paint_scenery(buf: &mut [u8], w: u32, h: u32, wp: &WallpaperTheme) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let crests: Vec<Vec<f32>> = wp.ridges.iter().map(|r| ridge_crest(r, w, h)).collect();
+    if wp.clouds > 0.0 {
+        // Clouds end at the lowest point of the skyline.
+        let sky = (0..w as usize)
+            .map(|x| crests.iter().map(|c| c[x]).fold(h as f32, f32::min))
+            .fold(0.0, f32::max);
+        paint_clouds(buf, w, (sky.ceil().max(0.0) as u32).min(h), h, wp);
+    }
+    for (ridge, crest) in wp.ridges.iter().zip(&crests) {
+        paint_ridge(buf, w, h, ridge, crest);
+    }
+}
+
+/// Crest y (fractional pixels from the top) of `ridge` for every column.
+fn ridge_crest(ridge: &RidgeTheme, w: u32, h: u32) -> Vec<f32> {
+    use std::f32::consts::TAU;
+    (0..w)
+        .map(|x| {
+            let nx = (x as f32 + 0.5) / w as f32;
+            let a = TAU * (ridge.frequency * nx + ridge.phase);
+            // A second, out-of-step harmonic keeps the line from reading as
+            // a plain sine wave.
+            let wave = a.sin() * 0.75 + (a * 1.7 + 0.9).sin() * 0.25;
+            let up = ridge.height + ridge.amplitude * wave + ridge.slope * (nx - 0.5);
+            (1.0 - up) * h as f32
+        })
+        .collect()
+}
+
+/// Fill everything below `crest`, anti-aliasing the crest line.
+fn paint_ridge(buf: &mut [u8], w: u32, h: u32, ridge: &RidgeTheme, crest: &[f32]) {
+    let depth = (ridge.depth * h as f32).max(1.0);
+    for y in 0..h {
+        for (x, &top) in crest.iter().enumerate() {
+            let below = y as f32 + 1.0 - top;
+            if below <= 0.0 {
+                continue;
+            }
+            let c = lerp_color(
+                ridge.color,
+                ridge.color_bottom,
+                (below / depth).clamp(0.0, 1.0),
+            );
+            let a = (f32::from(c.a) * below.min(1.0)) as u8;
+            blend_pixel(buf, (y as usize * w as usize + x) * 4, c.r, c.g, c.b, a);
+        }
+    }
+}
+
+/// Paint fair-weather clouds over the top `sky_h` rows: fractal value
+/// noise, stretched sideways and thinning out towards the horizon.
+fn paint_clouds(buf: &mut [u8], w: u32, sky_h: u32, h: u32, wp: &WallpaperTheme) {
+    const EDGE: f32 = 0.22;
+    let threshold = 0.78 - 0.42 * wp.clouds;
+    let c = wp.cloud_color;
+    let unit = 3.2 / h as f32;
+    for y in 0..sky_h {
+        let horizon = y as f32 / sky_h as f32;
+        let fade = (1.0 - horizon * horizon).clamp(0.0, 1.0);
+        for x in 0..w {
+            let n = fractal_noise(x as f32 * unit, y as f32 * unit * 2.4);
+            let t = ((n - threshold) / EDGE).clamp(0.0, 1.0);
+            let a = (f32::from(c.a) * t * t * (3.0 - 2.0 * t) * fade) as u8;
+            if a > 0 {
+                blend_pixel(buf, ((y * w + x) * 4) as usize, c.r, c.g, c.b, a);
+            }
+        }
+    }
+}
+
+/// Five octaves of value noise, in `0.0..1.0`.
+fn fractal_noise(x: f32, y: f32) -> f32 {
+    let (mut sum, mut amp, mut freq) = (0.0, 0.5, 1.0);
+    for octave in 0..5u32 {
+        sum += amp * value_noise(x * freq, y * freq, octave);
+        amp *= 0.5;
+        freq *= 2.03;
+    }
+    sum
+}
+
+/// Smoothly interpolated lattice noise in `0.0..1.0` (non-negative inputs).
+fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
+    let (ix, iy) = (x as u32, y as u32);
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (fx, fy) = (smooth(x - ix as f32), smooth(y - iy as f32));
+    let lattice = |x: u32, y: u32| {
+        let mut n = x
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add(y.wrapping_mul(0x85EB_CA77))
+            .wrapping_add(seed.wrapping_mul(0xC2B2_AE3D));
+        n = (n ^ (n >> 15)).wrapping_mul(0x2C1B_3C6D);
+        n = (n ^ (n >> 12)).wrapping_mul(0x297A_2D39);
+        ((n ^ (n >> 15)) & 0xFFFF) as f32 / 65535.0
+    };
+    let top = lattice(ix, iy) + (lattice(ix + 1, iy) - lattice(ix, iy)) * fx;
+    let bottom = lattice(ix, iy + 1) + (lattice(ix + 1, iy + 1) - lattice(ix, iy + 1)) * fx;
+    top + (bottom - top) * fy
 }
 
 /// Fill a solid color.
@@ -554,10 +671,8 @@ fn generate_gradient_config(
     let cos_a = angle_rad.cos();
     let sin_a = angle_rad.sin();
 
-    for y in 0..h {
-        for x in 0..w {
-            let offset = ((y * w + x) * 4) as usize;
-
+    let shade_row = |y: u32, row: &mut [u8]| {
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let nx = x as f32 / w as f32;
             let ny = y as f32 / h as f32;
 
@@ -585,14 +700,52 @@ fn generate_gradient_config(
             };
 
             let scale = vert * wave_factor;
-            buf[offset] = (c.r as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 1] = (c.g as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 2] = (c.b as f32 * scale).clamp(0.0, 255.0) as u8;
-            buf[offset + 3] = 255;
+            px[0] = (c.r as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[1] = (c.g as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[2] = (c.b as f32 * scale).clamp(0.0, 255.0) as u8;
+            px[3] = 255;
         }
-    }
+    };
+    for_each_row(&mut buf, w, shade_row);
 
     buf
+}
+
+/// Pixels below which [`for_each_row`] stays on the calling thread.
+const PARALLEL_MIN_PIXELS: usize = 64 * 1024;
+
+/// Run `shade(y, row)` over every `w`-pixel RGBA row of `buf`, split into
+/// bands across threads where the target has them. A wave gradient costs
+/// three sines per pixel, so a large screen would otherwise stall boot and
+/// every skin change for hundreds of milliseconds.
+fn for_each_row(buf: &mut [u8], w: u32, shade: impl Fn(u32, &mut [u8]) + Sync) {
+    let row_bytes = w as usize * 4;
+    if row_bytes == 0 {
+        return;
+    }
+    let single =
+        cfg!(any(target_arch = "wasm32", target_os = "psp")) || buf.len() / 4 < PARALLEL_MIN_PIXELS;
+    let threads = if single {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+    };
+    let shade_band = |first: usize, band: &mut [u8]| {
+        for (i, row) in band.chunks_exact_mut(row_bytes).enumerate() {
+            shade((first + i) as u32, row);
+        }
+    };
+    if threads == 1 {
+        shade_band(0, buf);
+        return;
+    }
+    let band_rows = (buf.len() / row_bytes).div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (i, band) in buf.chunks_mut(band_rows * row_bytes).enumerate() {
+            let shade_band = &shade_band;
+            scope.spawn(move || shade_band(i * band_rows, band));
+        }
+    });
 }
 
 /// Interpolate between multiple color stops.
@@ -614,6 +767,23 @@ fn multi_stop_lerp(stops: &[Color], t: f32) -> Color {
 mod tests {
     use super::*;
     use crate::active_theme::ActiveTheme;
+
+    /// Splitting the rows across threads shades each row once, with its
+    /// own index, for heights that do and do not divide evenly.
+    #[test]
+    fn rows_are_shaded_once_with_their_index() {
+        for (w, h) in [(7u32, 3u32), (512, 128), (512, 131), (70_000, 3)] {
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            for_each_row(&mut buf, w, |y, row| {
+                assert_eq!(row.len(), w as usize * 4);
+                row.iter_mut().for_each(|b| *b += y as u8 + 1);
+            });
+            for (y, row) in buf.chunks_exact(w as usize * 4).enumerate() {
+                assert!(row.iter().all(|&b| b == y as u8 + 1), "{w}x{h} row {y}");
+            }
+        }
+        for_each_row(&mut [], 0, |_, _| unreachable!());
+    }
 
     #[test]
     fn gradient_correct_size() {
@@ -829,5 +999,89 @@ mod tests {
         // Missing asset falls back to the plain base.
         let buf = generate_with_assets(8, 8, &at, &std::collections::HashMap::new());
         assert_eq!(buf[0], 0);
+    }
+
+    // -- Clouds and ridges --
+
+    fn ridge(height: f32) -> RidgeTheme {
+        RidgeTheme {
+            color: Color::rgb(0, 200, 0),
+            color_bottom: Color::rgb(0, 100, 0),
+            height,
+            amplitude: 0.0,
+            frequency: 1.0,
+            phase: 0.0,
+            slope: 0.0,
+            depth: height,
+        }
+    }
+
+    fn sky_theme() -> ActiveTheme {
+        let mut at = at_with_style("solid");
+        at.wallpaper.stops = vec![Color::rgb(0, 0, 200)];
+        at
+    }
+
+    fn px(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * w + x) * 4) as usize;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    }
+
+    #[test]
+    fn ridge_fills_below_its_crest_with_a_gradient() {
+        let mut at = sky_theme();
+        at.wallpaper.ridges = vec![ridge(0.5)];
+        let buf = generate_from_config(40, 40, &at);
+        assert_eq!(px(&buf, 40, 5, 19), [0, 0, 200, 255], "sky above the crest");
+        let crest = px(&buf, 40, 5, 21);
+        let foot = px(&buf, 40, 5, 39);
+        assert!(crest[1] > 180 && crest[2] == 0, "{crest:?}");
+        assert!((95..=110).contains(&foot[1]), "{foot:?}");
+        assert!(buf.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn later_ridges_cover_earlier_ones_and_slope_tilts() {
+        let mut at = sky_theme();
+        let mut front = ridge(0.25);
+        front.color = Color::rgb(90, 0, 0);
+        front.color_bottom = front.color;
+        front.slope = 0.4;
+        at.wallpaper.ridges = vec![ridge(0.5), front];
+        let buf = generate_from_config(40, 40, &at);
+        // Mean height 10 px, tilted by 16 px: about 2 px left, 18 right.
+        assert_eq!(px(&buf, 40, 0, 35)[0], 0);
+        assert_eq!(px(&buf, 40, 39, 35), [90, 0, 0, 255]);
+        assert_eq!(px(&buf, 40, 39, 25), [90, 0, 0, 255]);
+    }
+
+    #[test]
+    fn clouds_stay_in_the_sky() {
+        let mut at = sky_theme();
+        at.wallpaper.clouds = 1.0;
+        at.wallpaper.ridges = vec![ridge(0.5)];
+        let cloudy = generate_from_config(160, 90, &at);
+        at.wallpaper.clouds = 0.0;
+        let clear = generate_from_config(160, 90, &at);
+        let differs = |rows: std::ops::Range<u32>| {
+            rows.flat_map(|y| (0..160).map(move |x| (x, y)))
+                .filter(|&(x, y)| px(&cloudy, 160, x, y) != px(&clear, 160, x, y))
+                .count()
+        };
+        assert!(differs(0..45) > 500, "no clouds drawn");
+        assert_eq!(differs(46..90), 0, "clouds over the hills");
+    }
+
+    #[test]
+    fn scenery_survives_degenerate_sizes() {
+        let mut at = sky_theme();
+        at.wallpaper.clouds = 1.0;
+        let mut odd = ridge(9.0);
+        odd.depth = 0.0;
+        odd.frequency = f32::NAN;
+        at.wallpaper.ridges = vec![odd, ridge(-3.0)];
+        for (w, h) in [(0, 0), (1, 1), (3, 0), (1, 7)] {
+            assert_eq!(generate_from_config(w, h, &at).len(), (w * h * 4) as usize);
+        }
     }
 }

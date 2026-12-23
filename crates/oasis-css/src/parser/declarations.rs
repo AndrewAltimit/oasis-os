@@ -5,14 +5,16 @@
 
 use super::super::shorthand::expand_shorthands;
 use super::super::shorthand::{
-    parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient,
+    parse_background, parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient,
 };
 use super::super::tokenizer::{CssToken, CssTokenizer};
 use super::CssParser;
 use super::types::PropertyId;
 use super::types::{CssValue, Declaration};
 use crate::color::{named_color, parse_hex_color, try_parse_color, try_parse_light_dark};
-use crate::token_util::{is_color_property, parse_font_weight, parse_unit, tokens_to_css_text};
+use crate::token_util::{
+    is_color_property, layers, parse_font_weight, parse_unit, tokens_to_css_text,
+};
 
 impl CssParser {
     // -- declarations ------------------------------------------------
@@ -206,10 +208,23 @@ fn parse_property_value(property: &str, tokens: &[CssToken]) -> CssValue {
         return parse_font_weight(tokens);
     }
 
+    if prop_lower == "background" {
+        return parse_background(tokens);
+    }
+    if prop_lower == "content" {
+        return crate::content::parse_content(tokens);
+    }
+    // The engine has one background layer: the first.
+    let tokens = if prop_lower.starts_with("background-") && prop_lower != "background-image" {
+        layers(tokens).next().unwrap_or(tokens)
+    } else {
+        tokens
+    };
+
     // Grid track lists and placements need `repeat()` / `minmax()`
     // nesting and the `/` separator, which the generic value-list
     // parser drops. Keep them as raw text for the grid parsers.
-    if is_raw_text_grid_property(&prop_lower) {
+    if is_raw_text_grid_property(&prop_lower) || is_function_list_property(&prop_lower) {
         return CssValue::Keyword(tokens_to_css_text(tokens));
     }
 
@@ -258,6 +273,21 @@ fn is_raw_text_grid_property(prop: &str) -> bool {
             | "grid-row-start"
             | "grid-row-end"
             | "grid-area"
+    )
+}
+
+/// Properties whose value is one or more functions the generic value-list
+/// parser does not know: it would drop their arguments. Their parsers
+/// (`values/apply/parsers.rs`) read the raw text.
+fn is_function_list_property(prop: &str) -> bool {
+    matches!(
+        prop,
+        "transform"
+            | "filter"
+            | "backdrop-filter"
+            | "-webkit-backdrop-filter"
+            | "clip-path"
+            | "-webkit-clip-path"
     )
 }
 

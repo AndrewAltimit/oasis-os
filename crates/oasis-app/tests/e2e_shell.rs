@@ -786,3 +786,55 @@ fn new_windows_open_below_the_tab_row() {
         );
     }
 }
+
+/// App windows wear their skin's chrome, and it differs between the desktop
+/// tributes. (The `*_windows` screenshot scenarios once drew every skin
+/// with the default window theme.)
+#[test]
+fn windows_wear_their_skins_chrome() {
+    let mut titlebars = std::collections::BTreeSet::new();
+    for name in ["win95", "xp", "macos", "gnome", "modern"] {
+        let mut h = Harness::new(name);
+        assert!(h.open_app("Calculator"), "{name}");
+        h.settle();
+        h.render_now();
+        let theme = h.state().skin.theme.build_wm_theme();
+        let want = theme
+            .titlebar_gradient_bottom
+            .unwrap_or(theme.titlebar_active_color);
+        let (x, y, w, bar_h) = h.window_chrome("Calculator").unwrap().titlebar.unwrap();
+        // Low in the titlebar: below the title, above any separator.
+        let got = h.pixel(x as u32 + w / 2, y as u32 + bar_h - 3);
+        let close = got[0].abs_diff(want.r) <= 12
+            && got[1].abs_diff(want.g) <= 12
+            && got[2].abs_diff(want.b) <= 12;
+        assert!(close, "{name}: {got:?} want {want:?} {}", dump(&h, name));
+        titlebars.insert(got);
+    }
+    assert_eq!(titlebars.len(), 5, "{titlebars:?}");
+}
+
+/// The skin wallpaper is what shows between the bars, at the size the
+/// shell really boots a 480x272 skin at.
+#[test]
+fn wallpaper_shows_between_the_bars() {
+    for name in [
+        "classic", "modern", "xp", "win95", "macos", "gnome", "desktop",
+    ] {
+        let mut opts = HarnessOptions::new(name);
+        opts.resolution = Some((1280, 720));
+        let mut h = Harness::with_options(opts).unwrap();
+        h.settle();
+        h.render_now();
+        let at = &h.state().active_theme;
+        let wp = oasis_core::wallpaper::generate_from_config(1280, 720, at);
+        let (top, bottom) = (at.statusbar_height + 8, 720 - at.bottombar_height - 8);
+        // Far right: clear of icons in every layout.
+        for y in [top, 360, bottom] {
+            let i = ((y * 1280 + 1270) * 4) as usize;
+            let got = h.pixel(1270, y);
+            let close = (0..3).all(|c| got[c].abs_diff(wp[i + c]) <= 4);
+            assert!(close, "{name} y={y}: {got:?} {}", dump(&h, name));
+        }
+    }
+}

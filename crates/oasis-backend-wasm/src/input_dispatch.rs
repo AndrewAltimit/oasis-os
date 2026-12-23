@@ -12,12 +12,13 @@
 //! backend appears with the same pattern, consider a shared
 //! `InputDispatcher` trait in `oasis-types`.
 
+use oasis_core::apps::content_scale::content_point;
 use oasis_core::apps::{AppAction, OwnedMedia};
 use oasis_core::bottombar::MediaTab;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::startmenu::StartMenuAction;
-use oasis_core::terminal::SessionEvent;
+use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent};
 use oasis_core::terminal_sdi;
 use oasis_core::transition;
 use oasis_core::wm::manager::WmEvent;
@@ -166,19 +167,8 @@ impl OasisWasm {
                 self.mode = Mode::Dashboard;
             },
             InputEvent::MouseWheel { delta } if self.mode == Mode::Terminal => {
-                let len = self.output_lines.len();
-                let max_visible = terminal_sdi::visible_output_lines(&self.active_theme);
-                if len > max_visible {
-                    let max_offset = len - max_visible;
-                    if *delta < 0 {
-                        self.terminal_scroll_offset =
-                            (self.terminal_scroll_offset + (-*delta as usize) * 3).min(max_offset);
-                    } else {
-                        self.terminal_scroll_offset = self
-                            .terminal_scroll_offset
-                            .saturating_sub(*delta as usize * 3);
-                    }
-                }
+                let max = terminal_sdi::max_scroll_offset(&self.output_lines, &self.active_theme);
+                self.scroll_terminal(*delta, max);
             },
 
             _ => {},
@@ -261,6 +251,8 @@ impl OasisWasm {
                             // only forward clicks in the URL bar area to
                             // the browser widget — the iframe handles its
                             // own content input natively.
+                            let scale = self.active_theme.ui_scale;
+                            let (lx, ly) = content_point(lx, ly, scale);
                             let in_url_bar = ly < bw.config.url_bar_height as i32;
                             if in_url_bar || !self.iframe.is_visible() {
                                 let abs_x = bw.window_x() + lx;
@@ -385,20 +377,9 @@ impl OasisWasm {
                     }
                 },
                 Some("terminal") => {
-                    let len = self.output_lines.len() + 1;
-                    let max_visible = terminal_sdi::visible_output_lines(&self.active_theme);
-                    if len > max_visible {
-                        let max_offset = len - max_visible;
-                        if *delta < 0 {
-                            self.terminal_scroll_offset = (self.terminal_scroll_offset
-                                + (-*delta as usize) * 3)
-                                .min(max_offset);
-                        } else {
-                            self.terminal_scroll_offset = self
-                                .terminal_scroll_offset
-                                .saturating_sub(*delta as usize * 3);
-                        }
-                    }
+                    let runner = self.open_runners.iter().find(|(id, _)| id == "terminal");
+                    let max = runner.map_or(0, |(_, r)| r.terminal_max_scroll());
+                    self.scroll_terminal(*delta, max);
                 },
                 Some(id) => {
                     if let Some((_, runner)) =
@@ -689,6 +670,18 @@ impl OasisWasm {
         true
     }
 
+    /// Mouse wheel over a terminal view whose furthest offset is `max`:
+    /// negative `delta` scrolls back into older lines.
+    fn scroll_terminal(&mut self, delta: i32, max: usize) {
+        let step = delta.unsigned_abs() as usize * 3;
+        let offset = self.terminal_scroll_offset;
+        self.terminal_scroll_offset = if delta < 0 {
+            offset.saturating_add(step).min(max)
+        } else {
+            offset.min(max).saturating_sub(step)
+        };
+    }
+
     fn apply_shell_event(&mut self, ev: SessionEvent) {
         match ev {
             SessionEvent::Redraw => {},
@@ -698,6 +691,18 @@ impl OasisWasm {
                     self.output_lines.push(format!("> {line}"));
                     self.execute_terminal_command(&line);
                 }
+            },
+            SessionEvent::SubmitBlock { text, last_line } => {
+                self.terminal_scroll_offset = 0;
+                self.output_lines
+                    .push(format!("{CONTINUATION_PROMPT}{last_line}"));
+                self.execute_terminal_command(&text);
+            },
+            SessionEvent::Continue(line) => {
+                let first = self.shell.block_lines() == 1;
+                let prompt = if first { PROMPT } else { CONTINUATION_PROMPT };
+                self.output_lines.push(format!("{prompt}{line}"));
+                self.terminal_scroll_offset = 0;
             },
             SessionEvent::Interrupted(line) => {
                 self.output_lines.push(format!("> {line}^C"));

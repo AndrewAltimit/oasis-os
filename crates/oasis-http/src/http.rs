@@ -1,15 +1,17 @@
-//! Minimal HTTP/1.1 GET client.
+//! Desktop HTTP client: requests, redirects and HTTP/1.1.
 //!
 //! Supports plain HTTP over `std::net::TcpStream` and, when a
-//! [`TlsProvider`] is supplied, HTTPS via the backend's TLS stack.
+//! [`TlsProvider`] is supplied, HTTPS via the backend's TLS stack, over
+//! HTTP/2 (`http2.rs`) when the server selects it. Connections are kept
+//! alive and reused through `pool.rs`.
 
-use std::cell::RefCell;
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, TcpStream};
 #[cfg(native_net)]
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(native_net)]
 use rustc_hash::FxHashMap;
 
 use brotli::Decompressor as BrotliDecoder;
@@ -22,10 +24,13 @@ use super::cookies::CookieHook;
 use super::http1::{
     self, BodyLimit, Hop, MAX_HEADER_SIZE, Oversize, ResponseTracker, find_header, is_redirect,
 };
+use super::http2::H2Session;
+use super::pool::{self, Connection, PoolKey};
 use super::vfs::escape_html;
 use super::{ContentType, ResourceResponse, Url};
 
 pub use super::http1::HttpResponse;
+pub use super::pool::{POOL_IDLE_TIMEOUT, close_expired_connections, close_idle_connections};
 
 /// Maximum response body size (8 MB).
 const MAX_BODY_SIZE: usize = 8 * 1024 * 1024;
@@ -57,15 +62,6 @@ const RESPONSE_DEADLINE: Duration = Duration::from_secs(60);
 /// (16 KiB/s: the 8 MB body cap then earns ~8.5 more minutes).
 const DEADLINE_BYTES_PER_SEC: usize = 16 * 1024;
 
-/// Maximum idle connections per host in the connection pool.
-const MAX_CONNS_PER_HOST: usize = 2;
-
-/// Maximum total idle connections in the pool.
-const MAX_TOTAL_CONNS: usize = 8;
-
-/// Maximum age of an idle pooled connection (30 seconds).
-const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// DNS cache TTL (5 minutes). The cache backs JS `fetch()` connect-src
 /// checks (`oasis-browser`'s `js_dom::fetch`), so it only exists on
 /// native-net targets.
@@ -79,77 +75,6 @@ type DnsCacheMap = FxHashMap<String, (Vec<std::net::IpAddr>, Instant)>;
 #[cfg(native_net)]
 static DNS_CACHE: std::sync::LazyLock<Mutex<DnsCacheMap>> =
     std::sync::LazyLock::new(|| Mutex::new(FxHashMap::default()));
-
-// -------------------------------------------------------------------
-// Connection pool
-// -------------------------------------------------------------------
-
-/// An idle pooled connection with its insertion timestamp.
-struct PooledConn {
-    stream: TcpStream,
-    inserted: Instant,
-}
-
-/// Simple HTTP/1.1 keep-alive connection pool.
-///
-/// Stores idle `TcpStream` connections keyed by `(host, port)`.
-/// Not thread-safe -- designed for single-threaded browser use.
-struct ConnectionPool {
-    conns: FxHashMap<(String, u16), Vec<PooledConn>>,
-    total: usize,
-}
-
-impl ConnectionPool {
-    fn new() -> Self {
-        Self {
-            conns: FxHashMap::default(),
-            total: 0,
-        }
-    }
-
-    /// Take an idle connection for the given host:port, if available.
-    ///
-    /// Expired connections are discarded silently.
-    fn take(&mut self, host: &str, port: u16) -> Option<TcpStream> {
-        let key = (host.to_string(), port);
-        let entries = self.conns.get_mut(&key)?;
-        while let Some(entry) = entries.pop() {
-            self.total -= 1;
-            if entry.inserted.elapsed() < POOL_IDLE_TIMEOUT {
-                if entries.is_empty() {
-                    self.conns.remove(&key);
-                }
-                return Some(entry.stream);
-            }
-            // Expired -- drop and try next.
-        }
-        self.conns.remove(&key);
-        None
-    }
-
-    /// Return a connection to the pool for future reuse.
-    ///
-    /// Silently drops the connection if the pool is full.
-    fn put(&mut self, host: &str, port: u16, stream: TcpStream) {
-        if self.total >= MAX_TOTAL_CONNS {
-            return; // Pool full, discard.
-        }
-        let key = (host.to_string(), port);
-        let entries = self.conns.entry(key).or_default();
-        if entries.len() >= MAX_CONNS_PER_HOST {
-            return; // Per-host limit reached, discard.
-        }
-        entries.push(PooledConn {
-            stream,
-            inserted: Instant::now(),
-        });
-        self.total += 1;
-    }
-}
-
-thread_local! {
-    static CONN_POOL: RefCell<ConnectionPool> = RefCell::new(ConnectionPool::new());
-}
 
 /// Resolve a hostname using the DNS cache.
 ///
@@ -274,11 +199,11 @@ pub struct RequestGuard<'a> {
     /// Consulted before following each redirect; `false` aborts the
     /// request with an error.
     pub redirect_ok: &'a dyn Fn(&Url) -> bool,
-    /// Consulted with the resolved peer address right before every TCP
-    /// connect; `false` aborts the request with an error. Guarded
-    /// requests also bypass the keep-alive pool so every request is
-    /// checked against a fresh resolution.
-    pub addr_ok: &'a dyn Fn(std::net::IpAddr) -> bool,
+    /// Consulted with the resolved addresses right before every TCP
+    /// connect; `false` for any of them aborts the request with an error.
+    /// Pooled connections are reused only when it accepts the address
+    /// they are connected to.
+    pub addr_ok: &'a dyn Fn(IpAddr) -> bool,
 }
 
 /// Like [`http_request_full`] but enforces a [`RequestGuard`] on every
@@ -343,14 +268,15 @@ fn http_request_inner(
     let mut current_method = method.to_string();
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
     let mut method_changed = false;
+    let mut crossed_origin = false;
 
     // The initial request plus up to `max_redirects` followed redirects.
     for hop_index in 0..=usize::from(max_redirects) {
         // Headers are recomputed for every hop: credentials and cache
         // validators belong to the original URL, cookies to the hop.
         let hop = Hop {
-            original: url,
             current: &current_url,
+            crossed_origin,
             index: hop_index,
             method_changed,
         };
@@ -385,9 +311,11 @@ fn http_request_inner(
             && let Some(location) = find_header(&resp.headers, "location")
         {
             let location = location.to_string();
-            current_url = current_url.resolve(&location).ok_or_else(|| {
+            let next = current_url.resolve(&location).ok_or_else(|| {
                 OasisError::Backend(format!("bad redirect Location: {location}").into())
             })?;
+            crossed_origin |= !next.same_origin(&current_url);
+            current_url = next;
             // A network response may only redirect to the network: a
             // `Location: vfs://…` / `file:` / `about:` hop would hand the
             // attacker's body back labelled with a local URL (local-page
@@ -441,104 +369,126 @@ fn http_request_inner(
 // Internals
 // -------------------------------------------------------------------
 
-/// Connect, optionally upgrade to TLS, send request, read and parse.
+/// Send one request and read its response, on a pooled connection if
+/// there is a usable one, else on a new one.
 ///
-/// For plain HTTP, attempts to reuse a pooled keep-alive connection
-/// before opening a new one.  On success with keep-alive, the
-/// connection is returned to the pool.
+/// Only bodyless requests with a safe method use the pool. The server may
+/// close an idle connection just as we write to it; such a request is
+/// sent again on a new connection, but only if nothing of a response had
+/// arrived, and only once (the new connection is not from the pool).
+/// Repeating a `POST` could repeat its side effects, so those always
+/// connect; their connection is pooled afterwards.
 fn do_request_with_method(
     method: &str,
     url: &Url,
     body: Option<&[u8]>,
     extra_headers: &[(&str, &str)],
     tls: Option<&dyn TlsProvider>,
-    addr_ok: Option<&dyn Fn(std::net::IpAddr) -> bool>,
+    addr_ok: Option<&dyn Fn(IpAddr) -> bool>,
 ) -> Result<HttpResponse> {
     super::validate_request(method, url, extra_headers)?;
-    let host = &url.host;
-    let is_https = url.scheme == "https";
-    let default_port = if is_https { 443 } else { 80 };
+    let default_port = if url.scheme == "https" { 443 } else { 80 };
     let port = url.port.unwrap_or(default_port);
+    let key = PoolKey::new(url, port, tls);
 
-    if is_https {
-        let tls_provider = tls.ok_or_else(|| OasisError::Backend("TLS not available".into()))?;
-
-        let stream = tcp_connect(host, port, addr_ok)?;
-        // Wrap the TcpStream as a NetworkStream, then upgrade to TLS
-        // while offering ALPN. If the server picks `h2`, route the
-        // request through the HTTP/2 driver; otherwise fall through
-        // to the HTTP/1.1 path.
-        let net_stream: Box<dyn NetworkStream> = Box::new(oasis_net::StdNetworkStream::new(stream));
-        let tls_conn =
-            tls_provider.connect_tls_with_alpn(net_stream, host, &[b"h2", b"http/1.1"])?;
-
-        let mut adapter = NetworkStreamAdapter(tls_conn.stream);
-        if tls_conn.alpn.as_deref() == Some(b"h2") {
-            return super::http2::h2_request(&mut adapter, method, url, body, extra_headers);
+    let repeatable = body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE");
+    if repeatable
+        && let Some(key) = &key
+        && let Some(mut conn) = pool::take(key, addr_ok)
+    {
+        match conn.exchange(method, url, body, extra_headers) {
+            Ok((resp, reusable)) => {
+                if reusable {
+                    pool::put(key.clone(), conn);
+                }
+                return Ok(resp);
+            },
+            // Closed under us: fall through to a new connection.
+            Err(e) if !e.response_started => {},
+            Err(e) => return Err(e.error),
         }
-        send_request(&mut adapter, method, url, body, extra_headers, is_https)?;
-        let (raw, _) = read_response_framed(&mut adapter, method)?;
-        parse_response(&raw)
-    } else {
-        // Try a pooled connection first, but only for idempotent methods.
-        // Re-sending a POST/PUT/PATCH on a stale connection could cause
-        // duplicate side-effects on the server. Guarded requests never
-        // reuse (or feed) the pool: every connect must pass `addr_ok`.
-        let is_idempotent = matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE");
-        let pooled = if is_idempotent && addr_ok.is_none() {
-            CONN_POOL.with(|pool| pool.borrow_mut().take(host, port))
-        } else {
-            None
-        };
-        if let Some(mut stream) = pooled {
-            match try_request_on_stream(&mut stream, method, url, body, extra_headers, is_https) {
-                Ok((resp, framed)) => {
-                    if framed {
-                        maybe_return_to_pool(&resp, host, port, stream);
-                    }
-                    return Ok(resp);
-                },
-                Err(_) => {
-                    // Stale connection -- fall through to fresh connect.
-                },
-            }
-        }
-
-        let mut stream = tcp_connect(host, port, addr_ok)?;
-        send_request(&mut stream, method, url, body, extra_headers, is_https)?;
-        let (raw, framed) = read_response_framed(&mut stream, method)?;
-        let resp = parse_response(&raw)?;
-        if framed && addr_ok.is_none() {
-            maybe_return_to_pool(&resp, host, port, stream);
-        }
-        Ok(resp)
     }
+
+    let mut conn = connect(url, port, tls, addr_ok)?;
+    let (resp, reusable) = conn
+        .exchange(method, url, body, extra_headers)
+        .map_err(|e| e.error)?;
+    if reusable && let Some(key) = key {
+        pool::put(key, conn);
+    }
+    Ok(resp)
 }
 
-/// Attempt a full request/response cycle on an existing stream.
-///
-/// Returns `Err` on any I/O failure so the caller can retry with a fresh
-/// connection.
-fn try_request_on_stream(
-    stream: &mut TcpStream,
-    method: &str,
+/// Open a connection for `url`: TCP, then for `https:` the TLS handshake,
+/// offering ALPN `h2` and `http/1.1`.
+fn connect(
     url: &Url,
-    body: Option<&[u8]>,
-    extra_headers: &[(&str, &str)],
-    is_https: bool,
-) -> Result<(HttpResponse, bool)> {
-    send_request(stream, method, url, body, extra_headers, is_https)?;
-    let (raw, framed) = read_response_framed(stream, method)?;
-    Ok((parse_response(&raw)?, framed))
+    port: u16,
+    tls: Option<&dyn TlsProvider>,
+    addr_ok: Option<&dyn Fn(IpAddr) -> bool>,
+) -> Result<Connection> {
+    let tcp = tcp_connect(&url.host, port, addr_ok)?;
+    let peer = tcp.peer_addr().map_err(OasisError::Io)?.ip();
+    let socket = tcp.try_clone().map_err(OasisError::Io)?;
+    let mut stream: Box<dyn NetworkStream> = Box::new(oasis_net::StdNetworkStream::new(tcp));
+    let mut h2 = None;
+    if url.scheme == "https" {
+        let provider = tls.ok_or_else(|| OasisError::Backend("TLS not available".into()))?;
+        let tls_conn = provider.connect_tls_with_alpn(stream, &url.host, &[b"h2", b"http/1.1"])?;
+        stream = tls_conn.stream;
+        h2 = (tls_conn.alpn.as_deref() == Some(b"h2")).then(H2Session::new);
+    }
+    Ok(Connection {
+        stream: NetworkStreamAdapter(stream),
+        socket,
+        peer,
+        h2,
+    })
 }
 
-/// Return a plain-HTTP connection to the pool if the response indicates
-/// keep-alive (HTTP/1.1 default unless `Connection: close` is present).
-fn maybe_return_to_pool(resp: &HttpResponse, host: &str, port: u16, stream: TcpStream) {
-    let dominated_close =
-        find_header(&resp.headers, "connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
-    if !dominated_close {
-        CONN_POOL.with(|pool| pool.borrow_mut().put(host, port, stream));
+/// A failed [`Connection::exchange`].
+struct ExchangeError {
+    error: OasisError,
+    /// Part of a response had arrived, so the server did act on the
+    /// request.
+    response_started: bool,
+}
+
+impl Connection {
+    /// One request / response cycle. Also reports whether the connection
+    /// can carry another.
+    fn exchange(
+        &mut self,
+        method: &str,
+        url: &Url,
+        body: Option<&[u8]>,
+        extra_headers: &[(&str, &str)],
+    ) -> std::result::Result<(HttpResponse, bool), ExchangeError> {
+        let stream = &mut self.stream;
+        if let Some(session) = &mut self.h2 {
+            return match session.request(stream, method, url, body, extra_headers) {
+                Ok(resp) => Ok((resp, session.is_reusable())),
+                Err(error) => Err(ExchangeError {
+                    error,
+                    response_started: session.response_started(),
+                }),
+            };
+        }
+        let mut raw = Vec::with_capacity(8192);
+        let result = send_request(stream, method, url, body, extra_headers)
+            .and_then(|()| read_response(stream, method, &mut raw, Instant::now))
+            .and_then(|reusable| {
+                if raw.is_empty() {
+                    return Err(OasisError::Backend(
+                        "connection closed without a response".into(),
+                    ));
+                }
+                Ok((parse_response(&raw)?, reusable))
+            });
+        result.map_err(|error| ExchangeError {
+            error,
+            response_started: !raw.is_empty(),
+        })
     }
 }
 
@@ -550,7 +500,7 @@ fn maybe_return_to_pool(resp: &HttpResponse, host: &str, port: u16, stream: TcpS
 fn tcp_connect(
     host: &str,
     port: u16,
-    addr_ok: Option<&dyn Fn(std::net::IpAddr) -> bool>,
+    addr_ok: Option<&dyn Fn(IpAddr) -> bool>,
 ) -> Result<TcpStream> {
     use std::net::ToSocketAddrs;
 
@@ -580,6 +530,10 @@ fn tcp_connect(
     for addr in &addrs {
         match TcpStream::connect_timeout(addr, CONNECT_TIMEOUT) {
             Ok(stream) => {
+                // Requests are complete when written; holding back their
+                // last segment (Nagle) until the server's delayed ACK
+                // would cost up to 200 ms on a reused connection.
+                let _ = stream.set_nodelay(true);
                 for (what, res) in [
                     ("read", stream.set_read_timeout(Some(READ_TIMEOUT))),
                     ("write", stream.set_write_timeout(Some(READ_TIMEOUT))),
@@ -610,9 +564,8 @@ fn send_request(
     url: &Url,
     body: Option<&[u8]>,
     extra_headers: &[(&str, &str)],
-    is_https: bool,
 ) -> Result<()> {
-    let default_port: u16 = if is_https { 443 } else { 80 };
+    let default_port: u16 = if url.scheme == "https" { 443 } else { 80 };
     let host_header = match url.port {
         Some(p) if p != default_port => format!("{}:{}", url.host, p),
         _ => url.host.clone(),
@@ -648,49 +601,36 @@ fn send_request(
 
     request.push_str("\r\n");
 
+    let mut request = request.into_bytes();
+    request.extend_from_slice(body.unwrap_or_default());
     stream
-        .write_all(request.as_bytes())
+        .write_all(&request)
         .map_err(|e| OasisError::Backend(format!("send request: {e}").into()))?;
-
-    // Write body after headers.
-    if let Some(data) = body {
-        stream
-            .write_all(data)
-            .map_err(|e| OasisError::Backend(format!("send body: {e}").into()))?;
-    }
 
     Ok(())
 }
 
-/// Read one HTTP response, stopping when the body is complete, and
-/// report whether it ended at its framed length (`Content-Length` /
-/// chunked terminator / bodiless status).
+/// Read one HTTP response into `buf`, stopping when the body is complete,
+/// and report whether the connection may carry another request
+/// ([`ResponseTracker::reusable`]).
 ///
 /// With `Connection: keep-alive` the server does not close the connection
 /// after the response, so we cannot rely on EOF. A [`ResponseTracker`]
 /// parses the header lines as they arrive to find the body length and
-/// stops there; without one, reading runs until EOF or the read timeout,
-/// and never past [`RESPONSE_DEADLINE`].
+/// stops there; without one, reading runs until EOF or the read timeout.
+/// The connection is not reusable then: the response may be truncated,
+/// and leftover bytes would be read as the next request's response.
 ///
-/// Only a framed response's connection may go back to the keep-alive
-/// pool: after a timeout or EOF the response may be truncated, and
-/// leftover bytes would be read as the next request's response.
-fn read_response_framed(stream: &mut impl Read, method: &str) -> Result<(Vec<u8>, bool)> {
-    read_response_framed_with(stream, method, Instant::now)
-}
-
-/// [`read_response_framed`] with an injectable clock (tests).
-///
-/// The deadline is [`RESPONSE_DEADLINE`] plus one second per
-/// [`DEADLINE_BYTES_PER_SEC`] received: a server trickling bytes still
-/// gets cut off after about a minute, while a large body on a slow but
-/// working link (a 6 MB image at 80 KB/s) is not.
-fn read_response_framed_with(
+/// The deadline (on the injectable clock `now`) is [`RESPONSE_DEADLINE`]
+/// plus one second per [`DEADLINE_BYTES_PER_SEC`] received: a server
+/// trickling bytes still gets cut off after about a minute, while a large
+/// body on a slow but working link (a 6 MB image at 80 KB/s) is not.
+fn read_response(
     stream: &mut impl Read,
     method: &str,
+    buf: &mut Vec<u8>,
     mut now: impl FnMut() -> Instant,
-) -> Result<(Vec<u8>, bool)> {
-    let mut buf = Vec::with_capacity(8192);
+) -> Result<bool> {
     let mut chunk = [0u8; 8192];
     let mut tracker = ResponseTracker::for_method(method);
     let start = now();
@@ -706,10 +646,11 @@ fn read_response_framed_with(
                     return Err(OasisError::Backend("response too large".into()));
                 }
                 buf.extend_from_slice(&chunk[..n]);
-                if let Some(end) = tracker.poll(&buf)? {
-                    // Trim any excess bytes (pipelined response).
+                if let Some(end) = tracker.poll(buf)? {
+                    let reusable = tracker.reusable(buf, end);
+                    // Trim any excess bytes.
                     buf.truncate(end);
-                    return Ok((buf, true));
+                    return Ok(reusable);
                 }
             },
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
@@ -723,7 +664,7 @@ fn read_response_framed_with(
             },
         }
     }
-    Ok((buf, false))
+    Ok(false)
 }
 
 /// Parse raw bytes into status code, headers, and body, then undo any
@@ -782,7 +723,7 @@ fn read_decoded_bounded(decoder: impl Read, name: &str) -> Result<Vec<u8>> {
 // -------------------------------------------------------------------
 
 /// Adapts a `Box<dyn NetworkStream>` to `std::io::Read` + `std::io::Write`
-/// so it can be used with the generic `send_request` / `read_response_framed`.
+/// so it can be used with the generic `send_request` / `read_response`.
 pub(super) struct NetworkStreamAdapter(pub(super) Box<dyn NetworkStream>);
 
 impl Read for NetworkStreamAdapter {
@@ -1107,18 +1048,25 @@ mod tests {
         }
     }
 
+    /// [`read_response`] on the real clock: `(received, reusable)`.
+    fn read_all(stream: &mut impl Read) -> (Vec<u8>, bool) {
+        let mut raw = Vec::new();
+        let reusable = read_response(stream, "GET", &mut raw, Instant::now).unwrap();
+        (raw, reusable)
+    }
+
     #[test]
-    fn only_framed_responses_count_as_complete() {
-        // A truncated body ended by a timeout must not be reported as a
-        // framed end: that connection would go back to the keep-alive
+    fn only_framed_responses_leave_a_reusable_connection() {
+        // A truncated body ended by a timeout must not be reported as
+        // reusable: that connection would go back to the keep-alive
         // pool with the rest of the body still in flight.
         let partial = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc".to_vec();
-        let (raw, framed) = read_response_framed(&mut ThenTimeout(Some(partial)), "GET").unwrap();
-        assert!(!framed);
+        let (raw, reusable) = read_all(&mut ThenTimeout(Some(partial)));
+        assert!(!reusable);
         assert!(raw.ends_with(b"abc"));
         let full = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec();
-        let (_, framed) = read_response_framed(&mut ThenTimeout(Some(full)), "GET").unwrap();
-        assert!(framed);
+        let (_, reusable) = read_all(&mut ThenTimeout(Some(full)));
+        assert!(reusable);
     }
 
     /// Serves `body_len` body bytes in 8 KiB reads, each taking `step` on
@@ -1150,17 +1098,19 @@ mod tests {
         let t0 = Instant::now();
         let mut calls = 0u64;
         // Each clock reading follows one 8 KiB read.
-        read_response_framed_with(&mut stream, "GET", move || {
+        let mut raw = Vec::new();
+        read_response(&mut stream, "GET", &mut raw, move || {
             calls += 1;
             t0 + Duration::from_millis(calls * 8192 * 1000 / bytes_per_sec)
         })
+        .map(|reusable| (raw, reusable))
     }
 
     #[test]
     fn slow_but_steady_bodies_outlive_the_response_deadline() {
         // A 6 MB image at 80 KB/s takes ~77 s: it must load.
-        let (raw, framed) = read_with_rate(6_000_000, 80_000).unwrap();
-        assert!(framed);
+        let (raw, reusable) = read_with_rate(6_000_000, 80_000).unwrap();
+        assert!(reusable);
         assert!(raw.len() > 6_000_000);
         // A trickle (1 KB/s) is still cut off.
         assert!(read_with_rate(1_000_000, 1_000).is_err());
@@ -1316,5 +1266,62 @@ mod tests {
         .into_bytes();
         raw.extend_from_slice(&body);
         assert!(parse_response(&raw).is_err());
+    }
+
+    /// Regression: `Authorization` was withheld from B but sent again when
+    /// B redirected back to A, to a URL of B's choosing.
+    #[test]
+    fn authorization_is_not_sent_again_after_a_cross_origin_detour() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let (a, b) = (
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+        );
+        let base = |l: &TcpListener| format!("http://{}", l.local_addr().unwrap());
+        let (base_a, base_b) = (base(&a), base(&b));
+        let (tx, rx) = mpsc::channel();
+        let serve = |listener: TcpListener, to_other: String| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for tcp in listener.incoming() {
+                    let mut tcp = tcp.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let n = tcp.read(&mut buf).unwrap();
+                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let path = head.split(' ').nth(1).unwrap().to_string();
+                    let next = match path.as_str() {
+                        "/start" => "Location: /same\r\n".to_string(),
+                        "/same" | "/b" => format!("Location: {to_other}\r\n"),
+                        _ => String::new(),
+                    };
+                    let status = if next.is_empty() {
+                        "200 OK"
+                    } else {
+                        "302 Found"
+                    };
+                    tx.send((path, head.contains("Authorization: Basic x")))
+                        .unwrap();
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nConnection: close\r\n{next}Content-Length: 0\r\n\r\n"
+                    );
+                    tcp.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+        };
+        serve(a, format!("{base_b}/b"));
+        serve(b, format!("{base_a}/back"));
+
+        let url = Url::parse(&format!("{base_a}/start")).unwrap();
+        http_request("GET", &url, None, &[("Authorization", "Basic x")], None).unwrap();
+        let seen: Vec<(String, bool)> = rx.try_iter().collect();
+        let expect = [
+            ("/start", true),
+            ("/same", true),
+            ("/b", false),
+            ("/back", false),
+        ];
+        assert_eq!(seen, expect.map(|(p, auth)| (p.to_string(), auth)));
     }
 }

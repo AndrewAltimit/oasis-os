@@ -242,6 +242,42 @@ impl Window {
         self.outer_h = g.h;
     }
 
+    /// Resize the current and the remembered geometries for a theme with
+    /// another [`WmTheme::scale`]: the content area grows or shrinks by the
+    /// ratio of the scales, the chrome around it is the new theme's.
+    pub(crate) fn rescale(&mut self, old: &WmTheme, new: &WmTheme) {
+        let ty = self.window_type;
+        let chrome = |t: &WmTheme| {
+            let border2 = ty.border(t).saturating_mul(2);
+            (border2, border2.saturating_add(ty.titlebar_height(t)))
+        };
+        let ((old_w, old_h), (new_w, new_h)) = (chrome(old), chrome(new));
+        let resize = |size: u32, old_chrome: u32, new_chrome: u32| {
+            let content = u64::from(size.saturating_sub(old_chrome)) * u64::from(new.scale)
+                / u64::from(old.scale.max(1));
+            u32::try_from(content)
+                .unwrap_or(u32::MAX)
+                .saturating_add(new_chrome)
+        };
+        let rescaled = |g: Geometry| Geometry {
+            w: resize(g.w, old_w, new_w),
+            h: resize(g.h, old_h, new_h),
+            ..g
+        };
+        self.set_geometry(rescaled(self.geometry()));
+        for g in [
+            &mut self.saved_geometry,
+            &mut self.pre_snap_geometry,
+            &mut self.pre_tile_geometry,
+            &mut self.kiosk_saved_geometry,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *g = rescaled(*g);
+        }
+    }
+
     /// Compute the content area rectangle (position and size within the frame).
     pub fn content_rect(&self, theme: &WmTheme) -> (i32, i32, u32, u32) {
         self.content_rect_at(theme, self.geometry())
@@ -483,8 +519,8 @@ impl Window {
         const FLOATING_WIDGET: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",
@@ -494,8 +530,8 @@ impl Window {
         const PANEL: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "content",
             "content_stroke",
@@ -503,8 +539,8 @@ impl Window {
         const DIALOG: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",
@@ -514,8 +550,8 @@ impl Window {
         const APP_WINDOW: &[&str] = &[
             "frame",
             "titlebar",
-            "title_text",
             "title_shadow",
+            "title_text",
             "separator",
             "btn_close",
             "btn_close_glyph",

@@ -428,6 +428,11 @@ pub struct BrowserWidget {
 
     /// GPU textures for decoded images, keyed by src URL.
     image_textures: HashMap<String, TextureId>,
+    /// Whether the layout tree may hold boxes without their image texture
+    /// or mask: set when the tree is replaced and when a texture or mask
+    /// becomes available, cleared by the walk that assigns them. Painting
+    /// (every scroll step included) skips that walk otherwise.
+    image_assign_pending: bool,
 
     /// Texture atlas for packing small images (reduces GPU bind switches).
     image_atlas: image_atlas::ImageAtlas,
@@ -588,6 +593,14 @@ pub struct BrowserWidget {
     /// response headers).
     page_csp: Option<loader::csp::CspPolicy>,
 
+    /// What the current document is held to: `page_csp` plus its
+    /// `<meta http-equiv>` policies, by position. Set by `load_html`.
+    csp: widget::pipeline::page_csp::PageCsp,
+
+    /// Page that started the load in progress, `None` for the user;
+    /// `load_html` moves it to the new history entry.
+    load_initiator: Option<String>,
+
     /// The page's CSP while reader mode shows our own generated page
     /// (whose `<style>` a `style-src 'self'` policy would block); put back
     /// when reader mode is toggled off.
@@ -655,14 +668,8 @@ pub struct BrowserWidget {
     /// box dimensions get an entry here, keyed by DOM node ID.
     nested_scroll_offsets: HashMap<NodeId, (f32, f32)>,
 
-    /// Dirty rectangles that need repainting (e.g. hover/focus changes).
-    /// When non-empty and no layout change occurred, only these regions
-    /// are replayed via `replay_dirty()` instead of a full `replay()`.
-    dirty_rects: Vec<layout::box_model::Rect>,
-
     /// When true, the entire viewport needs repainting even though
-    /// the layout may not have changed (e.g. visual-only style change
-    /// without known dirty rects).
+    /// the layout may not have changed (e.g. a hover colour).
     full_repaint_needed: bool,
 
     /// Optional diagnostic log hook. When set, the browser fires it
@@ -736,6 +743,7 @@ impl BrowserWidget {
             #[cfg(native_net)]
             image_decode_in_flight: 0,
             image_textures: HashMap::new(),
+            image_assign_pending: false,
             image_atlas: image_atlas::ImageAtlas::new(),
             retired_textures: Vec::new(),
             pending_images: Vec::new(),
@@ -784,6 +792,8 @@ impl BrowserWidget {
             animation_engine: css::animation::AnimationEngine::new(),
             last_tick_time: None,
             page_csp: None,
+            csp: Default::default(),
+            load_initiator: None,
             reader_saved_csp: None,
             text_cache: layout::text_cache::new_shared_cache(),
             #[cfg(feature = "web-fonts")]
@@ -802,7 +812,6 @@ impl BrowserWidget {
             link_map_scroll_y: 0,
             link_map_scroll_x: 0,
             nested_scroll_offsets: HashMap::new(),
-            dirty_rects: Vec::new(),
             full_repaint_needed: true,
             diag_log: None,
         }
@@ -908,7 +917,6 @@ impl BrowserWidget {
     pub fn wants_frame(&self) -> bool {
         let repaint_pending = self.layout_dirty
             || self.full_repaint_needed
-            || !self.dirty_rects.is_empty()
             || self.image_info_dirty
             || (self.layout_root.is_some() && self.display_list_stale)
             // Scroll not yet painted (`paint` syncs the link-map offset
@@ -931,15 +939,6 @@ impl BrowserWidget {
         #[cfg(feature = "javascript")]
         let animating = animating || !self.deferred_scripts.is_empty();
         repaint_pending || loading || animating
-    }
-
-    /// Mark a screen-space rectangle as needing repaint.
-    ///
-    /// On the next `paint()` call, only display items intersecting
-    /// dirty rectangles will be replayed (via `replay_dirty()`),
-    /// skipping items outside the dirty region.
-    pub fn mark_dirty(&mut self, rect: layout::box_model::Rect) {
-        self.dirty_rects.push(rect);
     }
 
     /// Rebuild layout from cached DOM/styles if the viewport changed.
@@ -984,6 +983,7 @@ impl BrowserWidget {
         }
 
         self.layout_root = Some(layout_root);
+        self.image_assign_pending = true;
         self.link_map.clear();
         self.last_layout_w = self.window_w;
         self.layout_dirty = false;
@@ -1160,7 +1160,12 @@ impl BrowserWidget {
 mod tests;
 
 #[cfg(test)]
+mod pixel_tests;
+#[cfg(test)]
 mod relayout_tests;
+
+#[cfg(test)]
+mod sizing_tests;
 
 #[cfg(all(test, native_net))]
 mod e2e_tests;

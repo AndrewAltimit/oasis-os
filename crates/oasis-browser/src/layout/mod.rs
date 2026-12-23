@@ -15,6 +15,7 @@ pub mod inline;
 pub(crate) mod intrinsic;
 pub mod multicol;
 pub mod positioning;
+pub(crate) mod sticky;
 pub mod table;
 pub mod text;
 pub mod text_cache;

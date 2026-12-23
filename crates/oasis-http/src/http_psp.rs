@@ -77,14 +77,15 @@ pub fn http_request_guarded(
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
 
     let mut method_changed = false;
+    let mut crossed_origin = false;
 
     // The initial request plus up to MAX_REDIRECTS followed redirects.
     for hop_index in 0..=usize::from(MAX_REDIRECTS) {
         // Credentials / validators / Referer are re-derived per hop
         // (see `http1::hop_headers`).
         let hop = Hop {
-            original: url,
             current: &current_url,
+            crossed_origin,
             index: hop_index,
             method_changed,
         };
@@ -106,9 +107,11 @@ pub fn http_request_guarded(
             && let Some(location) = find_header(&resp.headers, "location")
         {
             let location = location.to_string();
-            current_url = current_url.resolve(&location).ok_or_else(|| {
+            let next = current_url.resolve(&location).ok_or_else(|| {
                 OasisError::Backend(format!("bad redirect Location: {location}").into())
             })?;
+            crossed_origin |= !next.same_origin(&current_url);
+            current_url = next;
             // Network responses may only redirect to the network (see
             // `http::http_request_inner`).
             if current_url.scheme != "http" && current_url.scheme != "https" {

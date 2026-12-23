@@ -511,6 +511,33 @@ fn photo_background_follows_skin() {
     assert!((x - (W as i32 - w) / 2).abs() <= 1, "x={x} w={w}");
 }
 
+/// Details that don't fit above the transport row are left out, not drawn
+/// half behind it.
+#[test]
+fn music_details_stay_clear_of_the_transport_row() {
+    let (_vfs, app) = open_music();
+    let at = skin_theme("classic");
+    let size_line = oasis_i18n::tr!("media.size", kb = app.track_info().2.unwrap() / 1024);
+    let mut shown = Vec::new();
+    for h in 150..320 {
+        let mut backend = RecordingBackend::new(W, h);
+        app.draw_windowed(0, 0, W, h, &mut backend, &at).unwrap();
+        let line_h =
+            oasis_types::backend::SdiText::measure_text_height(&backend, at.font_body) as i32;
+        // 48 px row, 12 px below it.
+        let row_top = h as i32 - 60;
+        let size_y = backend.commands().iter().find_map(|c| match c {
+            DrawCommand::DrawText { text, y, .. } if *text == size_line => Some(*y),
+            _ => None,
+        });
+        if let Some(y) = size_y {
+            assert!(y + line_h <= row_top, "height {h}: {y}");
+        }
+        shown.push(size_y.is_some());
+    }
+    assert!(!shown[0] && shown[shown.len() - 1]);
+}
+
 #[test]
 fn music_progress_hidden_until_position_known() {
     let (_vfs, mut app) = open_music();

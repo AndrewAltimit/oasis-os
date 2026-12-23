@@ -487,8 +487,8 @@ fn file_manager_and_text_editor_round_trip() {
         drawn_in_window(&mut h, "File Manager")
     );
 
-    // Text Editor from the dashboard (icon not covered by the window).
-    assert!(h.click_app_icon("Text Editor"));
+    // The File Manager window covers the Text Editor's icon.
+    assert!(h.open_app("Text Editor"));
     h.settle();
     assert!(h.find_window("Text Editor").is_some(), "{:?}", h.windows());
     h.type_text("Hello from the journey");
@@ -822,8 +822,7 @@ fn switching_between_open_windows_keeps_each_apps_state() {
     let _g = shared();
     let mut h = boot("classic");
 
-    // Launch order keeps each next dashboard icon clear of the cascaded
-    // windows (the icons behind a window aren't clickable).
+    // Only the first one from its icon: the window covers the others.
     assert!(h.click_app_icon("Calculator"));
     h.settle();
     h.type_text("12+30=");
@@ -834,11 +833,11 @@ fn switching_between_open_windows_keeps_each_apps_state() {
         drawn_in_window(&mut h, "Calculator")
     );
 
-    assert!(h.click_app_icon("Text Editor"));
+    assert!(h.open_app("Text Editor"));
     h.settle();
     h.type_text("draft one");
 
-    assert!(h.click_app_icon("File Manager"));
+    assert!(h.open_app("File Manager"));
     h.settle();
     double_click_text_in(&mut h, Some("File Manager"), "home");
     h.settle();

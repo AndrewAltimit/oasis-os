@@ -36,6 +36,8 @@
 //!   rquickjs C sources) consistent with libpsp's layout, so
 //!   cross-routine patterns like `dbuf_default_realloc`'s
 //!   `free(ptr)` on a `realloc`'d buffer are always safe.
+//! - **`malloc_usable_size`** reads the same header; **`getentropy`** fills
+//!   the buffer from [`crate::entropy`].
 //! - **String / memory** routines (`strchr`, `strcmp`, `memchr`, …)
 //!   are straightforward byte loops — most live on the order of
 //!   5-10 lines each.
@@ -422,6 +424,40 @@ pub unsafe extern "C" fn realloc(p: *mut c_void, new_size: usize) -> *mut c_void
         free(p);
         new_p
     }
+}
+
+/// Usable bytes of a `malloc` block. QuickJS appends to a string in place when
+/// it fits, so this must never be more than the block holds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malloc_usable_size(p: *mut c_void) -> usize {
+    if p.is_null() {
+        return 0;
+    }
+    // SAFETY: a non-null `p` came from libpsp's malloc (C contract).
+    unsafe { libpsp_user_size(p) }
+}
+
+// ---------------------------------------------------------------------------
+// Random bytes.
+// ---------------------------------------------------------------------------
+
+/// Fill `buf` from [`crate::entropy`]. Like the real one, refuses more than
+/// 256 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getentropy(buf: *mut c_void, len: usize) -> c_int {
+    if len > 256 {
+        return -1;
+    }
+    let mut done = 0;
+    while done < len {
+        let block = crate::entropy::block();
+        let n = block.len().min(len - done);
+        // SAFETY: `buf` is writable for `len` bytes (C contract), and
+        // `done + n <= len`.
+        unsafe { ptr::copy_nonoverlapping(block.as_ptr(), buf.cast::<u8>().add(done), n) };
+        done += n;
+    }
+    0
 }
 
 // ---------------------------------------------------------------------------

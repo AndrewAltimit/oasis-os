@@ -49,10 +49,10 @@ fn truncate_title(title: &str, font_size: u16, max_px: i32) -> std::borrow::Cow<
 /// Maximum number of taskbar buttons we create SDI objects for.
 const MAX_BUTTONS: usize = 16;
 
-/// Preferred button width in pixels.
+/// Preferred button width in pixels (at the 8 px bar font).
 const PREFERRED_WIDTH: i32 = 120;
 
-/// Minimum button width in pixels.
+/// Minimum button width in pixels (at the 8 px bar font).
 const MIN_WIDTH: i32 = 40;
 
 /// Horizontal padding inside each button (text inset from button edge).
@@ -227,17 +227,20 @@ impl Taskbar {
         self.start_x = start_x;
 
         // Compute button layout within available region.
+        // Widths grow with the bar font so a larger font keeps the titles.
+        let font_scaled = |px: i32| px * i32::from(font.max(8)) / 8;
+        let (min_w, preferred_w) = (font_scaled(MIN_WIDTH), font_scaled(PREFERRED_WIDTH));
         let count = self.order.len().min(MAX_BUTTONS);
-        let available = (max_x - start_x).max(MIN_WIDTH);
+        let available = (max_x - start_x).max(min_w);
         let total_gaps = if count > 1 {
             (count as i32 - 1) * BUTTON_GAP
         } else {
             0
         };
         let per_button = if count > 0 {
-            ((available - total_gaps) / count as i32).clamp(MIN_WIDTH, PREFERRED_WIDTH)
+            ((available - total_gaps) / count as i32).clamp(min_w, preferred_w)
         } else {
-            PREFERRED_WIDTH
+            preferred_w
         };
 
         // Build button list and create SDI objects (stable order). The hit
@@ -860,5 +863,19 @@ mod tests {
         // Click between the two arrows (on the label).
         let mid_x = taskbar.desktop_prev_x + DESKTOP_ARROW_W + 5;
         assert_eq!(taskbar.desktop_hit_test(mid_x, bar_y + 5), None);
+    }
+
+    #[test]
+    fn button_width_grows_with_the_bar_font() {
+        let windows = [make_window("w", "File Manager", WindowState::Normal)];
+        let width = |font_small: u16| {
+            let mut at = ActiveTheme::default().with_screen_size(1280, 272);
+            at.font_small = font_small;
+            let mut sdi = SdiRegistry::new();
+            Taskbar::new().update_sdi_in(&mut sdi, &at, &windows, None, (100, 1000));
+            sdi.get("taskbar_btn_0").unwrap().w
+        };
+        assert_eq!(width(8), PREFERRED_WIDTH as u32);
+        assert_eq!(width(16), 2 * PREFERRED_WIDTH as u32);
     }
 }

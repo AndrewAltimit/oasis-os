@@ -6,7 +6,7 @@ only: what ships is catalogued in [`browser-engine.md`](browser-engine.md),
 and the history of each epic lives in `git log` (search the commit
 subjects, e.g. `git log --oneline --grep=browser`).
 
-Last updated: 2026-10-31
+Last updated: 2026-12-22
 
 ## Missing CSS features
 
@@ -25,46 +25,55 @@ small enough for a focused PR.
 
 ### Layout and paint
 
-- **`line-clamp` is parsed but never applied.** `-webkit-line-clamp` /
-  `line-clamp` populate `ComputedStyle::line_clamp`
-  (`oasis-css/src/values/apply/mod.rs`), but nothing in `layout/` reads
-  it, so clamped text renders every line and no ellipsis is drawn.
-- **`position: sticky` never releases at its containing block.**
-  `sticky_offset` (`paint/display_list/mod.rs`, used by both the
-  recorder and replay) pins against the viewport `top` / `bottom` only;
-  a sticky header keeps sticking after its parent has scrolled away.
-- **Grid line-name references.** `[name]` groups in track lists are
-  skipped by the tokenizer (`parse_plain_tracks`), so placements like
-  `grid-column: content-start / content-end` only resolve when the names
-  come from `grid-template-areas`.
-- **Grid `align-items` / `align-self`.** Items are stretched to the cell
-  width, but block-axis alignment is ignored: items are not stretched to
-  the row height and `align-items: center | end` has no effect.
-- **Rotated boxes rotate only their background.** Under a rotate /
-  scale / skew / 3D transform the recorder emits the background as a
-  `FillPolygon` quad, but borders, outlines, text and images keep
-  following the translation only (`paint/record/`).
+- **Text under a rotation uses the bitmap font.** No backend can draw
+  rotated text, so glyphs are drawn pixel by pixel from the bitmap font
+  (`paint/projected.rs`), also under a skin with a TTF font. SVG and
+  canvas under a transform ignore a translucent `opacity` layer.
+- **Hit testing ignores an ancestor's `perspective`** and
+  `preserve-3d`: clicks use the element's own transform chain only
+  (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
+- **`clip-path` clips to the bounding box** of its shape.
+- **Absolutely positioned boxes do not escape `overflow`.** One whose
+  containing block is outside a static `overflow: hidden` / `auto`
+  ancestor is still clipped by it and scrolls with it (only boxes fixed
+  to the page escape). A fixed box held by a transformed ancestor is
+  clipped by the boxes in between too.
+- **The static position of an absolutely positioned inline element**
+  ignores `text-align`.
+- **One background layer.** Of a `background` with several layers the
+  first `url()` is painted, else the first gradient, else the first
+  layer, over the colour; `conic-gradient()` is not painted.
+  `background-attachment: fixed` is accepted and scrolls;
+  `background-clip: text` paints the border box; `round` and `space`
+  repeat without adjusting. `data:` images do not load. An image under a
+  rounded border keeps its square corners.
+- **Gradient details.** Radial gradients ignore a size and `at
+  <position>`, and `repeating-radial-gradient()` is not painted. Linear
+  ones take `to top left` for `to top`. A stop position is a percentage
+  or in px (other units count as none), and hints between two colours are
+  skipped.
+- **Generated content** knows strings, `attr()`, `counter()` and
+  `counters()`: not `url()` or the quote keywords, nor the implicit
+  `list-item` counter. A name defined by `@counter-style` counts in
+  decimal there.
 - **`backdrop-filter` is not sampled.** It only isolates the element into
   a compositing layer; the backdrop is never read or filtered.
-- **`rowspan="0"` spans to the end of the table**, not the end of its row
-  group (`layout/table.rs` has no row-group boundaries).
-- **Blocks inside inline content are flattened.** A `<table>` or `<div>`
-  inside a `<span>` / `<u>` is not split out onto its own lines (CSS 2.1
-  §9.2.1.1): `collect_inline_fragments` walks into it, so a table's cells
-  run together as one line of text (`adversarial_malformed` fixture).
-- **No min-content sizing.** `layout/intrinsic.rs` measures max-content
-  only; flex items do not shrink below it to their min-content width
-  (the automatic minimum size), and intrinsic grid tracks use
-  max-content for both bounds.
-- **Flex items are not stretched on the cross axis.** `align-items:
-  stretch` (the default) positions items like `flex-start`.
+- **Formatting contexts beside floats look at one line only.** The band
+  a table or `overflow: hidden` box gets is measured at its top edge
+  (`slot_beside_floats`), so a box taller than the float it starts beside
+  can overlap a wider float further down.
+- **Some block margins are lost.** A first child's top margin that
+  collapses through its parent does not move the parent, and text
+  directly after a paragraph ignores the paragraph's bottom margin
+  (`layout_block_children`).
+- **Multi-line flex columns do not size their lines.** Items are laid out
+  as wide as the container, whatever the other columns need.
 - **Oversized compositing layers are clipped.** A layer longer than
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in
   `paint/display_list/replay.rs`); a `mask-image` on such a layer is
-  positioned against the clipped rect.
-- **SVG `currentColor` paints black.** `svg::parse_svg_color` has no
-  inherited CSS `color` to resolve against.
+  positioned against the clipped rect. Layers without a filter or mask
+  cover only the part in view.
 
 ### Parsers
 
@@ -88,32 +97,20 @@ small enough for a focused PR.
 
 ### Network and security
 
-- `<meta http-equiv="Content-Security-Policy">` is ignored.
-- `'sha384-…'` / `'sha512-…'` CSP hashes are recognised but never match.
-- Script-written `style=""` attributes bypass `style-src-attr`, and
-  `style=""` is checked as a whole (so `'unsafe-hashes'` style hashes
-  don't match).
-- `'unsafe-eval'` is not enforced (`eval` / `new Function` /
-  `setTimeout(string)` always work).
+- CSP `<meta>` policies come from the parsed document only: one that a
+  script inserts is not enforced, and a script that ran before a meta
+  forbidding `'unsafe-eval'` may keep using an `eval` it saved.
 - PSP has no cookie jar (`load_from_network` on PSP carries CSP but not
-  cookies).
-- HTTPS has no connection reuse (fresh TCP + TLS per request; h2 sends
-  GOAWAY after one stream).
-- `SameSite` leftovers: not applied when *storing*, a missing `SameSite`
-  is not defaulted to `Lax`, same-site is schemeless, and GET navigations
-  count as user-initiated (link clicks and typed URLs share
-  `navigate_vfs_inner`, so a cross-site link still sends `Strict`
-  cookies).
-- The global cookie cap evicts the oldest cookie of any site, so one
-  site with many subdomains can push out others' sessions.
-- Redirect chains A → B → A re-send `Authorization` on the return hop.
+  cookies) and no connection reuse (`Connection: close` per request).
+- HTTP/2 connections are reused for one request after another; there is
+  no multiplexing, and requests with a body always open a connection.
 - A stale JS wrapper whose freed slot was reused aliases the new node (no
   generation counter; the tree itself stays well-formed).
 
 ## Follow-ups
 
 - **PSP GU perspective.** 3D transforms are projected on the CPU
-  (`FillPolygon` quads with the full 4x4 screen matrix); the
+  (`paint/projected.rs`, one polygon per fill); the
   `sceGumPerspective` hardware path is not wired.
 - **GPU-side layer filters.** Filter / mask / non-Normal blend layers are
   read back and composited on the CPU (`filter_chain::cpu_blend_composite`);

@@ -14,6 +14,10 @@ use crate::parser::{CssValue, LengthUnit};
 /// `repeat(100000000, 1px)` from allocating unbounded track lists.
 const MAX_REPEAT: usize = 1000;
 
+/// Upper bound on the line names of one track list: `repeat(1000, [a b
+/// c ...] 1px)` multiplies its names just like its tracks.
+const MAX_LINE_NAMES: usize = 4000;
+
 // -----------------------------------------------------------------------
 // CssValue -> text
 // -----------------------------------------------------------------------
@@ -164,29 +168,71 @@ pub(super) fn parse_track(s: &str, font_size: f32) -> Option<GridTrackSize> {
     })
 }
 
-/// Parse the tracks inside a `repeat()` (or a whole list), skipping
-/// `[line-name]` groups.
-fn parse_plain_tracks(s: &str, font_size: f32) -> Vec<GridTrackSize> {
-    split_top_level(s, char::is_whitespace)
-        .into_iter()
-        .filter(|tok| !tok.starts_with('['))
-        .filter_map(|tok| parse_track(tok, font_size))
-        .collect()
+/// The names in a `[a b]` line-name group; `None` when `tok` is not one.
+fn line_name_group(tok: &str) -> Option<impl Iterator<Item = &str>> {
+    let inner = tok.strip_prefix('[')?;
+    Some(inner.strip_suffix(']').unwrap_or(inner).split_whitespace())
+}
+
+/// Parse the tracks inside a `repeat()` and the `(line, name)` pairs of
+/// the `[name]` groups between them.
+fn parse_plain_tracks(s: &str, font_size: f32) -> (Vec<GridTrackSize>, Vec<(usize, String)>) {
+    let mut tracks = Vec::new();
+    let mut names = Vec::new();
+    for tok in tokenize_track_list(s) {
+        if let Some(group) = line_name_group(tok) {
+            names.extend(group.map(|n| (tracks.len(), n.to_string())));
+            names.truncate(MAX_LINE_NAMES);
+        } else {
+            tracks.extend(parse_track(tok, font_size));
+        }
+    }
+    (tracks, names)
+}
+
+/// Split a track list into tokens. `[name]` groups end a token without
+/// whitespace: `[a]1fr[b]` is three tokens.
+fn tokenize_track_list(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for tok in split_top_level(s, char::is_whitespace) {
+        let mut rest = tok;
+        while !rest.is_empty() {
+            // A group at the front, or a track up to the next group
+            // (names inside a function stay with the function).
+            let end = if rest.starts_with('[') {
+                rest.find(']').map(|i| i + 1)
+            } else {
+                rest.find('[')
+                    .filter(|&i| !rest[..i].contains('('))
+                    .or_else(|| {
+                        let close = rest.rfind(')')? + 1;
+                        rest[close..].starts_with('[').then_some(close)
+                    })
+            }
+            .unwrap_or(rest.len());
+            out.push(&rest[..end]);
+            rest = rest[end..].trim_start();
+        }
+    }
+    out
 }
 
 /// Parse a full `grid-template-columns` / `-rows` track list string.
 ///
 /// Handles nested functions (`repeat(3, minmax(0, 1fr))`), multi-track
 /// repeats (`repeat(2, 1fr 2fr)`), `repeat(auto-fill | auto-fit, ...)`,
-/// line-name brackets (ignored) and all track breadth forms.
+/// `[line-name]` groups and all track breadth forms.
 pub(super) fn parse_track_list(s: &str, font_size: f32) -> GridTemplate {
     let s = s.trim();
     let mut out = GridTemplate::default();
     if s.eq_ignore_ascii_case("none") {
         return out;
     }
-    for tok in split_top_level(s, char::is_whitespace) {
-        if tok.starts_with('[') {
+    for tok in tokenize_track_list(s) {
+        if let Some(group) = line_name_group(tok) {
+            let line = out.tracks.len();
+            out.line_names.extend(group.map(|n| (line, n.to_string())));
+            out.line_names.truncate(MAX_LINE_NAMES);
             continue;
         }
         let Some(args) = function_args(tok, "repeat") else {
@@ -198,7 +244,7 @@ pub(super) fn parse_track_list(s: &str, font_size: f32) -> GridTemplate {
         let Some((count, list)) = args.split_once(',') else {
             continue;
         };
-        let tracks = parse_plain_tracks(list, font_size);
+        let (tracks, line_names) = parse_plain_tracks(list, font_size);
         if tracks.is_empty() {
             continue;
         }
@@ -210,6 +256,8 @@ pub(super) fn parse_track_list(s: &str, font_size: f32) -> GridTemplate {
                     out.auto_repeat = Some(GridAutoRepeat {
                         insert_at: out.tracks.len(),
                         tracks,
+                        line_names,
+                        names_before: out.line_names.len(),
                         fit: count == "auto-fit",
                     });
                 }
@@ -222,6 +270,14 @@ pub(super) fn parse_track_list(s: &str, font_size: f32) -> GridTemplate {
                     let room = MAX_REPEAT.saturating_sub(out.tracks.len());
                     let n = n.min(room / tracks.len().max(1));
                     for _ in 0..n {
+                        let line = out.tracks.len();
+                        let room = MAX_LINE_NAMES.saturating_sub(out.line_names.len());
+                        out.line_names.extend(
+                            line_names
+                                .iter()
+                                .take(room)
+                                .map(|(l, name)| (line + l, name.clone())),
+                        );
                         out.tracks.extend_from_slice(&tracks);
                     }
                 }
@@ -249,9 +305,9 @@ pub(super) fn parse_grid_auto_tracks(value: &CssValue, font_size: f32) -> Vec<Gr
 // Placement
 // -----------------------------------------------------------------------
 
-/// Parse a single `<grid-line>` value: `auto`, `<integer>`, `span <n>`,
-/// `<custom-ident>`. Unsupported combos (`span name`, `2 name`) fall
-/// back to their numeric part or `auto`.
+/// Parse a single `<grid-line>` value: `auto`, `<integer>`,
+/// `<custom-ident>`, `<integer> <custom-ident>`, and `span` with an
+/// integer, a name or both (in any order).
 pub(super) fn parse_grid_line(s: &str) -> GridLine {
     let words: Vec<&str> = s.split_whitespace().collect();
     let mut span = false;
@@ -269,11 +325,12 @@ pub(super) fn parse_grid_line(s: &str) -> GridLine {
         }
     }
     match (span, number, name) {
-        (true, Some(n), _) if n > 0 => GridLine::Span(n as u32),
-        (true, None, _) => GridLine::Span(1),
-        (true, _, _) => GridLine::Auto,
+        (true, Some(n), _) if n <= 0 => GridLine::Auto,
+        (true, n, Some(id)) => GridLine::SpanNamed(id.to_string(), n.unwrap_or(1) as u32),
+        (true, n, None) => GridLine::Span(n.unwrap_or(1) as u32),
         (false, Some(0), _) => GridLine::Auto,
-        (false, Some(n), _) => GridLine::Line(n),
+        (false, Some(n), Some(id)) => GridLine::NthNamed(id.to_string(), n),
+        (false, Some(n), None) => GridLine::Line(n),
         (false, None, Some(id)) => GridLine::Named(id.to_string()),
         (false, None, None) => GridLine::Auto,
     }
@@ -328,8 +385,6 @@ pub(super) fn parse_grid_auto_flow(value: &CssValue) -> Option<(bool, bool)> {
 
 /// Parsed `grid-area` shorthand.
 pub(super) struct GridAreaValue {
-    /// The area name, when the value is a single custom ident.
-    pub name: Option<String>,
     pub row_start: GridLine,
     pub column_start: GridLine,
     pub row_end: GridLine,
@@ -345,12 +400,7 @@ pub(super) fn parse_grid_area(value: &CssValue) -> GridAreaValue {
     let column_start = get(1).unwrap_or_else(|| implied_end(&row_start));
     let row_end = get(2).unwrap_or_else(|| implied_end(&row_start));
     let column_end = get(3).unwrap_or_else(|| implied_end(&column_start));
-    let name = match (&row_start, parts.len()) {
-        (GridLine::Named(n), 1) => Some(n.clone()),
-        _ => None,
-    };
     GridAreaValue {
-        name,
         row_start,
         column_start,
         row_end,
@@ -388,6 +438,63 @@ mod tests {
             ]
         );
         assert!(parse_track_list("none", 16.0).is_empty());
+    }
+
+    /// `[name]` groups are kept as `(line, name)`, repeated with their
+    /// tracks, and need no whitespace around them.
+    #[test]
+    fn line_names_follow_their_tracks() {
+        let names = |s: &str| {
+            let t = parse_track_list(s, 16.0);
+            let names: Vec<(usize, &str)> =
+                t.line_names.iter().map(|(l, n)| (*l, n.as_str())).collect();
+            format!("{} {names:?}", t.tracks.len())
+        };
+        assert_eq!(
+            names("[full-start] 1fr [main a] 100px [main-end] 1fr [full-end]"),
+            r#"3 [(0, "full-start"), (1, "main"), (1, "a"), (2, "main-end"), (3, "full-end")]"#
+        );
+        assert_eq!(
+            names("[x] repeat(2, [col] 1fr [gap] 10px) [y]"),
+            r#"4 [(0, "x"), (0, "col"), (1, "gap"), (2, "col"), (3, "gap"), (4, "y")]"#
+        );
+        assert_eq!(
+            names("[a]minmax(0,1fr)[b]20px[c]"),
+            r#"2 [(0, "a"), (1, "b"), (2, "c")]"#
+        );
+        let t = parse_track_list("[a] repeat(auto-fill, [c] 50px [d]) [b] 10px", 16.0);
+        let rep = t.auto_repeat.expect("auto repeat");
+        assert_eq!(rep.line_names, vec![(0, "c".into()), (1, "d".into())]);
+        assert_eq!((rep.insert_at, rep.names_before), (0, 1));
+        assert_eq!(t.line_names, vec![(0, "a".into()), (0, "b".into())]);
+        // Hostile name counts are capped.
+        let many = format!("repeat(1000, [{}] 1px)", "a ".repeat(500));
+        let t = parse_track_list(&many, 16.0);
+        assert_eq!(t.tracks.len(), 1000);
+        assert_eq!(t.line_names.len(), MAX_LINE_NAMES);
+    }
+
+    #[test]
+    fn named_grid_lines() {
+        assert_eq!(parse_grid_line("col"), GridLine::Named("col".into()));
+        assert_eq!(
+            parse_grid_line("col 2"),
+            GridLine::NthNamed("col".into(), 2)
+        );
+        assert_eq!(
+            parse_grid_line("-1 col"),
+            GridLine::NthNamed("col".into(), -1)
+        );
+        assert_eq!(
+            parse_grid_line("span col"),
+            GridLine::SpanNamed("col".into(), 1)
+        );
+        assert_eq!(
+            parse_grid_line("span 3 col"),
+            GridLine::SpanNamed("col".into(), 3)
+        );
+        assert_eq!(parse_grid_line("span 0"), GridLine::Auto);
+        assert_eq!(parse_grid_line("span"), GridLine::Span(1));
     }
 
     #[test]
@@ -515,14 +622,16 @@ mod tests {
     #[test]
     fn grid_area_numeric_and_named() {
         let a = parse_grid_area(&kw("1 / 2 / 3 / 4"));
-        assert!(a.name.is_none());
         assert_eq!(a.row_start, GridLine::Line(1));
         assert_eq!(a.column_start, GridLine::Line(2));
         assert_eq!(a.row_end, GridLine::Line(3));
         assert_eq!(a.column_end, GridLine::Line(4));
 
         let a = parse_grid_area(&kw("main"));
-        assert_eq!(a.name.as_deref(), Some("main"));
-        assert_eq!(a.column_end, GridLine::Named("main".into()));
+        let main = GridLine::Named("main".into());
+        assert_eq!(a.row_start, main);
+        assert_eq!(a.column_start, main);
+        assert_eq!(a.row_end, main);
+        assert_eq!(a.column_end, main);
     }
 }

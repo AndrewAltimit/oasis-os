@@ -18,6 +18,7 @@
 
 pub mod audio;
 pub mod cmd_server;
+pub mod entropy;
 pub mod filesystem;
 pub mod font;
 mod gu_mem;

@@ -150,10 +150,13 @@ The HTML/CSS engine (`oasis-browser`) processes untrusted content:
 - **Image loading** -- images are decoded in-process with bounds
   checking on dimensions
 - **Content Security Policy** -- `script-src` / `style-src` (with
-  nonces and `'sha256-…'` hashes) gate inline scripts, event handlers
+  nonces and `'sha256-…'` / `'sha384-…'` / `'sha512-…'` hashes) gate inline scripts, event handlers
   (each checked with its own text, so `'unsafe-hashes'` works),
-  `<style>`, `style=""` and linked stylesheets; `connect-src` gates
-  `fetch()` (every redirect hop, and `data:` URLs). The policy a page was
+  `<style>`, `style=""` (from markup or `setAttribute`) and linked
+  stylesheets; without `'unsafe-eval'`, `eval`, `new Function` and string
+  timers fail; `connect-src` gates
+  `fetch()` (every redirect hop, and `data:` URLs). `<meta http-equiv>` policies in `<head>` add to the header's for
+  what follows them. The policy a page was
   served with stays in force when it is re-rendered from cache (back /
   forward, `304`). `<template>` contents are inert. `img-src` is not
   enforced. See `oasis-http/src/csp.rs` for the exact directive and
@@ -162,8 +165,10 @@ The HTML/CSS engine (`oasis-browser`) processes untrusted content:
   with a public-suffix guard and size caps; cookies are attached and
   stored per redirect hop so they never follow a cross-site redirect;
   plain http can neither overwrite nor delete a `Secure` cookie.
-  `SameSite=Strict` / `Lax` are withheld from cross-site subresources
-  and form posts (missing `SameSite` behaves as `None`). Session-only
+  `SameSite=Strict` / `Lax` (the default when missing) are withheld from
+  cross-site subresources and form posts, `Strict` also from cross-site
+  links, and cross-site subresources cannot set them. A per-site cap
+  keeps one site from evicting others' cookies. Session-only
   (never persisted). `document.cookie` is a capped per-page map
 - **Local files** -- pages with a web origin cannot read `vfs://`
   subresources, and a network response can't redirect to `vfs://`,
@@ -173,7 +178,8 @@ The HTML/CSS engine (`oasis-browser`) processes untrusted content:
   sent, so CR / LF from a URL or a `fetch()` header can't split a
   request
 - **Redirects** -- validators are sent on the first hop only;
-  `Cookie` / `Authorization` are dropped when a hop leaves the origin and
+  `Cookie` / `Authorization` are dropped for good when a redirect
+  crosses an origin and
   `Referer` follows `strict-origin-when-cross-origin`. URLs are
   normalized (lower-cased host, default port elided, userinfo split off
   and never sent)

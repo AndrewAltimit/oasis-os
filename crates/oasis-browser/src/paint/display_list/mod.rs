@@ -7,7 +7,6 @@
 //! - Compacted (horizontal strip merging, zero-size removal)
 //! - Optimized (vertical strip merging, occluded rect elimination)
 //! - Replayed with batched rect submission (`SdiBatch::submit_rect_batch`)
-//! - Filtered by dirty rectangles (only replay items that intersect)
 //! - Scrolled by adjusting offsets without rebuilding
 //!
 //! Nested clip rectangles are intersected during replay to minimize
@@ -21,7 +20,7 @@
 //!   pass invoked by the compositor pop.
 //! - [`optimize`] — `compact()` / `optimize()` passes (run after
 //!   recording, before replay).
-//! - [`replay`] — `replay()` / `replay_dirty()` walkers and their
+//! - [`replay`] — the `replay()` walker and its
 //!   per-item helpers (clip intersection, opacity stack, sticky offset
 //!   recompute, border-edge styling).
 
@@ -38,6 +37,8 @@ use oasis_types::error::Result;
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
+use crate::layout::sticky::StickyBox;
+use crate::paint::projected::Projection;
 
 pub use mask::MaskParams;
 
@@ -76,8 +77,6 @@ pub enum DisplayItem {
         w: u32,
         h: u32,
         color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
     },
     /// Filled rectangle with rounded corners.
     FillRoundedRect {
@@ -87,20 +86,6 @@ pub enum DisplayItem {
         h: u32,
         radius: u16,
         color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
-    },
-    /// Filled quadrilateral defined by four corners (screen-space).
-    ///
-    /// Used for 3D-transformed backgrounds where perspective projection
-    /// produces a true trapezoid instead of an axis-aligned rectangle.
-    /// The four points are in clockwise winding order: top-left,
-    /// top-right, bottom-right, bottom-left.
-    FillPolygon {
-        points: [(i32, i32); 4],
-        color: Color,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
     },
     /// Text rendering.
     DrawText {
@@ -114,8 +99,6 @@ pub enum DisplayItem {
         /// Pre-computed width in pixels (includes letter-spacing).
         /// Used for dirty-rect culling to avoid expensive re-measurement.
         width: u32,
-        /// Source DOM node for hover color patching.
-        node_id: Option<usize>,
         /// Web font ID from the [`FontRegistry`]. When `Some`, the text
         /// is rendered using the web font's rasterized glyphs instead of
         /// the backend's bitmap font.
@@ -129,6 +112,8 @@ pub enum DisplayItem {
         y: i32,
         w: u32,
         h: u32,
+        /// Size of the texture itself.
+        texture_size: (u32, u32),
     },
     /// Sub-rectangle blit from a texture atlas.
     BlitSub {
@@ -228,19 +213,21 @@ pub enum DisplayItem {
     },
     /// End a [`PushCompositingLayer`](Self::PushCompositingLayer).
     PopCompositingLayer,
-    /// Begin a sticky-positioned element group.
-    ///
-    /// During scroll-delta replay, the sticky offset is recomputed from
-    /// these parameters so the display list can be reused without rebuild.
-    PushSticky {
-        natural_y: f32,
-        box_height: f32,
-        top_px: Option<f32>,
-        bottom_px: Option<f32>,
-        visible_viewport_h: f32,
-    },
+    /// Leave the open clips, up to the matching `PopClip`: for a box that
+    /// is fixed to the page.
+    PushUnclipped,
+    /// Begin a sticky-positioned element group: the display list's sticky
+    /// box `index`. Replay at another scroll position moves the group by
+    /// what its shift changed since recording.
+    PushSticky { index: usize },
     /// End a sticky-positioned element group.
     PopSticky,
+    /// Begin the contents of a transformed element. They are recorded
+    /// where they would be without the transform; replay draws them
+    /// through `projection`. Nested transforms compose.
+    PushTransform { projection: Projection },
+    /// End the contents of a transformed element.
+    PopTransform,
     /// Inline `<svg>` content, painted by [`crate::svg::paint_svg`] at
     /// replay into the content box at `(x, y)` sized `width` x `height`.
     /// Recorded in paint order, so it stacks, clips and scrolls like any
@@ -313,18 +300,6 @@ impl DisplayItem {
                 width: *w as f32,
                 height: *h as f32,
             }),
-            DisplayItem::FillPolygon { points, .. } => {
-                let min_x = points.iter().map(|p| p.0).min().unwrap_or(0);
-                let min_y = points.iter().map(|p| p.1).min().unwrap_or(0);
-                let max_x = points.iter().map(|p| p.0).max().unwrap_or(0);
-                let max_y = points.iter().map(|p| p.1).max().unwrap_or(0);
-                Some(Rect {
-                    x: min_x as f32,
-                    y: min_y as f32,
-                    width: (max_x - min_x) as f32,
-                    height: (max_y - min_y) as f32,
-                })
-            },
             DisplayItem::DrawText {
                 x,
                 y,
@@ -358,8 +333,11 @@ impl DisplayItem {
             | DisplayItem::PushLayer { .. }
             | DisplayItem::PopLayer
             | DisplayItem::PopCompositingLayer
+            | DisplayItem::PushUnclipped
             | DisplayItem::PushSticky { .. }
-            | DisplayItem::PopSticky => None,
+            | DisplayItem::PopSticky
+            | DisplayItem::PushTransform { .. }
+            | DisplayItem::PopTransform => None,
         }
     }
 }
@@ -377,9 +355,10 @@ impl DisplayItem {
 pub struct DisplayList {
     /// The recorded items in paint order.
     items: Vec<DisplayItem>,
-    /// The scroll Y value at the time this display list was recorded.
-    /// Used by `PushSticky` to recompute sticky offsets during replay.
-    recording_scroll_y: f32,
+    /// Page scroll at the time this display list was recorded.
+    recording_scroll: (f32, f32),
+    /// The sticky boxes `PushSticky` items refer to.
+    stickies: Vec<StickyBox>,
 }
 
 impl DisplayList {
@@ -387,19 +366,50 @@ impl DisplayList {
     pub fn new() -> Self {
         Self {
             items: Vec::with_capacity(256),
-            recording_scroll_y: 0.0,
+            recording_scroll: (0.0, 0.0),
+            stickies: Vec::new(),
         }
     }
 
     /// Clear all items.
     pub fn clear(&mut self) {
         self.items.clear();
-        self.recording_scroll_y = 0.0;
+        self.recording_scroll = (0.0, 0.0);
+        self.stickies.clear();
     }
 
-    /// Set the scroll Y value at recording time.
-    pub fn set_recording_scroll_y(&mut self, scroll_y: f32) {
-        self.recording_scroll_y = scroll_y;
+    /// Set the page scroll at recording time.
+    pub fn set_recording_scroll(&mut self, scroll: (f32, f32)) {
+        self.recording_scroll = scroll;
+    }
+
+    /// Move the items from `from` on up to before item `to`.
+    pub(crate) fn move_to(&mut self, from: usize, to: usize) {
+        let moved = self.items.len() - from;
+        self.items[to..].rotate_right(moved);
+    }
+
+    /// Open the group of a sticky box and return its index.
+    pub(crate) fn push_sticky(&mut self, sticky: StickyBox) -> usize {
+        let index = self.stickies.len();
+        self.stickies.push(sticky);
+        self.push(DisplayItem::PushSticky { index });
+        index
+    }
+
+    /// How far sticky box `index` (and with it everything recorded in its
+    /// group) is shifted at the page scroll `scroll`.
+    pub(crate) fn sticky_shift(&self, index: usize, scroll: (f32, f32)) -> (i32, i32) {
+        StickyBox::total_shift(&self.stickies, index, scroll)
+    }
+
+    /// How far the group of sticky box `index` has moved on screen since
+    /// recording, beyond the scroll delta `(dx, dy)` of a replay.
+    pub(crate) fn sticky_correction(&self, index: usize, dx: i32, dy: i32) -> (i32, i32) {
+        let (x, y) = self.recording_scroll;
+        let then = self.sticky_shift(index, (x, y));
+        let now = self.sticky_shift(index, (x - dx as f32, y - dy as f32));
+        (now.0 - then.0, now.1 - then.1)
     }
 
     /// Push a display item onto the list.
@@ -409,7 +419,6 @@ impl DisplayList {
     }
 
     /// Number of recorded items.
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -423,35 +432,6 @@ impl DisplayList {
     #[cfg(test)]
     pub fn items(&self) -> &[DisplayItem] {
         &self.items
-    }
-
-    /// Patch colors for all display items tagged with `target_node_id`.
-    ///
-    /// `bg` replaces the color of `FillRect`/`FillRoundedRect` items
-    /// tagged with the node. `fg` replaces the color of `DrawText`
-    /// items tagged with the node. Returns the number of items patched.
-    pub fn patch_node_colors(&mut self, target_node_id: usize, bg: Color, fg: Color) -> usize {
-        let mut count = 0;
-        for item in &mut self.items {
-            match item {
-                DisplayItem::FillRect { color, node_id, .. }
-                | DisplayItem::FillRoundedRect { color, node_id, .. }
-                | DisplayItem::FillPolygon { color, node_id, .. }
-                    if *node_id == Some(target_node_id) =>
-                {
-                    *color = bg;
-                    count += 1;
-                },
-                DisplayItem::DrawText { color, node_id, .. }
-                    if *node_id == Some(target_node_id) =>
-                {
-                    *color = fg;
-                    count += 1;
-                },
-                _ => {},
-            }
-        }
-        count
     }
 
     /// Replay all display items against the backend.
@@ -473,7 +453,7 @@ impl DisplayList {
         scroll_dy: i32,
         base_clip: Option<(i32, i32, u32, u32)>,
     ) -> Result<()> {
-        self.replay_inner(backend, None, scroll_dx, scroll_dy, base_clip, None)
+        self.replay_inner(backend, scroll_dx, scroll_dy, base_clip, None)
     }
 
     /// Replay with a web font renderer for glyph-level rendering.
@@ -490,88 +470,7 @@ impl DisplayList {
         base_clip: Option<(i32, i32, u32, u32)>,
         renderer: &mut dyn WebFontRenderer,
     ) -> Result<()> {
-        self.replay_inner(
-            backend,
-            None,
-            scroll_dx,
-            scroll_dy,
-            base_clip,
-            Some(renderer),
-        )
-    }
-
-    /// Replay only items that intersect the given dirty rectangle.
-    ///
-    /// `dirty` is in screen coordinates. Items fully outside `dirty`
-    /// are skipped. Clip push/pop and layer push/pop items are always
-    /// replayed to maintain correct compositing and clip state.
-    /// Consecutive `FillRect` items are batched like in [`replay`](Self::replay).
-    pub fn replay_dirty(
-        &self,
-        backend: &mut dyn SdiBackend,
-        dirty: &Rect,
-        scroll_dx: i32,
-        scroll_dy: i32,
-        base_clip: Option<(i32, i32, u32, u32)>,
-    ) -> Result<()> {
-        self.replay_inner(backend, Some(dirty), scroll_dx, scroll_dy, base_clip, None)
-    }
-
-    /// Replay dirty items with a web font renderer for glyph-level rendering.
-    #[cfg(feature = "web-fonts")]
-    pub fn replay_dirty_with_fonts(
-        &self,
-        backend: &mut dyn SdiBackend,
-        dirty: &Rect,
-        scroll_dx: i32,
-        scroll_dy: i32,
-        base_clip: Option<(i32, i32, u32, u32)>,
-        renderer: &mut dyn WebFontRenderer,
-    ) -> Result<()> {
-        self.replay_inner(
-            backend,
-            Some(dirty),
-            scroll_dx,
-            scroll_dy,
-            base_clip,
-            Some(renderer),
-        )
-    }
-}
-
-/// The vertical offset that keeps a `position: sticky` box pinned.
-///
-/// `natural_y` is the box's content top relative to the top of the
-/// viewport at zero scroll (layout y plus any ancestor offsets, minus
-/// the viewport's screen y). With `top_px` the box is pushed down so it
-/// never scrolls above `top` px from the viewport top; with `bottom_px`
-/// it is pulled up so its margin box (`box_height`) never drops below
-/// `bottom` px from the visible bottom. Shared by the recorder and by
-/// replay, which re-evaluates it for a scroll delta.
-pub(crate) fn sticky_offset(
-    natural_y: f32,
-    box_height: f32,
-    top_px: Option<f32>,
-    bottom_px: Option<f32>,
-    visible_viewport_h: f32,
-    scroll_y: f32,
-) -> i32 {
-    let natural = natural_y - scroll_y;
-    if let Some(top) = top_px {
-        if natural < top {
-            (top - natural) as i32
-        } else {
-            0
-        }
-    } else if let Some(bottom) = bottom_px {
-        let threshold = visible_viewport_h - bottom - box_height;
-        if natural > threshold {
-            (threshold - natural) as i32
-        } else {
-            0
-        }
-    } else {
-        0
+        self.replay_inner(backend, scroll_dx, scroll_dy, base_clip, Some(renderer))
     }
 }
 
@@ -604,7 +503,6 @@ mod tests {
             w: 10,
             h: 10,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
         assert_eq!(dl.len(), 1);
 
@@ -621,7 +519,6 @@ mod tests {
             w: 100,
             h: 50,
             color: Color::rgb(255, 0, 0),
-            node_id: None,
         });
 
         let mut backend = MockBackend::new();
