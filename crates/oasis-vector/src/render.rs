@@ -216,6 +216,17 @@ fn render_op(backend: &mut dyn SdiBackend, op: &VectorOp, group_alpha: u8) -> Re
                 backend.fill_rect_gradient(*x, *y, *w, *h, gradient)
             }
         },
+        VectorOp::RoundedRectGradient {
+            x,
+            y,
+            w,
+            h,
+            radius,
+            gradient,
+        } => {
+            let faded = modulate_gradient(*gradient, group_alpha);
+            backend.fill_rounded_rect_gradient(*x, *y, *w, *h, *radius, &faded)
+        },
         VectorOp::PolygonGradient {
             points,
             color_start,

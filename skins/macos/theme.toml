@@ -51,11 +51,11 @@ maximize_bottom_inset = 52
 inactive_frame_alpha = 200
 
 [bar_overrides]
-statusbar_bg = "#F5F5F780"
+statusbar_bg = "#F5F5F7D0"
 bar_bg = "#2C2C2E"
 battery_color = "#1D1D1F"
 version_color = "#86868B"
-clock_color = "#F5F5F7"
+clock_color = "#1D1D1F"
 # On the dark dock (derived from the dark text they would not show)
 page_dot_active = "#F5F5F7C8"
 page_dot_inactive = "#F5F5F750"
@@ -104,8 +104,8 @@ tab_row_height = 0
 statusbar_height = 24
 bottombar_height = 52
 font_small = 16
-icon_width = 40
-icon_height = 44
+icon_width = 38
+icon_height = 38
 font_body = 13
 font_hint = 11
 font_heading = 15
@@ -140,11 +140,11 @@ label_color = "#FFFFFF"
 label_shadow_color = "#00000090"
 label_selected_bg_color = "#0A66D8"
 cursor_color = "#FFFFFF50"
-icon_border_radius = 10
-cursor_border_radius = 10
+icon_border_radius = 16
+cursor_border_radius = 18
 icon_style = "vector"
-vector_preset = "outline"
-icon_container = "chip"
+vector_preset = "color"
+icon_container = "plate"
 cursor_style = "fill"
 
 [start_menu_overrides]

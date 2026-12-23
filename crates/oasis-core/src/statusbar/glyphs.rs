@@ -129,8 +129,12 @@ const GLYPH_GAP: i32 = 4;
 /// Glyph pixel height for the bar: a touch taller than the small font,
 /// never taller than the bar allows.
 fn glyph_height(at: &ActiveTheme) -> u32 {
+    let bar_h = match at.statusbar_height {
+        0 => at.bottombar_height,
+        h => h,
+    };
     (at.font_small as u32 + 2)
-        .min(at.statusbar_height.saturating_sub(4))
+        .min(bar_h.saturating_sub(4))
         .max(6)
 }
 

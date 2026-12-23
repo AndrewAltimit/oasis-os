@@ -308,7 +308,7 @@ pub struct IconOverrides {
     pub cursor_border_radius: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor_stroke_width: Option<u16>,
-    /// Icon style variant: "document" (default), "card", or "circle".
+    /// Icon style variant: "document" (default), "card", "circle" or "vector".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_style: Option<String>,
     /// Cursor style variant: "stroke" (default), "fill", or "underline".
@@ -319,7 +319,8 @@ pub struct IconOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gfx_anchor: Option<String>,
     /// Vector icon preset name (used when `icon_style = "vector"`).
-    /// Available presets: "altimit" (default).
+    /// Available presets: "altimit" (default), "outline", "solid", "color",
+    /// "pixel", "geometric", "hud".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector_preset: Option<String>,
     /// Enable idle float animation (gentle sine-wave bob) for vector icons.
@@ -350,8 +351,9 @@ pub struct IconOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector_blink_interval: Option<u32>,
     /// Vector icon container shape drawn behind the glyph: "none" (default),
-    /// "chip" (filled rounded square), "circle". Used to keep glyphs legible
-    /// over busy shader wallpapers.
+    /// "chip" (square with an app-colored band), "plate" (plain square),
+    /// "tile" (square in the app's color, white glyph), "circle". Used to
+    /// keep glyphs legible over busy shader wallpapers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_container: Option<String>,
     /// Pixels of padding between the container edge and the glyph (default 3).

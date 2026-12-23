@@ -52,8 +52,8 @@ slope = 0.15
 
 [geometry]
 tab_row_height = 0
-icon_width = 26
-icon_height = 30
+icon_width = 28
+icon_height = 28
 font_body = 12
 font_hint = 10
 font_heading = 14
@@ -65,6 +65,7 @@ press_flash_lighten = 0.3
 toast_slide_in = true
 
 [app_overrides]
+text_color = "#E4E0FF"
 selection_accent_color = "#6C5CE780"
 selection_border_radius = 4
 title_bar_text_shadow = true
@@ -91,5 +92,8 @@ button_radius = 8
 
 [icon_overrides]
 icon_style = "vector"
-vector_preset = "outline"
-icon_container = "chip"
+vector_preset = "solid"
+icon_container = "tile"
+outline_color = "#FFFFFF38"
+icon_border_radius = 9
+cursor_border_radius = 11

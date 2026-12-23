@@ -10,4 +10,5 @@ grid_cols = 5
 grid_rows = 3
 start_menu = true
 show_version = false
+clock_in_bottombar = false
 show_tabs = false

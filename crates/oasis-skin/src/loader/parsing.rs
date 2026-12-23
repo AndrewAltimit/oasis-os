@@ -116,7 +116,9 @@ pub(crate) fn apply_layout_inner(layout: &SkinLayout, sdi: &mut SdiRegistry, sx:
                 obj.text = Some(t.clone());
             }
             if let Some(fs) = def.font_size {
-                obj.font_size = fs;
+                // Whole multiples, like the bars: the bitmap font stays crisp.
+                let k = sx.min(sy).max(1.0) as u32;
+                obj.font_size = (u32::from(fs) * k).min(u32::from(u16::MAX)) as u16;
             }
             if let Some(ref c) = def.color
                 && let Some(parsed) = parse_hex_color(c)
