@@ -58,13 +58,27 @@ impl MusicController<'_> {
     pub fn tick(&mut self, vfs: &mut dyn Vfs, before_play: &mut dyn FnMut(&mut dyn AudioBackend)) {
         self.publish_position(vfs);
         if self.track_ended() {
-            let action = self.manager.track_finished();
-            self.carry_out(vfs, action, before_play);
+            self.play_next(vfs, before_play);
         }
         for request in drain_requests(vfs) {
             self.handle(vfs, &request, before_play);
         }
         self.publish_status(vfs);
+    }
+
+    /// Go on after a finished track, past files that do not play (a folder
+    /// may hold broken or unsupported ones).
+    fn play_next(&mut self, vfs: &mut dyn Vfs, before_play: &mut dyn FnMut(&mut dyn AudioBackend)) {
+        for _ in 0..self.manager.playlist.len().max(1) {
+            let action = self.manager.track_finished();
+            let starts = matches!(action, MediaAction::PlayPath(_));
+            self.carry_out(vfs, action, before_play);
+            if !starts || self.track.is_some() {
+                return;
+            }
+            self.manager.set_state(PlaybackState::Playing);
+        }
+        self.manager.set_state(PlaybackState::Stopped);
     }
 
     /// The music track played to its end: it is loaded, the model says
@@ -144,6 +158,14 @@ impl MusicController<'_> {
             MediaAction::SetVolume(volume) => {
                 if let Err(e) = self.audio.set_volume(volume) {
                     log::warn!("music: set_volume({volume}) failed: {e}");
+                }
+            },
+            MediaAction::Seek(ms) => {
+                if self.track.is_some()
+                    && !self.stream_shared
+                    && let Err(e) = self.audio.seek(ms)
+                {
+                    log::warn!("music: seek to {ms} ms failed: {e}");
                 }
             },
         }
@@ -446,6 +468,42 @@ mod tests {
         h.audio.stop().unwrap();
         h.tick(true);
         assert_eq!(h.manager.current_path(), Some("/music/a.mp3"));
+    }
+
+    /// A folder's broken files are passed over; when none is left that
+    /// plays, playback stops.
+    #[test]
+    fn finished_track_skips_files_that_do_not_load() {
+        let mut h = Host::new();
+        h.request("queue /music/a.mp3\t/music/gone.mp3\t/music/b.mp3\nplay_file /music/a.mp3");
+        assert_eq!(h.manager.playlist.len(), 3);
+        h.audio.stop().unwrap();
+        h.tick(false);
+        assert_eq!(h.manager.current_path(), Some("/music/b.mp3"));
+        assert_eq!(h.manager.state(), PlaybackState::Playing);
+
+        h.request("queue /music/b.mp3\t/music/gone.mp3");
+        assert!(h.audio.is_playing(), "queueing does not interrupt");
+        h.audio.stop().unwrap();
+        h.tick(false);
+        assert_eq!(h.manager.state(), PlaybackState::Stopped);
+        assert!(h.track.is_none());
+    }
+
+    #[test]
+    fn seek_moves_a_loaded_track_only() {
+        let mut h = Host::new();
+        h.request("seek 5000");
+        assert_eq!(h.audio.position_ms(), 0);
+        h.request("play_file /music/a.mp3\nseek 5000");
+        assert_eq!(h.audio.position_ms(), 5000);
+        h.request("pause\nseek 9000");
+        assert_eq!(h.audio.position_ms(), 9000);
+        assert!(!h.audio.is_playing(), "still paused");
+        let report = String::from_utf8(h.vfs.read(AUDIO_POSITION_PATH).unwrap()).unwrap();
+        h.tick(false);
+        let report2 = String::from_utf8(h.vfs.read(AUDIO_POSITION_PATH).unwrap()).unwrap();
+        assert!(report2.starts_with("9000 "), "{report} / {report2}");
     }
 
     /// `next` while paused used to start the next track. It now cues it:

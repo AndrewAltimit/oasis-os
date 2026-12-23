@@ -583,7 +583,7 @@ mod tests {
         vfs.mkdir("/home/user/photos").unwrap();
         let runner = launch(&make_app("Photo Viewer"), &vfs);
         // Empty dir shows "(empty directory)" via list_directory.
-        assert!(runner.lines().iter().any(|l| l.contains("empty directory")));
+        assert!(runner.lines().iter().any(|l| l.contains("No photos yet")));
     }
 
     #[test]

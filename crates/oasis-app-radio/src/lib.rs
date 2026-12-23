@@ -8,12 +8,13 @@
 //! favorite, Start stops, Left/Right change the volume. Keyboard hosts
 //! add Escape = stop (closes the app when already stopped), `+` / `-`
 //! and Q / E (the shoulder-button keys) = volume. Windowed mode also has
-//! clickable station rows, a click-to-set volume bar and Vol-/Vol+/Stop
-//! buttons.
+//! clickable station rows (the star toggles the favorite), a volume bar to
+//! click or drag and Vol-/Vol+/Stop buttons.
 
 use oasis_app_core::{App, AppAction, AppRequest, ContentState};
 use oasis_audio::radio::StationRegistry;
 use oasis_audio::{RADIO_APP_TITLE, RADIO_REQUEST_PATH, RADIO_STATUS_PATH};
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::input::{Button, Key, Modifiers};
@@ -68,13 +69,13 @@ impl PlayState {
         }
     }
 
-    /// Short label for the status badge.
+    /// Short label for the status badge, in the UI language.
     pub fn label(self) -> &'static str {
         match self {
-            PlayState::Stopped => "STOPPED",
-            PlayState::Loading => "LOADING",
-            PlayState::Playing => "PLAYING",
-            PlayState::Error => "ERROR",
+            PlayState::Stopped => tr!("radio.stopped"),
+            PlayState::Loading => tr!("radio.loading"),
+            PlayState::Playing => tr!("radio.playing"),
+            PlayState::Error => tr!("radio.error"),
         }
     }
 }
@@ -250,6 +251,8 @@ pub struct RadioApp {
     /// Volume requested but not yet confirmed by the published status,
     /// with the refreshes it has left.
     volume_override: Option<(u8, u8)>,
+    /// The pointer holds the volume bar.
+    volume_held: bool,
 }
 
 impl RadioApp {
@@ -269,6 +272,7 @@ impl RadioApp {
             visible_rows: 8,
             since_status_poll_ms: 0,
             volume_override: None,
+            volume_held: false,
         };
         app.stations = station_rows(&app.registry);
         app.rebuild_lines();
@@ -483,7 +487,24 @@ impl App for RadioApp {
         self.scroll_into_view();
     }
 
+    /// The held volume bar follows the pointer.
+    fn handle_drag(&mut self, lx: i32, _ly: i32, _vfs: &dyn Vfs) -> bool {
+        let (cw, ch) = self.content_size;
+        let volume = RadioLayout::compute(0, 0, cw, ch).volume_for(lx);
+        if !self.volume_held || volume == self.volume() {
+            return false;
+        }
+        self.set_volume(volume);
+        true
+    }
+
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        self.volume_held = false;
+        false
+    }
+
     fn handle_click(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> AppAction {
+        self.volume_held = false;
         let (cw, ch) = self.content_size;
         let l = RadioLayout::compute(0, 0, cw, ch);
         if let Some(button) = l.button_at(lx, ly) {
@@ -493,14 +514,20 @@ impl App for RadioApp {
                 PanelButton::Stop => self.stop(),
             }
         } else if let Some(v) = l.volume_at(lx, ly) {
+            self.volume_held = true;
             self.set_volume(v);
         } else if let Some(row) = l.row_at(lx, ly) {
             let idx = self.list_scroll + row;
             if idx < self.stations.len() {
-                // Clicking a station selects and tunes it.
+                // Clicking a station selects and tunes it, its star
+                // makes it a favorite.
                 self.selected = idx;
                 self.rebuild_lines();
-                self.tune_selected();
+                if l.on_star(lx) {
+                    self.toggle_favorite();
+                } else {
+                    self.tune_selected();
+                }
             }
         }
         AppAction::None
@@ -832,7 +859,7 @@ mod tests {
         assert_eq!(take(&mut app).as_deref(), Some("vol 0"));
 
         let row = l.row_rect(1);
-        click(&mut app, row.x + 4, row.y + 2);
+        click(&mut app, row.x + 40, row.y + 2);
         assert_eq!(app.selected, 1);
         assert_eq!(take(&mut app).as_deref(), Some("tune 1"));
 

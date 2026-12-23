@@ -8,6 +8,7 @@
 
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::Color;
+use oasis_types::color::{legible, over};
 
 /// `app_themes` key for the Music Player.
 pub const MUSIC_APP_THEME: &str = "music_player";
@@ -63,13 +64,14 @@ impl MusicColors {
     pub fn from_theme(at: &ActiveTheme) -> Self {
         let c = |key: &str, default: Color| at.app_color(MUSIC_APP_THEME, key).unwrap_or(default);
         let ui = &at.ui_theme;
+        let art_fill = c("art_fill", ui.surface);
         Self {
             bg: c("bg", at.app.bg),
             header_rule: c("header_rule", ui.accent),
             art_frame: c("art_frame", at.app.divider),
             art_ring: c("art_ring", ui.accent),
-            art_fill: c("art_fill", ui.surface),
-            art_glyph: c("art_glyph", at.app.text),
+            art_fill,
+            art_glyph: legible(c("art_glyph", at.app.text), over(art_fill, at.app.bg), 3.0),
             label: c("label", ui.accent),
             title: c("title", at.app.text),
             meta: c("meta", at.app.dim_text),

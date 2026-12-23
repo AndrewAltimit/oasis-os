@@ -12,6 +12,8 @@ use crate::audio_tags::{AudioTags, clean};
 
 /// Most bytes of a text frame decoded.
 const MAX_TEXT_BYTES: usize = 4096;
+/// Largest picture read.
+const MAX_PICTURE_BYTES: usize = 16 << 20;
 
 /// Length of the ID3v2 tag at the start of `data` (header included), or
 /// 0 when `data` has no tag. Where the audio frames start.
@@ -93,9 +95,15 @@ fn frame_size(major: u8, bytes: [u8; 4], tag: &[u8], body: usize) -> usize {
     }
 }
 
-/// The text body of a frame with its format flags undone, or `None` for
-/// compressed and encrypted frames.
-fn frame_body(major: u8, flags: u8, all_unsync: bool, mut body: &[u8]) -> Option<Cow<'_, [u8]>> {
+/// The first `max` bytes of a frame's body with its format flags undone, or
+/// `None` for compressed and encrypted frames.
+fn frame_body(
+    major: u8,
+    flags: u8,
+    all_unsync: bool,
+    mut body: &[u8],
+    max: usize,
+) -> Option<Cow<'_, [u8]>> {
     let (opaque, grouped, unsync, has_length) = if major == 4 {
         (
             0x0C,
@@ -115,7 +123,7 @@ fn frame_body(major: u8, flags: u8, all_unsync: bool, mut body: &[u8]) -> Option
     if has_length {
         body = body.get(4..)?;
     }
-    let body = &body[..body.len().min(MAX_TEXT_BYTES)];
+    let body = &body[..body.len().min(max)];
     Some(if unsync {
         resync(body).into()
     } else {
@@ -123,16 +131,19 @@ fn frame_body(major: u8, flags: u8, all_unsync: bool, mut body: &[u8]) -> Option
     })
 }
 
-/// Read the title / artist / album frames of the ID3v2 tag at the start of
-/// `data`.
-pub fn read(data: &[u8]) -> AudioTags {
-    let mut tags = AudioTags::default();
+/// Hand every frame of the ID3v2 tag at the start of `data` to `visit`: its
+/// id and a function that reads up to so many bytes of its body. Stops when
+/// `visit` returns `false`.
+fn for_each_frame(
+    data: &[u8],
+    mut visit: impl FnMut(&[u8], &dyn Fn(usize) -> Option<Vec<u8>>) -> bool,
+) {
     if data.len() < 10 || &data[..3] != b"ID3" {
-        return tags;
+        return;
     }
     let (major, flags) = (data[3], data[5]);
     if major != 3 && major != 4 {
-        return tags;
+        return;
     }
     let body = &data[10..(10 + body_len(data)).min(data.len())];
     // v2.3 unsynchronises the tag as a whole, v2.4 each frame.
@@ -157,6 +168,23 @@ pub fn read(data: &[u8]) -> AudioTags {
         let Some(body_end) = body_start.checked_add(size).filter(|&e| e <= tag.len()) else {
             break;
         };
+        let read = |max: usize| {
+            let frame = &tag[body_start..body_end];
+            frame_body(major, tag[i + 9], unsync, frame, max).map(Cow::into_owned)
+        };
+        if !visit(id, &read) {
+            break;
+        }
+        i = body_end;
+    }
+}
+
+/// Read the title / artist / album frames of the ID3v2 tag at the start of
+/// `data`.
+pub fn read(data: &[u8]) -> AudioTags {
+    let mut tags = AudioTags::default();
+    let major = data.get(3).copied().unwrap_or(0);
+    for_each_frame(data, |id, body| {
         let slot = match id {
             b"TIT2" => Some(&mut tags.title),
             b"TPE1" => Some(&mut tags.artist),
@@ -166,15 +194,49 @@ pub fn read(data: &[u8]) -> AudioTags {
         if let Some(slot) = slot
             && slot.is_none()
         {
-            *slot = frame_body(major, tag[i + 9], unsync, &tag[body_start..body_end])
-                .and_then(|text| decode_text(major, &text));
+            *slot = body(MAX_TEXT_BYTES).and_then(|text| decode_text(major, &text));
         }
-        if tags.title.is_some() && tags.artist.is_some() && tags.album.is_some() {
-            break;
-        }
-        i = body_end;
-    }
+        tags.title.is_none() || tags.artist.is_none() || tags.album.is_none()
+    });
     tags
+}
+
+/// The picture file (JPEG, PNG, ...) attached to the ID3v2 tag at the start
+/// of `data`: the front cover, else the first one.
+pub fn read_picture(data: &[u8]) -> Option<Vec<u8>> {
+    const FRONT_COVER: u8 = 3;
+    let mut found = None;
+    for_each_frame(data, |id, body| {
+        if id != b"APIC" {
+            return true;
+        }
+        let Some((kind, picture)) = body(MAX_PICTURE_BYTES).as_deref().and_then(split_picture)
+        else {
+            return true;
+        };
+        if found.is_none() || kind == FRONT_COVER {
+            found = Some(picture);
+        }
+        kind != FRONT_COVER
+    });
+    found
+}
+
+/// The picture type and data of an `APIC` body: text encoding, NUL-ended
+/// MIME type, type, NUL-ended description, data.
+fn split_picture(body: &[u8]) -> Option<(u8, Vec<u8>)> {
+    let (&encoding, rest) = body.split_first()?;
+    let mime_end = rest.iter().position(|&b| b == 0)?;
+    let (&kind, rest) = rest.get(mime_end + 1..)?.split_first()?;
+    let data_at = if matches!(encoding, 1 | 2) {
+        // UTF-16 ends with a whole NUL unit.
+        let units = rest.as_chunks::<2>().0;
+        units.iter().position(|unit| *unit == [0, 0])? * 2 + 2
+    } else {
+        rest.iter().position(|&b| b == 0)? + 1
+    };
+    let picture = rest.get(data_at..).filter(|p| !p.is_empty())?;
+    Some((kind, picture.to_vec()))
 }
 
 /// Read the ID3v1 block: the last 128 bytes, `TAG` and fixed 30-byte

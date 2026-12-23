@@ -16,6 +16,7 @@ pub struct NullAudioBackend {
     volume: u8,
     playing: bool,
     paused: bool,
+    position_ms: u64,
     current_track: Option<u64>,
     loaded_count: usize,
 }
@@ -28,6 +29,7 @@ impl NullAudioBackend {
             volume: 80,
             playing: false,
             paused: false,
+            position_ms: 0,
             current_track: None,
             loaded_count: 0,
         }
@@ -64,6 +66,7 @@ impl AudioBackend for NullAudioBackend {
             ));
         }
         self.current_track = Some(track.0);
+        self.position_ms = 0;
         self.playing = true;
         self.paused = false;
         Ok(())
@@ -100,8 +103,14 @@ impl AudioBackend for NullAudioBackend {
         self.playing
     }
 
+    fn seek(&mut self, position_ms: u64) -> Result<()> {
+        self.position_ms = position_ms;
+        Ok(())
+    }
+
+    /// Where the last [`Self::seek`] went: time stands still here.
     fn position_ms(&self) -> u64 {
-        0
+        self.position_ms
     }
 
     fn duration_ms(&self) -> u64 {

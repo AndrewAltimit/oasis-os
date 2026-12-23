@@ -399,6 +399,16 @@ impl AudioBackend for WasmAudioBackend {
         Ok(())
     }
 
+    fn seek(&mut self, position_ms: u64) -> Result<()> {
+        let el = self
+            .current_track
+            .and_then(|id| self.tracks.get(&id))
+            .map(|t| &t.el)
+            .ok_or_else(|| OasisError::Backend("no track to seek in".into()))?;
+        el.set_current_time(position_ms as f64 / 1000.0);
+        Ok(())
+    }
+
     fn resume(&mut self) -> Result<()> {
         if !self.paused {
             return Ok(());

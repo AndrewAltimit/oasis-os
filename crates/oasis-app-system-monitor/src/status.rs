@@ -245,9 +245,14 @@ pub fn format_uptime(secs: u64) -> String {
     format!("{h}:{m:02}:{s:02}")
 }
 
-/// Format KiB as MiB with no decimals (or KiB below 1 MiB).
+/// Format KiB in the largest unit that keeps the number readable: KiB, MiB
+/// with no decimals, or from 10 GiB up GiB with one.
 pub fn format_kb(kb: u64) -> String {
-    if kb >= 1024 {
+    const GIB: u64 = 1024 * 1024;
+    if kb >= 10 * GIB {
+        // Rounded down: 63.9 of 64 GB is not "64.0".
+        format!("{}.{} GB", kb / GIB, kb % GIB * 10 / GIB)
+    } else if kb >= 1024 {
         format!("{} MB", kb / 1024)
     } else {
         format!("{kb} KB")
@@ -487,6 +492,20 @@ impl SysStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_is_shown_in_readable_units() {
+        const GIB: u64 = 1024 * 1024;
+        for (kb, want) in [
+            (512, "512 KB"),
+            (4 * GIB, "4096 MB"),
+            (10 * GIB, "10.0 GB"),
+            (64 * GIB - 1, "63.9 GB"),
+            (u64::MAX, "17592186044415.9 GB"),
+        ] {
+            assert_eq!(format_kb(kb), want);
+        }
+    }
 
     #[test]
     fn parse_full_status() {

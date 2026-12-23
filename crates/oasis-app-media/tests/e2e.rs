@@ -10,6 +10,7 @@ use oasis_app_media::{
 };
 use oasis_test_backend::ClipAuditBackend;
 use oasis_types::input::{Button, Key};
+use oasis_types::ipc::RepeatMode;
 use oasis_vfs::{MemoryVfs, Vfs};
 
 const MUSIC: &str = "/home/user/music";
@@ -126,11 +127,10 @@ fn music_listing_playlist_next_prev_and_ipc() {
         assert!(screen.contains(name), "{name} not listed:\n{screen}");
     }
 
-    // Queue three tracks with Triangle; directories and duplicates are
-    // ignored.
+    // Queue three tracks with Triangle; directories are ignored.
     select_row(&mut h, "albums/");
     h.press(Button::Triangle);
-    for name in ["a_tagged", "b_plain_track", "c_garbage", "a_tagged"] {
+    for name in ["a_tagged", "b_plain_track", "c_garbage"] {
         select_row(&mut h, name);
         h.press(Button::Triangle);
     }
@@ -143,6 +143,7 @@ fn music_listing_playlist_next_prev_and_ipc() {
         playlist,
         ["a_tagged.mp3", "b_plain_track.mp3", "c_garbage.mp3"]
     );
+    assert!(h.screen_text().contains("3 queued"));
 
     // Confirm opens the track: ID3 title on screen, play request for the host.
     select_row(&mut h, "a_tagged");
@@ -158,6 +159,13 @@ fn music_listing_playlist_next_prev_and_ipc() {
         Some((
             MEDIA_REQUEST_PATH.to_string(),
             "play_file /home/user/music/a_tagged.mp3".to_string()
+        ))
+    );
+    // The host gets the play order too, to go on by itself.
+    assert_eq!(
+        h.take_request().map(|r| r.1),
+        Some(format!(
+            "queue {MUSIC}/a_tagged.mp3\t{MUSIC}/b_plain_track.mp3\t{MUSIC}/c_garbage.mp3"
         ))
     );
 
@@ -211,12 +219,14 @@ fn music_listing_playlist_next_prev_and_ipc() {
     assert_eq!(browsing(&h).playback(), Some((30_000, 60_000)));
     assert!(h.screen_text().contains("0:30 / 1:00"));
 
-    // Cancel stops playback and returns to the listing; Cancel again exits.
+    // Cancel returns to the listing with the music still playing below it;
+    // Cancel again exits (the host stops the music with the window).
     while h.take_request().is_some() {}
     assert_eq!(h.press(Button::Cancel), AppAction::None);
     assert_eq!(viewing(&h), None);
-    assert_eq!(h.take_request().map(|r| r.1), Some("stop".to_string()));
-    assert!(h.screen_text().contains("a_tagged.mp3"));
+    assert_eq!(h.take_request(), None);
+    let screen = h.screen_text();
+    assert!(screen.contains("a_tagged.mp3") && screen.contains("0:30 / 1:00"));
     assert_eq!(h.press(Button::Cancel), AppAction::Exit);
 }
 
@@ -370,7 +380,7 @@ fn music_pauses_and_resumes_and_the_transport_row_is_clickable() {
     select_row(&mut h, "a_tagged");
     h.press(Button::Confirm);
     let track = viewing(&h).unwrap();
-    let request = |h: &mut AppHarness| h.take_request().map(|r| r.1);
+    let request = |h: &mut AppHarness| next_request(h);
     assert_eq!(request(&mut h), Some(format!("play_file {track}")));
     let report = |h: &mut AppHarness, state: &str, path: &str| {
         let status = format!("State: {state}\nVolume: 80%\nPath: {path}");
@@ -395,17 +405,18 @@ fn music_pauses_and_resumes_and_the_transport_row_is_clickable() {
         assert_eq!(request(&mut h), Some(format!("play_file {track}")));
     }
 
-    // The row at the bottom: previous, play / pause, next, shuffle.
+    // The row at the bottom: previous, play / pause, next, ...
     report(&mut h, "playing", &track);
-    let slot = |i: i32| 12 + 114 * i + 57;
+    let slot = |i: i32| 12 + 68 * i + 34;
     h.click(slot(1), 236);
     assert_eq!(request(&mut h), Some("pause".to_string()));
     h.click(slot(2), 236);
     assert!(viewing(&h).unwrap().ends_with("b_plain_track.mp3"));
     h.click(slot(0), 236);
     assert_eq!(viewing(&h), Some(track));
-    h.click_text("Shuffle");
+    h.click(slot(3), 236);
     assert!(browsing(&h).shuffle());
+    assert!(h.screen_text().contains("Shuffle: ON"));
     // Elsewhere: nothing.
     while h.take_request().is_some() {}
     h.click(200, 100);
@@ -413,6 +424,235 @@ fn music_pauses_and_resumes_and_the_transport_row_is_clickable() {
     h.click(478, 236);
     assert_eq!(request(&mut h), None);
     assert!(browsing(&h).shuffle());
+}
+
+/// The next request line that isn't the play order.
+fn next_request(h: &mut AppHarness) -> Option<String> {
+    loop {
+        let line = h.take_request()?.1;
+        if !line.starts_with("queue ") {
+            return Some(line);
+        }
+    }
+}
+
+/// What the host reports about `path`.
+fn report(h: &mut AppHarness, status: &str, position: &str, path: &str) {
+    mkdirs(h.vfs_mut(), "/var/audio");
+    let status = format!("{status}\nPath: {path}");
+    h.vfs_mut()
+        .write(MEDIA_STATUS_PATH, status.as_bytes())
+        .unwrap();
+    let position = format!("{position} {path}");
+    h.vfs_mut()
+        .write(MEDIA_POSITION_PATH, position.as_bytes())
+        .unwrap();
+    h.frame(16);
+}
+
+/// The app used to keep showing the track it had opened while the host had
+/// long gone on to the next one.
+#[test]
+fn music_follows_the_track_the_host_goes_on_to() {
+    let mut h = music(music_vfs());
+    let track = |name: &str| format!("{MUSIC}/{name}");
+    // Something else plays already when the first track is picked.
+    report(&mut h, "State: stopped", "0 0", "/x.mp3");
+    select_row(&mut h, "a_tagged");
+    h.press(Button::Confirm);
+    h.frame(16);
+    assert_eq!(viewing(&h), Some(track("a_tagged.mp3")));
+    report(&mut h, "State: playing", "0 2000", &track("a_tagged.mp3"));
+    report(
+        &mut h,
+        "State: playing",
+        "0 60000",
+        &track("b_plain_track.mp3"),
+    );
+    assert_eq!(viewing(&h), Some(track("b_plain_track.mp3")));
+    assert!(h.screen_text().contains("b plain track"));
+    while let Some(line) = next_request(&mut h) {
+        assert_eq!(line, format!("play_file {}", track("a_tagged.mp3")));
+    }
+
+    // Behind the listing as well, which stays where it is.
+    h.press(Button::Cancel);
+    select_row(&mut h, "d_empty");
+    report(
+        &mut h,
+        "State: playing",
+        "1000 9000",
+        &track("a_tagged.mp3"),
+    );
+    assert_eq!(viewing(&h), None);
+    let screen = h.screen_text();
+    assert!(
+        screen.contains("Sunrise Song") && screen.contains("0:01 / 0:09"),
+        "{screen}"
+    );
+    assert!(screen.contains("> d_empty"), "{screen}");
+
+    // The strip: its button pauses, the rest opens the track.
+    let _ = h.draw();
+    h.click(10, 262);
+    assert_eq!(next_request(&mut h), Some("pause".into()));
+    h.click(200, 262);
+    assert_eq!(viewing(&h), Some(track("a_tagged.mp3")));
+    // Opening the playing track from the list goes there without a restart.
+    report(&mut h, "State: paused", "1000 9000", &track("a_tagged.mp3"));
+    h.press(Button::Cancel);
+    select_row(&mut h, "a_tagged");
+    h.press(Button::Confirm);
+    assert_eq!(viewing(&h), Some(track("a_tagged.mp3")));
+    assert_eq!(next_request(&mut h), None);
+}
+
+#[test]
+fn music_seek_volume_and_repeat_controls() {
+    let mut h = music(music_vfs());
+    select_row(&mut h, "b_plain");
+    h.press(Button::Confirm);
+    let track = viewing(&h).unwrap();
+    assert_eq!(next_request(&mut h), Some(format!("play_file {track}")));
+    // Unknown length: the bar is not there to be clicked.
+    h.click(100, 200);
+    assert_eq!(next_request(&mut h), None);
+    let status = "State: playing\nVolume: 60%\nRepeat: all\nShuffle: on";
+    report(&mut h, status, "0 60000", &track);
+    assert_eq!(browsing(&h).volume(), 60);
+    assert_eq!(browsing(&h).repeat(), RepeatMode::All);
+    assert!(browsing(&h).shuffle());
+
+    // Dragging the seek bar previews the time and jumps on release.
+    let bar = h
+        .draw()
+        .rects()
+        .iter()
+        .find(|r| r.h == 4 && r.y - 20 > 190 && r.w > 200)
+        .map(|r| (r.x - 8, r.y - 20, r.w as i32))
+        .unwrap();
+    h.click(bar.0 + 5, bar.1 + 2);
+    h.drag_to(bar.0 + bar.2 / 2, bar.1 + 40);
+    assert_eq!(next_request(&mut h), None, "not before the release");
+    assert!(h.screen_text().contains("0:29 / 1:00") || h.screen_text().contains("0:30 / 1:00"));
+    h.release();
+    let line = next_request(&mut h).unwrap();
+    let at: u64 = line.strip_prefix("seek ").unwrap().parse().unwrap();
+    assert!((29_000..=31_000).contains(&at), "{line}");
+    // The host's last report from before the jump doesn't move it back.
+    h.frame(16);
+    assert_eq!(browsing(&h).playback(), Some((at, 60_000)));
+    report(&mut h, status, "30250 60000", &track);
+    assert_eq!(browsing(&h).playback(), Some((30_250, 60_000)));
+    // A host that cannot seek: the bar goes back after a moment.
+    h.key(Key::Char(']'));
+    assert_eq!(next_request(&mut h), Some("seek 40250".into()));
+    h.frames(80, 16);
+    assert_eq!(browsing(&h).playback(), Some((30_250, 60_000)));
+    h.key(Key::Char('['));
+    assert_eq!(next_request(&mut h), Some("seek 20250".into()));
+
+    // Volume: Up / Down, wheel, +/-, and its bar.
+    h.press(Button::Up);
+    assert_eq!(next_request(&mut h), Some("vol 65".into()));
+    h.frame(16);
+    assert_eq!(browsing(&h).volume(), 65, "an old report changes nothing");
+    h.scroll(1);
+    assert_eq!(next_request(&mut h), Some("vol 60".into()));
+    h.key(Key::Char('-'));
+    assert_eq!(next_request(&mut h), Some("vol 55".into()));
+    h.click(460, 236);
+    h.drag_to(900, 0);
+    h.release();
+    assert_eq!(browsing(&h).volume(), 100);
+    h.press(Button::Up);
+    while let Some(line) = next_request(&mut h) {
+        assert!(line.starts_with("vol "), "{line}");
+    }
+    h.press(Button::Up);
+    assert_eq!(next_request(&mut h), None, "already at the top");
+    report(&mut h, "State: playing\nVolume: 20%", "0 60000", &track);
+    assert_eq!(browsing(&h).volume(), 20, "changed elsewhere");
+
+    // Repeat: Square or its button cycle the modes.
+    h.press(Button::Square);
+    assert_eq!(next_request(&mut h), Some("repeat one".into()));
+    assert!(h.screen_text().contains("Repeat: one"));
+    h.click(12 + 68 * 4 + 34, 236);
+    assert_eq!(next_request(&mut h), Some("repeat off".into()));
+    assert!(!h.screen_text().contains("Repeat"));
+    h.press(Button::Select);
+    assert_eq!(next_request(&mut h), Some("shuffle".into()));
+    assert!(!browsing(&h).shuffle());
+}
+
+/// An ID3v2.3 tag with `frames`.
+fn id3(frames: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (id, data) in frames {
+        body.extend_from_slice(*id);
+        body.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(data);
+    }
+    let size = body.len() as u32;
+    let mut out = b"ID3\x03\x00\x00".to_vec();
+    out.extend([21, 14, 7, 0].map(|shift| (size >> shift & 0x7F) as u8));
+    out.extend(body);
+    out.extend(plain_mp3(1000));
+    out
+}
+
+#[test]
+fn music_shows_the_cover_picture_and_frees_its_texture() {
+    let picture = |kind: u8, png: Vec<u8>| {
+        let mut body = b"\x00image/png\x00".to_vec();
+        body.push(kind);
+        body.extend_from_slice(b"cover\x00");
+        body.extend(png);
+        body
+    };
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, MUSIC);
+    let tags = [
+        (b"APIC", picture(0, png(9, 9))),
+        (b"APIC", picture(3, png(40, 20))),
+    ];
+    vfs.write(&format!("{MUSIC}/a.mp3"), &id3(&tags)).unwrap();
+    let broken = [(b"APIC", picture(3, b"no picture".to_vec()))];
+    vfs.write(&format!("{MUSIC}/b.mp3"), &id3(&broken)).unwrap();
+    let mut h = music(vfs);
+    let mut b = ClipAuditBackend::new(1100, 800, (8, 20, 480, 272));
+    select_row(&mut h, "a.mp3");
+    h.press(Button::Confirm);
+    draw_into(&h, &mut b);
+    let art = b.rects().iter().find(|r| r.color.is_none()).unwrap();
+    assert_eq!(art.w, 2 * art.h, "the front cover, not distorted");
+    assert_eq!(b.live_texture_count(), 1);
+    h.press(Button::Right);
+    draw_into(&h, &mut b);
+    assert_eq!(blits(&b), 0, "a broken picture shows the note");
+    assert_eq!(b.live_texture_count(), 0);
+}
+
+#[test]
+fn empty_folders_say_what_belongs_there() {
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, MUSIC);
+    mkdirs(&mut vfs, PHOTOS);
+    let viewer = BrowsingApp::photo_viewer("/apps/Photo Viewer", &vfs);
+    assert!(viewer.lines().iter().any(|l| l.contains(".jpg")));
+    let mut h = music(vfs);
+    let hint = "No music yet: add .mp3, .ogg, .wav";
+    assert!(h.screen_text().contains(hint), "{}", h.screen_text());
+    // The hint is not a file.
+    for _ in 0..4 {
+        h.press(Button::Down);
+        h.press(Button::Triangle);
+    }
+    h.press(Button::Confirm);
+    assert_eq!(viewing(&h), None);
+    assert!(browsing(&h).playlist().is_empty());
 }
 
 // ── Photo viewer ──────────────────────────────────────────────────

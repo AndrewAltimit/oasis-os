@@ -266,7 +266,7 @@ and WM nine-patch chrome.
 
 The Music Player and the `music` terminal command talk to the host through
 `/var/audio/request` (`play_file <path>`, `play`, `pause`, `resume`, `stop`,
-`next`, `prev`, `vol`, `repeat`, `shuffle`). The WASM host serves them with
+`next`, `prev`, `vol`, `repeat`, `shuffle`, `queue`, `seek`). The WASM host serves them with
 the same `oasis_audio::MusicController` as the desktop shell (`src/media.rs`),
 publishing `/var/audio/position` (progress bar) and `/var/audio/status`
 (`music status`). Starting a track stops the radio, and tuning the radio

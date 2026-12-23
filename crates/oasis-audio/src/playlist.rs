@@ -162,6 +162,29 @@ impl Playlist {
         self.shuffle_pos = 0;
     }
 
+    /// Replace the tracks with `infos` (the first of each path counts). The
+    /// current track stays the current one; when it is not among them, it
+    /// goes in front.
+    pub fn replace(&mut self, infos: impl IntoIterator<Item = TrackInfo>) {
+        let current = self.current_track().cloned();
+        self.clear();
+        let mut seen = std::collections::HashSet::new();
+        self.tracks.extend(
+            infos
+                .into_iter()
+                .filter(|info| seen.insert(info.path.clone())),
+        );
+        if let Some(track) = current {
+            self.current = Some(self.position_of(&track.path).unwrap_or_else(|| {
+                self.tracks.insert(0, track);
+                0
+            }));
+        }
+        if self.shuffle {
+            self.rebuild_shuffle();
+        }
+    }
+
     /// Get the number of tracks.
     pub fn len(&self) -> usize {
         self.tracks.len()
