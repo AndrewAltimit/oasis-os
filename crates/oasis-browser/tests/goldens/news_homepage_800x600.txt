@@ -1,226 +1,246 @@
 # viewport 800x600
 fill_rect 0, 0, 800, 600, Color { r: 250, g: 250, b: 250, a: 255 }
 fill_rect 0, 0, 800, 44, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Tech ", 8, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Tech ", 9, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "News ", 38, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "News ", 39, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Daily", 68, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Daily", 69, 8, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "•", -1, 24, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Home", 8, 24, 8, Color { r: 238, g: 238, b: 238, a: 255 }
-fill_rect 8, 30, 29, 1, Color { r: 238, g: 238, b: 238, a: 255 }
-draw_text "•", 31, 24, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "AI", 40, 24, 8, Color { r: 238, g: 238, b: 238, a: 255 }
-fill_rect 40, 30, 14, 1, Color { r: 238, g: 238, b: 238, a: 255 }
-draw_text "•", 51, 24, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Hardware", 60, 24, 8, Color { r: 238, g: 238, b: 238, a: 255 }
-fill_rect 60, 30, 57, 1, Color { r: 238, g: 238, b: 238, a: 255 }
-draw_text "•", 107, 24, 8, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "About", 116, 24, 8, Color { r: 238, g: 238, b: 238, a: 255 }
-fill_rect 116, 30, 35, 1, Color { r: 238, g: 238, b: 238, a: 255 }
+draw_text "Tech ", 8, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Tech ", 9, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "News ", 38, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "News ", 39, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Daily", 68, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Daily", 69, 10, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Home", 8, 26, 8, Color { r: 238, g: 238, b: 238, a: 255 }
+fill_rect 8, 32, 29, 1, Color { r: 238, g: 238, b: 238, a: 255 }
+draw_text "AI", 40, 26, 8, Color { r: 238, g: 238, b: 238, a: 255 }
+fill_rect 40, 32, 14, 1, Color { r: 238, g: 238, b: 238, a: 255 }
+draw_text "Hardware", 60, 26, 8, Color { r: 238, g: 238, b: 238, a: 255 }
+fill_rect 60, 32, 57, 1, Color { r: 238, g: 238, b: 238, a: 255 }
+draw_text "About", 116, 26, 8, Color { r: 238, g: 238, b: 238, a: 255 }
+fill_rect 116, 32, 35, 1, Color { r: 238, g: 238, b: 238, a: 255 }
 fill_rect 0, 44, 800, 81, Color { r: 204, g: 0, b: 0, a: 255 }
-draw_text "Major ", 16, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Major ", 17, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Linux ", 52, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Linux ", 53, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "kernel ", 88, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "kernel ", 89, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "release ", 130, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "release ", 131, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "ships ", 178, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "ships ", 179, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "today", 214, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "today", 215, 60, 16, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Filed ", 16, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "by ", 52, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "J. ", 70, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "Reporter ", 88, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "· ", 142, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "2 ", 160, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "hours ", 172, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "ago", 208, 92, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "Major ", 16, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Major ", 17, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Linux ", 52, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Linux ", 53, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "kernel ", 88, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "kernel ", 89, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "release ", 130, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "release ", 131, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "ships ", 178, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "ships ", 179, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "today", 214, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "today", 215, 64, 16, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Filed ", 16, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "by ", 52, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "J. ", 70, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "Reporter ", 88, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "· ", 142, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "2 ", 160, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "hours ", 172, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "ago", 208, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
 fill_rect 9, 134, 515, 119, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 8, 133, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 524, 133, 1, 121, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 8, 253, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 8, 133, 1, 121, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "Inside ", 17, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Inside ", 18, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 59, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 60, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "new ", 83, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "new ", 84, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "scheduler", 107, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "scheduler", 108, 142, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "The ", 17, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "release ", 41, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "brings ", 89, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "changes ", 131, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "to ", 179, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 197, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 221, 164, 54, 12, Color { r: 128, g: 128, b: 128, a: 25 }
-draw_text "sched_ext", 221, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " subsystem, ", 275, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "letting ", 347, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "developers ", 395, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "plug ", 461, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in", 491, 164, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "BPF-based ", 17, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "schedulers ", 77, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "without ", 143, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "recompiling ", 191, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 263, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "kernel.", 287, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Core ", 17, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "maintainers ", 47, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "emphasised ", 119, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "that ", 185, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 215, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "new ", 239, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "APIs ", 263, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "are ", 293, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "experimental", 317, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "experimental", 318, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text ", ", 389, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "but ", 401, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "early", 425, 196, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "benchmarks ", 17, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "show ", 83, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "latency ", 113, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "improvements ", 161, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "on ", 239, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "mixed ", 257, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "workloads.", 293, 208, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Read ", 17, 228, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "more ", 47, 228, 6, Color { r: 119, g: 119, b: 119, a: 255 }
-draw_text "→", 77, 228, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "Inside ", 17, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Inside ", 18, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 59, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 60, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "new ", 83, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "new ", 84, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "scheduler", 107, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "scheduler", 108, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 221, 166, 54, 9, Color { r: 128, g: 128, b: 128, a: 25 }
+draw_text "The ", 17, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "release ", 41, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "brings ", 89, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "changes ", 131, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "to ", 179, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 197, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "sched_ext", 221, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " subsystem, ", 275, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "letting ", 347, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "developers ", 395, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "plug ", 461, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in", 491, 166, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "BPF-based ", 17, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "schedulers ", 77, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "without ", 143, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "recompiling ", 191, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 263, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "kernel.", 287, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Core ", 17, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "maintainers ", 47, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "emphasised ", 119, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "that ", 185, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 215, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "new ", 239, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "APIs ", 263, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "are ", 293, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "experimental", 317, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "experimental", 318, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text ", ", 389, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "but ", 401, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "early", 425, 198, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "benchmarks ", 17, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "show ", 83, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "latency ", 113, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "improvements ", 161, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "on ", 239, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "mixed ", 257, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "workloads.", 293, 210, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Read ", 17, 230, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "more ", 47, 230, 6, Color { r: 119, g: 119, b: 119, a: 255 }
+draw_text "→", 77, 230, 6, Color { r: 119, g: 119, b: 119, a: 255 }
 fill_rect 9, 263, 515, 90, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 8, 262, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 524, 262, 1, 92, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 8, 353, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 8, 262, 1, 92, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "Rust ", 17, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Rust ", 18, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in ", 47, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in ", 48, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 65, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 66, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "kernel ", 89, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "kernel ", 90, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "expands", 131, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "expands", 132, 271, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Rust ", 17, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "support ", 47, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "has ", 95, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "landed ", 119, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "for ", 161, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "additional ", 185, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "driver ", 251, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "subsystems. ", 293, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "The ", 365, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "maintainers ", 389, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "expect", 461, 293, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "more ", 17, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "drivers ", 47, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "to ", 95, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "migrate ", 113, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "over ", 161, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "the ", 191, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "next ", 215, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "two ", 245, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cycles.", 269, 305, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Rust ", 17, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Rust ", 18, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in ", 47, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in ", 48, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 65, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 66, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "kernel ", 89, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "kernel ", 90, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "expands", 131, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "expands", 132, 274, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Rust ", 17, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "support ", 47, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "has ", 95, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "landed ", 119, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "for ", 161, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "additional ", 185, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "driver ", 251, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "subsystems. ", 293, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "The ", 365, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "maintainers ", 389, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "expect", 461, 295, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "more ", 17, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "drivers ", 47, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "to ", 95, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "migrate ", 113, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "over ", 161, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "the ", 191, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "next ", 215, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "two ", 245, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cycles.", 269, 307, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 27, 325, 3, 12, Color { r: 128, g: 128, b: 128, a: 255 }
-draw_text "“The ", 40, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "safety ", 82, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "wins ", 124, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "are ", 154, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "real,” ", 178, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "said ", 232, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "one ", 262, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "contributor.", 286, 325, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 9, 363, 515, 124, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "“The ", 40, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "safety ", 82, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "wins ", 124, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "are ", 154, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "real,” ", 178, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "said ", 232, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "one ", 262, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "contributor.", 286, 327, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 9, 363, 515, 122, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 8, 362, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 524, 362, 1, 126, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 8, 487, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 8, 362, 1, 126, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "Benchmarks: ", 17, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Benchmarks: ", 18, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "database ", 89, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "database ", 90, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "throughput ", 143, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "throughput ", 144, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "up ", 209, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "up ", 210, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "12%", 227, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "12%", 228, 371, 9, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Synthetic ", 17, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "benchmarks ", 77, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "under ", 143, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "PostgreSQL ", 179, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "show ", 245, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "a ", 275, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "measurable ", 287, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "throughput ", 353, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "increase ", 419, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "on ", 473, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "NUMA", 491, 393, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "systems ", 17, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "with ", 65, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "many ", 95, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cores.", 125, 405, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Workload", 71, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Workload", 72, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Before", 241, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Before", 242, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "After", 415, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "After", 416, 428, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "OLTP", 22, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "42k ", 179, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tps", 203, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "47k ", 350, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tps", 374, 446, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 524, 362, 1, 124, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 8, 485, 517, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 8, 362, 1, 124, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "Benchmarks: ", 17, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Benchmarks: ", 18, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "database ", 89, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "database ", 90, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "throughput ", 143, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "throughput ", 144, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "up ", 209, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "up ", 210, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "12%", 227, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "12%", 228, 374, 9, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Synthetic ", 17, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "benchmarks ", 77, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "under ", 143, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "PostgreSQL ", 179, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "show ", 245, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "a ", 275, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "measurable ", 287, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "throughput ", 353, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "increase ", 419, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "on ", 473, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "NUMA", 491, 395, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "systems ", 17, 407, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "with ", 65, 407, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "many ", 95, 407, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cores.", 125, 407, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 17, 425, 69, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 17, 425, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "Workload", 28, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Workload", 29, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 86, 425, 75, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 86, 425, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "Before", 106, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Before", 107, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 161, 425, 76, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 236, 425, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 161, 425, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "After", 184, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "After", 185, 430, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 17, 442, 69, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 17, 442, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "OLTP", 22, 447, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 86, 442, 75, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 86, 442, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "42k ", 91, 447, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tps", 115, 447, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 161, 442, 76, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 236, 442, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 161, 442, 1, 17, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "47k ", 166, 447, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tps", 190, 447, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 17, 459, 69, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 17, 476, 69, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 17, 459, 1, 18, Color { r: 204, g: 204, b: 204, a: 255 }
 draw_text "Analytical", 22, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "1.2M ", 179, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "rows/s", 209, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "1.4M ", 350, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "rows/s", 380, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 534, 134, 256, 361, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 86, 459, 75, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 86, 476, 75, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 86, 459, 1, 18, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "1.2M ", 91, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "rows/s", 121, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 161, 459, 76, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 236, 459, 1, 18, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 161, 476, 76, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 161, 459, 1, 18, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "1.4M ", 166, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "rows/s", 196, 464, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 534, 134, 256, 359, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 533, 133, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 790, 133, 1, 363, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 533, 495, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 533, 133, 1, 363, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "Trending", 542, 153, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Trending", 543, 153, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "•", 573, 176, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Why ", 582, 176, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 582, 182, 26, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "syscalls ", 606, 176, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 606, 182, 56, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "are ", 660, 176, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 660, 182, 25, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "getting ", 684, 176, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 684, 182, 51, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "cheaper", 732, 176, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 732, 182, 49, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "•", 573, 188, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "io_uring ", 582, 188, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 582, 194, 57, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "at ", 636, 188, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 636, 194, 18, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "5 ", 654, 188, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 654, 194, 11, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "years", 666, 188, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 666, 194, 35, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "•", 573, 200, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "WebAssembly ", 582, 200, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 582, 206, 81, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "component ", 654, 200, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 654, 206, 68, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "model", 714, 200, 8, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 714, 206, 34, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "Newsletter", 542, 222, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Newsletter", 543, 222, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 790, 133, 1, 361, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 533, 493, 258, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 533, 133, 1, 361, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "Trending", 542, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Trending", 543, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "•", 573, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Why ", 582, 178, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 582, 184, 26, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "syscalls ", 606, 178, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 606, 184, 56, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "are ", 660, 178, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 660, 184, 25, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "getting ", 684, 178, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 684, 184, 51, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "cheaper", 732, 178, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 732, 184, 49, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "•", 573, 190, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "io_uring ", 582, 190, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 582, 196, 57, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "at ", 636, 190, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 636, 196, 18, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "5 ", 654, 190, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 654, 196, 11, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "years", 666, 190, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 666, 196, 35, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "•", 573, 202, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "WebAssembly ", 582, 202, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 582, 208, 81, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "component ", 654, 202, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 654, 208, 68, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "model", 714, 202, 8, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 714, 208, 34, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "Newsletter", 542, 224, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Newsletter", 543, 224, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 542, 245, 168, 18, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 542, 245, 168, 1, Color { r: 118, g: 118, b: 118, a: 255 }
 fill_rect 542, 245, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
@@ -233,7 +253,7 @@ fill_rect 542, 263, 1, 20, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 542, 282, 77, 1, Color { r: 160, g: 160, b: 160, a: 255 }
 fill_rect 618, 263, 1, 20, Color { r: 160, g: 160, b: 160, a: 255 }
 draw_text "Subscribe", 550, 269, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 0, 504, 800, 23, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 0, 502, 800, 23, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "© ", 265, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "2026 ", 283, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "Tech ", 313, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
@@ -242,4 +262,4 @@ draw_text "Daily. ", 373, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "All ", 415, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "rights ", 439, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "reserved.", 481, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-# totals fill_rect=52 draw_text=191 other=0
+# totals fill_rect=76 draw_text=187 other=0

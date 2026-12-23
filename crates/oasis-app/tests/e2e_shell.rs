@@ -719,7 +719,28 @@ fn corrupted_skin_glitches_frames_without_drifting_the_scene() {
     assert_eq!(now, clean, "corruption leaked into the scene");
 }
 
-/// Skins with `dashboard = false` (desktop, corrupted) show no icon grid:
+/// The desktop skin used to boot to an empty wallpaper; its icons are there
+/// at first sight and open their app. Without a top bar the power glyph sits
+/// in the taskbar.
+#[test]
+fn desktop_skin_boots_to_its_icons() {
+    let mut h = Harness::new("desktop");
+    h.settle();
+    let apps = h.dashboard_apps().len();
+    let shown = (0..apps)
+        .filter(|i| h.sdi_rect(&format!("icon_label_{i}")).is_some())
+        .count();
+    assert_eq!(shown, apps, "every app on the first page");
+    let (_, y, _, _) = h.sdi_rect("bar_glyph_power").expect("power glyph");
+    let bar = h.sdi_rect("bar_bottom").expect("taskbar");
+    assert!(y > bar.1, "glyph at {y}, taskbar at {}", bar.1);
+    assert!(h.click_app_icon("Calculator"));
+    h.settle();
+    assert!(h.find_window("Calculator").is_some());
+}
+
+/// Skins with `dashboard = false` (corrupted, and any window-manager skin
+/// that opts out, here a stripped `desktop`) show no icon grid:
 /// no icon objects are drawn, before or after a window opens, and a click
 /// where an icon would sit launches nothing. The terminal-only corrupted
 /// skin rests in its terminal instead of an empty dashboard.
@@ -727,6 +748,9 @@ fn corrupted_skin_glitches_frames_without_drifting_the_scene() {
 fn dashboardless_skins_draw_and_launch_no_icons() {
     for (skin, idle) in [("desktop", Mode::Dashboard), ("corrupted", Mode::Terminal)] {
         let mut h = Harness::new(skin);
+        if skin == "desktop" {
+            h.state_mut().skin.features.dashboard = false;
+        }
         assert!(!h.state().skin.features.dashboard, "{skin}");
         h.settle();
         assert_eq!(h.mode(), idle, "{skin}");

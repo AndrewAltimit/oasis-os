@@ -14,6 +14,7 @@
 
 use crate::active_theme::ActiveTheme;
 use crate::dashboard::DashboardState;
+use crate::i18n::Locale;
 use crate::skin::SkinFeatures;
 use crate::vfs::Vfs;
 use std::collections::BTreeMap;
@@ -285,8 +286,8 @@ pub struct UserPrefs {
     pub resolution: Option<(u32, u32)>,
     /// Master volume, 0-100.
     pub volume: u8,
-    /// Selected locale code (`"en"`, `"de"`, ...).
-    pub locale: String,
+    /// Language chosen by the user (`None` = host default).
+    pub locale: Option<Locale>,
     /// Font scale multiplier, clamped to
     /// [`FONT_SCALE_MIN`]..=[`FONT_SCALE_MAX`].
     pub font_scale: f32,
@@ -300,7 +301,7 @@ impl Default for UserPrefs {
             skin: None,
             resolution: None,
             volume: DEFAULT_VOLUME,
-            locale: "en".to_string(),
+            locale: None,
             font_scale: 1.0,
             reduced_motion: false,
         }
@@ -325,8 +326,7 @@ impl UserPrefs {
                 .map_or(d.volume, |v| v.clamp(0, 100) as u8),
             locale: store
                 .get_string(pref_keys::LOCALE)
-                .and_then(crate::i18n::Locale::from_code)
-                .map_or(d.locale, |l| l.code().to_string()),
+                .and_then(Locale::from_code),
             font_scale: store
                 .get_float(pref_keys::FONT_SCALE)
                 .map_or(d.font_scale, |f| clamp_font_scale(f as f32)),
@@ -352,7 +352,12 @@ impl UserPrefs {
             },
         }
         store.set_int(pref_keys::VOLUME, i64::from(self.volume.min(100)));
-        store.set_string(pref_keys::LOCALE, self.locale.clone());
+        match self.locale {
+            Some(locale) => store.set_string(pref_keys::LOCALE, locale.code()),
+            None => {
+                store.remove(pref_keys::LOCALE);
+            },
+        }
         store.set_float(
             pref_keys::FONT_SCALE,
             f64::from(clamp_font_scale(self.font_scale)),
@@ -360,9 +365,10 @@ impl UserPrefs {
         store.set_bool(pref_keys::REDUCED_MOTION, self.reduced_motion);
     }
 
-    /// The selected locale (English when the stored code is unknown).
-    pub fn locale(&self) -> crate::i18n::Locale {
-        crate::i18n::Locale::from_code(&self.locale).unwrap_or(crate::i18n::Locale::English)
+    /// The chosen language, English when there is none (or one this version
+    /// does not know).
+    pub fn locale(&self) -> Locale {
+        self.locale.unwrap_or(Locale::English)
     }
 
     /// OR the user's reduced-motion preference into a skin's features so
@@ -434,6 +440,20 @@ pub fn store_icon_position(
     (x, y): (i32, i32),
 ) {
     store.set_string(icon_position_key(skin, app_path), format!("{x},{y}"));
+}
+
+/// Forget where the icons of `skin` were dropped (the caller saves the
+/// store).
+pub fn clear_icon_positions(store: &mut SettingsStore, skin: &str) {
+    let prefix = icon_position_key(skin, "");
+    let keys: Vec<String> = store
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    for key in keys {
+        store.remove(&key);
+    }
 }
 
 /// Load persisted icon positions for `skin` into the dashboard.
@@ -615,7 +635,7 @@ mod tests {
             skin: Some("paper".to_string()),
             resolution: Some((1280, 720)),
             volume: 35,
-            locale: "de".to_string(),
+            locale: Some(Locale::German),
             font_scale: 1.25,
             reduced_motion: true,
         };
@@ -640,7 +660,7 @@ mod tests {
         );
         let prefs = UserPrefs::from_store(&store);
         assert_eq!(prefs.volume, 100);
-        assert_eq!(prefs.locale, "en");
+        assert_eq!(prefs.locale, None);
         assert_eq!(prefs.font_scale, FONT_SCALE_MAX);
         assert_eq!(prefs.resolution, None);
         assert_eq!(prefs.skin, None);

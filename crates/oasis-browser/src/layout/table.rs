@@ -8,11 +8,12 @@
 
 use std::borrow::BorrowMut;
 
-use super::block::{TextMeasurer, make_anonymous_block};
+use super::block::{TextMeasurer, make_anonymous_block, place_out_of_flow};
 use super::box_model::*;
+use super::flex::outer_edges;
 use super::intrinsic;
 use crate::css::values::{
-    BorderCollapse, BoxSizing, ComputedStyle, Dimension, Display, Float, VerticalAlign,
+    BorderCollapse, BoxSizing, ComputedStyle, Dimension, Float, VerticalAlign,
 };
 
 // -------------------------------------------------------------------
@@ -43,6 +44,8 @@ struct TableCell<B> {
     /// available width (0..=100), if set on the cell. Used to
     /// reserve a fraction of the table width per column.
     explicit_pct: Option<f32>,
+    /// Whether it is the table's caption.
+    is_caption: bool,
     /// The layout box for this cell's content.
     layout_box: B,
 }
@@ -101,13 +104,13 @@ impl<B> TableLayout<B> {
 /// Lay out a `<table>` element and its children.
 ///
 /// `children` are the child layout boxes of the table element (row
-/// groups and rows), whose cells the returned tree takes over. `style` is the table's computed style.
+/// groups and rows), which the returned tree takes over. `style` is the table's computed style.
 /// `containing_width` is the available width from the containing
 /// block. `measurer` provides text measurement.
 ///
 /// Returns a fully positioned `LayoutBox` tree for the table.
 pub fn layout_table(
-    children: Vec<LayoutBox>,
+    mut children: Vec<LayoutBox>,
     style: &ComputedStyle,
     containing_width: f32,
     measurer: &dyn TextMeasurer,
@@ -122,12 +125,19 @@ pub fn layout_table(
     let mut tl = TableLayout::new(spacing, border_collapse);
 
     // Step 1: Parse table structure into cells.
-    let (rows, group_ends) = owned_rows(children);
-    parse_table_structure(rows, &group_ends, &mut tl);
+    let rows = table_rows(&mut children);
+    let info = RowInfo::of(&rows, style);
+    let group_ends = group_ends(&rows);
+    let cells = rows.into_iter().map(|(row, _)| take_cells(row)).collect();
+    parse_table_structure(cells, &group_ends, &mut tl);
 
     if tl.num_cols == 0 || tl.num_rows == 0 {
-        return make_empty_table(style);
+        let mut table_box = make_empty_table(style);
+        clear_places(&mut children);
+        table_box.children = children;
+        return table_box;
     }
+    resolve_cell_edges(&mut tl, &info);
 
     // Step 2: Measure cell content widths.
     measure_cell_widths(&mut tl, measurer);
@@ -135,19 +145,12 @@ pub fn layout_table(
     // Step 3: Determine column widths from cell measurements.
     if style.table_layout_fixed && tl.num_cols > 0 {
         // Fixed table layout: distribute width evenly across columns.
-        let table_border_h = if border_collapse {
-            0.0
-        } else {
-            style.border_left_width + style.border_right_width
-        };
-        let table_padding_h = style.padding_left + style.padding_right;
         let total_spacing_fixed = if border_collapse {
             0.0
         } else {
             spacing * (tl.num_cols as f32 + 1.0)
         };
-        let avail =
-            (containing_width - table_border_h - table_padding_h - total_spacing_fixed).max(0.0);
+        let avail = (containing_width - table_edges(style) - total_spacing_fixed).max(0.0);
         let even_w = avail / tl.num_cols as f32;
         tl.col_widths.fill(even_w);
     } else {
@@ -155,29 +158,35 @@ pub fn layout_table(
     }
 
     // Step 4: Distribute available width across columns.
-    let table_border_h = if border_collapse {
-        0.0
-    } else {
-        style.border_left_width + style.border_right_width
-    };
-    let table_padding_h = style.padding_left + style.padding_right;
     let total_spacing = if border_collapse {
         0.0
     } else {
         spacing * (tl.num_cols as f32 + 1.0)
     };
-    let available = (containing_width - table_border_h - table_padding_h - total_spacing).max(0.0);
+    let available = (containing_width - table_edges(style) - total_spacing).max(0.0);
     distribute_widths(&mut tl, available);
 
     // Step 5: Lay out each cell with its allocated column width and
     //         determine row heights.
-    layout_cells(&mut tl, measurer);
+    layout_cells(&mut tl, &info, measurer);
 
     // Step 6: Resolve rowspan heights.
     resolve_rowspan_heights(&mut tl);
 
+    if let Dimension::Px(height) = style.height {
+        let mut outer = LayoutBox::new(BoxType::TableWrapper, style.clone(), None);
+        super::block::resolve_edge_sizes(&mut outer, containing_width);
+        let d = &outer.dimensions;
+        let edges = if style.box_sizing == BoxSizing::BorderBox {
+            d.padding.vertical() + d.border.vertical()
+        } else {
+            0.0
+        };
+        stretch_rows(&mut tl, height - edges);
+    }
+
     // Step 7: Build the final LayoutBox tree.
-    build_table_box(tl, style, containing_width)
+    build_table_box(tl, children, style, containing_width)
 }
 
 // -------------------------------------------------------------------
@@ -226,85 +235,222 @@ impl SlotTracker {
     }
 }
 
-/// A table's rows, and for each one the index after the last row of its
-/// row group (`<thead>`, `<tbody>`, ...), which a `rowspan` cannot leave.
-/// Rows directly under the table form one group.
-type Rows<B> = (Vec<Vec<B>>, Vec<usize>);
+/// A table's rows in order, with the row group (`<thead>`, `<tbody>`, ...)
+/// each is in: its style, and a number that changes from one group to the
+/// next. Rows directly under the table between two groups form one.
+type TableRows<'a> = Vec<(&'a mut LayoutBox, (usize, Option<&'a ComputedStyle>))>;
 
-/// The rows of a table with these children, taking their cells. Handles
-/// malformed tables: a cell directly under the table is a row of its
-/// own, and any other child is a row group.
-fn owned_rows(children: Vec<LayoutBox>) -> Rows<LayoutBox> {
-    let mut rows = RowCollector::default();
-    for mut child in children {
-        match child.box_type {
-            BoxType::TableRow => rows.loose(child.children),
-            BoxType::TableCell => rows.loose(vec![child]),
-            _ => rows.group(
-                std::mem::take(&mut child.children)
-                    .into_iter()
-                    .filter(|row| matches!(row.box_type, BoxType::TableRow))
-                    .map(|row| row.children),
-            ),
-        }
-    }
-    rows.finish()
-}
-
-/// [`owned_rows`], borrowing the cells.
-fn borrowed_rows(children: &mut [LayoutBox]) -> Rows<&mut LayoutBox> {
-    let mut rows = RowCollector::default();
+fn table_rows(children: &mut [LayoutBox]) -> TableRows<'_> {
+    let mut rows = Vec::new();
+    let mut group = 0;
     for child in children {
+        if super::block::is_out_of_flow(child) {
+            continue;
+        }
         match child.box_type {
-            BoxType::TableRow => rows.loose(child.children.iter_mut().collect()),
-            BoxType::TableCell => rows.loose(vec![child]),
-            _ => rows.group(
-                child
-                    .children
-                    .iter_mut()
-                    .filter(|row| matches!(row.box_type, BoxType::TableRow))
-                    .map(|row| row.children.iter_mut().collect()),
-            ),
+            BoxType::TableRow => rows.push((child, (group, None))),
+            BoxType::TableRowGroup => {
+                let LayoutBox {
+                    style, children, ..
+                } = child;
+                let style: &ComputedStyle = style;
+                rows.extend(
+                    children
+                        .iter_mut()
+                        .filter(|row| matches!(row.box_type, BoxType::TableRow))
+                        .map(|row| (row, (group + 1, Some(style)))),
+                );
+                group += 2;
+            },
+            _ => {},
         }
     }
-    rows.finish()
+    rows
 }
 
-/// Collects [`Rows`].
-struct RowCollector<B> {
-    rows: Vec<Vec<B>>,
-    group_ends: Vec<usize>,
+/// For each row the index after the last one of its group, which a
+/// `rowspan` cannot leave.
+fn group_ends(rows: &TableRows<'_>) -> Vec<usize> {
+    let mut ends = vec![rows.len(); rows.len()];
+    for i in (0..rows.len().saturating_sub(1)).rev() {
+        ends[i] = if rows[i].1.0 == rows[i + 1].1.0 {
+            ends[i + 1]
+        } else {
+            i + 1
+        };
+    }
+    ends
 }
 
-impl<B> Default for RowCollector<B> {
-    fn default() -> Self {
-        Self {
-            rows: Vec::new(),
-            group_ends: Vec::new(),
+/// Put the rows and groups of a table without cells at its origin, with no
+/// size.
+fn clear_places(children: &mut [LayoutBox]) {
+    for child in children {
+        place_out_of_flow(child, 0.0, 0.0);
+        if matches!(child.box_type, BoxType::TableRowGroup | BoxType::TableRow) {
+            clear_places(&mut child.children);
         }
     }
 }
 
-impl<B> RowCollector<B> {
-    /// Add a row that is directly under the table.
-    fn loose(&mut self, row: Vec<B>) {
-        self.rows.push(row);
-    }
+/// Take the cells out of a row. (Absolutely positioned boxes stay.)
+fn take_cells(row: &mut LayoutBox) -> Vec<LayoutBox> {
+    let (cells, rest) = std::mem::take(&mut row.children)
+        .into_iter()
+        .partition(|c| matches!(c.box_type, BoxType::TableCell));
+    row.children = rest;
+    cells
+}
 
-    /// The rows added since the last group are one.
-    fn end_group(&mut self) {
-        self.group_ends.resize(self.rows.len(), self.rows.len());
-    }
+/// What a row adds to its cells.
+struct RowInfo {
+    /// Borders of the row, its group and the table where the row is at
+    /// their edge, for the collapsing model: top, right, bottom, left.
+    borders: [BorderEdge; 4],
+    height: f32,
+}
 
-    fn group(&mut self, rows: impl Iterator<Item = Vec<B>>) {
-        self.end_group();
-        self.rows.extend(rows);
-        self.end_group();
+impl RowInfo {
+    fn of(rows: &TableRows<'_>, table: &ComputedStyle) -> Vec<Self> {
+        let is_caption = |row: &LayoutBox| {
+            let first = row.children.first();
+            first.is_some_and(|c| c.cell_span == CellSpan::CAPTION)
+        };
+        let first = rows.iter().take_while(|(row, _)| is_caption(row)).count();
+        let table = BorderEdge::of(table);
+        let info = |(i, (row, (group, group_style))): (usize, &(&mut LayoutBox, _))| {
+            let (group, group_style): (usize, Option<&ComputedStyle>) = (*group, *group_style);
+            let mut borders = BorderEdge::of(&row.style);
+            let mut add = |edges: &[BorderEdge; 4], at_top: bool, at_bottom: bool| {
+                for (side, here) in [at_top, true, at_bottom, true].into_iter().enumerate() {
+                    if here {
+                        borders[side] = stronger(borders[side], edges[side]);
+                    }
+                }
+            };
+            let in_group =
+                |i: Option<usize>| i.and_then(|i| rows.get(i)).is_some_and(|r| r.1.0 == group);
+            if let Some(style) = group_style {
+                let (top, bottom) = (!in_group(i.checked_sub(1)), !in_group(Some(i + 1)));
+                add(&BorderEdge::of(style), top, bottom);
+            }
+            add(&table, i == first, i + 1 == rows.len());
+            Self {
+                borders,
+                height: match row.style.height {
+                    Dimension::Px(h) => h,
+                    _ => 0.0,
+                },
+            }
+        };
+        rows.iter().enumerate().map(info).collect()
     }
+}
 
-    fn finish(mut self) -> Rows<B> {
-        self.end_group();
-        (self.rows, self.group_ends)
+/// The border that shows where two collapse: the wider one, `a` when they
+/// are equal (CSS 2.1 §17.6.2.1).
+fn stronger(a: BorderEdge, b: BorderEdge) -> BorderEdge {
+    if b.width > a.width { b } else { a }
+}
+
+/// Resolve the padding and border of every cell. In the collapsing model
+/// two neighbours share the stronger one of their borders: the cell to the
+/// right of or below it has it, and the last cells that of the edge.
+fn resolve_cell_edges<B: BorrowMut<LayoutBox>>(tl: &mut TableLayout<B>, rows: &[RowInfo]) {
+    for cell in &mut tl.cells {
+        let b: &mut LayoutBox = cell.layout_box.borrow_mut();
+        // (Percentages count as 0; cells have no margins.)
+        super::block::resolve_edge_sizes(b, 0.0);
+        b.dimensions.margin = EdgeSizes::default();
+        b.collapsed_borders = None;
+    }
+    if !tl.border_collapse {
+        return;
+    }
+    const TOP: usize = 0;
+    const RIGHT: usize = 1;
+    const BOTTOM: usize = 2;
+    const LEFT: usize = 3;
+    let own: Vec<[BorderEdge; 4]> = tl
+        .cells
+        .iter()
+        .map(|cell| BorderEdge::of(&cell.layout_box.borrow().style))
+        .collect();
+    let mut used = own.clone();
+    // The last cell met in each column, from the top.
+    let mut above: Vec<Option<usize>> = vec![None; tl.num_cols];
+    // What another cell draws.
+    let mut shared: Vec<[bool; 4]> = vec![[false; 4]; own.len()];
+    for (i, cell) in tl.cells.iter().enumerate() {
+        if cell.is_caption {
+            continue;
+        }
+        let (row_end, col_end) = (cell.row + cell.rowspan, cell.col + cell.colspan);
+        let covers = |a: usize, row: usize| {
+            let end = tl.cells[a].row + tl.cells[a].rowspan;
+            end > row
+        };
+        used[i][TOP] = stronger(used[i][TOP], rows[cell.row].borders[TOP]);
+        if let Some(last) = rows.get(row_end - 1) {
+            used[i][BOTTOM] = stronger(used[i][BOTTOM], last.borders[BOTTOM]);
+        }
+        for a in above[cell.col..col_end].iter().flatten().copied() {
+            if cell.row > 0 && covers(a, cell.row - 1) {
+                let row = &rows[cell.row - 1].borders[BOTTOM];
+                used[i][TOP] = stronger(stronger(own[a][BOTTOM], used[i][TOP]), *row);
+                shared[a][BOTTOM] = true;
+            }
+        }
+        if cell.col == 0 {
+            used[i][LEFT] = stronger(used[i][LEFT], rows[cell.row].borders[LEFT]);
+        } else if let Some(a) = above[cell.col - 1]
+            && covers(a, cell.row)
+        {
+            used[i][LEFT] = stronger(own[a][RIGHT], used[i][LEFT]);
+            shared[a][RIGHT] = true;
+        }
+        if col_end >= tl.num_cols {
+            used[i][RIGHT] = stronger(used[i][RIGHT], rows[cell.row].borders[RIGHT]);
+        } else if let Some(b) = above[col_end]
+            && covers(b, cell.row)
+        {
+            // (One that spans down from an earlier row.)
+            used[b][LEFT] = stronger(own[i][RIGHT], used[b][LEFT]);
+            shared[i][RIGHT] = true;
+        }
+        above[cell.col..col_end].fill(Some(i));
+    }
+    for ((cell, mut edges), shared) in tl.cells.iter_mut().zip(used).zip(shared) {
+        for (edge, shared) in edges.iter_mut().zip(shared) {
+            if shared {
+                *edge = BorderEdge::NONE;
+            }
+        }
+        let b: &mut LayoutBox = cell.layout_box.borrow_mut();
+        let [top, right, bottom, left] = edges.map(|e| e.width);
+        b.dimensions.border = EdgeSizes::new(top, right, bottom, left);
+        b.collapsed_borders = Some(Box::new(edges));
+    }
+}
+
+/// Share out what `height` has over the rows among them, by their heights.
+fn stretch_rows(tl: &mut TableLayout<LayoutBox>, height: f32) {
+    let spacing = tl.border_spacing * (tl.num_rows as f32 + 1.0);
+    let total: f32 = tl.row_heights.iter().sum();
+    let free = height - spacing - total;
+    if free <= 0.0 {
+        return;
+    }
+    let caption = tl.cells.iter().filter(|c| c.is_caption).count();
+    let rows = &mut tl.row_heights[caption..];
+    let total: f32 = rows.iter().sum();
+    let count = rows.len() as f32;
+    for row in rows {
+        *row += if total > 0.0 {
+            free * (*row / total)
+        } else {
+            free / count
+        };
     }
 }
 
@@ -319,6 +465,12 @@ fn parse_table_structure<B: BorrowMut<LayoutBox>>(
     tl.num_rows = rows.len();
     for (row_idx, (cells, &group_end)) in rows.into_iter().zip(group_ends).enumerate() {
         parse_row(cells, row_idx, group_end, tl, &mut slots);
+    }
+    if !tl.cells.is_empty() {
+        tl.num_cols = tl.num_cols.max(1);
+    }
+    for cell in tl.cells.iter_mut().filter(|c| c.is_caption) {
+        cell.colspan = tl.num_cols;
     }
     tl.col_widths = vec![0.0; tl.num_cols];
     tl.col_min = vec![0.0; tl.num_cols];
@@ -337,16 +489,22 @@ fn parse_row<B: BorrowMut<LayoutBox>>(
 
     for layout_box in cells {
         let cell_box: &LayoutBox = layout_box.borrow();
+        let is_caption = cell_box.cell_span == CellSpan::CAPTION;
         col_idx = slots.next_free(row_idx, col_idx);
         if col_idx >= MAX_TABLE_COLS {
             // Cells past the column cap are dropped (and the rest of
             // the row with them).
             break;
         }
-        let (colspan, rowspan) = resolve_span(cell_box.cell_span, row_idx, group_end);
-        let colspan = colspan.min(MAX_TABLE_COLS - col_idx);
+        let (mut colspan, rowspan) = resolve_span(cell_box.cell_span, row_idx, group_end);
+        if is_caption {
+            // (As wide as the table, once that is known.)
+            colspan = 1;
+        } else {
+            colspan = colspan.min(MAX_TABLE_COLS - col_idx);
+            tl.num_cols = tl.num_cols.max(col_idx + colspan);
+        }
         slots.occupy(row_idx, col_idx, rowspan, colspan);
-        tl.num_cols = tl.num_cols.max(col_idx + colspan);
 
         let (explicit_px, explicit_pct) = extract_explicit_width(cell_box);
         tl.cells.push(TableCell {
@@ -358,6 +516,7 @@ fn parse_row<B: BorrowMut<LayoutBox>>(
             pref_width: 0.0,
             explicit_px,
             explicit_pct,
+            is_caption,
             layout_box,
         });
 
@@ -406,10 +565,12 @@ fn measure_cell_widths<B: BorrowMut<LayoutBox>>(
         let cell_box: &mut LayoutBox = cell.layout_box.borrow_mut();
         wrap_inline_runs_in_cell(cell_box);
         let content = intrinsic::content_widths(cell_box, measurer);
-        let edges = cell_edges(&cell_box.style);
+        let edges = outer_edges(cell_box, true);
         let pref = match (cell.explicit_px, cell_box.style.box_sizing) {
             (Some(px), BoxSizing::BorderBox) => (px - edges).max(content.min),
             (Some(px), _) => px.max(content.min),
+            // A caption does not widen the table for its text.
+            (None, _) if cell.is_caption => content.min,
             (None, _) => content.max,
         };
         cell.min_width = content.min + edges;
@@ -417,21 +578,13 @@ fn measure_cell_widths<B: BorrowMut<LayoutBox>>(
     }
 }
 
-/// A cell's horizontal padding and border, as [`layout_cell_content`]
-/// resolves them.
-fn cell_edges(s: &ComputedStyle) -> f32 {
-    s.padding_left + s.padding_right + s.border_left_width + s.border_right_width
-}
-
 /// Horizontal padding and border [`layout_table`] takes off its
 /// containing width.
 pub(crate) fn table_edges(style: &ComputedStyle) -> f32 {
-    let border = if style.border_collapse == BorderCollapse::Collapse {
-        0.0
-    } else {
-        style.border_left_width + style.border_right_width
-    };
-    border + style.padding_left + style.padding_right
+    if style.border_collapse == BorderCollapse::Collapse {
+        return 0.0;
+    }
+    intrinsic::horizontal_edges(style, false)
 }
 
 /// Min- and max-content width of a table's content box: its columns at
@@ -449,11 +602,19 @@ pub(crate) fn intrinsic_widths(
         table.style.border_spacing
     };
     let mut tl = TableLayout::new(spacing, collapse);
-    let (rows, group_ends) = borrowed_rows(&mut table.children);
-    parse_table_structure(rows, &group_ends, &mut tl);
+    let rows = table_rows(&mut table.children);
+    let info = RowInfo::of(&rows, &table.style);
+    let group_ends = group_ends(&rows);
+    let is_cell = |c: &&mut LayoutBox| matches!(c.box_type, BoxType::TableCell);
+    let cells = rows
+        .into_iter()
+        .map(|(row, _)| row.children.iter_mut().filter(is_cell).collect())
+        .collect();
+    parse_table_structure(cells, &group_ends, &mut tl);
     if tl.num_cols == 0 || tl.num_rows == 0 {
         return IntrinsicWidths::default();
     }
+    resolve_cell_edges(&mut tl, &info);
     measure_cell_widths(&mut tl, measurer);
     compute_column_widths(&mut tl);
     let spacing = spacing * (tl.num_cols as f32 + 1.0);
@@ -737,7 +898,10 @@ fn shrink_columns<B>(tl: &mut TableLayout<B>, available: f32) {
 /// Lay out every cell as a block formatting context within its
 /// allocated column width, then determine each row's height as the
 /// tallest single-row cell.
-fn layout_cells(tl: &mut TableLayout<LayoutBox>, measurer: &dyn TextMeasurer) {
+fn layout_cells(tl: &mut TableLayout<LayoutBox>, rows: &[RowInfo], measurer: &dyn TextMeasurer) {
+    for (height, row) in tl.row_heights.iter_mut().zip(rows) {
+        *height = row.height;
+    }
     for cell in &mut tl.cells {
         // The cell's available width is the sum of its spanned
         // columns plus intermediate border-spacing.
@@ -767,21 +931,6 @@ fn layout_cell_content(
     available_width: f32,
     measurer: &dyn TextMeasurer,
 ) {
-    // Resolve the cell box's edge sizes.
-    let s = &cell_box.style;
-    cell_box.dimensions.padding = EdgeSizes {
-        top: s.padding_top,
-        right: s.padding_right,
-        bottom: s.padding_bottom,
-        left: s.padding_left,
-    };
-    cell_box.dimensions.border = EdgeSizes {
-        top: s.border_top_width,
-        right: s.border_right_width,
-        bottom: s.border_bottom_width,
-        left: s.border_left_width,
-    };
-
     let pad_h = cell_box.dimensions.padding.horizontal();
     let bdr_h = cell_box.dimensions.border.horizontal();
     cell_box.dimensions.content.width = (available_width - pad_h - bdr_h).max(0.0);
@@ -794,7 +943,7 @@ fn layout_cell_content(
     cell_box.dimensions.content.x = 0.0;
     cell_box.dimensions.content.y = 0.0;
     cell_box.dimensions.content.height = 0.0;
-    let extent = super::block::layout_own_flow(cell_box, true, measurer);
+    let (extent, _) = super::block::layout_own_flow(cell_box, true, measurer);
     super::block::calculate_auto_height(cell_box, extent);
     let content_height = cell_box.dimensions.content.height;
 
@@ -881,9 +1030,9 @@ fn resolve_rowspan_heights(tl: &mut TableLayout<LayoutBox>) {
 
 /// Build the positioned table layout box tree from the computed
 /// geometry.
-#[allow(clippy::field_reassign_with_default)]
 fn build_table_box(
     mut tl: TableLayout<LayoutBox>,
+    mut children: Vec<LayoutBox>,
     style: &ComputedStyle,
     containing_width: f32,
 ) -> LayoutBox {
@@ -912,18 +1061,7 @@ fn build_table_box(
     let mut table_box = LayoutBox::new(BoxType::TableWrapper, style.clone(), None);
     table_box.dimensions.content.width = table_content_width;
     table_box.dimensions.content.height = table_content_height;
-    table_box.dimensions.padding = EdgeSizes {
-        top: style.padding_top,
-        right: style.padding_right,
-        bottom: style.padding_bottom,
-        left: style.padding_left,
-    };
-    table_box.dimensions.border = EdgeSizes {
-        top: style.border_top_width,
-        right: style.border_right_width,
-        bottom: style.border_bottom_width,
-        left: style.border_left_width,
-    };
+    super::block::resolve_edge_sizes(&mut table_box, containing_width);
 
     // Center the table if its content width is less than the
     // containing width.
@@ -946,34 +1084,13 @@ fn build_table_box(
     // Pre-compute row y-offsets.
     let row_offsets = compute_row_offsets(&tl);
 
-    // Build row boxes containing positioned cells.
-    let mut row_boxes: Vec<LayoutBox> = Vec::new();
-    for (r, (&y_off, &rh)) in row_offsets
-        .iter()
-        .zip(tl.row_heights.iter())
-        .enumerate()
-        .take(tl.num_rows)
-    {
-        let _ = r; // r used for indexing in cell placement below
-        let mut row_style = ComputedStyle::default();
-        row_style.display = Display::TableRow;
-        let mut row_box = LayoutBox::new(BoxType::TableRow, row_style, None);
-        row_box.dimensions.content.x = 0.0;
-        row_box.dimensions.content.y = y_off;
-        row_box.dimensions.content.width = table_content_width;
-        row_box.dimensions.content.height = rh;
-        row_boxes.push(row_box);
-    }
+    let mut rows: Vec<Vec<LayoutBox>> = Vec::new();
+    rows.resize_with(tl.num_rows, Vec::new);
 
     // Position each cell.
     for cell in std::mem::take(&mut tl.cells) {
         let mut cell_box = cell.layout_box;
-        // The rebuilt table has no row groups to resolve the span
-        // against in a relayout.
-        cell_box.cell_span.rows = cell.rowspan.min(usize::from(MAX_ROWSPAN)) as u16;
-        let content_h = cell_box.dimensions.content.height
-            + cell_box.dimensions.padding.vertical()
-            + cell_box.dimensions.border.vertical();
+        let content_h = cell_box.dimensions.content.height;
 
         let x = col_offsets[cell.col];
         let y = row_offsets[cell.row];
@@ -1006,17 +1123,6 @@ fn build_table_box(
             - cell_box.dimensions.border.vertical())
         .max(0.0);
 
-        // In border-collapse mode, adjacent cells share borders.
-        // We halve the border widths to simulate this.
-        if collapse {
-            cell_box.dimensions.border = EdgeSizes {
-                top: cell_box.dimensions.border.top / 2.0,
-                right: cell_box.dimensions.border.right / 2.0,
-                bottom: cell_box.dimensions.border.bottom / 2.0,
-                left: cell_box.dimensions.border.left / 2.0,
-            };
-        }
-
         // Cell content was laid out at origin (0,0). Now that the
         // cell's content.x/y are set, offset all descendants so they
         // render at the correct table position.
@@ -1039,12 +1145,46 @@ fn build_table_box(
             }
         }
 
-        if cell.row < row_boxes.len() {
-            row_boxes[cell.row].children.push(cell_box);
-        }
+        rows[cell.row].push(cell_box);
     }
 
-    table_box.children = row_boxes;
+    // Give the rows their cells back, and rows and groups their place.
+    let place = |b: &mut LayoutBox, top: f32, bottom: f32| {
+        b.dimensions = Dimensions {
+            content: Rect::new(0.0, top, table_content_width, bottom - top),
+            ..Dimensions::default()
+        };
+        for child in &mut b.children {
+            if super::block::is_out_of_flow(child) {
+                place_out_of_flow(child, 0.0, top);
+            }
+        }
+    };
+    let geometry = row_offsets.iter().zip(&tl.row_heights);
+    for ((row, _), (mut cells, (&y, &height))) in table_rows(&mut children)
+        .into_iter()
+        .zip(rows.into_iter().zip(geometry))
+    {
+        cells.append(&mut row.children);
+        row.children = cells;
+        place(row, y, y + height);
+    }
+    let mut end = 0.0;
+    for child in &mut children {
+        let span = child
+            .children
+            .iter()
+            .filter(|row| matches!(row.box_type, BoxType::TableRow))
+            .map(|row| row.dimensions.content)
+            .map(|r| (r.y, r.y + r.height))
+            .reduce(|a, b| (a.0, b.1));
+        if matches!(child.box_type, BoxType::TableRowGroup) {
+            let (top, bottom) = span.unwrap_or((end, end));
+            place(child, top, bottom);
+            end = bottom;
+        }
+    }
+    table_box.children = children;
     table_box
 }
 
@@ -1116,7 +1256,7 @@ pub fn make_cell_with_spans(
     children: Vec<LayoutBox>,
 ) -> LayoutBox {
     let mut cell_style = style.clone();
-    cell_style.display = Display::TableCell;
+    cell_style.display = crate::css::values::Display::TableCell;
     let mut lb = LayoutBox::new(BoxType::TableCell, cell_style, None);
     lb.cell_span = CellSpan {
         cols: colspan,
@@ -1145,16 +1285,18 @@ mod tests {
     }
 
     /// Build a table style with default settings.
-    fn parse(children: Vec<LayoutBox>, tl: &mut TableLayout<LayoutBox>) {
-        let (rows, group_ends) = owned_rows(children);
-        parse_table_structure(rows, &group_ends, tl);
+    fn parse(mut children: Vec<LayoutBox>, tl: &mut TableLayout<LayoutBox>) {
+        let rows = table_rows(&mut children);
+        let group_ends = group_ends(&rows);
+        let cells = rows.into_iter().map(|(row, _)| take_cells(row)).collect();
+        parse_table_structure(cells, &group_ends, tl);
     }
 
     /// `rowspan="0"` and oversized spans end with their row group.
     #[test]
     fn rowspan_stops_at_its_row_group() {
         let group = |rows: Vec<LayoutBox>| {
-            let mut g = LayoutBox::new(BoxType::Block, ComputedStyle::default(), None);
+            let mut g = LayoutBox::new(BoxType::TableRowGroup, ComputedStyle::default(), None);
             g.children = rows;
             g
         };

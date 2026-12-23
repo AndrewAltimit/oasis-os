@@ -101,7 +101,9 @@ web-sys = { version = "0.3", features = [
     "KeyboardEvent", "MouseEvent", "PointerEvent", "WheelEvent", "FocusEvent",
     "Event", "EventTarget", "CustomEvent", "CustomEventInit", "HtmlInputElement",
     # Copy and paste
-    "Clipboard", "ClipboardEvent", "DataTransfer", "Navigator",
+    "Clipboard", "ClipboardEvent", "DataTransfer",
+    # The languages the browser is set to (and the clipboard)
+    "Navigator",
     # Persistence of the demo's files and settings
     "Storage",
     "AudioContext", "AudioBuffer", "AudioBufferSourceNode",

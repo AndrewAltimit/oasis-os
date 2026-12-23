@@ -14,12 +14,11 @@
 //! `outline` uses stroked primitives (2px), `solid` uses filled primitives.
 //! Both recolour via the app's assigned accent.
 //!
-//! `pixel` is a Windows 2000–style pixel-art set drawn on a 32x32 grid. Each
-//! icon bakes in its own window-chrome container (dark border + silver body +
-//! blue title band) so callers should pair it with `icon_container = "none"`
-//! to avoid stacking two backdrops.
+//! `color` and `pixel` draw objects in their own colours instead: shaded ones
+//! on a 64x64 grid (XP / macOS look), and outlined 16-colour pixel art on a
+//! 32x32 grid (Windows 95 look). Neither needs a container to be legible.
 
-use oasis_types::backend::Color;
+use oasis_types::backend::{Color, GradientStyle};
 
 use crate::icons::IconDef;
 use crate::op::VectorOp;
@@ -176,10 +175,12 @@ impl IconCategory {
     }
 }
 
+mod color;
 mod outline;
 mod pixel;
 mod solid;
 
+pub use color::color_icon;
 pub use outline::outline_icon;
 pub use pixel::pixel_icon;
 pub use solid::solid_icon;
@@ -196,6 +197,29 @@ fn line(x1: i32, y1: i32, x2: i32, y2: i32, width: u16, color: Color) -> VectorO
         x2,
         y2,
         width,
+        color,
+    }
+}
+
+/// Shorthand for a filled rectangle.
+fn rect(x: i32, y: i32, w: u32, h: u32, color: Color) -> VectorOp {
+    VectorOp::FillRect { x, y, w, h, color }
+}
+
+/// Shorthand for a filled circle.
+fn disc(cx: i32, cy: i32, radius: u16, color: Color) -> VectorOp {
+    VectorOp::FillCircle {
+        cx,
+        cy,
+        radius,
+        color,
+    }
+}
+
+/// Shorthand for a filled polygon.
+fn poly(points: &[(i32, i32)], color: Color) -> VectorOp {
+    VectorOp::FillPolygon {
+        points: points.to_vec(),
         color,
     }
 }
@@ -222,7 +246,8 @@ pub fn ops_bounds(ops: &[VectorOp]) -> Option<(i32, i32, i32, i32)> {
             | VectorOp::StrokeRect { x, y, w, h, .. }
             | VectorOp::FillRoundedRect { x, y, w, h, .. }
             | VectorOp::StrokeRoundedRect { x, y, w, h, .. }
-            | VectorOp::RectGradient { x, y, w, h, .. } => {
+            | VectorOp::RectGradient { x, y, w, h, .. }
+            | VectorOp::RoundedRectGradient { x, y, w, h, .. } => {
                 add(*x, *y, x + *w as i32, y + *h as i32);
             },
             VectorOp::FillPolygon { points, .. } | VectorOp::PolygonGradient { points, .. } => {

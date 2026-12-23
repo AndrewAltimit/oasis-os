@@ -12,10 +12,8 @@ use oasis_core::terminal_sdi;
 
 use crate::{icon_drag, launch, terminal_input};
 
-use super::{
-    InputResult, bar_press, home_mode, launch_dashboard_icon, start_menu_button, start_menu_press,
-    update_dashboard_hover,
-};
+use super::overlay::{chrome_click, dashboard_cancel};
+use super::{InputResult, home_mode, launch_dashboard_icon, update_dashboard_hover};
 
 /// Handle input in OSK mode.
 pub fn handle_osk_input(
@@ -70,6 +68,18 @@ const DEFAULT_OSK_TITLE: &str = "On-Screen Keyboard";
 /// OSK title when it edits the terminal prompt (result returns to it).
 const TERMINAL_OSK_TITLE: &str = "Terminal Input";
 
+/// Leave the fullscreen terminal. A terminal-only skin (no dashboard, no
+/// window manager) has nowhere to go back to: hiding the terminal would
+/// blank the screen until its next change rebuilt it.
+fn leave_terminal(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let home = home_mode(state);
+    if home != Mode::Terminal {
+        terminal_sdi::set_terminal_visible(sdi, false);
+        state.mode = home;
+        state.ui_sounds.push(UiSound::Close);
+    }
+}
+
 /// Handle input in Dashboard/Terminal modes and global keys.
 pub fn handle_default_input(
     event: &InputEvent,
@@ -79,16 +89,8 @@ pub fn handle_default_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
-        // An open start menu owns the d-pad, Confirm and Cancel (Cancel
-        // closes it): checked before the dashboard's own Confirm (launch
-        // the selected icon) and Cancel (quit) bindings.
-        InputEvent::ButtonPress(btn)
-            if state.mode == Mode::Dashboard && state.ui.start_menu.is_open() =>
-        {
-            return start_menu_button(*btn, state, sdi, vfs);
-        },
         InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Dashboard => {
-            return InputResult::Quit;
+            return dashboard_cancel(state);
         },
 
         // Launch app from dashboard as floating window.
@@ -101,14 +103,10 @@ pub fn handle_default_input(
             }
         },
 
-        // Pointer click on dashboard: start menu takes priority.
+        // Pointer click on dashboard: the shell chrome takes priority.
         InputEvent::PointerClick { x, y } if state.mode == Mode::Dashboard => {
-            if let Some(result) = start_menu_press(*x, *y, state, sdi, vfs) {
+            if let Some(result) = chrome_click(*x, *y, state, sdi, vfs) {
                 return result;
-            }
-            if let Some(hit) = state.ui.bottom_bar.hit_test(sdi, *x, *y) {
-                bar_press(hit, state);
-                return InputResult::Continue;
             }
             if crate::render::dashboard_icons_visible(state)
                 && let Some(idx) = state.ui.dashboard.press_icon(*x, *y)
@@ -119,6 +117,8 @@ pub fn handle_default_input(
 
         // Free-layout icon drag tracking (no-ops when nothing is armed).
         InputEvent::CursorMove { x, y } if state.mode == Mode::Dashboard => {
+            state.ui.taskbar.set_hover(*x, *y);
+            state.ui.start_menu.set_hover(*x, *y);
             state.ui.dashboard.drag_icon_to(*x, *y);
             update_dashboard_hover(state, *x, *y, true);
         },
@@ -214,18 +214,14 @@ pub fn handle_default_input(
         | InputEvent::ButtonPress(_)
             if state.mode == Mode::Terminal
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
-            // A terminal-only skin (no dashboard, no window manager) has
-            // nowhere to go back to: hiding the terminal would blank the
-            // screen until its next change rebuilt it.
-            let home = home_mode(state);
-            if home != Mode::Terminal {
-                terminal_sdi::set_terminal_visible(sdi, false);
-                state.mode = home;
-                state.ui_sounds.push(UiSound::Close);
+        InputEvent::PointerClick { x, y } if state.mode == Mode::Terminal => {
+            if terminal_sdi::close_button_at(sdi, *x, *y) {
+                leave_terminal(state, sdi);
             }
         },
-
+        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
+            leave_terminal(state, sdi);
+        },
         InputEvent::MouseWheel { delta } if state.mode == Mode::Terminal => {
             terminal_input::scroll(state, *delta);
         },

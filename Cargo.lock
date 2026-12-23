@@ -994,6 +994,7 @@ name = "oasis-app-calculator"
 version = "1.6.1"
 dependencies = [
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",
@@ -1006,6 +1007,7 @@ dependencies = [
 name = "oasis-app-core"
 version = "1.6.1"
 dependencies = [
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",
@@ -1072,6 +1074,7 @@ version = "1.6.1"
 dependencies = [
  "oasis-app-core",
  "oasis-audio",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",
@@ -1128,6 +1131,8 @@ dependencies = [
  "log",
  "oasis-app-core",
  "oasis-audio",
+ "oasis-i18n",
+ "oasis-platform",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -1152,6 +1157,7 @@ dependencies = [
  "oasis-app-text-editor",
  "oasis-app-tv-guide",
  "oasis-core",
+ "oasis-i18n",
  "oasis-test-backend",
  "oasis-types",
  "oasis-vfs",
@@ -1383,6 +1389,7 @@ dependencies = [
 name = "oasis-platform"
 version = "1.6.1"
 dependencies = [
+ "js-sys",
  "oasis-types",
 ]
 
@@ -1519,6 +1526,7 @@ name = "oasis-wm"
 version = "1.6.1"
 dependencies = [
  "log",
+ "oasis-i18n",
  "oasis-sdi",
  "oasis-test-backend",
  "oasis-types",

@@ -101,7 +101,7 @@ mod tests {
         let skin = load_builtin("desktop").unwrap();
         assert_eq!(skin.manifest.name, "desktop");
         assert!(skin.features.window_manager);
-        assert!(!skin.features.dashboard);
+        assert!(skin.features.dashboard);
         assert_eq!(skin.manifest.screen_width, 800);
         assert_eq!(skin.manifest.screen_height, 600);
     }
@@ -244,7 +244,11 @@ mod tests {
             let (w, h) = if native.0 == 480 { (1280, 720) } else { native };
             let at = skin.active_theme(w, h);
             assert!(at.font_small >= 12, "{name} at {w}x{h}: {}", at.font_small);
-            assert!(at.statusbar_height > u32::from(at.font_small), "{name}");
+            // 0: no top bar at all.
+            assert!(
+                at.statusbar_height == 0 || at.statusbar_height > u32::from(at.font_small),
+                "{name}"
+            );
             assert!(at.bottombar_height > u32::from(at.font_small), "{name}");
         }
     }
@@ -432,8 +436,7 @@ mod tests {
 
     #[test]
     fn contrast_checks_clock_on_its_actual_bar() {
-        // macOS draws the clock in its dark dock-style bottom bar.
-        let skin = load_builtin("macos").expect("macos loads");
+        let skin = load_builtin("xp").expect("xp loads");
         assert!(skin.features.clock_in_bottombar);
         let report = skin.theme.contrast_report(true);
         assert!(report.iter().any(|c| c.pair == "clock on bottom bar"));
@@ -480,5 +483,47 @@ mod tests {
         }
         // The grey Win2K "pixel" chrome is not a high-contrast surface.
         assert_ne!(at.icon.vector_preset, "pixel");
+    }
+
+    /// Layout text grows with the layout, by whole multiples: `corrupted`'s
+    /// logo keeps its place and proportion on a larger screen.
+    #[test]
+    fn layout_text_grows_with_the_layout() {
+        let skin = load_builtin("corrupted").unwrap();
+        let size = |w, h| {
+            let mut sdi = oasis_sdi::SdiRegistry::new();
+            skin.apply_layout_scaled(&mut sdi, w, h);
+            sdi.get("logo").unwrap().font_size
+        };
+        let native = size(480, 272);
+        assert_eq!(size(800, 450), native);
+        assert_eq!(size(1280, 720), 2 * native);
+        assert_eq!(size(240, 136), native);
+    }
+
+    /// Menu bars were a light gray strip across the windows of every dark
+    /// skin. They are close to the window now, readable, and gray only where
+    /// windows are light.
+    #[test]
+    fn menu_bars_match_the_windows_they_sit_in() {
+        use oasis_types::color::{contrast_ratio, over};
+        for name in builtin_names() {
+            let theme = load_builtin(name).unwrap().theme;
+            let window = over(
+                theme.build_wm_theme().content_bg_color,
+                theme.background_color(),
+            );
+            let ui = theme.to_ui_theme();
+            let step = contrast_ratio(ui.menu_bg, window);
+            assert!(step < 2.0, "{name}: {step:.1}:1 against the window");
+            for (what, fg, bg) in [
+                ("label", ui.menu_text, ui.menu_bg),
+                ("item", ui.menu_item_text, ui.menu_dropdown_bg),
+                ("hovered item", ui.menu_hover_text, ui.menu_hover_bg),
+            ] {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= 4.5, "{name} {what}: {ratio:.1}:1");
+            }
+        }
     }
 }

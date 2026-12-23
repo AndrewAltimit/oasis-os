@@ -57,6 +57,10 @@ impl TimeService for WasmPlatform {
         })
     }
 
+    fn utc_offset_secs(&self) -> i32 {
+        oasis_platform::local_offset_secs((js_sys::Date::now() / 1000.0) as u64)
+    }
+
     fn uptime_secs(&self) -> Result<u64> {
         let elapsed_ms = js_sys::Date::now() - self.start_ms;
         Ok((elapsed_ms / 1000.0) as u64)

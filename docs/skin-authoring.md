@@ -335,7 +335,35 @@ fallback_colors = ["#4682B4", "#3CB371", "#DAA520"]
 # bottom-right corner, PSIX-style).
 gfx_anchor = "badge"
 # Also: outline_color, shadow_color
+
+# How app icons are drawn: "document" (default), "card", "circle", or
+# "vector", a picture per kind of app, sharp at any size:
+icon_style = "vector"
+vector_preset = "color"
+icon_container = "plate"
 ```
+
+`vector_preset` picks the pictures:
+
+| Preset | Look | Colours |
+|--------|------|---------|
+| `altimit` (default) | Altimit glyphs, some animated | the app's |
+| `outline`, `solid` | line art / filled silhouettes | the app's |
+| `color` | shaded objects (`xp`, `macos`, `classic`) | their own |
+| `pixel` | Windows 95 pixel art (`win95`); crispest when an icon is a multiple of 32 px | their own |
+| `geometric`, `hud` | abstract shapes by position | the app's |
+
+`icon_container` draws something behind them (never behind `pixel`):
+
+| Container | Look |
+|-----------|------|
+| `none` (default) | the bare picture |
+| `chip` | `body_color` square with a band in the app's colour |
+| `plate` | plain `body_color` square with an `outline_color` edge |
+| `tile` | square filled with the app's colour, the picture in white (pair with `solid` or `outline`) |
+| `circle` | `body_color` disc with an `outline_color` edge |
+
+The corners follow `icon_border_radius`.
 
 #### Browser Overrides
 
@@ -709,7 +737,8 @@ layout chrome and below the overlay pass (bars, start menu, toasts).
 
 ```toml
 [geometry]
-statusbar_height = 28      # default 24
+statusbar_height = 28      # default 24; 0 = no top bar (power / Wi-Fi
+                           # glyphs then sit left of the bottom-bar clock)
 bottombar_height = 28      # default 24
 tab_row_height = 18        # 0 hides the top tab row
 icon_width = 26            # dashboard icon size
@@ -885,10 +914,10 @@ readable buttons this way without editing their palette; set `text`
 explicitly to pick the label colour yourself (it is used as given, and
 `skin lint` reports it if it falls below 4.5:1).
 
-The `menu` slots feed `MenuStyle::from_theme` in `oasis-ui`; their
-defaults are the classic Win95 grays the menu bar widget has always
-used, so skins that never touch `[widget_states.menu]` render exactly
-as before.
+The `menu` slots feed `MenuStyle::from_theme` in `oasis-ui`. Skins with
+light windows (`[wm_theme] content_bg`) default to the classic Win95 grays
+above; on dark windows the bar and its panels are shades of the window
+colour, with the skin's text colour and accent.
 
 ### Widget interaction states
 
@@ -1073,7 +1102,8 @@ silently do nothing:
   `glass_shard` layers with fewer than 3 `points`, shader-param
   `color_1..3`, `[wallpaper] style`, `[transition] entrance` /
   `page_style` / `easing`, `[animations.*] easing`,
-  `[icon_overrides] entrance_style` and `density`.
+  `[icon_overrides]` `entrance_style` / `icon_style` / `vector_preset` /
+  `icon_container`, and `density`.
 - Values that are clamped or ignored at runtime are reported: a
   `text_scale` outside 0.5–3.0 (or `nan` / `inf`), a lone
   `desktop_width` / `desktop_height` (only the pair is honoured) or a

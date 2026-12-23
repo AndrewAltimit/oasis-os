@@ -36,6 +36,33 @@ fn is_basis(v: &CssValue) -> bool {
     }
 }
 
+/// `flex-flow: <'flex-direction'> || <'flex-wrap'>` (§5.3).
+pub(super) fn expand_flex_flow(value: &CssValue, important: bool) -> Vec<Declaration> {
+    let values = match value {
+        CssValue::Multiple(vs) => vs.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let mut direction = "row".to_string();
+    let mut wrap = "nowrap".to_string();
+    for v in values {
+        let CssValue::Keyword(kw) = v else { continue };
+        let kw = kw.to_ascii_lowercase();
+        if kw.contains("wrap") {
+            wrap = kw;
+        } else {
+            direction = kw;
+        }
+    }
+    [("flex-direction", direction), ("flex-wrap", wrap)]
+        .map(|(property, kw)| Declaration {
+            property: property.into(),
+            value: CssValue::Keyword(kw),
+            important,
+            property_id: PropertyId::from_name(property),
+        })
+        .into()
+}
+
 pub(super) fn expand_flex(value: &CssValue, important: bool) -> Vec<Declaration> {
     let values = match value {
         CssValue::Multiple(vs) => vs.clone(),

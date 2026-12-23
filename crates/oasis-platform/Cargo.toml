@@ -11,5 +11,8 @@ documentation = "https://docs.rs/oasis-platform"
 [dependencies]
 oasis-types = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+
 [lints]
 workspace = true

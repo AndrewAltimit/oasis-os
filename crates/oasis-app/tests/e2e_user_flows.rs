@@ -384,7 +384,7 @@ fn locale_switch_translates_the_shell_and_persists() {
     );
     // Settings itself re-renders in German.
     let drawn = drawn_in_window(&mut h, "Settings");
-    for de in ["Anzeige", "Sprache", "Barriere"] {
+    for de in ["Anzeige", "Sprache", "Bedienung"] {
         assert!(
             drawn.iter().any(|t| t.contains(de)),
             "Settings tab '{de}' painted: {drawn:?}"
@@ -446,6 +446,49 @@ fn locale_switch_translates_the_shell_and_persists() {
     h.render_now();
     assert!(h.sdi_text_contains("Einstellungen"), "{:?}", h.sdi_texts());
     let _ = std::fs::remove_dir_all(prefs.parent().unwrap());
+}
+
+/// Windows that are open when the language changes follow it, while keeping
+/// the English titles they are looked up by.
+#[test]
+fn open_windows_and_bars_follow_the_language() {
+    let _g = exclusive();
+    let _english = EnglishOnDrop;
+    let mut h = boot("xp");
+    for title in ["Paint", "Text Editor", "Browser", "Package Manager"] {
+        assert!(h.open_app(title), "{title}");
+    }
+    h.settle();
+    use oasis_core::vfs::Vfs;
+    let request = oasis_core::ipc::LOCALE_CHANGE_REQUEST_PATH;
+    h.vfs_mut().write(request, b"de").unwrap();
+    h.settle();
+    assert_eq!(
+        oasis_core::i18n::get_locale(),
+        oasis_core::i18n::Locale::German
+    );
+    h.render_now();
+    let title = |h: &Harness, app: &str| {
+        let id = h.find_window(app).unwrap().id;
+        h.state()
+            .wm
+            .get_window(&id)
+            .unwrap()
+            .title_layout(h.state().wm.theme())
+            .unwrap()
+            .text
+    };
+    assert_eq!(title(&h, "Paint"), "Malen");
+    assert_eq!(title(&h, "Text Editor"), "Texteditor");
+    let texts = h.sdi_texts();
+    assert!(texts.iter().any(|t| t == "Paketverwaltung"), "{texts:?}");
+    assert!(h.sdi_text_contains("15. Juni 2025"), "{texts:?}");
+    for (app, menu) in [("Paint", "Pinsel"), ("Text Editor", "Bearbeiten")] {
+        assert!(h.open_app(app));
+        h.settle();
+        h.render_now();
+        assert!(h.text_drawn_contains(menu), "{app}: {:?}", h.frame_text());
+    }
 }
 
 // ---------------------------------------------------------------------------

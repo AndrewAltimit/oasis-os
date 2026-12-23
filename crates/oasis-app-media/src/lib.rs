@@ -7,20 +7,22 @@
 use std::cell::{Cell, RefCell};
 
 use oasis_app_core::file_viewer::{
-    ListingEntry, ListingKind, join_path, list_directory_entries, parent_dir, view_audio_file,
+    EMPTY_DIRECTORY, ListingEntry, ListingKind, join_path, list_directory_entries, parent_dir,
     view_generic_file, view_image_file,
 };
 use oasis_app_core::render::draw_content_windowed;
 use oasis_app_core::{App, AppAction, AppRequest, ContentState};
+use oasis_i18n::tr;
 use oasis_skin::SimpleRng;
-use oasis_types::backend::TextureId;
+use oasis_types::backend::{SdiBackend, TextureId};
 use oasis_types::input::{Button, Key, Modifiers};
 use oasis_vfs::Vfs;
 
-use metadata::TrackMeta;
+use music::Music;
 
 pub mod image;
 mod metadata;
+mod music;
 mod music_ui;
 pub mod palette;
 mod photo_ui;
@@ -43,9 +45,6 @@ pub struct BrowsingApp {
     /// PRNG picking the next shuffled track. Also stepped once per
     /// `tick`, so the sequence depends on when the user skips.
     rng: SimpleRng,
-    /// Playlist indices played before the current one in shuffle mode,
-    /// so "previous" retraces the shuffled order.
-    shuffle_history: Vec<usize>,
     /// Zoom level for photo viewer (1 = fit, 2 = 2x, etc.).
     zoom_level: u32,
     /// Offset of the zoomed image's centre from the image area's centre,
@@ -53,6 +52,8 @@ pub struct BrowsingApp {
     pan: (i32, i32),
     /// Content size of the last laid out frame.
     content_size: (u32, u32),
+    /// Height of the file listing in that frame.
+    list_height: u32,
     /// Size of the image area (the content above the footer) in that frame.
     photo_area: (u32, u32),
     /// The button held on a zoomed photo.
@@ -78,18 +79,8 @@ pub struct BrowsingApp {
     /// pending textures when a runner is swapped out by
     /// `launch_app_window_for_file`.
     pub(crate) stale_photo_textures: RefCell<Vec<TextureId>>,
-    /// Tags and duration of the open track (music mode), read once when
-    /// the file is opened.
-    track: Option<TrackMeta>,
-    track_size_bytes: Option<usize>,
-    /// What the audio host does with the open track, from
-    /// [`MEDIA_STATUS_PATH`].
-    transport: Transport,
-    /// Host-reported `(position_ms, duration_ms)` of the current track,
-    /// read from [`MEDIA_POSITION_PATH`] in `tick`. `None` until the
-    /// host reports a position for *this* file (the progress bar is
-    /// hidden meanwhile).
-    playback: Option<(u64, u64)>,
+    /// Current track and playback state (music mode).
+    music: Music,
     /// Listing line hit by the previous click: clicking the same line
     /// again opens it (double-click without timing info, as in the File
     /// Manager).
@@ -97,15 +88,6 @@ pub struct BrowsingApp {
     /// The directory entry behind each listing row (`content.lines`), so
     /// a selected row is never parsed back out of its display text.
     entries: Vec<Option<ListingEntry>>,
-}
-
-/// Playback state of the open track as the audio host reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Transport {
-    /// Not loaded, finished, or the host plays something else.
-    Stopped,
-    Playing,
-    Paused,
 }
 
 /// How files should be viewed when opened.
@@ -141,17 +123,17 @@ impl BrowsingApp {
                 format!("Create {start_dir}/ and add files."),
             ];
         }
-        Self {
+        let mut app = Self {
             content,
             viewer_mode: viewer,
             playlist: Vec::new(),
             playlist_index: 0,
             shuffle: false,
             rng: SimpleRng::new(0x05A1_5EED),
-            shuffle_history: Vec::new(),
             zoom_level: 1,
             pan: (0, 0),
             content_size: (0, 0),
+            list_height: 0,
             photo_area: (0, 0),
             photo_press: None,
             rotation: 0,
@@ -160,83 +142,15 @@ impl BrowsingApp {
             decoded_image: None,
             cached_photo_texture: Cell::new(None),
             stale_photo_textures: RefCell::new(Vec::new()),
-            track: None,
-            track_size_bytes: None,
-            transport: Transport::Stopped,
-            playback: None,
+            music: Music::new(),
             last_click_line: None,
             entries,
-        }
-    }
-
-    /// Host-reported `(position_ms, duration_ms)` for the open track, or
-    /// `None` when no real position is known.
-    pub fn playback(&self) -> Option<(u64, u64)> {
-        self.playback
-    }
-
-    /// Record the host's playback position for the open track.
-    ///
-    /// A zero duration means "unknown" and clears the position. Hosts
-    /// that hold the app directly can call this instead of the
-    /// [`MEDIA_POSITION_PATH`] IPC file.
-    pub fn set_playback(&mut self, position_ms: u64, duration_ms: u64) {
-        self.playback = (duration_ms > 0).then_some((position_ms.min(duration_ms), duration_ms));
-    }
-
-    /// Poll [`MEDIA_POSITION_PATH`] (`<position_ms> <duration_ms> <path>`)
-    /// and adopt it when it refers to the open track. A missing report
-    /// leaves the position untouched (a host may use
-    /// [`set_playback`](Self::set_playback) instead); a report for a
-    /// different file clears it. Returns `true` when the displayed
-    /// position changed.
-    fn poll_playback(&mut self, vfs: &dyn Vfs) -> bool {
-        let before = self.playback;
-        let Some(viewing) = self.content.viewing_file.as_deref() else {
-            self.playback = None;
-            return self.playback != before;
         };
-        let Ok(data) = vfs.read(MEDIA_POSITION_PATH) else {
-            return false;
-        };
-        match parse_position_report(&String::from_utf8_lossy(&data), viewing) {
-            Some((pos, dur)) => self.set_playback(pos, dur),
-            None => self.playback = None,
-        }
-        self.playback != before
+        app.explain_empty();
+        app
     }
 
-    /// Poll [`MEDIA_STATUS_PATH`] for the state of the open track. Returns
-    /// `true` when it changed.
-    fn poll_transport(&mut self, vfs: &dyn Vfs) -> bool {
-        let before = self.transport;
-        self.transport = match (&self.content.viewing_file, vfs.read(MEDIA_STATUS_PATH)) {
-            (Some(viewing), Ok(status)) => {
-                parse_transport(&String::from_utf8_lossy(&status), viewing)
-            },
-            _ => Transport::Stopped,
-        };
-        self.transport != before
-    }
-
-    /// Pause or resume the open track; start it over when it is not loaded
-    /// (it finished, or another track plays).
-    fn toggle_playback(&mut self) {
-        let Some(path) = self.content.viewing_file.clone() else {
-            return;
-        };
-        // The host confirms through the status file; showing the expected
-        // state at once makes a quick second press do the opposite.
-        let (request, expected) = match self.transport {
-            Transport::Playing => ("pause".to_string(), Transport::Paused),
-            Transport::Paused => ("resume".to_string(), Transport::Playing),
-            Transport::Stopped => (format!("play_file {path}"), Transport::Playing),
-        };
-        self.content.post_request(MEDIA_REQUEST_PATH, request);
-        self.transport = expected;
-    }
-
-    /// Decoded image for the currently viewed photo, if any.
+    /// Decoded image of the open photo, or cover art of the current track.
     pub fn decoded_image(&self) -> Option<&image::DecodedImage> {
         self.decoded_image.as_ref()
     }
@@ -253,25 +167,6 @@ impl BrowsingApp {
         let mut drained: Vec<TextureId> =
             other.stale_photo_textures.borrow_mut().drain(..).collect();
         self.stale_photo_textures.borrow_mut().append(&mut drained);
-    }
-
-    /// Track display info for the currently open music track.
-    pub fn track_info(&self) -> (Option<&str>, Option<&str>, Option<usize>) {
-        let track = self.track.as_ref();
-        (
-            track.map(|t| t.title.as_str()),
-            track.and_then(|t| t.duration.as_deref()),
-            self.track_size_bytes,
-        )
-    }
-
-    /// Tagged artist and album of the currently open music track.
-    pub fn track_credits(&self) -> (Option<&str>, Option<&str>) {
-        let track = self.track.as_ref();
-        (
-            track.and_then(|t| t.artist.as_deref()),
-            track.and_then(|t| t.album.as_deref()),
-        )
     }
 
     /// Create the Music Player app.
@@ -336,6 +231,25 @@ impl BrowsingApp {
         self.entries = listing.entries;
         self.content.scroll = 0;
         self.content.cursor = 0;
+        if matches!(self.viewer_mode, ViewerMode::Audio) {
+            self.mark_queued();
+        }
+        self.explain_empty();
+    }
+
+    /// Say what belongs in a folder without entries.
+    fn explain_empty(&mut self) {
+        let what = match self.viewer_mode {
+            ViewerMode::Audio => tr!("media.empty_music"),
+            ViewerMode::Image => tr!("media.empty_photos"),
+            ViewerMode::Generic => return,
+        };
+        // Not in place of an error message.
+        for line in &mut self.content.lines {
+            if line == EMPTY_DIRECTORY {
+                *line = format!("({what})");
+            }
+        }
     }
 
     /// The selected listing row's entry and the browse directory.
@@ -355,91 +269,48 @@ impl BrowsingApp {
             ListingKind::ParentDir => parent_dir(dir),
             _ => join_path(dir, &entry.name),
         };
-        if is_file {
+        let plays_already = self.music.path.as_ref() == Some(&target)
+            && self.music.transport != music::Transport::Stopped;
+        if is_file && plays_already {
+            self.show_now_playing(vfs);
+        } else if is_file {
             self.open_file(vfs, &target);
         } else {
             self.show_dir(vfs, &target);
         }
     }
 
-    /// Add the selected file to the playlist (music mode).
-    fn add_to_playlist(&mut self, vfs: &dyn Vfs) {
-        if !matches!(self.viewer_mode, ViewerMode::Audio) {
-            return;
-        }
-        let Some((entry, dir)) = self.selected_entry() else {
-            return;
-        };
-        if entry.kind != ListingKind::File {
-            return;
-        }
-        let file_path = join_path(dir, &entry.name);
-        if vfs.exists(&file_path) && !self.playlist.contains(&file_path) {
-            self.playlist.push(file_path);
+    /// Forget the decoded image. The render path destroys its texture on the
+    /// next frame.
+    fn retire_image(&mut self) {
+        self.decoded_image = None;
+        if let Some(texture) = self.cached_photo_texture.take() {
+            self.stale_photo_textures.borrow_mut().push(texture);
         }
     }
 
-    /// Play the next track in the playlist (a random other track when
-    /// shuffle is on), or in the folder while the playlist is empty.
-    fn playlist_next(&mut self, vfs: &dyn Vfs) {
-        let len = self.playlist.len();
-        if len == 0 {
-            self.open_sibling(vfs, &AUDIO_EXTENSIONS, true);
-            return;
+    /// Texture of the decoded image, uploaded on first use; textures of
+    /// earlier images are destroyed.
+    fn image_texture(&self, backend: &mut dyn SdiBackend) -> Option<TextureId> {
+        for stale in self.stale_photo_textures.borrow_mut().drain(..) {
+            let _ = backend.destroy_texture(stale);
         }
-        self.playlist_index = if self.shuffle && len > 1 {
-            // Uniform over the other len-1 tracks: never repeats the
-            // current one. High LCG bits; the low ones cycle quickly.
-            let pick = (self.rng.next_u32() >> 16) as usize % (len - 1);
-            let next = if pick >= self.playlist_index {
-                pick + 1
-            } else {
-                pick
-            };
-            self.shuffle_history.push(self.playlist_index);
-            next
-        } else {
-            (self.playlist_index + 1) % len
-        };
-        let path = self.playlist[self.playlist_index].clone();
-        self.open_file(vfs, &path);
+        let img = self.decoded_image.as_ref()?;
+        if self.cached_photo_texture.get().is_none() {
+            match backend.load_texture(img.width, img.height, &img.rgba) {
+                Ok(texture) => self.cached_photo_texture.set(Some(texture)),
+                Err(e) => log::warn!("media: load_texture failed: {e}"),
+            }
+        }
+        self.cached_photo_texture.get()
     }
 
-    /// Play the previous track in the playlist (retracing the shuffled
-    /// order when shuffle is on).
-    fn playlist_prev(&mut self, vfs: &dyn Vfs) {
-        if self.playlist.is_empty() {
-            self.open_sibling(vfs, &AUDIO_EXTENSIONS, false);
-            return;
-        }
-        if self.shuffle
-            && let Some(prev) = self.shuffle_history.pop()
-            && prev < self.playlist.len()
-        {
-            self.playlist_index = prev;
-        } else if self.playlist_index == 0 {
-            self.playlist_index = self.playlist.len() - 1;
-        } else {
-            self.playlist_index -= 1;
-        }
-        let path = self.playlist[self.playlist_index].clone();
-        self.open_file(vfs, &path);
-    }
-
-    fn toggle_shuffle(&mut self) {
-        self.shuffle = !self.shuffle;
-        self.shuffle_history.clear();
-    }
-
-    /// Click in the "now playing" screen.
-    fn click_transport(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) {
-        let (cw, ch) = self.content_size;
-        match music_ui::transport_button_at(cw, ch, lx, ly) {
-            Some(music_ui::TransportButton::Previous) => self.playlist_prev(vfs),
-            Some(music_ui::TransportButton::PlayPause) => self.toggle_playback(),
-            Some(music_ui::TransportButton::Next) => self.playlist_next(vfs),
-            Some(music_ui::TransportButton::Shuffle) => self.toggle_shuffle(),
-            None => {},
+    /// Height left for the file listing in a `ch` tall window: the Music
+    /// Player keeps a strip with the current track below it.
+    fn listing_height(&self, ch: u32, at: &oasis_skin::ActiveTheme) -> u32 {
+        match self.viewer_mode {
+            ViewerMode::Audio => ch.saturating_sub(music_ui::strip_height(at)),
+            _ => ch,
         }
     }
 
@@ -565,18 +436,7 @@ impl BrowsingApp {
         let Some(dir) = self.content.browse_dir.clone() else {
             return;
         };
-        // Files only, matched on the real name: `notes.png.txt` and a
-        // `.jpgs/` folder are not images.
-        let files: Vec<String> = list_directory_entries(vfs, &dir)
-            .entries
-            .into_iter()
-            .flatten()
-            .filter(|e| {
-                let name = e.name.to_lowercase();
-                e.kind == ListingKind::File && extensions.iter().any(|ext| name.ends_with(ext))
-            })
-            .map(|e| e.name)
-            .collect();
+        let files = files_in(vfs, &dir, extensions);
         if files.is_empty() {
             return;
         }
@@ -602,76 +462,68 @@ impl BrowsingApp {
         if !vfs.exists(path) {
             return;
         }
+        if matches!(self.viewer_mode, ViewerMode::Audio) {
+            self.open_track(vfs, path);
+            return;
+        }
         self.content.viewing_file = Some(path.to_string());
         self.content.scroll = 0;
         self.content.cursor = 0;
         // The viewer's rows replace the listing (relisted on Cancel).
         self.entries.clear();
-        // A track opened by hand becomes the playlist position, so
-        // Next / Previous step from it.
-        if let Some(i) = self.playlist.iter().position(|p| p == path) {
-            self.playlist_index = i;
-        }
         self.photo_press = None;
         // Clear any previous view-specific state. A new image is decoded
         // upright, so its rotation starts over.
-        self.decoded_image = None;
+        self.retire_image();
         self.rotation = 0;
         self.zoom_level = 1;
         self.pan = (0, 0);
-        // Hand the previous texture to the render path so it can be
-        // destroyed on the next frame; clear the active slot so the new
-        // image is re-uploaded.
-        if let Some(prev) = self.cached_photo_texture.take() {
-            self.stale_photo_textures.borrow_mut().push(prev);
-        }
-        self.track = None;
-        self.track_size_bytes = None;
-        self.transport = Transport::Stopped;
-        self.playback = None;
-
         let data = match vfs.read(path) {
             Ok(d) => d,
             Err(e) => {
                 self.content.lines = vec![
                     format!("Error reading file: {e}"),
-                    "Cancel=back".to_string(),
+                    tr!("ui.hint_back").to_string(),
                 ];
                 return;
             },
         };
 
         self.content.lines = match self.viewer_mode {
-            ViewerMode::Audio => view_audio_file(path, &data),
             ViewerMode::Image => view_image_file(path, &data),
-            ViewerMode::Generic => view_generic_file(path, &data),
+            ViewerMode::Audio | ViewerMode::Generic => view_generic_file(path, &data),
         };
 
-        match self.viewer_mode {
-            ViewerMode::Image => {
-                self.decoded_image = image::decode(&data);
-                if self.decoded_image.is_none() {
-                    log::warn!(
-                        "photo viewer: unsupported or unreadable image at {path} ({} bytes)",
-                        data.len(),
-                    );
-                }
-            },
-            ViewerMode::Audio => {
-                self.track = Some(metadata::read(path, &data));
-                self.track_size_bytes = Some(data.len());
-                // Ask the host audio subsystem to load + play the
-                // track. Consumed by `oasis-app::media_controller`.
-                self.content
-                    .post_request(MEDIA_REQUEST_PATH, format!("play_file {path}"));
-            },
-            ViewerMode::Generic => {},
+        if matches!(self.viewer_mode, ViewerMode::Image) {
+            self.decoded_image = image::decode(&data);
+            if self.decoded_image.is_none() {
+                log::warn!(
+                    "photo viewer: unsupported or unreadable image at {path} ({} bytes)",
+                    data.len(),
+                );
+            }
         }
     }
 }
 
-/// VFS IPC path the Music Player sends `play_file <path>` / `stop`
-/// requests to (the shared audio request file; the grammar is
+/// Names of the files in `dir` with one of `extensions`, in listing order.
+/// Matched on the real name: `notes.png.txt` and a `.jpgs/` folder are not
+/// images.
+fn files_in(vfs: &dyn Vfs, dir: &str, extensions: &[&str]) -> Vec<String> {
+    list_directory_entries(vfs, dir)
+        .entries
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            let name = e.name.to_lowercase();
+            e.kind == ListingKind::File && extensions.iter().any(|ext| name.ends_with(ext))
+        })
+        .map(|e| e.name)
+        .collect()
+}
+
+/// VFS IPC path the Music Player sends `play_file <path>`,
+/// `pause`, ... requests to (the shared audio request file; the grammar is
 /// [`oasis_types::ipc::MediaRequest`]).
 pub const MEDIA_REQUEST_PATH: &str = oasis_types::ipc::AUDIO_REQUEST_PATH;
 
@@ -706,28 +558,6 @@ const AUDIO_EXTENSIONS: [&str; 5] = [".mp3", ".wav", ".ogg", ".flac", ".m4a"];
 /// Largest photo zoom level.
 const MAX_ZOOM: u32 = 4;
 
-/// State of the track `viewing` in a [`MEDIA_STATUS_PATH`] document.
-fn parse_transport(status: &str, viewing: &str) -> Transport {
-    let value = |key: &str| status.lines().find_map(|line| line.strip_prefix(key));
-    match value("State: ") {
-        _ if value("Path: ") != Some(viewing) => Transport::Stopped,
-        Some("playing") => Transport::Playing,
-        Some("paused") => Transport::Paused,
-        _ => Transport::Stopped,
-    }
-}
-
-/// Parse a [`MEDIA_POSITION_PATH`] report, returning
-/// `(position_ms, duration_ms)` when it refers to `viewing` and the
-/// duration is known (non-zero).
-fn parse_position_report(report: &str, viewing: &str) -> Option<(u64, u64)> {
-    let mut parts = report.trim().splitn(3, ' ');
-    let pos = parts.next()?.parse::<u64>().ok()?;
-    let dur = parts.next()?.parse::<u64>().ok()?;
-    let path = parts.next()?;
-    (path == viewing && dur > 0).then_some((pos, dur))
-}
-
 /// How long each photo stays on screen in slideshow mode.
 pub const SLIDESHOW_INTERVAL_MS: u32 = 5_000;
 
@@ -740,12 +570,13 @@ impl App for BrowsingApp {
     }
     fn layout(&mut self, cw: u32, ch: u32, at: &oasis_skin::ActiveTheme) {
         self.content_size = (cw, ch);
+        self.list_height = self.listing_height(ch, at);
         self.photo_area = (cw, ch.saturating_sub(photo_ui::footer_height(at)));
         self.clamp_pan();
         // The file listing uses the shared line renderer (and its click
         // hit-testing); the viewers lay themselves out while drawing.
         if self.content.viewing_file.is_none() {
-            self.content.update_layout_windowed(ch, at);
+            self.content.update_layout_windowed(self.list_height, at);
         }
     }
     fn draw_windowed(
@@ -759,7 +590,13 @@ impl App for BrowsingApp {
     ) -> oasis_types::error::Result<()> {
         // File listing: default content renderer.
         if self.content.viewing_file.is_none() {
-            return draw_content_windowed(&self.content, cx, cy, cw, ch, backend, at);
+            let list_h = self.listing_height(ch, at);
+            draw_content_windowed(&self.content, cx, cy, cw, list_h, backend, at)?;
+            if list_h < ch {
+                let strip = (cx, cy + list_h as i32, cw, ch - list_h);
+                music_ui::draw_strip(self, strip, backend, at)?;
+            }
+            return Ok(());
         }
         match self.viewer_mode {
             ViewerMode::Image => photo_ui::draw(self, cx, cy, cw, ch, backend, at),
@@ -787,14 +624,15 @@ impl App for BrowsingApp {
     }
 
     /// Listing: a click selects an entry, a second click on it (a
-    /// double-click) opens it like Confirm. Music: the transport buttons.
+    /// double-click) opens it like Confirm. Music: the seek bar and the
+    /// transport row; below the listing, the strip with the current track.
     /// Photo: the left / right edge goes to the previous / next image, the
     /// middle zooms in on the clicked point; a zoomed photo can be dragged.
     fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
         self.photo_press = None;
         if self.content.viewing_file.is_some() {
             match self.viewer_mode {
-                ViewerMode::Audio => self.click_transport(lx, ly, vfs),
+                ViewerMode::Audio => self.press_now_playing(lx, ly, vfs),
                 // Zoomed in, wait: this may become a drag.
                 ViewerMode::Image if self.zoom_level > 1 => {
                     self.photo_press = Some(PhotoPress {
@@ -805,6 +643,14 @@ impl App for BrowsingApp {
                 },
                 ViewerMode::Image => self.click_photo(lx, ly, vfs),
                 ViewerMode::Generic => {},
+            }
+            return AppAction::None;
+        }
+        if matches!(self.viewer_mode, ViewerMode::Audio) && ly >= self.list_height as i32 {
+            if lx < music_ui::STRIP_BUTTON_W {
+                self.toggle_playback();
+            } else {
+                self.show_now_playing(vfs);
             }
             return AppAction::None;
         }
@@ -829,8 +675,12 @@ impl App for BrowsingApp {
         AppAction::None
     }
 
-    /// Dragging a zoomed photo moves it.
+    /// Dragging a zoomed photo moves it; the seek and volume bars follow the
+    /// pointer.
     fn handle_drag(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> bool {
+        if self.music.press.is_some() {
+            return self.drag_now_playing(lx);
+        }
         let Some(press) = &mut self.photo_press else {
             return false;
         };
@@ -846,6 +696,9 @@ impl App for BrowsingApp {
     }
 
     fn handle_drag_end(&mut self, vfs: &dyn Vfs) -> bool {
+        if self.release_now_playing() {
+            return true;
+        }
         let Some(press) = self.photo_press.take() else {
             return false;
         };
@@ -856,14 +709,21 @@ impl App for BrowsingApp {
         true
     }
 
-    /// The wheel zooms a photo and moves the listing selection.
+    /// The wheel zooms a photo, changes the volume of the shown track and
+    /// moves the listing selection.
     fn handle_scroll(&mut self, delta: i32, vfs: &dyn Vfs) -> bool {
         if delta == 0 {
             return false;
         }
         if self.content.viewing_file.is_some() {
-            if !matches!(self.viewer_mode, ViewerMode::Image) {
-                return false;
+            match self.viewer_mode {
+                ViewerMode::Image => {},
+                ViewerMode::Audio => {
+                    let before = self.music.volume;
+                    self.step_volume(-delta.signum());
+                    return self.music.volume != before;
+                },
+                ViewerMode::Generic => return false,
             }
             let before = self.zoom_level;
             self.set_zoom(if delta < 0 { before * 2 } else { before / 2 }, (0, 0));
@@ -876,8 +736,19 @@ impl App for BrowsingApp {
         true
     }
 
-    /// `+` / `-` / `0` zoom a photo in / out / to fit.
+    /// `+` / `-` / `0` zoom a photo in / out / to fit. Music: `+` / `-` set
+    /// the volume, `[` / `]` jump ten seconds.
     fn handle_key(&mut self, key: &Key, mods: Modifiers, _vfs: &dyn Vfs) -> Option<AppAction> {
+        if matches!(self.viewer_mode, ViewerMode::Audio) && !mods.ctrl() && !mods.alt() {
+            match key {
+                Key::Char('+' | '=') => self.step_volume(1),
+                Key::Char('-') => self.step_volume(-1),
+                Key::Char('[') => self.step_position(-1),
+                Key::Char(']') => self.step_position(1),
+                _ => return None,
+            }
+            return Some(AppAction::None);
+        }
         if !matches!(self.viewer_mode, ViewerMode::Image)
             || self.content.viewing_file.is_none()
             || mods.ctrl()
@@ -899,10 +770,9 @@ impl App for BrowsingApp {
         match button {
             Button::Cancel => {
                 if self.content.viewing_file.is_some() {
-                    // Stop audio if we were playing a track.
-                    if matches!(self.viewer_mode, ViewerMode::Audio) {
-                        self.content.post_request(MEDIA_REQUEST_PATH, "stop");
-                    }
+                    // Music plays on behind the listing; closing the window
+                    // stops it.
+                    self.music.press = None;
                     let viewed = self.content.viewing_file.take().unwrap_or_default();
                     self.slideshow = false;
                     self.zoom_level = 1;
@@ -927,7 +797,12 @@ impl App for BrowsingApp {
                 }
             },
             Button::Up | Button::Down if self.content.viewing_file.is_some() => {
-                self.pan_view(0, if *button == Button::Up { -1 } else { 1 });
+                let dy = if *button == Button::Up { -1 } else { 1 };
+                if matches!(self.viewer_mode, ViewerMode::Audio) {
+                    self.step_volume(-dy);
+                } else {
+                    self.pan_view(0, dy);
+                }
                 AppAction::None
             },
             Button::Up => {
@@ -952,10 +827,23 @@ impl App for BrowsingApp {
                 }
                 AppAction::None
             },
-            // Music mode: Triangle adds to playlist from listing.
-            Button::Triangle if matches!(self.viewer_mode, ViewerMode::Audio) => {
+            // Music mode: Triangle (Space) queues a listed file and pauses
+            // the shown track, Start pauses in both.
+            Button::Triangle | Button::Start if matches!(self.viewer_mode, ViewerMode::Audio) => {
+                if self.content.viewing_file.is_none() && *button == Button::Triangle {
+                    self.toggle_queued(vfs);
+                } else {
+                    self.toggle_playback();
+                }
+                AppAction::None
+            },
+            // Music mode: Square goes back to the current track, there it
+            // changes the repeat mode.
+            Button::Square if matches!(self.viewer_mode, ViewerMode::Audio) => {
                 if self.content.viewing_file.is_none() {
-                    self.add_to_playlist(vfs);
+                    self.show_now_playing(vfs);
+                } else {
+                    self.cycle_repeat();
                 }
                 AppAction::None
             },
@@ -964,14 +852,14 @@ impl App for BrowsingApp {
                 if matches!(self.viewer_mode, ViewerMode::Audio)
                     && self.content.viewing_file.is_some() =>
             {
-                self.playlist_prev(vfs);
+                self.step_track(vfs, false);
                 AppAction::None
             },
             Button::Right
                 if matches!(self.viewer_mode, ViewerMode::Audio)
                     && self.content.viewing_file.is_some() =>
             {
-                self.playlist_next(vfs);
+                self.step_track(vfs, true);
                 AppAction::None
             },
             // Music mode: Select toggles shuffle.
@@ -1024,8 +912,7 @@ impl App for BrowsingApp {
         self.rng.next_u32();
 
         if matches!(self.viewer_mode, ViewerMode::Audio) {
-            let moved = self.poll_playback(vfs);
-            return self.poll_transport(vfs) || moved;
+            return self.poll_host(dt_ms, vfs);
         }
 
         if !self.slideshow

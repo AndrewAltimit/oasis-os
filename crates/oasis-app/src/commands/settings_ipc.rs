@@ -60,7 +60,7 @@ pub fn publish_runtime_state(state: &AppState, backend_name: &str, vfs: &mut Mem
             VOLUME_STATE_PATH,
             state.audio_backend.get_volume().to_string(),
         ),
-        (LOCALE_STATE_PATH, prefs.locale.clone()),
+        (LOCALE_STATE_PATH, prefs.locale().code().to_string()),
         (FONT_SCALE_STATE_PATH, prefs.font_scale.to_string()),
         (
             REDUCED_MOTION_STATE_PATH,
@@ -227,6 +227,7 @@ fn parse_save_custom_request(req: &str) -> Result<(String, SkinTheme), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oasis_core::i18n::Locale;
 
     fn make_test_state() -> AppState {
         AppState::new_for_test()
@@ -322,7 +323,7 @@ mod tests {
             settings_app::LOCALE_CHANGE_REQUEST_PATH,
             "ja"
         ));
-        assert_eq!(reloaded_prefs(&vfs).locale, "ja");
+        assert_eq!(reloaded_prefs(&vfs).locale, Some(Locale::Japanese));
         assert_eq!(
             oasis_core::i18n::ui_locale_for(oasis_core::i18n::Locale::Japanese),
             oasis_core::i18n::Locale::English

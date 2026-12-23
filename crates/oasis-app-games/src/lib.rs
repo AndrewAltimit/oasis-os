@@ -1,5 +1,5 @@
 //! Games collection app: Snake, Memory Match, Sliding Puzzle, Brickfall
-//! (falling blocks) and Minefield (mine clearing).
+//! (falling blocks), Minefield (mine clearing) and 2048.
 //!
 //! The games are picked from a menu that shows each one's best result. All
 //! of them play with the D-pad and Confirm, the keyboard or the mouse, and
@@ -20,6 +20,7 @@ mod prng;
 mod puzzle;
 mod scores;
 mod snake;
+mod twenty48;
 mod view;
 
 pub use brickfall::Brickfall;
@@ -29,6 +30,7 @@ pub use minefield::{MineSize, Minefield};
 pub use puzzle::SlidingPuzzle;
 pub use scores::HighScores;
 pub use snake::SnakeGame;
+pub use twenty48::Twenty48;
 pub use view::GAMES_APP_THEME;
 
 use oasis_app_core::vfs_util::write_creating_dirs;
@@ -58,22 +60,25 @@ pub enum ActiveGame {
     Brickfall,
     /// Mine-clearing puzzle.
     Minefield,
+    /// 2048.
+    Twenty48,
 }
 
 /// The games in menu order.
-const GAMES: [ActiveGame; 5] = [
+const GAMES: [ActiveGame; 6] = [
     ActiveGame::Snake,
     ActiveGame::Memory,
     ActiveGame::Puzzle,
     ActiveGame::Brickfall,
     ActiveGame::Minefield,
+    ActiveGame::Twenty48,
 ];
 
 /// Button of the side panel next to a board. The mouse can always click
 /// them; the D-pad reaches them while the game is paused or over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PanelAction {
-    /// Pause or resume.
+    /// Pause or resume; play on after winning 2048.
     Pause,
     /// Start a new game.
     Restart,
@@ -103,6 +108,10 @@ pub struct GamesApp {
     puzzle: SlidingPuzzle,
     brickfall: Brickfall,
     minefield: Minefield,
+    twenty48: Twenty48,
+    /// Where the button went down on the board of a game steered by
+    /// swiping (Snake, 2048).
+    swipe_from: Option<(i32, i32)>,
     /// Shuffle PRNG state: seeds every board reset.
     rng: u64,
     /// Unsimulated wall time, in thirds of a millisecond (one 60 Hz
@@ -138,6 +147,9 @@ const SIM_STEP_UNITS: u32 = 50;
 /// stall (window drag, debugger, suspended tab) must not replay seconds
 /// of game time at once and run the snake into a wall unseen.
 const MAX_TICK_MS: u32 = 250;
+
+/// Pointer travel (px) that makes a drag on the board a swipe.
+const SWIPE_PX: i32 = 14;
 
 /// How long Confirm is ignored after a game over (ms).
 const CONFIRM_GUARD_MS: u32 = 600;
@@ -193,6 +205,8 @@ impl GamesApp {
             puzzle: SlidingPuzzle::new(4, prng::next_random(&mut rng)),
             brickfall: Brickfall::new(prng::next_random(&mut rng)),
             minefield: Minefield::new(MineSize::Small, prng::next_random(&mut rng)),
+            twenty48: Twenty48::new(prng::next_random(&mut rng)),
+            swipe_from: None,
             rng,
             sim_accum: 0,
             panel_focus: 0,
@@ -242,6 +256,11 @@ impl GamesApp {
         &self.minefield
     }
 
+    /// Get a reference to the 2048 board.
+    pub fn twenty48(&self) -> &Twenty48 {
+        &self.twenty48
+    }
+
     /// Best results so far.
     pub fn high_scores(&self) -> HighScores {
         self.scores
@@ -256,6 +275,7 @@ impl GamesApp {
             ActiveGame::Puzzle => self.puzzle.state,
             ActiveGame::Brickfall => self.brickfall.state,
             ActiveGame::Minefield => self.minefield.state,
+            ActiveGame::Twenty48 => self.twenty48.state,
         }
     }
 
@@ -265,7 +285,9 @@ impl GamesApp {
             ActiveGame::Snake => Some(&mut self.snake.state),
             ActiveGame::Brickfall => Some(&mut self.brickfall.state),
             ActiveGame::Minefield => Some(&mut self.minefield.state),
-            ActiveGame::Menu | ActiveGame::Memory | ActiveGame::Puzzle => None,
+            ActiveGame::Menu | ActiveGame::Memory | ActiveGame::Puzzle | ActiveGame::Twenty48 => {
+                None
+            },
         }
     }
 
@@ -278,6 +300,7 @@ impl GamesApp {
             ActiveGame::Puzzle => (self.puzzle.size as i32, self.puzzle.size as i32),
             ActiveGame::Brickfall => (brickfall::WELL_W as i32, brickfall::WELL_H as i32),
             ActiveGame::Minefield => (self.minefield.cols as i32, self.minefield.rows as i32),
+            ActiveGame::Twenty48 => (twenty48::SIDE as i32, twenty48::SIDE as i32),
         }
     }
 
@@ -292,8 +315,12 @@ impl GamesApp {
         if playing && self.active_game == ActiveGame::Minefield {
             actions.push(PanelAction::Flag);
         }
-        let pausable = !matches!(self.active_game, ActiveGame::Memory | ActiveGame::Puzzle);
-        if pausable && (playing || state == GameState::Paused) {
+        let pausable = matches!(
+            self.active_game,
+            ActiveGame::Snake | ActiveGame::Brickfall | ActiveGame::Minefield
+        );
+        let goes_on = self.active_game == ActiveGame::Twenty48 && state == GameState::Won;
+        if goes_on || (pausable && (playing || state == GameState::Paused)) {
             actions.push(PanelAction::Pause);
         }
         actions.push(PanelAction::Restart);
@@ -333,6 +360,9 @@ impl GamesApp {
     }
 
     fn toggle_pause(&mut self) {
+        if self.active_game == ActiveGame::Twenty48 {
+            self.twenty48.keep_going();
+        }
         if let Some(state) = self.pausable_state() {
             *state = match *state {
                 GameState::Playing => GameState::Paused,
@@ -352,6 +382,7 @@ impl GamesApp {
             ActiveGame::Puzzle => self.puzzle.reset(seed),
             ActiveGame::Brickfall => self.brickfall.reset(seed),
             ActiveGame::Minefield => self.minefield.reset(seed),
+            ActiveGame::Twenty48 => self.twenty48.reset(seed),
         }
     }
 
@@ -369,9 +400,11 @@ impl GamesApp {
         if self.brickfall.state != GameState::Playing {
             self.brickfall.bank_score();
         }
+        self.twenty48.bank_score();
         let mut reached = HighScores {
             snake: self.snake.high_score,
             brickfall: self.brickfall.high_score,
+            twenty48: self.twenty48.high_score,
             ..HighScores::default()
         };
         if self.memory.state == GameState::Won {
@@ -386,6 +419,7 @@ impl GamesApp {
         self.scores = self.scores.best_of(reached);
         self.snake.high_score = self.scores.snake;
         self.brickfall.high_score = self.scores.brickfall;
+        self.twenty48.high_score = self.scores.twenty48;
     }
 
     /// Read the persisted high scores once. Returns whether it did.
@@ -408,6 +442,7 @@ impl GamesApp {
             ActiveGame::Memory => self.memory.tick(),
             ActiveGame::Brickfall => self.brickfall.tick(),
             ActiveGame::Minefield => self.minefield.tick(),
+            ActiveGame::Twenty48 => self.twenty48.tick(),
             ActiveGame::Menu | ActiveGame::Puzzle => {},
         }
     }
@@ -438,6 +473,7 @@ impl GamesApp {
             ActiveGame::Puzzle => self.puzzle.grid_text(),
             ActiveGame::Brickfall => self.brickfall.grid_text(),
             ActiveGame::Minefield => self.minefield.grid_text(),
+            ActiveGame::Twenty48 => self.twenty48.grid_text(),
         };
     }
 
@@ -449,6 +485,7 @@ impl GamesApp {
             "Sliding Puzzle",
             "Brickfall",
             "Minefield",
+            "2048",
         ];
         NAMES
             .iter()
@@ -535,6 +572,9 @@ impl GamesApp {
             (ActiveGame::Minefield, Button::Square | Button::Triangle, _) => {
                 self.minefield.toggle_flag();
             },
+            (ActiveGame::Twenty48, _, Some(dir)) => {
+                self.twenty48.slide(dir);
+            },
             _ => {},
         }
     }
@@ -542,8 +582,8 @@ impl GamesApp {
     /// Handle a click on board cell `(col, row)` of the running game.
     fn click_board(&mut self, col: usize, row: usize) {
         match self.active_game {
-            // Snake is steered, not pointed at.
-            ActiveGame::Menu | ActiveGame::Snake => {},
+            // Steered by dragging, see `handle_drag`.
+            ActiveGame::Menu | ActiveGame::Snake | ActiveGame::Twenty48 => {},
             ActiveGame::Memory => {
                 self.memory.cursor = (col as u32, row as u32);
                 self.memory.flip_at_cursor();
@@ -619,6 +659,7 @@ impl App for GamesApp {
     }
 
     fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
+        self.swipe_from = None;
         if self.active_game == ActiveGame::Menu {
             let hit = self.layout.menu.iter().find(|(_, r)| r.contains(lx, ly));
             let Some(&(index, _)) = hit else {
@@ -633,10 +674,50 @@ impl App for GamesApp {
         } else if let Some((col, row)) = self.layout.cell_at(lx, ly)
             && self.state() == GameState::Playing
         {
+            if matches!(self.active_game, ActiveGame::Snake | ActiveGame::Twenty48) {
+                self.swipe_from = Some((lx, ly));
+            }
             self.click_board(col, row);
         }
         self.refresh();
         AppAction::None
+    }
+
+    /// Swiping across the board steers the snake (any number of turns in
+    /// one drag) and slides the 2048 tiles (once per drag).
+    fn handle_drag(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> bool {
+        let Some((x, y)) = self.swipe_from else {
+            return false;
+        };
+        let (dx, dy) = (lx - x, ly - y);
+        if dx.abs().max(dy.abs()) < SWIPE_PX {
+            return false;
+        }
+        let dir = match (dx.abs() > dy.abs(), dx > 0, dy > 0) {
+            (true, true, _) => Direction::Right,
+            (true, false, _) => Direction::Left,
+            (false, _, true) => Direction::Down,
+            (false, _, false) => Direction::Up,
+        };
+        self.swipe_from = None;
+        if self.state() != GameState::Playing {
+            return false;
+        }
+        match self.active_game {
+            ActiveGame::Snake => {
+                self.snake.set_direction(dir);
+                self.swipe_from = Some((lx, ly));
+            },
+            ActiveGame::Twenty48 if self.twenty48.slide(dir) => {},
+            _ => return false,
+        }
+        self.refresh();
+        true
+    }
+
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        self.swipe_from = None;
+        false
     }
 
     /// The wheel moves the menu selection and turns the falling brick. In
@@ -664,6 +745,7 @@ impl App for GamesApp {
         let scores = self.scores;
         let mut stale = self.load_high_scores(vfs);
         self.confirm_guard_ms = self.confirm_guard_ms.saturating_sub(dt_ms);
+        let sliding = self.twenty48.anim_steps;
 
         if matches!(self.active_game, ActiveGame::Menu | ActiveGame::Puzzle) {
             // Turn-based screens: drop the backlog so resuming a real-time
@@ -683,7 +765,7 @@ impl App for GamesApp {
 
         let lines = std::mem::take(&mut self.lines);
         self.refresh();
-        self.lines != lines || self.scores != scores
+        self.lines != lines || self.scores != scores || self.twenty48.anim_steps != sliding
     }
 
     fn apply_vfs_ops(&mut self, vfs: &mut dyn Vfs) -> bool {

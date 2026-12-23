@@ -12,6 +12,7 @@ mod app_requests;
 pub mod archive;
 pub mod audio;
 mod batch;
+mod chrome;
 mod clip;
 mod device;
 pub mod font;
@@ -47,16 +48,19 @@ use oasis_core::active_theme::ActiveTheme;
 use oasis_core::apps::content_scale::content_size;
 use oasis_core::apps::{AppAction, AppRegistry, AppRunner, default_window_size, window_id};
 use oasis_core::backend::{AudioBackend, Color, InputBackend, SdiCore, TextureId};
-use oasis_core::bottombar::{BottomBar, MediaTab};
+use oasis_core::bottombar::{BottomBar, DockMedia, MediaTab};
 use oasis_core::browser::{BrowserConfig, BrowserWidget};
 use oasis_core::cursor::{self, CursorState};
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps_themed};
+use oasis_core::i18n::Locale;
 use oasis_core::input::InputEvent;
 use oasis_core::media_page;
 use oasis_core::mode::Mode;
 use oasis_core::osk::OskState;
+use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::settings::{self, SettingsStore, UserPrefs};
+use oasis_core::shell_chrome;
 use oasis_core::skin::Skin;
 use oasis_core::startmenu::{StartMenuAction, StartMenuState};
 use oasis_core::statusbar::StatusBar;
@@ -68,6 +72,7 @@ use oasis_core::terminal_sdi;
 use oasis_core::toast::{ToastLevel, ToastManager};
 use oasis_core::transition::{self, TransitionState};
 use oasis_core::vfs::{MemoryVfs, Vfs};
+use oasis_core::window_switcher::WindowSwitcher;
 use oasis_core::wm::manager::WindowManager;
 use oasis_core::wm::window::{WindowConfig, WindowType};
 
@@ -108,6 +113,13 @@ const DEFAULT_SKIN: &str = "xp";
 
 /// Frames between two looks at whether there is something to save (~2 s).
 const SAVE_INTERVAL_FRAMES: u64 = 120;
+
+/// The languages the user's browser asks pages for, the favourite first.
+fn browser_languages() -> Vec<String> {
+    let languages = web_sys::window().map(|w| w.navigator().languages());
+    let languages = languages.iter().flat_map(js_sys::Array::iter);
+    languages.filter_map(|tag| tag.as_string()).collect()
+}
 
 /// Dashboard tiles: the apps installed under `/apps`, plus the YouTube
 /// Video Embed app (feature `wasm-youtube`), which has no directory there.
@@ -154,6 +166,12 @@ pub struct OasisWasm {
     status_bar: StatusBar,
     bottom_bar: BottomBar,
     taskbar: oasis_core::taskbar::Taskbar,
+    /// The open pop-up list: the windows, or a right-click menu.
+    popup: Option<PopupList>,
+    /// Alt+` and its list of windows.
+    switcher: WindowSwitcher,
+    /// Makes right clicks out of long presses.
+    long_press: input::LongPress,
     desktops: oasis_wm::DesktopManager,
     start_menu: StartMenuState,
     mouse_cursor: CursorState,
@@ -296,7 +314,11 @@ impl OasisWasm {
         let mut settings = SettingsStore::new();
         settings.load(&vfs);
         let prefs = UserPrefs::from_store(&settings);
-        oasis_core::i18n::set_ui_locale(prefs.locale());
+        // Until the user picks a language, the browser's.
+        let locale = prefs
+            .locale
+            .unwrap_or_else(|| Locale::preferred(browser_languages()));
+        oasis_core::i18n::set_ui_locale(locale);
 
         // Resolve skin first so we can use its declared resolution.
         let skin_ref = skin_name
@@ -453,6 +475,9 @@ impl OasisWasm {
             status_bar: StatusBar::new(),
             bottom_bar,
             taskbar: oasis_core::taskbar::Taskbar::new(),
+            popup: None,
+            switcher: WindowSwitcher::default(),
+            long_press: input::LongPress::default(),
             desktops: oasis_wm::DesktopManager::new(1),
             start_menu,
             mouse_cursor,
@@ -536,7 +561,8 @@ impl OasisWasm {
 
         // Process queued input events.
         let events = self.input.poll_events();
-        if !events.is_empty() {
+        let had_input = !events.is_empty();
+        if had_input {
             self.frame.touch();
         }
         if events.contains(&InputEvent::FocusGained) {
@@ -545,16 +571,31 @@ impl OasisWasm {
         if let Some(text) = self.input.take_pasted() {
             self.clipboard.paste(&text, &mut self.vfs);
         }
-        for event in &events {
-            self.mouse_cursor.handle_input(event);
-            self.handle_event(event);
+        let now = self.frame.now();
+        for event in events {
+            let holdable = self.holdable(&event);
+            for event in self.long_press.event(event, now, holdable) {
+                self.mouse_cursor.handle_input(&event);
+                self.handle_event(&event);
+            }
+        }
+        if let Some(event) = self.long_press.poll(now) {
+            self.frame.touch();
+            self.handle_event(&event);
         }
         self.input.sync_keyboard(self.text_focus());
 
         self.tick_services(delta_seconds);
-        self.clipboard.push(&self.vfs, !events.is_empty());
+        self.clipboard.push(&self.vfs, had_input);
         if self.frame_counter.is_multiple_of(SAVE_INTERVAL_FRAMES) {
             self.save_state();
+        }
+
+        // Windows may have been minimized, or come back.
+        let mode = shell_chrome::mode_for_windows(self.mode, &self.wm, &self.skin.features);
+        if self.mode != mode {
+            self.mode = mode;
+            self.abandon_drags();
         }
 
         // Update SDI scene graph for the active mode.
@@ -752,29 +793,68 @@ impl OasisWasm {
     // SDI scene graph update (mirrors oasis-app render.rs)
     // -----------------------------------------------------------------------
 
+    /// Show or hide the dashboard icons.
+    fn sync_dashboard_icons(&mut self) {
+        if self.dashboard_icons_visible() {
+            self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
+        } else {
+            self.dashboard.hide_sdi(&mut self.sdi);
+        }
+    }
+
+    /// Status bar, bottom bar with the taskbar, and start menu. The taskbar
+    /// is there whenever a window is open, minimized ones on the dashboard
+    /// included: it is the way back to them.
+    fn sync_bars(&mut self) {
+        let (sdi, at) = (&mut self.sdi, &self.active_theme);
+        let features = &self.skin.features;
+        let windows = self.wm.windows();
+        self.status_bar.update_sdi(sdi, at, features);
+        // The bar lays out first and leaves the taskbar its free span.
+        self.bottom_bar.reserve_taskbar = !windows.is_empty();
+        self.bottom_bar.media = DockMedia::of(&self.media, &self.audio);
+        self.bottom_bar.update_sdi(sdi, at, features);
+        self.taskbar.update_sdi_in(
+            sdi,
+            at,
+            windows,
+            self.wm.active_window(),
+            self.bottom_bar.taskbar_span(),
+        );
+        if self.mode == Mode::Desktop {
+            let (active, count) = (
+                self.desktops.active_desktop(),
+                self.desktops.desktop_count(),
+            );
+            self.taskbar
+                .update_desktop_indicator(sdi, at, active, count);
+        }
+        if features.start_menu {
+            self.start_menu.update_sdi(sdi, at);
+        }
+    }
+
+    /// The open pop-up list, or the window switcher's.
+    pub(crate) fn shown_popup(&self) -> Option<&PopupList> {
+        self.popup.as_ref().or(self.switcher.list())
+    }
+
     fn update_sdi(&mut self) {
         // Advance animations each frame.
         self.dashboard.tick_animation();
         self.start_menu.tick_animation();
         self.bottom_bar.tick_animation(&self.active_theme);
         self.toasts.tick();
+        self.switcher.tick();
         self.tick_image_layers();
 
         match self.mode {
             Mode::Dashboard => {
                 terminal_sdi::set_terminal_visible(&mut self.sdi, false);
-                self.taskbar.hide_sdi(&mut self.sdi);
-                self.bottom_bar.reserve_taskbar = false;
-
+                self.sync_dashboard_icons();
                 if self.bottom_bar.active_tab == MediaTab::None {
-                    if self.skin.features.dashboard {
-                        self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
-                    } else {
-                        self.dashboard.hide_sdi(&mut self.sdi);
-                    }
                     media_page::hide_media_page(&mut self.sdi);
                 } else {
-                    self.dashboard.hide_sdi(&mut self.sdi);
                     media_page::update_media_page_with_vfs(
                         &mut self.sdi,
                         &self.bottom_bar,
@@ -782,15 +862,7 @@ impl OasisWasm {
                         &self.vfs,
                     );
                 }
-
-                self.status_bar
-                    .update_sdi(&mut self.sdi, &self.active_theme, &self.skin.features);
-                self.bottom_bar
-                    .update_sdi(&mut self.sdi, &self.active_theme, &self.skin.features);
-                if self.skin.features.start_menu {
-                    self.start_menu
-                        .update_sdi(&mut self.sdi, &self.active_theme);
-                }
+                self.sync_bars();
             },
             Mode::Terminal => {
                 self.dashboard.hide_sdi(&mut self.sdi);
@@ -819,6 +891,8 @@ impl OasisWasm {
                     &self.active_theme,
                     cursor_visible,
                 );
+                let has_exit = self.home_mode() != Mode::Terminal;
+                terminal_sdi::sync_close_button(&mut self.sdi, &self.active_theme, has_exit);
             },
             Mode::Desktop => {
                 terminal_sdi::set_terminal_visible(&mut self.sdi, false);
@@ -843,11 +917,7 @@ impl OasisWasm {
                 }
 
                 // Keep dashboard icons visible behind windows.
-                if self.dashboard_icons_visible() {
-                    self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
-                } else {
-                    self.dashboard.hide_sdi(&mut self.sdi);
-                }
+                self.sync_dashboard_icons();
                 if self.fullscreen_app.is_some() {
                     StatusBar::hide_sdi(&mut self.sdi);
                     BottomBar::hide_sdi(&mut self.sdi);
@@ -858,36 +928,7 @@ impl OasisWasm {
                         obj.visible = false;
                     }
                 } else {
-                    self.status_bar.update_sdi(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        &self.skin.features,
-                    );
-                    // The bar lays out first and leaves the taskbar its
-                    // free span, as on the desktop shell.
-                    self.bottom_bar.reserve_taskbar = !self.wm.windows().is_empty();
-                    self.bottom_bar.update_sdi(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        &self.skin.features,
-                    );
-                    self.taskbar.update_sdi_in(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        self.wm.windows(),
-                        self.wm.active_window(),
-                        self.bottom_bar.taskbar_span(),
-                    );
-                    self.taskbar.update_desktop_indicator(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        self.desktops.active_desktop(),
-                        self.desktops.desktop_count(),
-                    );
-                    if self.skin.features.start_menu {
-                        self.start_menu
-                            .update_sdi(&mut self.sdi, &self.active_theme);
-                    }
+                    self.sync_bars();
                 }
             },
             Mode::Osk => {
@@ -906,6 +947,15 @@ impl OasisWasm {
             _ => {
                 ToastManager::hide_sdi(&mut self.sdi);
             },
+        }
+
+        if !self.chrome_active() {
+            self.popup = None;
+            self.switcher.finish();
+        }
+        match self.popup.as_ref().or(self.switcher.list()) {
+            Some(list) => list.update_sdi(&mut self.sdi, &self.active_theme),
+            None => PopupList::hide_sdi(&mut self.sdi),
         }
 
         // Update cursor SDI position (always on top).
@@ -936,11 +986,8 @@ impl OasisWasm {
     /// Raise window `id` (restoring it if minimized) or create it at the
     /// default size. Returns whether it already existed.
     fn open_or_raise_window(&mut self, id: &str, title: &str) -> bool {
-        if let Some(win) = self.wm.get_window(id) {
-            if win.state == oasis_core::wm::window::WindowState::Minimized {
-                let _ = self.wm.restore_window(id, &mut self.sdi);
-            }
-            let _ = self.wm.focus_window(id, &mut self.sdi);
+        if self.wm.get_window(id).is_some() {
+            shell_chrome::raise_window(&mut self.wm, id, &mut self.sdi);
             return true;
         }
         let (width, height) = default_window_size(&self.active_theme);
@@ -1226,6 +1273,8 @@ impl OasisWasm {
         settings::load_icon_positions(&self.settings, &name, &mut self.dashboard);
         self.bottom_bar.total_pages = self.dashboard.page_count();
         self.bottom_bar.current_page = 0;
+        self.popup = None;
+        self.switcher.finish();
         self.start_menu = StartMenuState::new_with_theme(
             StartMenuState::default_items(&self.active_theme),
             &self.active_theme,
@@ -1347,8 +1396,10 @@ impl OasisWasm {
     /// What is on screen, as JSON, in virtual screen pixels: `mode`, the
     /// `icons` of the current dashboard page (empty when the skin shows
     /// none), the `page` number, the page `dots`, the open `windows`, bottom
-    /// to top, the `start_button`, the `start_items` of an open start menu
-    /// and the terminal's prompt and last lines. For automated tests
+    /// to top, the `start_button`, the `start_items` of an open start menu,
+    /// the taskbar's `tasks` buttons and its `more_button` ("+N"), the rows
+    /// of the open `popup` list (the window switcher's and right-click menus
+    /// included), the `toasts` and the terminal's prompt and last lines. For automated tests
     /// (`scripts/wasm-smoke.mjs`), which click where this says things are.
     pub fn ui_state(&self) -> String {
         let icons: Vec<_> = if self.dashboard_icons_visible() {
@@ -1357,7 +1408,8 @@ impl OasisWasm {
                 .enumerate()
                 .filter_map(|(i, app)| {
                     let rect = self.dashboard.icon_rect(i)?;
-                    Some(serde_json::json!({ "title": app.title, "rect": rect }))
+                    let title = oasis_core::i18n::translate_app_title(&app.title);
+                    Some(serde_json::json!({ "title": title, "rect": rect }))
                 })
                 .collect()
         } else {
@@ -1371,7 +1423,7 @@ impl OasisWasm {
             .map(|w| {
                 serde_json::json!({
                     "id": w.id.to_string(),
-                    "title": w.title,
+                    "title": oasis_core::i18n::translate_window_title(&w.title),
                     "active": active.is_some_and(|a| w.id == *a),
                     "content": w.content_rect(self.wm.theme()),
                     "close": w.close_btn_rect(self.wm.theme()),
@@ -1388,6 +1440,21 @@ impl OasisWasm {
             .filter_map(|i| shown(&format!("sm_item_label_{i}")))
             .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
             .collect();
+        let popup: Vec<_> = (0..self.shown_popup().map_or(0, |p| p.items().len()))
+            .filter_map(|i| shown(&format!("popup_row_{i}")))
+            .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
+            .collect();
+        let boxes = |prefix: &str| -> Vec<_> {
+            (0..16)
+                .filter_map(|i| shown(&format!("{prefix}{i}")))
+                .map(|o| (o.x, o.y, o.w, o.h))
+                .collect()
+        };
+        let dock: Vec<_> = ["prev", "play", "next", "progress_track", "vol_track"]
+            .iter()
+            .filter_map(|name| shown(&format!("bar_dock_{name}")))
+            .map(|o| (o.x, o.y, o.w, o.h))
+            .collect();
         let tail = self.output_lines.len().saturating_sub(5);
         serde_json::json!({
             "mode": format!("{:?}", self.mode),
@@ -1399,6 +1466,13 @@ impl OasisWasm {
             "windows": windows,
             "start_button": shown("start_btn_bg").map(|o| (o.x, o.y, o.w, o.h)),
             "start_items": start_items,
+            "query": self.start_menu.query(),
+            "tasks": boxes("taskbar_btn_"),
+            "toasts": boxes("toast_bg_"),
+            "dock": dock,
+            "terminal_close": shown("term_close").map(|o| (o.x, o.y, o.w, o.h)),
+            "more_button": shown("taskbar_more").map(|o| (o.x, o.y, o.w, o.h)),
+            "popup": popup,
             "prompt": self.shell.buffer(),
             "output": &self.output_lines[tail..],
         })

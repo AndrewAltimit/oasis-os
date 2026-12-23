@@ -383,7 +383,7 @@ shell prints command errors in red (SGR 31).
 | `df` | `df` | Show VFS filesystem usage. |
 | `whoami` | `whoami` | Print current user name. |
 | `hostname` | `hostname` | Print system hostname. |
-| `date` | `date [+<format>]` | Print the date and time (`date +%Y-%m-%d`). |
+| `date` | `date [-u] [+<format>]` | Print the local date and time, with `-u` in UTC (`date +%Y-%m-%d`). |
 | `sleep` | `sleep <seconds>` | Pause execution (simulated). |
 
 ## Platform services (`oasis-terminal/src/platform_commands.rs`)

@@ -2,6 +2,7 @@
 //! row layout [`draw_content_windowed`] draws and the inverse mappings
 //! click handlers use ([`windowed_line_at`], [`windowed_line_origin`]).
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 
@@ -279,12 +280,13 @@ pub fn draw_content_windowed(
     // Scroll indicator.
     let scroll_text = if content.lines.len() > max_lines {
         format!(
-            "[{}/{}]  Cancel=back",
+            "[{}/{}]  {}",
             first + 1,
             content.lines.len().saturating_sub(max_lines) + 1,
+            tr!("ui.hint_back"),
         )
     } else {
-        "Cancel=back".to_string()
+        tr!("ui.hint_back").to_string()
     };
     let scroll_y = cy + ch as i32 - 14;
     backend.draw_text_ellipsis(&scroll_text, cx + 4, scroll_y, 10, at.app.dim_text, text_w)?;

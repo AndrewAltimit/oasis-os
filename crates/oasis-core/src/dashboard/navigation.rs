@@ -15,6 +15,10 @@ impl DashboardState {
         if page_apps == 0 {
             return;
         }
+        if self.config.free_layout {
+            self.move_selection_free(button);
+            return;
+        }
 
         match button {
             Button::Right => {
@@ -38,6 +42,55 @@ impl DashboardState {
             },
             _ => {},
         }
+    }
+
+    /// D-pad in a free layout: icons stand in columns or wherever they were
+    /// dragged, so the selection moves to the nearest icon in that direction
+    /// on the screen. Past the bottom (or top) icon it goes on to the next
+    /// (or previous) page.
+    fn move_selection_free(&mut self, button: &Button) {
+        let origins = self.page_cell_origins();
+        self.selected = self.selected.min(origins.len().saturating_sub(1));
+        let Some(&(sx, sy)) = origins.get(self.selected) else {
+            return;
+        };
+        let nearest = origins
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(x, y))| {
+                let (dx, dy) = (i64::from(x - sx), i64::from(y - sy));
+                let (along, across) = match button {
+                    Button::Up => (-dy, dx.abs()),
+                    Button::Down => (dy, dx.abs()),
+                    Button::Left => (-dx, dy.abs()),
+                    Button::Right => (dx, dy.abs()),
+                    _ => return None,
+                };
+                // Within 45 degrees of the direction pressed, straight
+                // ahead before off to the side.
+                (along > 0 && across <= along).then_some((along + 2 * across, i))
+            })
+            .min();
+        match (nearest, button) {
+            (Some((_, i)), _) => self.selected = i,
+            (None, Button::Down) if self.page + 1 < self.page_count() => {
+                self.next_page();
+                self.selected = 0;
+            },
+            (None, Button::Up) if self.page > 0 => {
+                self.prev_page();
+                self.selected = self.current_page_apps().len().saturating_sub(1);
+            },
+            _ => {},
+        }
+    }
+
+    /// Put every icon back in its default place (free layouts). Returns
+    /// whether any had been moved.
+    pub fn arrange_icons(&mut self) -> bool {
+        let moved = !self.positions.is_empty();
+        self.positions.clear();
+        moved
     }
 
     /// Update the pointer-hover icon (`None` = pointer over no icon).

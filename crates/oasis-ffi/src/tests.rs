@@ -1062,7 +1062,7 @@ fn background_and_cron_jobs_run_on_tick() {
 fn send_command_returns_stderr() {
     let handle = create_instance();
     let out = run(handle, "echo a$(no_such_command)b");
-    assert!(out.contains("command substitution"), "{out:?}");
+    assert!(out.contains("unknown command: no_such_command"), "{out:?}");
     unsafe { oasis_destroy(handle) };
 }
 

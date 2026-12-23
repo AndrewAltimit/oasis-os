@@ -74,6 +74,9 @@ impl DirListing {
     }
 }
 
+/// The row of a folder without entries in [`list_directory_entries`].
+pub const EMPTY_DIRECTORY: &str = "(empty directory)";
+
 /// List a VFS directory: directories first, then files, each sorted by
 /// name, with a `..` row everywhere but `/`.
 pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
@@ -116,7 +119,7 @@ pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
             }
 
             if dirs.is_empty() && files.is_empty() {
-                out.push("(empty directory)".to_string(), None);
+                out.push(EMPTY_DIRECTORY.to_string(), None);
             }
         },
         Err(e) => {
@@ -329,7 +332,7 @@ pub fn view_generic_file(path: &str, data: &[u8]) -> Vec<String> {
     }
 
     lines.push(String::new());
-    lines.push("Cancel=back".to_string());
+    lines.push(oasis_i18n::tr!("ui.hint_back").to_string());
     lines
 }
 

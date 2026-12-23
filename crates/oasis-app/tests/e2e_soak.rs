@@ -384,6 +384,10 @@ const FUZZ_KEYS: &[Key] = &[
     Key::F(1),
     Key::F(2),
     Key::F(11),
+    Key::F(4),
+    Key::Char('`'),
+    Key::Char('t'),
+    Key::Char('w'),
     Key::Char('q'),
     Key::Char('e'),
     Key::Char('a'),
@@ -408,10 +412,15 @@ const FUZZ_BUTTONS: &[Button] = &[
 fn fuzz_gesture(h: &mut Harness, rng: &mut Rng) -> String {
     let (w, hh) = h.size();
     match rng.below(100) {
-        0..=24 => {
+        0..=19 => {
             let (x, y) = (rng.coord(w), rng.coord(hh));
             h.click(x, y);
             format!("click {x},{y}")
+        },
+        20..=24 => {
+            let (x, y) = (rng.coord(w), rng.coord(hh));
+            h.right_click(x, y);
+            format!("right click {x},{y}")
         },
         25..=34 => {
             let from = (rng.coord(w), rng.coord(hh));
@@ -478,7 +487,10 @@ fn fuzz_gesture(h: &mut Harness, rng: &mut Rng) -> String {
 fn recover_to_dashboard(h: &mut Harness, what: &str) {
     let mut stuck = 0;
     for _ in 0..80 {
-        if h.mode() == Mode::Dashboard && !h.state().ui.start_menu.open {
+        let ui = &h.state().ui;
+        // (The terminal in a skin with neither dashboard nor windows.)
+        let home = Mode::idle_for(&h.state().skin.features);
+        if h.mode() == home && !ui.start_menu.open && ui.popup.is_none() {
             return;
         }
         let before = (h.mode(), h.windows().len());
@@ -501,10 +513,11 @@ fn recover_to_dashboard(h: &mut Harness, what: &str) {
     }
     panic!(
         "{what}: Escape could not get back to the dashboard: mode {:?}, windows {:?}, \
-         start menu open {} {}",
+         start menu open {}, pop-up {:?} {}",
         h.mode(),
         h.windows(),
         h.state().ui.start_menu.open,
+        h.state().ui.popup,
         dump(h, what)
     );
 }
@@ -606,8 +619,10 @@ fn fuzz(skin: &str, seed: u64, gestures: u32) {
     h.render_now();
     assert!(
         h.distinct_colors() > 1,
-        "{what}: blank frame {}",
-        dump(&h, &what)
+        "{what}: blank frame {} {:?} {:?} {recent:#?}",
+        dump(&h, &what),
+        h.mode(),
+        h.windows()
     );
     recover_to_dashboard(&mut h, &what);
     h.settle();
@@ -647,6 +662,19 @@ fn random_input_fuzz_free_layout_dashboard_skin() {
 #[test]
 fn random_input_fuzz_psp_style_skin() {
     fuzz("vaporwave", 0x5EED_0003, 500);
+}
+
+/// Every skin has its own bars, layout and features: a short run on each.
+#[test]
+fn random_input_fuzz_every_skin() {
+    let runs: Vec<_> = builtin_names()
+        .iter()
+        .enumerate()
+        .map(|(i, skin)| std::thread::spawn(move || fuzz(skin, 0xC10C ^ (i as u64) << 16, 150)))
+        .collect();
+    for run in runs {
+        run.join().unwrap();
+    }
 }
 
 /// Known issue: with the browser window focused after fullscreen /

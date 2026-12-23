@@ -5,6 +5,22 @@ Guide app. The PSP path is summarised in
 [`psp-architecture.md`](psp-architecture.md); this document focuses on
 the desktop pipeline.
 
+## Using the TV Guide
+
+| Control | In the guide | Channel in full view |
+|---|---|---|
+| Confirm | Tune the channel; on the tuned one, full view | Back to the guide |
+| Up / Down | Channel | Previous / next channel |
+| Left / Right | Half an hour back / on | Volume |
+| Square, Home, `n`, "NOW" | Back to the present | |
+| Triangle, `m`, click on the volume label | Mute | Mute |
+| `+` / `-`, drag on the volume bar | Volume | Volume |
+| `r`, Select | Load the guide again after an error | |
+| Cancel | Stop; when stopped, close | Back to the guide |
+
+A click on a programme that is on tunes its channel; one on at another time
+only shows its details.
+
 ## Desktop: `StreamingBuffer` progressive playback
 
 TV Guide on desktop uses in-process progressive streaming via
