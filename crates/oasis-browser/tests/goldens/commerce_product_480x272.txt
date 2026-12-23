@@ -42,20 +42,28 @@ draw_text "(Piano", 374, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "(Piano", 375, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Black)", 320, 247, 22, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Black)", 321, 247, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-fill_rect 455, 114, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 113, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 363, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 458, 110, 110, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 458, 366, 110, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 112, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 364, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 111, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 365, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 115, 116, 248, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 454, 109, 118, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 571, 109, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 454, 367, 118, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 454, 109, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 454, 113, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 112, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 364, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 109, 112, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 367, 112, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 111, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 365, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 110, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 366, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 114, 118, 250, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 109, 112, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 456, 110, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 569, 110, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 570, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 571, 112, 1, 253, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 570, 365, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 456, 366, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 569, 366, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 457, 367, 112, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 455, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 454, 112, 1, 253, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 455, 365, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
 draw_text "$139.99", 471, 126, 28, Color { r: 177, g: 39, b: 4, a: 255 }
 draw_text "FREE ", 471, 168, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "Tuesday, ", 471, 189, 14, Color { r: 0, g: 118, b: 0, a: 255 }
@@ -63,4 +71,4 @@ draw_text "21", 471, 210, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "In ", 471, 239, 8, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Ships ", 471, 259, 8, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "sold ", 471, 271, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-# totals fill_rect=22 draw_text=42 other=0
+# totals fill_rect=30 draw_text=42 other=0

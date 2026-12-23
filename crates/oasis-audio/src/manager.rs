@@ -41,6 +41,8 @@ pub enum MediaAction {
     Stop,
     /// Set the output volume (0-100).
     SetVolume(u8),
+    /// Continue the loaded track from this position (ms).
+    Seek(u64),
 }
 
 /// Playlist + playback-state model for the host's music controller.
@@ -48,7 +50,8 @@ pub enum MediaAction {
 pub struct AudioManager {
     /// Current playback state.
     state: PlaybackState,
-    /// The playlist (every file played via `play_file`, in first-play order).
+    /// The playlist: what `queue` set, plus every other file played via
+    /// `play_file`, in first-play order.
     pub playlist: Playlist,
     /// Paused on a cued entry ([`MediaAction::Cue`]): nothing is loaded,
     /// so resuming must start the current entry rather than resume the
@@ -141,6 +144,16 @@ impl AudioManager {
                 self.playlist.set_shuffle(!self.playlist.shuffle());
                 MediaAction::None
             },
+            MediaRequest::Queue(paths) => {
+                self.playlist
+                    .replace(paths.iter().map(|p| TrackInfo::from_path(p)));
+                MediaAction::None
+            },
+            // Nothing is loaded while stopped or cued.
+            MediaRequest::Seek(_) if self.state == PlaybackState::Stopped || self.cued => {
+                MediaAction::None
+            },
+            MediaRequest::Seek(ms) => MediaAction::Seek(*ms),
         }
     }
 

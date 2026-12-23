@@ -1,8 +1,11 @@
 //! Background geometry helpers shared by the recorder (`record/`)
 //! and the mask rasterizer (`display_list/mask.rs`): background-image
-//! tiling and gradient-stop sampling.
+//! tiling, the geometry of gradients and gradient-stop sampling.
 
-use crate::css::values::{BackgroundPosition, BackgroundRepeat, BackgroundSize};
+use crate::css::values::{
+    BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, GradientDirection,
+    GradientStop, RadialGradient, RadialSize,
+};
 use oasis_types::backend::Color;
 
 fn apply_opacity(color: Color, opacity: f32) -> Color {
@@ -225,6 +228,25 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     )
 }
 
+/// `top` painted over `under`.
+pub(crate) fn over(top: Color, under: Color) -> Color {
+    let (a, b) = (f32::from(top.a) / 255.0, f32::from(under.a) / 255.0);
+    let alpha = a + b * (1.0 - a);
+    if a >= 1.0 || alpha <= 0.0 {
+        return top;
+    }
+    let mix = |t: u8, u: u8| {
+        let sum = f32::from(t) * a + f32::from(u) * b * (1.0 - a);
+        (sum / alpha).round() as u8
+    };
+    Color::rgba(
+        mix(top.r, under.r),
+        mix(top.g, under.g),
+        mix(top.b, under.b),
+        (alpha * 255.0).round() as u8,
+    )
+}
+
 /// The colours to blend between `a` and `b`. (`transparent` is the other
 /// colour fading out, not black.)
 pub(crate) fn blend_ends(a: Color, b: Color) -> (Color, Color) {
@@ -246,11 +268,7 @@ pub(crate) fn resolve_stops(
     let resolve = |stop: &crate::css::values::GradientStop| {
         let position = stop.position + stop.px / length.max(1.0);
         last = last.max(position.clamp(-1e6, 1e6));
-        crate::css::values::GradientStop {
-            color: stop.color,
-            position: last,
-            px: 0.0,
-        }
+        crate::css::values::GradientStop::new(stop.color, last)
     };
     stops.iter().map(resolve).collect()
 }
@@ -285,6 +303,246 @@ pub(crate) fn sample_gradient(
         }
     }
     apply_opacity(stops[last].color, opacity)
+}
+
+/// The angle of a linear gradient over a box of `w` x `h`, in degrees
+/// clockwise from `to top`.
+pub(crate) fn linear_angle(direction: GradientDirection, w: f32, h: f32) -> f32 {
+    match direction {
+        GradientDirection::ToTop => 0.0,
+        GradientDirection::ToRight => 90.0,
+        GradientDirection::ToBottom => 180.0,
+        GradientDirection::ToLeft => 270.0,
+        // Across the diagonal through the two other corners.
+        GradientDirection::ToCorner { right, bottom } => {
+            let sign = |positive: bool| if positive { 1.0 } else { -1.0 };
+            (h * sign(right)).atan2(-w * sign(bottom)).to_degrees()
+        },
+        GradientDirection::Angle(degrees) => degrees,
+    }
+    .rem_euclid(360.0)
+}
+
+/// Where the colours of a gradient are.
+#[derive(Debug, Clone, Copy)]
+enum Line {
+    /// Along `(dx, dy)`, a fraction per px, from the middle of the box.
+    Linear {
+        middle: (f32, f32),
+        dx: f32,
+        dy: f32,
+    },
+    /// Out from a point.
+    Radial {
+        center: (f32, f32),
+        radii: (f32, f32),
+    },
+    /// Around a point, from an angle in degrees.
+    Conic { center: (f32, f32), from: f32 },
+}
+
+/// A gradient over a box: the colour at each point of it.
+#[derive(Debug)]
+pub(crate) struct Sampler {
+    line: Line,
+    /// With all positions as fractions.
+    pub stops: Vec<GradientStop>,
+    /// First position and length of what repeats; no length when that is
+    /// too short to see.
+    repeat: Option<(f32, f32)>,
+}
+
+impl Sampler {
+    /// `None` when `image` is not a gradient.
+    pub(crate) fn new(image: &BackgroundImage, w: f32, h: f32) -> Option<Self> {
+        let (line, stops, length, repeating) = match image {
+            BackgroundImage::None | BackgroundImage::Url(_) => return None,
+            BackgroundImage::Gradient(g) => {
+                let (sin, cos) = linear_angle(g.direction, w, h).to_radians().sin_cos();
+                let length = ((w * sin).abs() + (h * cos).abs()).max(1.0);
+                let line = Line::Linear {
+                    middle: (w / 2.0, h / 2.0),
+                    dx: sin / length,
+                    dy: -cos / length,
+                };
+                (line, &g.stops, length, g.repeating)
+            },
+            BackgroundImage::RadialGradient(g) => {
+                let center = (g.center.0.resolve(w), g.center.1.resolve(h));
+                let radii = radii(g, center, w, h);
+                (
+                    Line::Radial { center, radii },
+                    &g.stops,
+                    radii.0,
+                    g.repeating,
+                )
+            },
+            BackgroundImage::ConicGradient(g) => {
+                let center = (g.center.0.resolve(w), g.center.1.resolve(h));
+                let line = Line::Conic {
+                    center,
+                    from: g.from,
+                };
+                // (In px around the middle of the box, to tell what is too
+                // short to see.)
+                (line, &g.stops, w.min(h) * 1.5, g.repeating)
+            },
+        };
+        let stops = resolve_stops(stops, length);
+        let (first, last) = (stops.first()?.position, stops.last()?.position);
+        let repeat = repeating.then(|| {
+            let period = last - first;
+            // (`max` for a period that is not a number.)
+            let visible = (period * length).max(0.0) >= 1.0;
+            (first, if visible { period } else { 0.0 })
+        });
+        Some(Self {
+            line,
+            stops,
+            repeat,
+        })
+    }
+
+    /// How far along the gradient `(x, y)` is, in the coordinates of the
+    /// box.
+    pub(crate) fn position(&self, x: f32, y: f32) -> f32 {
+        match self.line {
+            Line::Linear { middle, dx, dy } => (x - middle.0) * dx + (y - middle.1) * dy + 0.5,
+            Line::Radial { center, radii } => {
+                ((x - center.0) / radii.0).hypot((y - center.1) / radii.1)
+            },
+            Line::Conic { center, from } => {
+                let angle = (x - center.0).atan2(center.1 - y).to_degrees();
+                (angle - from).rem_euclid(360.0) / 360.0
+            },
+        }
+    }
+
+    /// The colour at a position.
+    pub(crate) fn color(&self, position: f32) -> Color {
+        let position = match self.repeat {
+            None => position,
+            // Too fine to see: the colours blur into one.
+            Some((first, 0.0)) => return self.mean(first),
+            Some((first, period)) => first + (position - first).rem_euclid(period),
+        };
+        sample_gradient(&self.stops, position, 1.0)
+    }
+
+    pub(crate) fn at(&self, x: f32, y: f32) -> Color {
+        self.color(self.position(x, y))
+    }
+
+    fn mean(&self, first: f32) -> Color {
+        let last = self.stops.last().map_or(first, |s| s.position);
+        sample_gradient(&self.stops, (first + last) / 2.0, 1.0)
+    }
+
+    /// Whether two colours meet without a blend, where the line is
+    /// `length` px long.
+    pub(crate) fn has_hard_edge(&self, length: f32) -> bool {
+        let steps = |s: &[GradientStop]| {
+            (s[1].position - s[0].position) * length < 2.0 && s[0].color != s[1].color
+        };
+        let wraps = match (self.stops.first(), self.stops.last()) {
+            (Some(first), Some(last)) => first.color != last.color,
+            _ => false,
+        };
+        let closes = self.repeat.is_some() || matches!(self.line, Line::Conic { .. });
+        (closes && wraps) || self.stops.windows(2).any(steps)
+    }
+
+    /// Where the row at `y` crosses from one stop to another, and where it
+    /// should be cut besides, for a blend between the cuts to look right.
+    /// `most` is about how many.
+    pub(crate) fn cuts(&self, y: f32, w: f32, most: usize, out: &mut Vec<f32>) {
+        match self.line {
+            Line::Linear { .. } => {},
+            Line::Radial { center, radii } => {
+                let samples = (w / 8.0).clamp(2.0, 12.0).floor();
+                let reach = center.0.abs().max((w - center.0).abs());
+                out.extend((0..=samples as u32).flat_map(|i| {
+                    let dx = reach * i as f32 / samples;
+                    [center.0 - dx, center.0 + dx]
+                }));
+                let ny = (y - center.1) / radii.1;
+                let far = (reach / radii.0).hypot(ny);
+                self.for_each_stop(ny.abs(), far, most / 2, |position| {
+                    let dx = radii.0 * (position * position - ny * ny).max(0.0).sqrt();
+                    out.extend([center.0 - dx, center.0 + dx]);
+                });
+            },
+            Line::Conic { center, from } => {
+                // Rays from the centre, one of which is straight at the
+                // row.
+                let dy = y - center.1;
+                let mut ray = |degrees: f32| {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    if -cos * dy > 1e-6 {
+                        out.push(center.0 - dy * sin / cos);
+                    }
+                };
+                (0..48).for_each(|i| ray(i as f32 * 7.5));
+                ray(from);
+                self.for_each_stop(0.0, 1.0, most, |position| ray(from + position * 360.0));
+                out.push(center.0);
+            },
+        }
+    }
+
+    /// The positions of the stops from `lo` to `hi`, with those of the
+    /// repeats, up to `most`.
+    fn for_each_stop(&self, lo: f32, hi: f32, most: usize, mut f: impl FnMut(f32)) {
+        let (first, period) = match self.repeat {
+            Some((_, 0.0)) => return,
+            Some(repeat) => repeat,
+            None => (0.0, 0.0),
+        };
+        let mut shift = match self.repeat {
+            Some(_) => ((lo - first) / period).floor() * period,
+            None => 0.0,
+        };
+        let mut left = most;
+        while left > 0 {
+            for stop in &self.stops {
+                let position = stop.position + shift;
+                if position > lo && position < hi && left > 0 {
+                    left -= 1;
+                    f(position);
+                }
+            }
+            shift += period;
+            // (Not so either for a shift that is not a number.)
+            let starts_inside = first + shift < hi;
+            if period == 0.0 || !starts_inside {
+                return;
+            }
+        }
+    }
+}
+
+/// The horizontal and vertical radius of a radial gradient around
+/// `center` (CSS Images 3, section 3.2).
+fn radii(g: &RadialGradient, (cx, cy): (f32, f32), w: f32, h: f32) -> (f32, f32) {
+    let (left, right) = (cx.abs(), (w - cx).abs());
+    let (top, bottom) = (cy.abs(), (h - cy).abs());
+    let near = (left.min(right), top.min(bottom));
+    let far = (left.max(right), top.max(bottom));
+    let sqrt2 = std::f32::consts::SQRT_2;
+    let (rx, ry) = match (g.size, g.shape_circle) {
+        (RadialSize::ClosestSide, true) => (near.0.min(near.1), near.0.min(near.1)),
+        (RadialSize::ClosestSide, false) => near,
+        (RadialSize::FarthestSide, true) => (far.0.max(far.1), far.0.max(far.1)),
+        (RadialSize::FarthestSide, false) => far,
+        (RadialSize::ClosestCorner, true) => (near.0.hypot(near.1), near.0.hypot(near.1)),
+        // As wide for its height as the one that reaches the sides.
+        (RadialSize::ClosestCorner, false) => (near.0 * sqrt2, near.1 * sqrt2),
+        (RadialSize::FarthestCorner, true) => (far.0.hypot(far.1), far.0.hypot(far.1)),
+        (RadialSize::FarthestCorner, false) => (far.0 * sqrt2, far.1 * sqrt2),
+        (RadialSize::Explicit(x, y), _) => (x.resolve(w), y.resolve(h)),
+    };
+    // (Without a size, everything is past the last colour.)
+    (rx.max(0.01), ry.max(0.01))
 }
 
 #[cfg(test)]

@@ -23,15 +23,16 @@ pub(super) fn parse_point_list(s: &str) -> Vec<(f32, f32)> {
 }
 
 /// Parse SVG path `d` attribute into commands, then flatten curves
-/// into a polygon point list suitable for `fill_polygon`.
-pub(super) fn flatten_path_data(d: &str) -> Vec<(f32, f32)> {
+/// into a polygon point list suitable for `fill_polygon`. With it come
+/// the indices of the points each subpath starts at.
+pub(super) fn flatten_path_data(d: &str) -> (Vec<(f32, f32)>, Vec<usize>) {
     let cmds = parse_path_commands(d);
     flatten_commands(&cmds)
 }
 
 /// Tokenize and parse SVG path `d` data into [`PathCmd`] list.
 ///
-/// Supports: M/m L/l H/h V/v C/c S/s Q/q T/t Z/z.
+/// Supports: M/m L/l H/h V/v C/c S/s Q/q T/t A/a Z/z.
 pub(super) fn parse_path_commands(d: &str) -> Vec<PathCmd> {
     let mut cmds = Vec::new();
     let nums = tokenize_path(d);
@@ -39,6 +40,8 @@ pub(super) fn parse_path_commands(d: &str) -> Vec<PathCmd> {
     let mut last_cmd = b'M';
     let mut cx = 0.0f32;
     let mut cy = 0.0f32;
+    // Where the subpath began, and `z` goes back to.
+    let mut start = (0.0f32, 0.0f32);
 
     while i < nums.len() {
         if let PathToken::Cmd(c) = nums[i] {
@@ -56,6 +59,7 @@ pub(super) fn parse_path_commands(d: &str) -> Vec<PathCmd> {
                 cmds.push(PathCmd::MoveTo(ax, ay));
                 cx = ax;
                 cy = ay;
+                start = (ax, ay);
                 // Subsequent coordinates after M are implicit LineTo.
                 last_cmd = if relative { b'l' } else { b'L' };
             },
@@ -127,8 +131,19 @@ pub(super) fn parse_path_commands(d: &str) -> Vec<PathCmd> {
                 cx = ax;
                 cy = ay;
             },
+            b'A' => {
+                let radii = (take_num(&nums, &mut i), take_num(&nums, &mut i));
+                let turn = take_num(&nums, &mut i);
+                let large = take_num(&nums, &mut i) != 0.0;
+                let sweep = take_num(&nums, &mut i) != 0.0;
+                let (x, y) = (take_num(&nums, &mut i), take_num(&nums, &mut i));
+                let to = if relative { (cx + x, cy + y) } else { (x, y) };
+                arc_to_cubics((cx, cy), radii, turn, large, sweep, to, &mut cmds);
+                (cx, cy) = to;
+            },
             b'Z' => {
                 cmds.push(PathCmd::Close);
+                (cx, cy) = start;
                 // Reset last_cmd so stray numbers after Z don't
                 // re-trigger the Z handler in an infinite loop.
                 last_cmd = b'M';
@@ -139,6 +154,67 @@ pub(super) fn parse_path_commands(d: &str) -> Vec<PathCmd> {
         }
     }
     cmds
+}
+
+/// An elliptical arc as cubic curves, a quarter turn at most each (SVG 2,
+/// appendix B.2.4).
+fn arc_to_cubics(
+    from: (f32, f32),
+    radii: (f32, f32),
+    turn: f32,
+    large: bool,
+    sweep: bool,
+    to: (f32, f32),
+    out: &mut Vec<PathCmd>,
+) {
+    let (mut rx, mut ry) = (radii.0.abs(), radii.1.abs());
+    if rx == 0.0 || ry == 0.0 || from == to {
+        out.push(PathCmd::LineTo(to.0, to.1));
+        return;
+    }
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let (dx, dy) = ((from.0 - to.0) / 2.0, (from.1 - to.1) / 2.0);
+    // Half the chord, and then the centre, along the axes of the ellipse.
+    let (x, y) = (cos * dx + sin * dy, cos * dy - sin * dx);
+    let short = (x / rx).hypot(y / ry);
+    if short > 1.0 {
+        (rx, ry) = (rx * short, ry * short);
+    }
+    let on_unit = (x / rx).powi(2) + (y / ry).powi(2);
+    let away = ((1.0 - on_unit) / on_unit).max(0.0).sqrt();
+    let away = if large == sweep { -away } else { away };
+    let (ux, uy) = (away * y / ry, -away * x / rx);
+    let begin = (y / ry - uy).atan2(x / rx - ux);
+    let end = (-y / ry - uy).atan2(-x / rx - ux);
+    let full = std::f32::consts::TAU;
+    let sweep_by = if sweep {
+        (end - begin).rem_euclid(full)
+    } else {
+        -(begin - end).rem_euclid(full)
+    };
+    let middle = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    let place = |u: f32, v: f32| {
+        let (u, v) = ((u + ux) * rx, (v + uy) * ry);
+        (cos * u - sin * v + middle.0, sin * u + cos * v + middle.1)
+    };
+    let steps = (sweep_by.abs() / std::f32::consts::FRAC_PI_2)
+        .ceil()
+        .clamp(1.0, 4.0);
+    let step = sweep_by / steps;
+    let reach = 4.0 / 3.0 * (step / 4.0).tan();
+    for i in 0..steps as u32 {
+        let (s0, c0) = (begin + step * i as f32).sin_cos();
+        let (s1, c1) = (begin + step * (i + 1) as f32).sin_cos();
+        let a = place(c0 - reach * s0, s0 + reach * c0);
+        let b = place(c1 + reach * s1, s1 - reach * c1);
+        // (The last one ends exactly where it should.)
+        let p = if i + 1 == steps as u32 {
+            to
+        } else {
+            place(c1, s1)
+        };
+        out.push(PathCmd::CubicTo(a.0, a.1, b.0, b.1, p.0, p.1));
+    }
 }
 
 /// Token from SVG path data: either a command letter or a number.
@@ -153,6 +229,8 @@ pub(super) fn tokenize_path(d: &str) -> Vec<PathToken> {
     let mut tokens = Vec::new();
     let bytes = d.as_bytes();
     let mut i = 0;
+    // How many numbers there were since the `a` of an arc.
+    let mut in_arc: Option<u32> = None;
     while i < bytes.len() {
         let c = bytes[i];
         if c.is_ascii_whitespace() || c == b',' {
@@ -161,15 +239,29 @@ pub(super) fn tokenize_path(d: &str) -> Vec<PathToken> {
         }
         if c.is_ascii_alphabetic() {
             tokens.push(PathToken::Cmd(c));
+            in_arc = c.eq_ignore_ascii_case(&b'a').then_some(0);
             i += 1;
             continue;
+        }
+        // The two flags of an arc are a digit each, whatever follows.
+        if let Some(n) = &mut in_arc {
+            let is_flag = matches!(*n % 7, 3 | 4) && matches!(c, b'0' | b'1');
+            *n += 1;
+            if is_flag {
+                tokens.push(PathToken::Num(f32::from(c - b'0')));
+                i += 1;
+                continue;
+            }
         }
         // Parse number (including sign, decimal point, exponent).
         let start = i;
         if c == b'-' || c == b'+' {
             i += 1;
         }
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+        // (A second point starts another number.)
+        let mut has_point = false;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || (bytes[i] == b'.' && !has_point)) {
+            has_point |= bytes[i] == b'.';
             i += 1;
         }
         // Exponent
@@ -211,9 +303,11 @@ pub(super) fn take_num(tokens: &[PathToken], i: &mut usize) -> f32 {
 /// Flatten path commands into a list of polygon points.
 ///
 /// Bezier curves are approximated with line segments (adaptive
-/// subdivision based on curve length).
-pub(super) fn flatten_commands(cmds: &[PathCmd]) -> Vec<(f32, f32)> {
+/// subdivision based on curve length). With them come the indices of the
+/// points each subpath starts at.
+pub(super) fn flatten_commands(cmds: &[PathCmd]) -> (Vec<(f32, f32)>, Vec<usize>) {
     let mut points: Vec<(f32, f32)> = Vec::new();
+    let mut subpaths = Vec::new();
     let mut cx = 0.0f32;
     let mut cy = 0.0f32;
     let mut start_x = 0.0f32;
@@ -230,6 +324,7 @@ pub(super) fn flatten_commands(cmds: &[PathCmd]) -> Vec<(f32, f32)> {
                 cy = y;
                 start_x = x;
                 start_y = y;
+                subpaths.push(points.len());
                 points.push((x, y));
                 last_was_cubic = false;
                 last_was_quad = false;
@@ -310,7 +405,7 @@ pub(super) fn flatten_commands(cmds: &[PathCmd]) -> Vec<(f32, f32)> {
             },
         }
     }
-    points
+    (points, subpaths)
 }
 
 /// Flatten a cubic bezier curve into line segments.

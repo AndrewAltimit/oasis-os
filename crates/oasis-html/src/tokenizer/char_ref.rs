@@ -20,16 +20,16 @@ use super::types::{State, Token};
 /// references do, as the longest such prefix (`&copy2024` is `©2024`,
 /// `&notin` without `;` is `¬in`); `&mdash` stays literal.
 ///
-/// An unknown name *with* a `;` stays literal instead of matching a legacy
-/// prefix: the table covers only part of HTML5's names, so `&centerdot;`
-/// or `&parallel;` (real names it lacks) would otherwise come out as
-/// `¢erdot;` / `¶llel;`.
+/// An unknown name *with* a `;` matches such a prefix too (`&notit;` is
+/// `¬it;`).
 pub(crate) fn match_named_ref(name: &str) -> Option<(&'static str, usize)> {
     use crate::entities::{is_legacy_entity, lookup_entity};
-    if let Some(base) = name.strip_suffix(';') {
-        return lookup_entity(base).map(|replacement| (replacement, name.len()));
+    let base = name.strip_suffix(';').unwrap_or(name);
+    if base.len() < name.len()
+        && let Some(replacement) = lookup_entity(base)
+    {
+        return Some((replacement, name.len()));
     }
-    let base = name;
     // The longest legacy name is six characters.
     (1..=base.len().min(6)).rev().find_map(|n| {
         let prefix = base.get(..n)?;

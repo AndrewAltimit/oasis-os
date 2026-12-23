@@ -601,7 +601,7 @@ mod tests {
 
         let mut vfs = MemoryVfs::new();
         super::populate_demo_vfs(&mut vfs);
-        let mut app = BrowsingApp::music_player_at(
+        let app = BrowsingApp::music_player_at(
             "/apps/Music Player",
             "/home/user/music/ambient_dawn.mp3",
             &vfs,
@@ -609,7 +609,7 @@ mod tests {
         let req = app
             .content
             .requests
-            .pop()
+            .first()
             .expect("music player should emit play_file IPC");
         assert_eq!(req.path, MEDIA_REQUEST_PATH);
         assert_eq!(req.data, "play_file /home/user/music/ambient_dawn.mp3");

@@ -933,7 +933,7 @@ impl OasisWasm {
         let (width, height) = default_window_size(&self.active_theme);
         let wc = WindowConfig {
             id: id.to_string(),
-            title: title.to_string(),
+            title: oasis_core::i18n::translate_app_title(title).to_string(),
             x: None,
             y: None,
             width,
@@ -1344,7 +1344,8 @@ impl OasisWasm {
                 .enumerate()
                 .filter_map(|(i, app)| {
                     let rect = self.dashboard.icon_rect(i)?;
-                    Some(serde_json::json!({ "title": app.title, "rect": rect }))
+                    let title = oasis_core::i18n::translate_app_title(&app.title);
+                    Some(serde_json::json!({ "title": title, "rect": rect }))
                 })
                 .collect()
         } else {

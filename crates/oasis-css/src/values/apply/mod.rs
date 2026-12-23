@@ -22,11 +22,11 @@ use super::resolve::{
 };
 use super::types::{
     AlignContent, AlignItems, AlignSelf, Animation, AnimationDirection, AnimationFillMode,
-    AnimationPlayState, Appearance, BackfaceVisibility, BackgroundBox, BackgroundImage,
-    BackgroundRepeat, BackgroundSize, BorderCollapse, BorderRadius, BorderStyle, BoxSizing, Clear,
-    ColorScheme, ContainerType, ContentVisibility, Cursor, Display, FieldSizing, FlexDirection,
-    FlexWrap, Float, FontKerning, FontStretch, FontStyle, FontVariant, Hyphens, ImageRendering,
-    Isolation, JustifyContent, JustifySelf, ListStylePosition, ListStyleType, ObjectFit, Overflow,
+    AnimationPlayState, Appearance, BackfaceVisibility, BackgroundBox, BackgroundRepeat,
+    BackgroundSize, BorderCollapse, BorderRadius, BorderStyle, BoxSizing, Clear, ColorScheme,
+    ContainerType, ContentVisibility, Cursor, Display, FieldSizing, FlexDirection, FlexWrap, Float,
+    FontKerning, FontStretch, FontStyle, FontVariant, Hyphens, ImageRendering, Isolation,
+    JustifyContent, JustifySelf, ListStylePosition, ListStyleType, ObjectFit, Overflow,
     OverflowWrap, PointerEvents, Position, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
     TextAlign, TextAlignLast, TextDecorationLine, TextDecorationStyle, TextDirection, TextJustify,
     TextOverflow, TextRendering, TextShadow, TextTransform, TextUnderlinePosition, TextWrap,
@@ -45,11 +45,12 @@ mod tests;
 
 use container::{parse_container_name_list, parse_container_shorthand, will_change_promotes};
 use parsers::{
-    parse_animation_direction, parse_animation_fill_mode, parse_animation_play_state,
-    parse_background_box, parse_blend_mode, parse_clip_path, parse_filter, parse_font_family_value,
-    parse_grid_template_areas, parse_iteration_count, parse_justify_self, parse_overscroll,
-    parse_perspective_origin, parse_time, parse_timing_function, parse_transform,
-    parse_transform_origin, string_or_keyword,
+    MAX_BOX_SHADOWS, background_image, background_list, background_repeat, background_size,
+    box_shadow, corner_radius, parse_animation_direction, parse_animation_fill_mode,
+    parse_animation_play_state, parse_background_box, parse_blend_mode, parse_clip_path,
+    parse_filter, parse_font_family_value, parse_grid_template_areas, parse_iteration_count,
+    parse_justify_self, parse_overscroll, parse_perspective_origin, parse_time,
+    parse_timing_function, parse_transform, parse_transform_origin, string_or_keyword,
 };
 
 impl ComputedStyle {
@@ -920,20 +921,20 @@ impl ComputedStyle {
 
             // -- Visual effects -----------------------------------------
             "border-radius" => {
-                let r = resolve_length(value, parent_font_size);
+                let r = corner_radius(value, parent_font_size);
                 self.border_radius = BorderRadius::uniform(r);
             },
             "border-top-left-radius" => {
-                self.border_radius.top_left = resolve_length(value, parent_font_size);
+                self.border_radius.top_left = corner_radius(value, parent_font_size);
             },
             "border-top-right-radius" => {
-                self.border_radius.top_right = resolve_length(value, parent_font_size);
+                self.border_radius.top_right = corner_radius(value, parent_font_size);
             },
             "border-bottom-right-radius" => {
-                self.border_radius.bottom_right = resolve_length(value, parent_font_size);
+                self.border_radius.bottom_right = corner_radius(value, parent_font_size);
             },
             "border-bottom-left-radius" => {
-                self.border_radius.bottom_left = resolve_length(value, parent_font_size);
+                self.border_radius.bottom_left = corner_radius(value, parent_font_size);
             },
             "opacity" => {
                 if let CssValue::Number(n) = value {
@@ -941,13 +942,19 @@ impl ComputedStyle {
                 }
             },
             "box-shadow" => {
-                if let Some(kw) = as_keyword(value)
-                    && kw == "none"
-                {
+                if as_keyword(value) == Some("none") {
                     self.box_shadow = Vec::new();
+                    return;
                 }
-                // Complex box-shadow values are parsed from the raw
-                // declaration list in the cascade.
+                let one = |v: &CssValue| {
+                    box_shadow(v, parent_font_size, self.color, self.is_dark_scheme())
+                };
+                if let Some((first, more)) = background_list(value, one) {
+                    self.box_shadow = std::iter::once(first)
+                        .chain(more)
+                        .take(MAX_BOX_SHADOWS)
+                        .collect();
+                }
             },
             "text-shadow" => {
                 if let Some(kw) = as_keyword(value) {
@@ -1016,101 +1023,57 @@ impl ComputedStyle {
                 }
             },
 
-            // -- Background image ---------------------------------------
+            // -- Background layers --------------------------------------
             //
-            // CSS `background-image` accepts a comma-separated list of
-            // layers; the engine only supports single-layer semantics,
-            // so a `CssValue::Multiple` is reduced to its first item.
-            // Without this arm, `background-image: url(a), url(b)`
-            // would fall through every branch and leave the property
-            // unchanged — effectively dropping the whole declaration.
+            // Each is a list with a value for every layer, the topmost
+            // one first. The first is kept in the style itself, the
+            // others in `more_backgrounds`.
             "background-image" => {
-                // `background-image` is a comma-separated layer stack; the
-                // first value is the TOPMOST layer and the last is the
-                // bottom. The engine only stores one layer today, so we
-                // have to pick one. Naively taking the first value breaks
-                // the widespread "transparent-gradient-over-URL" fallback
-                // pattern (Wikipedia's `.sprite{background-image:
-                // linear-gradient(transparent,transparent),url(...svg)}`)
-                // where the gradient is a no-op overlay and the URL is
-                // the actual sprite. Walk the layers and prefer a `url(...)`
-                // whenever one exists; otherwise fall back to the first
-                // non-`none` layer.
-                let chosen: Option<&CssValue> = match value {
-                    CssValue::Multiple(vs) => vs
-                        .iter()
-                        .find(|v| matches!(v, CssValue::Url(_)))
-                        .or_else(|| {
-                            vs.iter().find(|v| {
-                                matches!(v, CssValue::Gradient(_) | CssValue::RadialGradient(_))
-                            })
-                        })
-                        .or_else(|| vs.first()),
-                    _ => Some(value),
+                let image = |v: &CssValue| {
+                    let mut image = background_image(v)?;
+                    image.compute_lengths(parent_font_size);
+                    Some(image)
                 };
-                let Some(first) = chosen else { return };
-                if let Some(kw) = as_keyword(first) {
-                    if kw == "none" {
-                        self.background_image = BackgroundImage::None;
-                    }
-                } else if let CssValue::Url(ref url) = *first {
-                    self.background_image = BackgroundImage::Url(url.clone());
-                } else if let CssValue::Gradient(ref grad) = *first {
-                    self.background_image = BackgroundImage::Gradient(grad.clone());
-                } else if let CssValue::RadialGradient(ref grad) = *first {
-                    self.background_image = BackgroundImage::RadialGradient(grad.clone());
+                if let Some((first, more)) = background_list(value, image) {
+                    self.background_image = first;
+                    self.set_more_backgrounds(|m| &mut m.images, more);
                 }
             },
-
-            // -- Background size/position/repeat ---------------------------
             "background-size" => {
-                if let Some(kw) = as_keyword(value) {
-                    self.background_size = match kw {
-                        "cover" => BackgroundSize::Cover,
-                        "contain" => BackgroundSize::Contain,
-                        "auto" => BackgroundSize::Auto,
-                        _ => return,
-                    };
-                } else if let CssValue::Multiple(vs) = value {
-                    // Two-value form: width height
-                    let Some(first) = vs.first() else { return };
-                    let w = Self::resolve_bg_size_component(first, parent_font_size);
-                    let h = vs
-                        .get(1)
-                        .map(|v| Self::resolve_bg_size_component(v, parent_font_size))
-                        .unwrap_or(None);
-                    self.background_size = BackgroundSize::Explicit(w, h);
-                } else {
-                    let w = Self::resolve_bg_size_component(value, parent_font_size);
-                    self.background_size = BackgroundSize::Explicit(w, None);
+                let size = |v: &CssValue| background_size(v, parent_font_size);
+                if let Some((first, more)) = background_list(value, size) {
+                    self.background_size = first;
+                    self.set_more_backgrounds(|m| &mut m.sizes, more);
                 }
             },
             "background-position" => {
-                self.background_position = Self::resolve_bg_position(value, parent_font_size);
+                let position = |v: &CssValue| Some(Self::resolve_bg_position(v, parent_font_size));
+                if let Some((first, more)) = background_list(value, position) {
+                    self.background_position = first;
+                    self.set_more_backgrounds(|m| &mut m.positions, more);
+                }
             },
             "background-repeat" => {
-                let axis = |v: &CssValue| match as_keyword(v)? {
-                    // (`round` and `space` repeat as they are.)
-                    "repeat" | "round" | "space" => Some((true, true)),
-                    "no-repeat" => Some((false, false)),
-                    "repeat-x" => Some((true, false)),
-                    "repeat-y" => Some((false, true)),
-                    _ => None,
+                if let Some((first, more)) = background_list(value, background_repeat) {
+                    self.background_repeat = first;
+                    self.set_more_backgrounds(|m| &mut m.repeats, more);
+                }
+            },
+            "background-clip" | "-webkit-background-clip" => {
+                let clip = |v: &CssValue| parse_background_box(as_keyword(v)?);
+                if let Some((first, more)) = background_list(value, clip) {
+                    self.background_clip = first;
+                    self.set_more_backgrounds(|m| &mut m.clips, more);
+                }
+            },
+            "background-origin" => {
+                let origin = |v: &CssValue| {
+                    parse_background_box(as_keyword(v)?).filter(|b| *b != BackgroundBox::Text)
                 };
-                let both = match value {
-                    CssValue::Multiple(vs) => match &vs[..] {
-                        [x, y] => axis(x).zip(axis(y)).map(|(x, y)| (x.0, y.1)),
-                        _ => None,
-                    },
-                    one => axis(one),
-                };
-                self.background_repeat = match both {
-                    Some((true, true)) => BackgroundRepeat::Repeat,
-                    Some((true, false)) => BackgroundRepeat::RepeatX,
-                    Some((false, true)) => BackgroundRepeat::RepeatY,
-                    Some((false, false)) => BackgroundRepeat::NoRepeat,
-                    None => return,
-                };
+                if let Some((first, more)) = background_list(value, origin) {
+                    self.background_origin = first;
+                    self.set_more_backgrounds(|m| &mut m.origins, more);
+                }
             },
 
             // -- Text overflow ------------------------------------------
@@ -1327,6 +1290,13 @@ impl ComputedStyle {
             "-webkit-box-orient" => {},
 
             // -- Accent color ---------------------------------------------
+            "-webkit-text-fill-color" => {
+                if as_keyword(value).is_some_and(|kw| kw.eq_ignore_ascii_case("currentcolor")) {
+                    self.text_fill_color = None;
+                } else if let Some(c) = resolve_color_with_scheme(value, self.is_dark_scheme()) {
+                    self.text_fill_color = Some(c);
+                }
+            },
             "accent-color" => {
                 if let Some("auto") = as_keyword(value) {
                     self.accent_color = None;
@@ -1764,21 +1734,6 @@ impl ComputedStyle {
                     self.backdrop_filters = parse_filter(value);
                 }
             },
-            "background-clip" => {
-                if let Some(kw) = as_keyword(value)
-                    && let Some(b) = parse_background_box(kw)
-                {
-                    self.background_clip = b;
-                }
-            },
-            "background-origin" => {
-                if let Some(kw) = as_keyword(value)
-                    && let Some(b) = parse_background_box(kw)
-                    && b != BackgroundBox::Text
-                {
-                    self.background_origin = b;
-                }
-            },
             "image-rendering" => {
                 if let Some(kw) = as_keyword(value) {
                     self.image_rendering = match kw {
@@ -1808,14 +1763,9 @@ impl ComputedStyle {
                     },
                     _ => value,
                 };
-                if as_keyword(first) == Some("none") {
-                    self.mask_image = BackgroundImage::None;
-                } else if let CssValue::Url(ref url) = *first {
-                    self.mask_image = BackgroundImage::Url(url.clone());
-                } else if let CssValue::Gradient(ref grad) = *first {
-                    self.mask_image = BackgroundImage::Gradient(grad.clone());
-                } else if let CssValue::RadialGradient(ref grad) = *first {
-                    self.mask_image = BackgroundImage::RadialGradient(grad.clone());
+                if let Some(mut image) = background_image(first) {
+                    image.compute_lengths(parent_font_size);
+                    self.mask_image = image;
                 }
             },
             "mask-mode" | "-webkit-mask-mode" => {

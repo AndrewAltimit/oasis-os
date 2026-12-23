@@ -38,6 +38,7 @@ impl DisplayList {
             // everything inside to nothing).
             DisplayItem::PushClip { .. } => true,
             DisplayItem::BlitSub { dst_w, dst_h, .. } => *dst_w > 0 && *dst_h > 0,
+            DisplayItem::FillRegion { rects, color } => !rects.is_empty() && color.a > 0,
             // Shadows are always retained: a 0x0 source with large spread/blur
             // still produces visible pixels.
             DisplayItem::Shadow { .. } => true,
@@ -214,6 +215,7 @@ impl DisplayList {
         for item in &self.items {
             match item {
                 DisplayItem::PushClip { .. }
+                | DisplayItem::PushClipRegion { .. }
                 | DisplayItem::PushUnclipped
                 | DisplayItem::PushSticky { .. }
                 | DisplayItem::PushTransform { .. }
@@ -246,6 +248,14 @@ impl DisplayList {
             ) && let Some(translucent) = layer_stack.pop()
             {
                 translucent_open -= usize::from(translucent);
+            }
+            // What is behind a filtered backdrop shows through it, whatever
+            // is painted over it later.
+            if matches!(item, DisplayItem::Backdrop { .. }) {
+                for scope in &mut scope_stack {
+                    next_scope += 1;
+                    *scope = next_scope;
+                }
             }
             scopes.push(scope_stack.last().copied().unwrap_or(0));
             in_translucent.push(translucent_open > 0);

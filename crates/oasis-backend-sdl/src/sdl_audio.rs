@@ -201,6 +201,11 @@ pub struct SdlAudioBackend {
     channels: usize,
     /// Total PCM samples queued (for position_ms calculation).
     samples_queued: u64,
+    /// Decoded length of the current static track, in samples of the
+    /// stream's format (0 = none decoded).
+    static_samples: u64,
+    /// Where the next static track to be queued starts, in ms.
+    start_ms: u64,
     /// Back-pressure hysteresis. `true` while we want more PCM (queue is
     /// being filled toward MAX_QUEUE_BYTES); flips to `false` at the high
     /// mark and back to `true` at REFILL_QUEUE_BYTES. Interior mutability
@@ -232,6 +237,8 @@ impl SdlAudioBackend {
             sample_rate: 0,
             channels: 0,
             samples_queued: 0,
+            static_samples: 0,
+            start_ms: 0,
             accepting: std::cell::Cell::new(true),
         }
     }
@@ -322,6 +329,21 @@ impl SdlAudioBackend {
                 .put_data_i16(pcm)
                 .map_err(|e| OasisError::Backend(e.to_string().into()))?;
             self.samples_queued += pcm.len() as u64;
+        }
+        Ok(())
+    }
+
+    /// Queue a whole static track from [`Self::start_ms`] on. The part
+    /// left out counts as played, so the position stays right.
+    fn queue_static(&mut self, pcm: &[i16]) -> Result<()> {
+        self.static_samples = pcm.len() as u64;
+        let frame = self.start_ms.saturating_mul(self.sample_rate.max(0) as u64) / 1000;
+        let skip = frame
+            .saturating_mul(self.channels as u64)
+            .min(pcm.len() as u64);
+        self.queue_pcm(&pcm[skip as usize..])?;
+        if self.stream_owner.is_some() {
+            self.samples_queued += skip;
         }
         Ok(())
     }
@@ -508,7 +530,7 @@ impl SdlAudioBackend {
             .ok_or_else(|| OasisError::Backend("invalid Ogg Vorbis data".into()))?;
 
         self.ensure_stream(ogg.sample_rate as i32, ogg.channels as u8)?;
-        self.queue_pcm(&ogg.samples)
+        self.queue_static(&ogg.samples)
     }
 
     fn decode_wav_and_queue(&mut self, wav_data: &[u8]) -> Result<()> {
@@ -516,7 +538,7 @@ impl SdlAudioBackend {
             .ok_or_else(|| OasisError::Backend("invalid WAV data".into()))?;
 
         self.ensure_stream(wav.sample_rate as i32, wav.channels as u8)?;
-        self.queue_pcm(&wav.samples)
+        self.queue_static(&wav.samples)
     }
 
     fn decode_mp3_and_queue(&mut self, mp3_data: &[u8]) -> Result<()> {
@@ -584,9 +606,7 @@ impl SdlAudioBackend {
         let mut resampled = Vec::with_capacity(expected_out as usize + 16);
         local_resampler.process(&decoded, &mut resampled);
 
-        self.queue_pcm(&resampled)?;
-
-        Ok(())
+        self.queue_static(&resampled)
     }
 }
 
@@ -659,6 +679,8 @@ impl AudioBackend for SdlAudioBackend {
         self.current_track = Some(track.0);
         self.playing = true;
         self.paused = false;
+        self.static_samples = 0;
+        self.start_ms = 0;
 
         // For static tracks, decode the full MP3 and queue all PCM.
         if !is_stream && let Some(data) = self.tracks.get(&track.0).cloned() {
@@ -695,6 +717,30 @@ impl AudioBackend for SdlAudioBackend {
         self.playing = true;
         self.paused = false;
         Ok(())
+    }
+
+    /// Decodes the track again: SDL's queue can only be emptied, not
+    /// rewound.
+    fn seek(&mut self, position_ms: u64) -> Result<()> {
+        let data = self
+            .current_track
+            .filter(|&id| self.stream_track != Some(id))
+            .and_then(|id| self.tracks.get(&id).cloned())
+            .ok_or_else(|| OasisError::Backend("no track to seek in".into()))?;
+        if let Some(ref stream) = self.stream_owner {
+            let _ = stream.pause();
+            let _ = stream.clear();
+        }
+        self.samples_queued = 0;
+        self.start_ms = position_ms;
+        let queued = self.decode_and_queue_all(&data);
+        self.start_ms = 0;
+        if !self.paused
+            && let Some(ref stream) = self.stream_owner
+        {
+            let _ = stream.resume();
+        }
+        queued
     }
 
     fn stop(&mut self) -> Result<()> {
@@ -762,7 +808,11 @@ impl AudioBackend for SdlAudioBackend {
         if self.stream_track.is_some() {
             return 0;
         }
-        // Rough estimate from MP3 data size (assume 128kbps).
+        if self.static_samples > 0 && self.sample_rate > 0 && self.channels > 0 {
+            let frames = self.static_samples / self.channels as u64;
+            return frames * 1000 / self.sample_rate as u64;
+        }
+        // Not decoded yet: rough estimate from the size (assume 128kbps).
         if let Some(id) = self.current_track
             && let Some(data) = self.tracks.get(&id)
         {
@@ -1086,6 +1136,44 @@ mod tests {
         backend.play(t2).unwrap();
         assert!(backend.is_playing());
         assert_eq!(backend.current_track, Some(t2.0));
+    }
+
+    /// Seeking keeps the paused state, and position and length come from the
+    /// decoded track rather than from the size of the file.
+    #[test]
+    fn seek_moves_the_position_within_the_decoded_length() {
+        let mut backend = init_backend();
+        // Two seconds of 8 kHz mono silence as WAV.
+        let data_len = 2 * 8000 * 2u32;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data_len).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(data_len.to_le_bytes());
+        wav.resize(44 + data_len as usize, 0);
+
+        assert!(backend.seek(500).is_err(), "nothing plays");
+        let track = backend.load_track(&wav).unwrap();
+        backend.play(track).unwrap();
+        assert_eq!(backend.duration_ms(), 2000);
+        if backend.stream_owner.is_none() {
+            return; // No audio device: nothing queues.
+        }
+        backend.pause().unwrap();
+        backend.seek(1500).unwrap();
+        assert!(!backend.is_playing(), "still paused");
+        assert!((1490..=2000).contains(&backend.position_ms()));
+        backend.seek(99_000).unwrap();
+        assert_eq!(backend.position_ms(), 2000);
+        backend.seek(0).unwrap();
+        assert!(backend.position_ms() < 500);
     }
 
     #[test]

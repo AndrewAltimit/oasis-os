@@ -47,6 +47,14 @@ pub trait AudioBackend {
     /// Returns 0 if no track is loaded.
     fn duration_ms(&self) -> u64;
 
+    /// Continue the current track (loaded with [`Self::load_track`]) from
+    /// `position_ms`, clamped to its length; playing stays playing and
+    /// paused stays paused. Default: [`unsupported`].
+    fn seek(&mut self, position_ms: u64) -> Result<()> {
+        let _ = position_ms;
+        Err(unsupported("audio seek"))
+    }
+
     /// Unload a previously loaded track and free its resources.
     fn unload_track(&mut self, track: AudioTrackId) -> Result<()>;
 
