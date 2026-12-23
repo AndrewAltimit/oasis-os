@@ -546,8 +546,8 @@ fn file_manager_and_text_editor_round_trip() {
     click_text_in(&mut h, Some("File Manager"), "note.txt");
     h.key(Key::F(2));
     h.settle();
-    backspace(&mut h, "note.txt".len());
-    h.type_text("renamed.txt");
+    // The name is preselected up to its extension.
+    h.type_text("renamed");
     h.key(Key::Enter);
     h.settle();
     assert!(!h.vfs().exists("/journey/note.txt"));

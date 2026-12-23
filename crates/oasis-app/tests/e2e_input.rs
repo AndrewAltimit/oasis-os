@@ -1434,7 +1434,9 @@ fn f10_menus_in_paint_and_file_manager() {
     h.settle();
     let drawn = joined(&text_in_window(&mut h, "File Manager"));
     assert!(drawn.contains("List"), "Left wraps to View: {drawn}");
+    // File > Close is the last item.
     h.key(Key::Right);
+    h.key(Key::End);
     h.key(Key::Enter);
     h.settle();
     assert!(
@@ -1442,4 +1444,30 @@ fn f10_menus_in_paint_and_file_manager() {
         "File > Close: {:?}",
         h.windows()
     );
+}
+
+/// Holding the button in an app window drags inside the app: a Paint
+/// stroke follows the pointer, ends with the release even outside the
+/// window, and never moves the window.
+#[test]
+fn dragging_inside_an_app_reaches_the_app() {
+    let mut h = boot("xp");
+    assert!(h.open_app("Paint"));
+    h.settle();
+    let win = h.find_window("Paint").expect("Paint window");
+    let (x, y, w, ht) = win.content;
+    let (cx, cy) = (x + w as i32 / 2, y + ht as i32 / 2);
+    let black = [0, 0, 0, 255];
+    let white = h.pixel(cx as u32, cy as u32);
+    h.drag((cx - 60, cy), (cx + 60, cy), 6);
+    h.settle();
+    for dx in [-50, -13, 20, 47] {
+        assert_eq!(h.pixel((cx + dx) as u32, cy as u32), black, "dx {dx}");
+    }
+    assert_eq!(h.find_window("Paint").expect("window").content, win.content);
+    // Released outside the window: the stroke is over.
+    h.drag((cx, cy + 40), (x + w as i32 + 30, cy + 40), 4);
+    h.move_to(cx - 60, cy + 60);
+    h.settle();
+    assert_eq!(h.pixel((cx - 60) as u32, (cy + 60) as u32), white);
 }

@@ -78,6 +78,7 @@ fn menu(h: &mut AppHarness, top: &str, item: &str) -> AppAction {
 /// Replace the name field of an open name dialog and press the OK button.
 fn enter_name(h: &mut AppHarness, name: &str) {
     assert!(h.app().accepts_text(), "name dialog not open");
+    h.key(Key::End);
     for _ in 0..80 {
         h.key(Key::Backspace);
     }
@@ -361,7 +362,7 @@ fn modal_dialog_swallows_navigation_keys() {
     // Typing "q"/"e" goes to the name, not to desktop switching.
     h.type_text("qe");
     if let Some(Dialog::NameEntry { text, .. }) = &app(&h).dialog {
-        assert!(text.ends_with("qe"), "{text}");
+        assert_eq!(text, "qenew_folder", "typed where Left put the caret");
     }
 }
 
@@ -438,14 +439,14 @@ fn space_activating_a_menu_item_does_not_type_into_its_dialog() {
     let Some(Dialog::NameEntry { text, .. }) = &app(&h).dialog else {
         panic!("New Folder dialog not open: {:?}", app(&h).dialog);
     };
-    assert!(!text.ends_with(' '), "{text:?}");
-    let before = text.clone();
+    assert_eq!(text, "new_folder", "the space replaced the suggestion");
     // Typing afterwards still works.
+    h.key(Key::End);
     h.type_text(" x");
     let Some(Dialog::NameEntry { text, .. }) = &app(&h).dialog else {
         panic!("dialog closed");
     };
-    assert_eq!(*text, format!("{before} x"));
+    assert_eq!(text, "new_folder x");
 }
 
 /// The list view ignored the mouse.
@@ -556,4 +557,100 @@ fn a_partly_failed_paste_says_so() {
     let text = h.screen_text();
     assert!(text.contains("into itself"), "{text}");
     assert!(h.vfs().exists("/home/user/docs/notes.txt"));
+}
+
+/// The File Manager showing a folder with `names`, in list view.
+fn folder_with(names: &[&str]) -> AppHarness {
+    let mut vfs = MemoryVfs::new();
+    vfs.mkdir("/d").unwrap();
+    for name in names {
+        vfs.write(&format!("/d/{name}"), b"x").unwrap();
+    }
+    let mut fm = FileManagerApp::new("/apps/File Manager", &vfs);
+    fm.toggle_view_mode();
+    let mut h = AppHarness::with_vfs(Box::new(fm), vfs);
+    let _ = h.draw();
+    h.key(Key::Char('d'));
+    h.press(Button::Confirm);
+    assert_eq!(h.app().browse_dir(), Some("/d"));
+    h
+}
+
+fn field(h: &AppHarness) -> &str {
+    match &app(h).dialog {
+        Some(Dialog::NameEntry { text, .. }) => text,
+        other => panic!("no name prompt: {other:?}"),
+    }
+}
+
+#[test]
+fn typing_over_a_rename_keeps_the_extension() {
+    let mut h = folder_with(&["report.txt"]);
+    h.key(Key::End);
+    h.key(Key::F(2));
+    h.type_text("notes");
+    assert_eq!(field(&h), "notes.txt");
+    // The caret moves inside the name.
+    h.key(Key::Home);
+    h.type_text("my ");
+    h.key(Key::Delete);
+    assert_eq!(field(&h), "my otes.txt");
+    h.type_text("n");
+    h.key(Key::Right);
+    h.key(Key::Backspace);
+    assert_eq!(field(&h), "my ntes.txt");
+    h.key(Key::End);
+    h.key(Key::Backspace);
+    h.draw_all_sizes_and_themes();
+    h.key(Key::Enter);
+    h.frame(16);
+    assert!(h.vfs().exists("/d/my ntes.tx"));
+    // Correcting instead of replacing: an arrow drops the selection.
+    h.key(Key::End);
+    h.key(Key::F(2));
+    h.key(Key::Right);
+    h.type_text("2");
+    assert_eq!(field(&h), "my ntes2.tx");
+}
+
+#[test]
+fn shift_marks_a_range_and_letters_jump() {
+    let mut h = folder_with(&["a1", "a2", "b1", "b2", "c1"]);
+    h.key(Key::Char('b'));
+    h.key_mods(Key::Down, Modifiers::SHIFT);
+    h.key_mods(Key::Down, Modifiers::SHIFT);
+    let marked =
+        |h: &AppHarness| -> Vec<String> { app(h).panels[0].marked.iter().cloned().collect() };
+    assert_eq!(marked(&h), ["b1", "b2", "c1"]);
+    // Back over it shrinks the range; to the top it turns around.
+    h.key_mods(Key::Up, Modifiers::SHIFT);
+    assert_eq!(marked(&h), ["b1", "b2"]);
+    h.key_mods(Key::Home, Modifiers::SHIFT);
+    assert_eq!(marked(&h), ["a1", "a2", "b1"]);
+    // The same letter again goes to the next match, then around.
+    h.press(Button::Cancel);
+    for expected in ["a1", "a2", "a1"] {
+        h.key(Key::Char('a'));
+        h.key(Key::F(2));
+        assert_eq!(field(&h), expected);
+        h.key(Key::Escape);
+    }
+}
+
+#[test]
+fn edit_opens_the_app_that_can_change_the_file() {
+    let mut h = folder_with(&["a.bmp", "b.toml"]);
+    for (letter, title, path) in [
+        ('a', "Paint", "/d/a.bmp"),
+        ('b', "Text Editor", "/d/b.toml"),
+    ] {
+        h.key(Key::Char(letter));
+        assert_eq!(
+            h.key(Key::F(4)),
+            AppAction::LaunchAppWithFile {
+                app_title: title.to_string(),
+                file_path: path.to_string(),
+            }
+        );
+    }
 }
