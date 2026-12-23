@@ -400,7 +400,7 @@ impl ComputedStyle {
             let offset = values
                 .get(i)
                 .filter(|v| values.len() > 2 && keyword(v).is_none())
-                .map(&amount);
+                .map(amount);
             match kw.as_str() {
                 "left" | "right" => {
                     x = Some(from_edge(kw == "right", offset.unwrap_or_default()));
