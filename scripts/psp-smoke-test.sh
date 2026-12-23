@@ -16,6 +16,8 @@
 #   backend self   With the ms0:/SELFTEST sentinel the EBOOT runs its built-in
 #                  self-test, writes selftest.log with `EXIT_CODE: 0` and exits
 #                  on its own before the timeout.
+#   backend js     With the ms0:/JSTEST sentinel the EBOOT runs scripts in its
+#                  JavaScript engine, gets the right answers and exits.
 #   recovery boot  Recovery EBOOT is still running after the timeout and
 #                  reached its TCP server (sceNetInetListen).
 #
@@ -181,6 +183,18 @@ test_backend_selftest() {
     grep -a -q -x 'EXIT_CODE: 0' "$log" || fail "$name: selftest.log lacks 'EXIT_CODE: 0'"
 }
 
+test_backend_js() {
+    local name=backend-js
+    mkdir -p "$WORKDIR/$name/ms"
+    touch "$WORKDIR/$name/ms/JSTEST"
+    run_ppsspp "$name" "$BACKEND" "$SELFTEST_TIMEOUT" 3
+    local log="$WORKDIR/$name/ms/PSP/GAME/OASISOS/eboot.log"
+    timed_out "$name" && fail "$name: the JS check did not exit within ${SELFTEST_TIMEOUT}s"
+    grep -a -s -F '[JSTEST] engine check' "$log" || true
+    grep -a -q -s -F '[JSTEST] engine check: ok' "$log" ||
+        fail "$name: eboot.log lacks '[JSTEST] engine check: ok'"
+}
+
 test_recovery_boot() {
     local name=recovery-boot
     # Log level 4 (info) shows the socket calls.
@@ -201,6 +215,7 @@ done
 if [ -n "$BACKEND" ] && [ -s "$BACKEND" ]; then
     test_backend_boot
     test_backend_selftest
+    test_backend_js
 fi
 if [ -n "$RECOVERY" ] && [ -s "$RECOVERY" ]; then
     test_recovery_boot

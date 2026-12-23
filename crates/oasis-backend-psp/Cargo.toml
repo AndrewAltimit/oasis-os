@@ -83,6 +83,13 @@ rand_core = "0.6"
 # dependency (e.g. ratatui) pulls it in, re-add rust-psp's MIPS alignment
 # workaround: unicode-width = { git = "https://git.sr.ht/~sajattack/unicode-width", rev = "114ac47" }
 
+# rquickjs-core 0.15.0 numbers failed jobs with an AtomicU64, which this CPU
+# does not have. The copy uses an AtomicU32 (three lines in
+# `src/runtime/job_error.rs`) and is otherwise the published crate. Older
+# versions have RUSTSEC-2026-0709. Drop it once a release builds here.
+[patch.crates-io]
+rquickjs-core = { path = "vendor/rquickjs-core" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

@@ -51,6 +51,11 @@ the limit. Host-side buffers scripts can fill are capped separately:
 the console ring (1000 entries of at most 4 KiB), Web Storage (5 MiB
 per origin), live timers (1000) and script-created DOM nodes (200k).
 
+The PSP crate builds `rquickjs-core` from `crates/oasis-backend-psp/vendor/`:
+the published 0.15.0 source with `AtomicU64` replaced by `AtomicU32` in
+`src/runtime/job_error.rs`, as the PSP has no 64-bit atomics. Drop the copy
+once a release builds without it.
+
 ## PSP build
 
 The PSP backend ships the same QuickJS-NG engine as desktop — the

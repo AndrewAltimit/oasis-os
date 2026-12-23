@@ -156,6 +156,8 @@ software renderer, and a stricter PSP emulator test.
 - The JavaScript engine is updated to rquickjs 0.15, whose older QuickJS-NG copy had
   use-after-free bugs that a page's script could reach (RUSTSEC-2026-0709), and `serde_json`
   to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659).
+- The PSP build uses a copy of `rquickjs-core` 0.15 with a three-line change, because the PSP
+  has no 64-bit atomics, and `scripts/psp-smoke-test.sh` now runs scripts in the PSP engine.
 - A `setTimeout` / `setInterval` string that does not compile is logged instead of throwing.
 
 ### Skins and dashboard
