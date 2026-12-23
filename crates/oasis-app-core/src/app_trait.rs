@@ -139,6 +139,14 @@ pub trait App: AsAny + std::fmt::Debug + Send {
         false
     }
 
+    /// Whether the next click or button may paste (an open Edit menu), so
+    /// the host must bring `/var/clipboard` up to date first. It asks the
+    /// system for its clipboard only then and for the paste keys: what the
+    /// user copies elsewhere is not the shell's business until pasted.
+    fn may_paste(&self) -> bool {
+        false
+    }
+
     /// Mouse wheel over the app's window: `delta` notches, negative =
     /// toward the top (earlier content), positive = toward the bottom.
     /// Return `true` when anything the app draws changed.

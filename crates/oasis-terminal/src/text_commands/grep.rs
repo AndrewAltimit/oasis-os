@@ -286,9 +286,20 @@ fn run_grep(args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
             out.extend(lines);
         }
     }
+    for pattern in &search.patterns {
+        pattern
+            .check()
+            .map_err(|e| OasisError::Command(format!("grep: {e}").into()))?;
+    }
     // Exit status 1 when nothing matched. No placeholder text: the output
     // feeds pipes and `$(...)` (`grep x f | wc -l` counts 0).
-    let code = if failed { 2 } else { i32::from(!any) };
+    // `-q` asks only whether there is a match: a missing file does not undo
+    // one.
+    let code = if failed && !(any && flags.has('q')) {
+        2
+    } else {
+        i32::from(!any)
+    };
     let output = if out.is_empty() {
         CommandOutput::None
     } else {

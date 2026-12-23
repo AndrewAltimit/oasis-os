@@ -117,4 +117,4 @@ pub use jobs::parse_job_spec;
 /// Readline-style line editing: actions, results, and the editor state machine.
 pub use line_edit::{EditAction, EditResult, LineEditor};
 /// Interactive shell session (line editor + history + completion) for hosts.
-pub use session::{CONTINUATION_PROMPT, PROMPT, SessionEvent, ShellSession};
+pub use session::{CONTINUATION_PROMPT, PROMPT, SessionEvent, ShellSession, echo_lines};

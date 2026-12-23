@@ -136,7 +136,10 @@ impl Cond<'_, '_, '_> {
                     ..Options::default()
                 };
                 Regex::new(b, options)
-                    .map(|re| re.is_match(a))
+                    .and_then(|re| {
+                        let found = re.is_match(a);
+                        re.check().map(|()| found)
+                    })
                     .map_err(|e| error(format_args!("{b}: {e}")))
             },
             _ => binary_test(a, op, b, self.env).map_err(|e| match e {

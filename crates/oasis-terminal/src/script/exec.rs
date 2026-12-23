@@ -445,26 +445,50 @@ impl CommandRegistry {
     }
 
     /// `( LIST )`: what it changes in the shell ends with it.
-    #[inline(never)]
     fn run_subshell(&self, nodes: &[Node], env: &mut Environment<'_>, ctx: &mut ExecCtx) {
+        self.in_subshell(env, |env| self.run_nodes(nodes, env, ctx));
+    }
+
+    /// Run `f` as `( ... )` and `$( ... )` run: the variables, functions,
+    /// aliases and working directory it changes are restored, and an
+    /// `exit`, `return` or `break` in it ends there. Its status stays.
+    pub(crate) fn in_subshell<R>(
+        &self,
+        env: &mut Environment<'_>,
+        f: impl FnOnce(&mut Environment<'_>) -> R,
+    ) -> R {
+        let restore = self.enter_subshell(env);
+        let result = f(env);
+        restore(self, env);
+        result
+    }
+
+    /// Start a subshell; what is returned ends it. (Apart, and boxed: the
+    /// frame of [`in_subshell`](Self::in_subshell) recurses through
+    /// `$(...)`, on a small stack on the PSP.)
+    #[inline(never)]
+    fn enter_subshell(
+        &self,
+        env: &Environment<'_>,
+    ) -> Box<dyn FnOnce(&CommandRegistry, &mut Environment<'_>)> {
         let cwd = env.cwd.clone();
-        let saved = Box::new((
-            self.variables.borrow().clone(),
-            self.aliases.borrow().clone(),
-            self.functions.borrow().clone(),
-        ));
+        let variables = self.variables.borrow().clone();
+        let aliases = self.aliases.borrow().clone();
+        let functions = self.functions.borrow().clone();
+        let scopes = self.local_scopes.borrow().clone();
         self.subshells.set(self.subshells.get() + 1);
-        self.run_nodes(nodes, env, ctx);
-        self.subshells.set(self.subshells.get() - 1);
-        self.exit_flag.set(false);
-        self.return_flag.set(false);
-        self.clear_loop_flags();
-        let (variables, aliases, functions) = *saved;
-        *self.variables.borrow_mut() = variables;
-        *self.aliases.borrow_mut() = aliases;
-        *self.functions.borrow_mut() = functions;
-        env.cwd = cwd;
-        self.set_status(self.last_exit_code.get());
+        Box::new(move |reg, env| {
+            reg.subshells.set(reg.subshells.get() - 1);
+            reg.exit_flag.set(false);
+            reg.return_flag.set(false);
+            reg.clear_loop_flags();
+            *reg.variables.borrow_mut() = variables;
+            *reg.aliases.borrow_mut() = aliases;
+            *reg.functions.borrow_mut() = functions;
+            *reg.local_scopes.borrow_mut() = scopes;
+            env.cwd = cwd;
+            reg.set_status(reg.last_exit_code.get());
+        })
     }
 
     /// Run the pipelines of a [`Node::List`], honouring `&&` / `||`.
@@ -517,7 +541,7 @@ impl CommandRegistry {
                     let (result, errors) = if is_last {
                         (run(env), String::new())
                     } else {
-                        self.with_error_sink(|| run(env))
+                        self.with_error_sink(|| self.in_subshell(env, run))
                     };
                     let rest = env.stdin.take();
                     if n == 0 {

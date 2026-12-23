@@ -472,6 +472,10 @@ impl App for TextEditorApp {
         true
     }
 
+    fn may_paste(&self) -> bool {
+        self.menu.is_open()
+    }
+
     fn handle_backspace(&mut self) {
         // Like typing: an open drop-down is closed, not edited behind.
         if self.menu.is_open() {

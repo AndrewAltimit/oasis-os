@@ -60,6 +60,9 @@ pub(crate) struct WordBuilder {
     quoted: bool,
     /// The current word holds an active glob metacharacter.
     globbing: bool,
+    /// The current word holds a `"$@"` that stood for no parameter: if
+    /// that is all there is, it is no word.
+    no_fields: bool,
     /// Bytes of word text produced so far (all words).
     len: usize,
 }
@@ -111,6 +114,7 @@ impl WordBuilder {
     /// the current word and the last continuing into what follows. No
     /// fields (and no other text) produce no word at all.
     pub(crate) fn push_quoted_fields(&mut self, fields: &[String]) {
+        self.no_fields |= fields.is_empty();
         for (i, field) in fields.iter().enumerate() {
             if i > 0 {
                 self.finish_word();
@@ -122,9 +126,33 @@ impl WordBuilder {
         }
     }
 
+    /// Append already expanded words: the first joins the current word and
+    /// the last continues into what follows.
+    pub(crate) fn push_words(&mut self, words: Vec<Word>) {
+        for (i, word) in words.into_iter().enumerate() {
+            if i > 0 {
+                self.finish_word();
+            }
+            let globbing = self.globbing || word.glob.is_some();
+            self.mark_quoted();
+            for c in word.text.chars() {
+                self.text.push(c);
+                self.len += c.len_utf8();
+                if word.glob.is_none() {
+                    if c == '\\' || is_glob_meta(c) {
+                        self.pattern.push('\\');
+                    }
+                    self.pattern.push(c);
+                }
+            }
+            self.pattern.push_str(word.glob.as_deref().unwrap_or(""));
+            self.globbing = globbing;
+        }
+    }
+
     /// End the current word (if one has begun).
     fn finish_word(&mut self) {
-        if self.started {
+        if self.started && !(self.no_fields && self.text.is_empty()) {
             let glob = self.globbing.then(|| std::mem::take(&mut self.pattern));
             self.words.push(Word {
                 text: std::mem::take(&mut self.text),
@@ -134,6 +162,7 @@ impl WordBuilder {
         }
         self.pattern.clear();
         self.started = false;
+        self.no_fields = false;
         self.quoted = false;
         self.globbing = false;
     }
@@ -160,10 +189,12 @@ pub(crate) type DollarHook<'a> =
 /// Split `input` into words: quote removal, backslash escapes, `$`
 /// expansions through `on_dollar` (nothing inside `'...'` is expanded),
 /// and tilde expansion: an unquoted `~` that starts a word and ends it or
-/// precedes a `/` becomes `home` (when given).
+/// precedes a `/` becomes `home` (when given). With `keep_blanks` the
+/// input is one word whose unquoted blanks are plain characters.
 pub(crate) fn split_words(
     input: &str,
     home: Option<&str>,
+    keep_blanks: bool,
     on_dollar: &mut DollarHook<'_>,
 ) -> Result<Vec<Word>> {
     let chars: Vec<char> = input.chars().collect();
@@ -214,7 +245,7 @@ pub(crate) fn split_words(
                     i += 1;
                 }
             },
-            c if c.is_whitespace() => out.finish_word(),
+            c if c.is_whitespace() && !keep_blanks => out.finish_word(),
             '~' if !out.started
                 && chars.get(i).is_none_or(|&n| n == '/' || n.is_whitespace())
                 && let Some(home) = home =>
@@ -241,7 +272,7 @@ pub(crate) fn split_words(
 /// [`tokenize`], keeping the per-word quoting and glob information.
 #[cfg(test)]
 pub(crate) fn tokenize_words(input: &str) -> Result<Vec<Word>> {
-    split_words(input, None, &mut |_, _, _, _| Ok(None))
+    split_words(input, None, false, &mut |_, _, _, _| Ok(None))
 }
 
 /// Pathname-expand the words with an active glob pattern (see

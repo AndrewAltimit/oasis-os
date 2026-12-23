@@ -20,7 +20,7 @@ use oasis_core::dashboard::IconRelease;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::settings::store_icon_position;
-use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent};
+use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent, echo_lines};
 use oasis_core::terminal_sdi;
 use oasis_core::toast::ToastLevel;
 use oasis_core::transition;
@@ -783,9 +783,8 @@ impl OasisWasm {
     /// Offer a raw key to the line editor; `true` when it was a shortcut.
     fn terminal_key(&mut self, key: Key, mods: Modifiers) -> bool {
         if clipboard::is_paste_key(key, mods) {
-            for event in clipboard::paste_into_terminal(&self.vfs) {
-                self.terminal_event(&event);
-            }
+            let text = clipboard::paste_lines(&self.vfs).join("\n");
+            self.shell.paste(&text, &self.cmd_reg);
             return true;
         }
         if clipboard::is_terminal_copy_key(key, mods) {
@@ -840,24 +839,25 @@ impl OasisWasm {
             SessionEvent::Submit(line) => {
                 self.terminal_scroll_offset = 0;
                 if !line.trim().is_empty() {
-                    self.output_lines.push(format!("> {line}"));
+                    self.output_lines.extend(echo_lines(PROMPT, &line));
                     self.execute_terminal_command(&line);
                 }
             },
             SessionEvent::SubmitBlock { text, last_line } => {
                 self.terminal_scroll_offset = 0;
                 self.output_lines
-                    .push(format!("{CONTINUATION_PROMPT}{last_line}"));
+                    .extend(echo_lines(CONTINUATION_PROMPT, &last_line));
                 self.execute_terminal_command(&text);
             },
             SessionEvent::Continue(line) => {
                 let first = self.shell.block_lines() == 1;
                 let prompt = if first { PROMPT } else { CONTINUATION_PROMPT };
-                self.output_lines.push(format!("{prompt}{line}"));
+                self.output_lines.extend(echo_lines(prompt, &line));
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::Interrupted(line) => {
-                self.output_lines.push(format!("> {line}^C"));
+                self.output_lines
+                    .extend(echo_lines(PROMPT, &format!("{line}^C")));
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::ClearScreen => {
@@ -865,7 +865,8 @@ impl OasisWasm {
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::Candidates(candidates) => {
-                self.output_lines.push(format!("> {}", self.shell.buffer()));
+                self.output_lines
+                    .extend(echo_lines(PROMPT, self.shell.buffer()));
                 self.output_lines.push(candidates.join("  "));
                 self.terminal_scroll_offset = 0;
             },

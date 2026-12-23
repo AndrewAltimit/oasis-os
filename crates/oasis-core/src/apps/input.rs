@@ -34,6 +34,11 @@ impl AppRunner {
         self.delegate.accepts_text()
     }
 
+    /// Whether the next click or button may paste (see `App::may_paste`).
+    pub fn may_paste(&self) -> bool {
+        self.delegate.may_paste()
+    }
+
     /// Forward a typed character to the app delegate.
     pub fn handle_text_input(&mut self, ch: char) {
         self.delegate.handle_text_input(ch);

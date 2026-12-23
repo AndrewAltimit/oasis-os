@@ -338,7 +338,7 @@ Every backend follows one contract (rustdoc on `SdiCore`, `SdiClipTransform` and
 - `InputBackend::poll_events() -> Vec<InputEvent>` (events in §4.3).
 - `NetworkBackend` (`listen`, `listen_loopback`, `accept`, `connect`, optional `tls_provider`) hands out boxed non-blocking `NetworkStream`s; `OasisError::is_would_block()` is the one way to tell "no data yet" from a failure.
 - `AudioBackend` covers track playback plus a streaming path (`load_streaming`, `feed_data`, `streaming_can_accept`, `finalize_streaming`, `feed_pcm_f32`); see [audio-engine.md](audio-engine.md).
-- `ClipboardBackend` handles copy/paste, with an in-memory fallback. Apps do not use it: they read and write `/var/clipboard`, which the host keeps equal to the system clipboard (`oasis_core::clipboard::ClipboardSync`).
+- `ClipboardBackend` handles copy/paste, with an in-memory fallback. Apps do not use it: they read and write `/var/clipboard`, which the host copies to the system clipboard when it changes and fills from it only for a paste (`oasis_core::clipboard::ClipboardSync`, `App::may_paste`).
 
 | Operation | PSP (sceNetInet) | Desktop / Pi (std::net) | UE5 (debug only) |
 |-----------|-----------------|------------------|-------------------|

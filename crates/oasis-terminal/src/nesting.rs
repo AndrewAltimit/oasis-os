@@ -27,6 +27,9 @@ enum Ctx {
     Backtick,
     /// `[[ ... ]]`.
     Cond,
+    /// `case ... esac` directly inside `( ... )` or `$( ... )`, where the
+    /// `)` of a pattern must not end those.
+    Case,
 }
 
 /// Where one character sits (see [`Nesting::feed`]).
@@ -159,6 +162,11 @@ impl Nesting {
         self.command = false;
     }
 
+    /// The word being scanned is an `esac` closing a `case`.
+    fn at_esac(&self) -> bool {
+        self.command && self.word == "esac"
+    }
+
     fn push_word(&mut self, c: char) {
         if self.word.len() < WORD_CAP {
             self.word.push(c);
@@ -233,6 +241,10 @@ impl Nesting {
             }
             return Class::Nested;
         }
+        if top == Some(Ctx::Case) && c == ')' && self.at_esac() {
+            self.close();
+            return self.feed(c, next);
+        }
         match (top, c) {
             (Some(Ctx::Double), '"') => {
                 self.stack.pop();
@@ -278,9 +290,9 @@ impl Nesting {
             Class::Nested
         };
         if top == Some(Ctx::Cond) {
-            if self.word == "]]" && (c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
+            if self.word == "]]" && (c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')')) {
                 self.close();
-                return self.feed_command_text(c, next, self.stack.last().copied());
+                return self.feed(c, next);
             }
             if c.is_whitespace() {
                 self.word.clear();
@@ -288,6 +300,13 @@ impl Nesting {
                 self.push_word(c);
             }
             return class;
+        }
+        if top == Some(Ctx::Case)
+            && (c.is_whitespace() || matches!(c, ';' | '&' | '|' | '<' | '>'))
+            && self.at_esac()
+        {
+            self.close();
+            return self.feed(c, next);
         }
         let word_start = self.word.is_empty();
         match c {
@@ -300,6 +319,11 @@ impl Nesting {
             c if c.is_whitespace() => {
                 if self.command && self.word == "[[" {
                     self.open(Ctx::Cond);
+                } else if self.command
+                    && self.word == "case"
+                    && matches!(top, Some(Ctx::Commands | Ctx::Case))
+                {
+                    self.open(Ctx::Case);
                 } else {
                     self.end_word();
                 }
@@ -312,7 +336,9 @@ impl Nesting {
                     class
                 };
             },
-            '(' if top == Some(Ctx::Commands) || (self.command && word_start) => {
+            '(' if matches!(top, Some(Ctx::Commands | Ctx::Case))
+                || (self.command && word_start) =>
+            {
                 self.open(if next == Some('(') && self.command && word_start {
                     Ctx::Arith
                 } else {

@@ -535,7 +535,7 @@ pub(crate) fn write_redirect(
     cwd: &str,
     vfs: &mut dyn Vfs,
 ) -> Result<()> {
-    let path = resolve_path(cwd, raw_path.trim());
+    let path = resolve_path(cwd, raw_path);
     if path == DEV_NULL {
         return Ok(());
     }

@@ -67,7 +67,7 @@ pub(crate) static BUILTINS: &[BuiltinSpec] = &[
     BuiltinSpec {
         name: "unset",
         category: "config",
-        usage: "unset <VAR>...",
+        usage: "unset [-fv] <name>...",
         description: "Remove shell variables",
         run: |reg, args, _| reg.execute_unset(args),
     },
@@ -270,6 +270,11 @@ pub(crate) static BUILTINS: &[BuiltinSpec] = &[
         run: |reg, args, _| reg.execute_kill(args),
     },
 ];
+
+/// `text` as an exit status, which is 0 to 255 (`exit 256` is 0).
+pub(crate) fn exit_status(text: &str) -> Option<i32> {
+    text.parse::<i32>().ok().map(|code| code.rem_euclid(256))
+}
 
 /// Look up a builtin by (lower-case) name.
 pub(crate) fn builtin(name: &str) -> Option<&'static BuiltinSpec> {
@@ -597,25 +602,34 @@ impl CommandRegistry {
             ));
         }
         let code: i32 = if let Some(s) = args.first() {
-            s.parse().unwrap_or(1)
+            exit_status(s).unwrap_or(1)
         } else {
-            0
+            self.previous_status()
         };
-        self.last_exit_code.set(code);
-        self.set_variable("?", &code.to_string());
+        self.set_status(code);
         self.return_flag.set(true);
         Ok(CommandOutput::None)
     }
 
+    /// The status of the previous command, which `return` and `exit`
+    /// without a number pass on.
+    pub(crate) fn previous_status(&self) -> i32 {
+        self.get_variable("?")
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// Built-in `break` command — sets the break flag for the enclosing loop.
     pub(crate) fn execute_break(&self) -> Result<CommandOutput> {
-        self.break_flag.set(true);
+        // Without a loop to leave there is nothing to do.
+        self.break_flag.set(self.loop_start.get().is_some());
         Ok(CommandOutput::None)
     }
 
     /// Built-in `continue` command — sets the continue flag for the enclosing loop.
     pub(crate) fn execute_continue(&self) -> Result<CommandOutput> {
-        self.continue_flag.set(true);
+        // Without a loop to leave there is nothing to do.
+        self.continue_flag.set(self.loop_start.get().is_some());
         Ok(CommandOutput::None)
     }
 
@@ -733,13 +747,25 @@ impl CommandRegistry {
         }
     }
 
-    /// Built-in `unset` command.
+    /// Built-in `unset` command: `-v` removes variables, `-f` functions;
+    /// without either a name that is no variable may be a function.
     pub(crate) fn execute_unset(&self, args: &[&str]) -> Result<CommandOutput> {
         if args.is_empty() {
-            return Err(OasisError::Command("usage: unset <VAR>".into()));
+            return Err(OasisError::Command("usage: unset [-fv] <name>...".into()));
         }
-        for name in args {
-            self.unset_variable(name);
+        let (kind, names) = match args {
+            ["-f", names @ ..] => ('f', names),
+            ["-v", names @ ..] => ('v', names),
+            names => (' ', names),
+        };
+        for name in names {
+            if kind == 'f' || kind == ' ' && self.get_variable(name).is_none() {
+                self.functions
+                    .borrow_mut()
+                    .remove(&name.to_ascii_lowercase());
+            } else {
+                self.unset_variable(name);
+            }
         }
         Ok(CommandOutput::None)
     }
