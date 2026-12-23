@@ -7,7 +7,7 @@
 //! the previous texture in `stale_photo_texture` so we can destroy it
 //! here on the first render of the new image.
 
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::error::Result;
@@ -126,9 +126,9 @@ fn draw_footer(
     // Right-aligned key hint (measured), dropped when it would collide
     // with the filename on narrow windows.
     let hint = if app.zoom_level() > 1 {
-        tr!("media.hint_zoomed")
+        hint!("media.hint_zoomed")
     } else {
-        tr!("media.hint_photo")
+        hint!("media.hint_photo")
     };
     let hint_w = backend.measure_text(hint, at.font_hint) as i32;
     let hint_x = cx + cw as i32 - hint_w - 8;

@@ -6,7 +6,7 @@
 //! agree; all colors come from the active theme via [`RadioColors`].
 
 use oasis_app_core::render::ellipsize;
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::color::{legible, lerp_color, over};
@@ -124,7 +124,7 @@ impl RadioApp {
             if self.registry_error.is_some() {
                 tr!("radio.bad_stations")
             } else {
-                tr!("radio.hint")
+                hint!("radio.hint")
             },
             "",
             at.font_hint,
@@ -170,7 +170,7 @@ impl RadioApp {
                 (err.as_str(), legible(colors.error, panel, 3.0))
             },
             (_, Some(np)) => (np.as_str(), colors.dim_text),
-            _ if state == PlayState::Stopped => (tr!("radio.select_station"), colors.dim_text),
+            _ if state == PlayState::Stopped => (hint!("radio.select_station"), colors.dim_text),
             _ => match self.status.state_text.as_str() {
                 "connecting" => (tr!("radio.connecting"), colors.dim_text),
                 "buffering" => (tr!("radio.buffering"), colors.dim_text),

@@ -15,10 +15,6 @@ pub(crate) const PALETTE_H: u32 = 14;
 const PAD: u32 = 4;
 /// Row height of the Open picker list.
 pub(crate) const PICKER_ROW_H: u32 = 12;
-/// Size of the unsaved-changes prompt and height of its buttons.
-const PROMPT_W: u32 = 316;
-const PROMPT_H: u32 = 58;
-const PROMPT_BUTTON_H: u32 = 18;
 /// Number of palette swatches.
 const SWATCHES: u32 = 16;
 
@@ -170,32 +166,10 @@ impl PaintLayout {
         self.canvas_pixel_at(axis(x, c.x, c.w, v.x, v.w), axis(y, c.y, c.h, v.y, v.h))
     }
 
-    /// The unsaved-changes prompt panel, over the middle of the canvas.
-    pub(crate) fn prompt(&self) -> Rect {
-        let w = self.menu.w.saturating_sub(2 * PAD).clamp(1, PROMPT_W);
-        Rect {
-            x: self.menu.x + (self.menu.w.saturating_sub(w) / 2) as i32,
-            y: self.view.y + (self.view.h.saturating_sub(PROMPT_H) / 2) as i32,
-            w,
-            h: PROMPT_H,
-        }
-    }
-
-    /// Button `i` (of 3) of the unsaved-changes prompt.
-    pub(crate) fn prompt_button(&self, i: usize) -> Rect {
-        let p = self.prompt();
-        let step = p.w / 3;
-        Rect {
-            x: p.x + (i as u32 * step + PAD) as i32,
-            y: p.y + (PROMPT_H - PROMPT_BUTTON_H - PAD) as i32,
-            w: step.saturating_sub(2 * PAD).max(1),
-            h: PROMPT_BUTTON_H,
-        }
-    }
-
-    /// Prompt button under `(x, y)`.
-    pub(crate) fn prompt_button_at(&self, x: i32, y: i32) -> Option<usize> {
-        (0..3).find(|&i| self.prompt_button(i).contains(x, y))
+    /// What the unsaved-changes prompt is centred over: the canvas's height
+    /// of the whole window's width.
+    pub(crate) fn prompt_area(&self) -> (i32, i32, u32, u32) {
+        (self.menu.x, self.view.y, self.menu.w, self.view.h)
     }
 
     /// The pan closest to `pan` that keeps canvas pixel `(px, py)` inside

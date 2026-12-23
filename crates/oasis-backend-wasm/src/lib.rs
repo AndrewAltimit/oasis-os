@@ -172,6 +172,7 @@ pub struct OasisWasm {
     switcher: WindowSwitcher,
     /// Makes right clicks out of long presses.
     long_press: input::LongPress,
+    hint_device: shell_chrome::HintDevice,
     desktops: oasis_wm::DesktopManager,
     start_menu: StartMenuState,
     mouse_cursor: CursorState,
@@ -319,6 +320,8 @@ impl OasisWasm {
             .locale
             .unwrap_or_else(|| Locale::preferred(browser_languages()));
         oasis_core::i18n::set_ui_locale(locale);
+        // Until a gamepad is used, hints name keys.
+        oasis_core::i18n::set_keyboard_hints(true);
 
         // Resolve skin first so we can use its declared resolution.
         let skin_ref = skin_name
@@ -396,7 +399,7 @@ impl OasisWasm {
         let mut bottom_bar = BottomBar::new();
         bottom_bar.total_pages = dashboard.page_count();
         let start_menu = StartMenuState::new_with_theme(
-            StartMenuState::default_items(&active_theme),
+            StartMenuState::embedded_items(&active_theme),
             &active_theme,
         );
 
@@ -478,6 +481,7 @@ impl OasisWasm {
             popup: None,
             switcher: WindowSwitcher::default(),
             long_press: input::LongPress::default(),
+            hint_device: shell_chrome::HintDevice::default(),
             desktops: oasis_wm::DesktopManager::new(1),
             start_menu,
             mouse_cursor,
@@ -573,6 +577,7 @@ impl OasisWasm {
         }
         let now = self.frame.now();
         for event in events {
+            self.hint_device.observe(&event);
             let holdable = self.holdable(&event);
             for event in self.long_press.event(event, now, holdable) {
                 self.mouse_cursor.handle_input(&event);
@@ -1096,6 +1101,7 @@ impl OasisWasm {
             StartMenuAction::OpenTerminal => {
                 self.mode = Mode::Terminal;
             },
+            // (The menu has no Exit here: there is no quitting a web page.)
             StartMenuAction::Exit | StartMenuAction::RunCommand(_) | StartMenuAction::None => {},
         }
     }
@@ -1278,7 +1284,7 @@ impl OasisWasm {
         self.popup = None;
         self.switcher.finish();
         self.start_menu = StartMenuState::new_with_theme(
-            StartMenuState::default_items(&self.active_theme),
+            StartMenuState::embedded_items(&self.active_theme),
             &self.active_theme,
         );
         self.output_lines.push(format!("Switched to skin: {name}"));

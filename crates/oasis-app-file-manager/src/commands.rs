@@ -7,7 +7,7 @@
 
 use oasis_app_core::AppAction;
 use oasis_app_core::file_viewer::{app_for_file, join_path, parent_dir, view_generic_file};
-use oasis_i18n::{Locale, get_locale, tr};
+use oasis_i18n::{Locale, get_locale, hint, tr};
 use oasis_types::input::{Button, Key, Modifiers};
 use oasis_ui::menu_bar::{Menu, MenuEntry, MenuKey};
 use oasis_vfs::Vfs;
@@ -389,7 +389,7 @@ impl FileManagerApp {
             Err(e) => {
                 self.content.lines = vec![
                     format!("Error reading file: {e}"),
-                    tr!("ui.hint_back").to_string(),
+                    hint!("ui.hint_back").to_string(),
                 ];
                 return;
             },

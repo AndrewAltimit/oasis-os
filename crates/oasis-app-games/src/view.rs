@@ -5,8 +5,8 @@
 //! panel (score, buttons); windows too small for both show the board while
 //! playing and the panel otherwise.
 
-use oasis_app_core::render::{draw_status_strip, font_size_fitting};
-use oasis_i18n::tr;
+use oasis_app_core::render::{draw_status_strip, fit_hint, font_size_fitting};
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::bitmap_font::bitmap_line_height;
@@ -448,7 +448,8 @@ impl GamesApp {
         let strip = l.strip.offset(cx, cy);
         if strip.h > 0 {
             let rect = (strip.x, strip.y, strip.w as u32, strip.h as u32);
-            draw_status_strip(b, rect, self.hint(), "", at.font_hint, (c.dim, c.dim))?;
+            let hint = fit_hint(b, self.hint(), at.font_hint, rect.2.saturating_sub(8));
+            draw_status_strip(b, rect, &hint, "", at.font_hint, (c.dim, c.dim))?;
         }
         Ok(())
     }
@@ -456,14 +457,14 @@ impl GamesApp {
     /// Key help for the current screen.
     fn hint(&self) -> &'static str {
         match (self.active_game, self.state()) {
-            (ActiveGame::Menu, _) => tr!("games.hint_menu"),
-            (_, s) if s != GameState::Playing => tr!("games.hint_panel"),
-            (ActiveGame::Snake, _) => tr!("games.hint_snake"),
-            (ActiveGame::Memory, _) => tr!("games.hint_memory"),
-            (ActiveGame::Puzzle, _) => tr!("games.hint_puzzle"),
-            (ActiveGame::Brickfall, _) => tr!("games.hint_brickfall"),
-            (ActiveGame::Minefield, _) => tr!("games.hint_minefield"),
-            (ActiveGame::Twenty48, _) => tr!("games.hint_twenty48"),
+            (ActiveGame::Menu, _) => hint!("games.hint_menu"),
+            (_, s) if s != GameState::Playing => hint!("games.hint_panel"),
+            (ActiveGame::Snake, _) => hint!("games.hint_snake"),
+            (ActiveGame::Memory, _) => hint!("games.hint_memory"),
+            (ActiveGame::Puzzle, _) => hint!("games.hint_puzzle"),
+            (ActiveGame::Brickfall, _) => hint!("games.hint_brickfall"),
+            (ActiveGame::Minefield, _) => hint!("games.hint_minefield"),
+            (ActiveGame::Twenty48, _) => hint!("games.hint_twenty48"),
         }
     }
 
@@ -882,6 +883,21 @@ impl GamesApp {
         c: &Colors,
         at: &ActiveTheme,
     ) -> Result<()> {
+        if self.active_game == ActiveGame::Snake
+            && self.snake().waiting
+            && self.state() == GameState::Playing
+        {
+            // The snake lies across the middle: in the half without the food.
+            let h = (line_h(at.font_hint) + 6).min(board.h / 3);
+            let above = self.snake().food.1 > self.snake().snake[0].1;
+            let y = if above {
+                board.h / 6
+            } else {
+                board.h * 5 / 6 - h
+            };
+            let band = Rect::new(board.x, board.y + y, board.w, h);
+            return centered(b, tr!("games.steer_to_start"), band, at.font_hint, c.text);
+        }
         let action = matches!(self.active_game, ActiveGame::Snake | ActiveGame::Brickfall);
         let Some((text, color)) = self.announcement(c) else {
             return Ok(());

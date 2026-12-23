@@ -480,7 +480,7 @@ fn render_and_save(
     dashboard: Option<&DashboardState>,
     path: std::path::PathBuf,
 ) -> anyhow::Result<()> {
-    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard)?;
+    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard, None)?;
     save_png(&path, at.screen_w, at.screen_h, &pixels)
 }
 

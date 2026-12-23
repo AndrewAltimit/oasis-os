@@ -284,7 +284,9 @@ pub(super) fn context_click(x: i32, y: i32, state: &mut AppState) {
     if !chrome_active(state) || state.wm.has_modal() {
         return;
     }
-    state.ui.start_menu.close();
+    if state.ui.start_menu.context_press(x, y) {
+        return;
+    }
     let icons_shown = crate::render::dashboard_icons_visible(state);
     if let Some(menu) = shell_chrome::context_menu(
         (x, y),

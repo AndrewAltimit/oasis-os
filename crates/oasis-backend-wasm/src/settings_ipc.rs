@@ -132,7 +132,7 @@ impl OasisWasm {
                     if effective != locale {
                         let name = locale.english_name();
                         self.toast(
-                            format!("{name}: font lacks glyphs, UI stays English"),
+                            i18n::tr!("shell.font_lacks_glyphs", language = name),
                             ToastLevel::Warning,
                         );
                     }
@@ -192,7 +192,7 @@ impl OasisWasm {
     pub(crate) fn rebuild_start_menu(&mut self) {
         let open = self.start_menu.is_open();
         self.start_menu = StartMenuState::new_with_theme(
-            StartMenuState::default_items(&self.active_theme),
+            StartMenuState::embedded_items(&self.active_theme),
             &self.active_theme,
         );
         if open {

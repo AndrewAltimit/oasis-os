@@ -5,6 +5,8 @@
 import init, { OasisWasm } from "../pkg/oasis_backend_wasm.js";
 
 let oasis = null;
+// Set once a call into the shell panicked: see `stop`.
+let crashed = false;
 
 // -----------------------------------------------------------------------
 // Canvas sizing
@@ -30,8 +32,8 @@ function fitCanvas() {
   if (!canvas || !container) return;
 
   // The skin's resolution; before the boot, the placeholder in the page.
-  const w = oasis ? oasis.screen_width() : canvas.width;
-  const h = oasis ? oasis.screen_height() : canvas.height;
+  const w = oasis && !crashed ? oasis.screen_width() : canvas.width;
+  const h = oasis && !crashed ? oasis.screen_height() : canvas.height;
   const dpr = window.devicePixelRatio || 1;
   const availW = Math.floor(container.clientWidth * dpr);
   const availH = Math.floor(container.clientHeight * dpr);
@@ -50,7 +52,7 @@ function fitCanvas() {
   canvas.style.left = nudge(box.left);
   canvas.style.top = nudge(box.top);
 
-  if (oasis) oasis.set_display_scale(scale);
+  if (oasis && !crashed) oasis.set_display_scale(scale);
 }
 
 // Re-fit whenever the stage changes size: window resizes, but also the
@@ -106,15 +108,16 @@ async function boot() {
   // The shell saves files and settings every couple of seconds; these are
   // the last chances before the page goes away (a phone may never send
   // pagehide for a tab it drops in the background).
-  window.addEventListener("pagehide", () => oasis.save_state());
+  const save = () => { if (!crashed) oasis.save_state(); };
+  window.addEventListener("pagehide", save);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") oasis.save_state();
+    if (document.visibilityState === "hidden") save();
   });
 
   // An unsaved drawing or text is gone with the page, also when the skin
   // picker loads it again.
   window.addEventListener("beforeunload", (e) => {
-    if (oasis.has_unsaved_changes()) e.preventDefault();
+    if (!crashed && oasis.has_unsaved_changes()) e.preventDefault();
   });
 
   requestAnimationFrame(frame);
@@ -132,7 +135,28 @@ const TICK_MS = 1000 / 60;
 let lastTick = 0;
 let nextTick = 0;
 
+// A Rust panic leaves the shell's memory half changed. Running on would only
+// fail again every frame, and saving could replace good files with bad ones:
+// stop for good and let the page offer to reload (site/js/demo.js).
+function stop(err) {
+  crashed = true;
+  clearInterval(hiddenTimer);
+  console.error("OASIS_OS stopped:", err);
+  window.__oasisCrash = err;
+  window.dispatchEvent(new CustomEvent("oasis:crash", { detail: err }));
+}
+
+function guarded(run) {
+  if (crashed) return;
+  try {
+    run();
+  } catch (err) {
+    stop(err);
+  }
+}
+
 function frame(now) {
+  if (crashed) return;
   requestAnimationFrame(frame);
   // Half a millisecond of slack: 60 Hz frames arrive slightly early or late.
   if (now < nextTick - 0.5) return;
@@ -140,7 +164,7 @@ function frame(now) {
   nextTick = Math.max(nextTick + TICK_MS, now);
   const dt = lastTick ? (now - lastTick) / 1000 : 0;
   lastTick = now;
-  oasis.tick(dt);
+  guarded(() => oasis.tick(dt));
 }
 
 // A hidden page gets no animation frames. Drawing for nobody can stop, but
@@ -149,8 +173,8 @@ let hiddenTimer = 0;
 
 function watchVisibility() {
   clearInterval(hiddenTimer);
-  if (document.hidden) {
-    hiddenTimer = setInterval(() => oasis.tick_hidden(), 1000);
+  if (document.hidden && !crashed) {
+    hiddenTimer = setInterval(() => guarded(() => oasis.tick_hidden()), 1000);
   } else {
     // The time away does not count: games would run it all at once.
     lastTick = 0;

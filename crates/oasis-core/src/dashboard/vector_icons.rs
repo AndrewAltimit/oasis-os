@@ -569,6 +569,38 @@ fn icon_is_animated(preset: &str, app: &AppEntry, global_index: usize, cfg: &Ico
     }
 }
 
+/// Draw the glyph of the app titled `title` centred in the square of `side`
+/// at `(x, y)`, in the skin's icon set: for the small icons of menus, which
+/// have no room for a container. Skins whose dashboard shows documents (all
+/// alike but for a stripe) get the plain filled glyphs.
+///
+/// `slot` picks the picture in the icon sets that do not know apps.
+pub fn draw_app_glyph(
+    backend: &mut dyn SdiBackend,
+    cfg: &IconTheme,
+    title: &str,
+    slot: usize,
+    color: Color,
+    (x, y, side): (i32, i32, u32),
+    alpha: u8,
+) -> Result<()> {
+    let preset = if cfg.style == "vector" {
+        cfg.vector_preset.as_str()
+    } else {
+        "solid"
+    };
+    let category = IconCategory::from_app_title(title);
+    let icon = icon_for_category(preset, category, color, slot, 0, cfg);
+    let scene = scaled_scene(icon, side, side);
+    render_scene_at(
+        backend,
+        &scene,
+        x + (side as i32 - scene.width as i32) / 2,
+        y + (side as i32 - scene.height as i32) / 2,
+        alpha,
+    )
+}
+
 /// Build the scaled vector scene for one icon (glyph ops only; container
 /// backdrop and effects are applied at render time). The preset comes
 /// from `cfg.vector_preset`.
@@ -615,7 +647,11 @@ fn build_icon_scene(
             });
         }
     }
-    // Icons are 22x22 base, scale to icon_w x icon_h.
+    scaled_scene(icon, icon_w, icon_h)
+}
+
+/// `icon` (22x22 base) as large as fits `icon_w` x `icon_h`.
+fn scaled_scene(icon: IconDef, icon_w: u32, icon_h: u32) -> VectorScene {
     let scale_x = icon_w as f32 / icon.width.max(1) as f32;
     let scale_y = icon_h as f32 / icon.height.max(1) as f32;
     let scale = scale_x.min(scale_y);

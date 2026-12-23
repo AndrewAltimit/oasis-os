@@ -5,6 +5,8 @@
 //! keys); `handle_key` adds the desktop accelerators the menu advertises.
 
 use oasis_app_core::AppAction;
+use oasis_app_core::unsaved_prompt::UnsavedChoice;
+use oasis_i18n::{hint, tr};
 use oasis_types::input::{Button, Key, Modifiers};
 use oasis_ui::menu_bar::MenuKey;
 
@@ -180,23 +182,32 @@ impl TextEditorApp {
         match key {
             Key::Enter => self.commit_prompt(),
             Key::Escape => self.leave_mode(),
+            // Keep the suggested name, to add to it.
+            Key::Right | Key::End if self.name_primed => {
+                self.name_primed = false;
+                self.rebuild_display_lines();
+            },
             _ => return None,
         }
         Some(AppAction::None)
     }
 
     fn key_confirm(&mut self, key: &Key, mods: Modifiers) -> Option<AppAction> {
-        if mods.has_command() {
-            return Some(AppAction::None);
+        // Everything is swallowed while the modal prompt is up.
+        Some(match UnsavedChoice::for_key(key, mods) {
+            Some(choice) => self.answer_unsaved(choice),
+            None => AppAction::None,
+        })
+    }
+
+    /// Answer the unsaved-changes prompt.
+    pub(crate) fn answer_unsaved(&mut self, choice: UnsavedChoice) -> AppAction {
+        match choice {
+            UnsavedChoice::Save => self.confirm_save(),
+            UnsavedChoice::Discard => return self.confirm_discard(),
+            UnsavedChoice::Cancel => self.leave_mode(),
         }
-        match key {
-            Key::Enter | Key::Char('s') | Key::Char('y') => self.confirm_save(),
-            Key::Char('d') | Key::Char('n') => return Some(self.confirm_discard()),
-            Key::Escape | Key::Char('c') => self.leave_mode(),
-            _ => {},
-        }
-        // Swallow everything else while the modal prompt is up.
-        Some(AppAction::None)
+        AppAction::None
     }
 
     fn key_replace_file(&mut self, key: &Key, mods: Modifiers) -> Option<AppAction> {
@@ -227,7 +238,7 @@ impl TextEditorApp {
         self.status_message = if found {
             None
         } else {
-            Some(format!("Not found: '{}'", self.find_query))
+            Some(tr!("editor.not_found", text = self.find_query))
         };
         self.rebuild_display_lines();
     }
@@ -238,8 +249,8 @@ impl TextEditorApp {
         let still = self.selected_text().is_some_and(|t| self.is_match(&t));
         self.status_message = match (replaced, still) {
             (_, true) => None,
-            (true, false) => Some("Replaced last match.".into()),
-            (false, false) => Some(format!("Not found: '{}'", self.find_query)),
+            (true, false) => Some(tr!("editor.replaced_last").into()),
+            (false, false) => Some(tr!("editor.not_found", text = self.find_query)),
         };
         self.rebuild_display_lines();
     }
@@ -247,7 +258,7 @@ impl TextEditorApp {
     fn run_replace_all(&mut self) {
         self.query_primed = false;
         let n = self.replace_all();
-        self.status_message = Some(format!("Replaced {n} occurrence(s)."));
+        self.status_message = Some(tr!("editor.replaced_n", n = n));
         self.rebuild_display_lines();
     }
 
@@ -276,10 +287,27 @@ impl TextEditorApp {
                     self.prompt_input.push(ch);
                 }
             },
-            EditorMode::SaveAs => self.prompt_input.push(ch),
+            EditorMode::SaveAs => {
+                if self.drop_primed_name() && ch == '/' {
+                    // A path of its own rather than a name in the folder.
+                    self.prompt_input.clear();
+                }
+                self.prompt_input.push(ch);
+            },
             EditorMode::Saving | EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace => {},
         }
         self.rebuild_display_lines();
+    }
+
+    /// Delete the suggested file name of the Save-as prompt if it is still
+    /// selected, up to its folder. Returns whether it was.
+    fn drop_primed_name(&mut self) -> bool {
+        let primed = std::mem::take(&mut self.name_primed);
+        if primed {
+            let folder = self.prompt_input.rfind('/').map_or(0, |i| i + 1);
+            self.prompt_input.truncate(folder);
+        }
+        primed
     }
 
     /// Type into the find query; a primed (carried-over) query is
@@ -318,7 +346,9 @@ impl TextEditorApp {
                 }
             },
             EditorMode::GoToLine | EditorMode::SaveAs => {
-                self.prompt_input.pop();
+                if !self.drop_primed_name() {
+                    self.prompt_input.pop();
+                }
             },
             EditorMode::Saving | EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace => {},
         }
@@ -371,7 +401,7 @@ impl TextEditorApp {
         match button {
             Button::Confirm => {
                 self.mode = EditorMode::Insert;
-                self.status_message = Some("-- INSERT --".to_string());
+                self.status_message = None;
                 self.rebuild_display_lines();
             },
             Button::Triangle => self.enter_mode(EditorMode::Find),
@@ -379,7 +409,7 @@ impl TextEditorApp {
             Button::Square => self.undo(),
             Button::Start => {
                 self.mode = EditorMode::Saving;
-                self.status_message = Some("Save? Confirm=Yes Cancel=No".to_string());
+                self.status_message = Some(hint!("editor.save_question").to_string());
                 self.rebuild_display_lines();
             },
             Button::Cancel => return self.request_close(PendingClose::Exit),
@@ -454,13 +484,10 @@ impl TextEditorApp {
     }
 
     fn handle_confirm_input(&mut self, button: &Button) -> AppAction {
-        match button {
-            Button::Confirm => self.confirm_save(),
-            Button::Square => return self.confirm_discard(),
-            Button::Cancel => self.leave_mode(),
-            _ => {},
+        match UnsavedChoice::for_button(button) {
+            Some(choice) => self.answer_unsaved(choice),
+            None => AppAction::None,
         }
-        AppAction::None
     }
 }
 
@@ -704,6 +731,37 @@ beta alpha");
         assert_eq!(app.file_type, FileType::C);
         assert!(app.title().contains("new.c"));
         assert_eq!(vfs.read("/docs/new.c").expect("saved"), b"int x;");
+    }
+
+    #[test]
+    fn typing_replaces_the_suggested_save_as_name() {
+        let mut vfs = vfs();
+        vfs.mkdir("/home/user").expect("mkdir");
+        let mut app = TextEditorApp::new("/apps/editor");
+        type_str(&mut app, "milk");
+        key(&mut app, Key::Char('s'), CTRL);
+        assert!(app.status_left(false).contains("/home/user/[untitled.txt]"));
+        type_str(&mut app, "todo.txt");
+        assert_eq!(app.prompt_input, "/home/user/todo.txt");
+        key(&mut app, Key::Enter, NONE);
+        assert!(app.apply_vfs_ops(&mut vfs));
+        assert_eq!(vfs.read("/home/user/todo.txt").expect("saved"), b"milk");
+
+        // A path of its own replaces the folder too.
+        key(&mut app, Key::Char('s'), CTRL | SHIFT);
+        type_str(&mut app, "/docs/b.txt");
+        assert_eq!(app.prompt_input, "/docs/b.txt");
+        key(&mut app, Key::Escape, NONE);
+
+        // Backspace clears the name; End keeps it, to add to it.
+        key(&mut app, Key::Char('s'), CTRL | SHIFT);
+        app.handle_backspace();
+        assert_eq!(app.prompt_input, "/home/user/");
+        key(&mut app, Key::Escape, NONE);
+        key(&mut app, Key::Char('s'), CTRL | SHIFT);
+        key(&mut app, Key::End, NONE);
+        type_str(&mut app, ".bak");
+        assert_eq!(app.prompt_input, "/home/user/todo.txt.bak");
     }
 
     #[test]

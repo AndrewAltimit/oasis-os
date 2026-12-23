@@ -15,6 +15,7 @@ use oasis_core::dashboard::DashboardState;
 use oasis_core::nine_patch::NinePatchSlices;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::Skin;
+use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
 
 /// Upload layout `texture =` / `nine_patch` assets, top-tab pill
@@ -147,6 +148,7 @@ pub fn render_scene(
     sdi: &mut SdiRegistry,
     at: &ActiveTheme,
     dashboard: Option<&DashboardState>,
+    start_menu: Option<&StartMenuState>,
 ) -> anyhow::Result<Vec<u8>> {
     use oasis_backend_sdl::shader_bridge::SdlShaderBridge;
     use oasis_core::vector_overlay as overlay;
@@ -185,6 +187,9 @@ pub fn render_scene(
             cache.release_targets(backend);
         }
         oasis_core::statusbar::render_status_glyphs(backend, sdi)?;
+        if let Some(menu) = start_menu {
+            menu.render_icons(backend, sdi, at)?;
+        }
         if pass == 0 {
             backend.swap_buffers()?;
         }

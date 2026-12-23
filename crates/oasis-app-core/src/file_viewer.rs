@@ -1,5 +1,6 @@
 //! File and directory viewing helpers for app content.
 
+use oasis_i18n::{hint, tr};
 use oasis_vfs::{EntryKind, Vfs};
 
 /// Get parent directory of a path.
@@ -123,7 +124,7 @@ pub fn list_directory_entries(vfs: &dyn Vfs, path: &str) -> DirListing {
             }
         },
         Err(e) => {
-            out.push(format!("Error reading directory: {e}"), None);
+            out.push(tr!("files.error", msg = e), None);
         },
     }
 
@@ -136,10 +137,19 @@ pub fn list_directory(vfs: &dyn Vfs, path: &str) -> Vec<String> {
     list_directory_entries(vfs, path).lines
 }
 
+/// A "label: value" row of the audio and image viewers; `key` names the
+/// label's translation.
+fn detail(key: &str, value: &str) -> String {
+    format!("  {:<13} {value}", oasis_i18n::translate(key))
+}
+
 /// View an audio file: parse headers and show track metadata.
 pub fn view_audio_file(path: &str, data: &[u8]) -> Vec<String> {
     let filename = path.rsplit('/').next().unwrap_or(path);
-    let mut lines = vec![format!("=== Now Viewing: {filename} ==="), String::new()];
+    let mut lines = vec![
+        format!("=== {} ===", tr!("viewer.now_viewing", name = filename)),
+        String::new(),
+    ];
 
     let size_kb = data.len() / 1024;
     let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
@@ -159,50 +169,56 @@ pub fn view_audio_file(path: &str, data: &[u8]) -> Vec<String> {
             0.0
         };
 
-        lines.push("  Format:       WAV (PCM audio)".to_string());
-        lines.push(format!("  Sample Rate:  {sample_rate} Hz"));
-        lines.push(format!("  Channels:     {channels}"));
-        lines.push(format!("  Bit Depth:    {bits}-bit"));
-        lines.push(format!("  Duration:     {duration_secs:.1}s"));
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", "WAV (PCM)"));
+        lines.push(detail("viewer.sample_rate", &format!("{sample_rate} Hz")));
+        lines.push(detail("viewer.channels", &channels.to_string()));
+        lines.push(detail("viewer.bit_depth", &format!("{bits} bit")));
+        lines.push(detail("viewer.duration", &format!("{duration_secs:.1}s")));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     } else if data.len() >= 3 && (data[..2] == [0xFF, 0xFB] || data[..3] == *b"ID3") {
-        lines.push("  Format:       MP3 (MPEG audio)".to_string());
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", "MP3 (MPEG)"));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
 
         let est_secs = (data.len() as f64) / (128.0 * 1024.0 / 8.0);
-        lines.push(format!("  Duration:     ~{est_secs:.0}s (estimated)"));
+        lines.push(detail(
+            "viewer.duration",
+            &tr!("viewer.estimated", n = format!("{est_secs:.0}")),
+        ));
     } else {
-        lines.push(format!("  Format:       {ext} audio"));
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", &ext));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     }
 
     let tags = crate::audio_tags::read(data);
-    for (label, value) in [
-        ("Title: ", tags.title),
-        ("Artist:", tags.artist),
-        ("Album: ", tags.album),
+    for (key, value) in [
+        ("viewer.title", tags.title),
+        ("viewer.artist", tags.artist),
+        ("viewer.album", tags.album),
     ] {
         if let Some(value) = value {
-            lines.push(format!("  {label}       {value}"));
+            lines.push(detail(key, &value));
         }
     }
 
     lines.push(String::new());
     lines.push("----------------------------------".to_string());
     lines.push(String::new());
-    lines.push("  To play in terminal:".to_string());
+    lines.push(format!("  {}", tr!("viewer.play_in_terminal")));
     lines.push("    music play".to_string());
     lines.push("    music pause / music stop".to_string());
     lines.push("    music vol <0-100>".to_string());
     lines.push(String::new());
-    lines.push("Cancel=back to library".to_string());
+    lines.push(hint!("ui.hint_back").to_string());
     lines
 }
 
 /// View an image file: parse headers and show image metadata.
 pub fn view_image_file(path: &str, data: &[u8]) -> Vec<String> {
     let filename = path.rsplit('/').next().unwrap_or(path);
-    let mut lines = vec![format!("=== Photo: {filename} ==="), String::new()];
+    let mut lines = vec![
+        format!("=== {} ===", tr!("viewer.photo", name = filename)),
+        String::new(),
+    ];
 
     let size_kb = data.len() / 1024;
 
@@ -212,46 +228,56 @@ pub fn view_image_file(path: &str, data: &[u8]) -> Vec<String> {
         let bit_depth = data[24];
         let color_type = data[25];
         let color_name = match color_type {
-            0 => "Grayscale",
+            0 | 4 => tr!("viewer.grayscale"),
             2 => "RGB",
-            3 => "Indexed",
-            4 => "Grayscale+Alpha",
+            3 => tr!("viewer.indexed"),
             6 => "RGBA",
-            _ => "Unknown",
+            _ => tr!("viewer.unknown"),
         };
-        lines.push("  Format:       PNG".to_string());
-        lines.push(format!("  Dimensions:   {w} x {h} pixels"));
-        lines.push(format!("  Color:        {color_name} ({bit_depth}-bit)"));
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", "PNG"));
+        lines.push(detail(
+            "viewer.dimensions",
+            &tr!("viewer.pixels", w = w, h = h),
+        ));
+        lines.push(detail(
+            "viewer.color",
+            &format!("{color_name} ({bit_depth} bit)"),
+        ));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     } else if data.len() >= 2 && data[..2] == [0xFF, 0xD8] {
         let (w, h) = parse_jpeg_dimensions(data);
-        lines.push("  Format:       JPEG".to_string());
+        lines.push(detail("viewer.format", "JPEG"));
         if w > 0 && h > 0 {
-            lines.push(format!("  Dimensions:   {w} x {h} pixels"));
+            lines.push(detail(
+                "viewer.dimensions",
+                &tr!("viewer.pixels", w = w, h = h),
+            ));
         }
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     } else if data.len() >= 10 && &data[..4] == b"GIF8" {
         let w = u16::from_le_bytes([data[6], data[7]]);
         let h = u16::from_le_bytes([data[8], data[9]]);
-        lines.push("  Format:       GIF".to_string());
-        lines.push(format!("  Dimensions:   {w} x {h} pixels"));
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", "GIF"));
+        lines.push(detail(
+            "viewer.dimensions",
+            &tr!("viewer.pixels", w = w, h = h),
+        ));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-        lines.push("  Format:       WebP".to_string());
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", "WebP"));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     } else {
         let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
-        lines.push(format!("  Format:       {ext} image"));
-        lines.push(format!("  File Size:    {size_kb} KB"));
+        lines.push(detail("viewer.format", &ext));
+        lines.push(detail("viewer.file_size", &format!("{size_kb} KB")));
     }
 
     lines.push(String::new());
     lines.push("----------------------------------".to_string());
     lines.push(String::new());
-    lines.push("  (Image preview not available".to_string());
-    lines.push("   in text mode)".to_string());
+    lines.push(format!("  {}", tr!("viewer.no_preview")));
     lines.push(String::new());
-    lines.push("Cancel=back to gallery".to_string());
+    lines.push(hint!("ui.hint_back").to_string());
     lines
 }
 
@@ -307,10 +333,10 @@ pub fn view_generic_file(path: &str, data: &[u8]) -> Vec<String> {
             lines.push(line.to_string());
         }
         if data.is_empty() {
-            lines.push("(empty file)".to_string());
+            lines.push(tr!("viewer.empty_file").to_string());
         }
     } else {
-        lines.push(format!("Binary file  ({} bytes)", data.len()));
+        lines.push(tr!("viewer.binary", n = data.len()));
         lines.push(String::new());
         for (i, chunk) in data.chunks(16).enumerate().take(8) {
             let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
@@ -327,12 +353,12 @@ pub fn view_generic_file(path: &str, data: &[u8]) -> Vec<String> {
             lines.push(format!("{:04x}  {:<48}  {ascii}", i * 16, hex.join(" ")));
         }
         if data.len() > 128 {
-            lines.push(format!("... ({} more bytes)", data.len() - 128));
+            lines.push(tr!("viewer.more_bytes", n = data.len() - 128));
         }
     }
 
     lines.push(String::new());
-    lines.push(oasis_i18n::tr!("ui.hint_back").to_string());
+    lines.push(hint!("ui.hint_back").to_string());
     lines
 }
 
@@ -408,7 +434,7 @@ mod tests {
         let lines = view_audio_file("/music/song.wav", &wav);
         assert!(lines.iter().any(|l| l.contains("WAV")));
         assert!(lines.iter().any(|l| l.contains("44100")));
-        assert!(lines.iter().any(|l| l.contains("16-bit")));
+        assert!(lines.iter().any(|l| l.contains("16 bit")));
         assert!(lines.iter().any(|l| l.contains("song.wav")));
     }
 

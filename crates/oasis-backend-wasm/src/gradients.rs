@@ -2,7 +2,8 @@
 
 use web_sys::CanvasGradient;
 
-use oasis_types::backend::{Color, GradientStyle, SdiCore, SdiGradients, SdiShapes};
+use oasis_types::backend::{Color, GradientStyle, SdiCore, SdiGradients};
+use oasis_types::color::lerp_color_ratio;
 use oasis_types::error::Result;
 
 use crate::renderer::{WasmBackend, js_err};
@@ -72,10 +73,57 @@ impl WasmBackend {
         Ok(g)
     }
 
+    /// Fill the device rectangle `rect` with a four-corner gradient, which
+    /// the canvas does not have: bands of horizontal ones.
+    fn fill_corner_bands(
+        &mut self,
+        rect: (f64, f64, f64, f64),
+        gradient: &GradientStyle,
+    ) -> Result<()> {
+        for (y, h, left, right) in corner_bands(gradient, rect.3 as u32) {
+            // Not from the cache, which every frame would fill with them.
+            let g = self
+                .ctx
+                .create_linear_gradient(rect.0, 0.0, rect.0 + rect.2, 0.0);
+            g.add_color_stop(0.0, self.css(left)).map_err(js_err)?;
+            g.add_color_stop(1.0, self.css(right)).map_err(js_err)?;
+            self.set_gradient_fill(&g);
+            self.ctx
+                .fill_rect(rect.0, rect.1 + f64::from(y), rect.2, f64::from(h));
+        }
+        Ok(())
+    }
+
     fn set_gradient_fill(&mut self, gradient: &CanvasGradient) {
         self.ctx.set_fill_style_canvas_gradient(gradient);
         self.forget_fill();
     }
+}
+
+/// Most bands a four-corner gradient is drawn in.
+const MAX_BANDS: u32 = 64;
+
+/// A four-corner gradient `height` pixels high as bands from the top down:
+/// `(y, height, left color, right color)`.
+fn corner_bands(gradient: &GradientStyle, height: u32) -> Vec<(u32, u32, Color, Color)> {
+    let GradientStyle::FourCorner {
+        top_left,
+        top_right,
+        bottom_left,
+        bottom_right,
+    } = *gradient
+    else {
+        return Vec::new();
+    };
+    let bands = height.min(MAX_BANDS);
+    let edge = |i: u32| (u64::from(height) * u64::from(i) / u64::from(bands.max(1))) as u32;
+    (0..bands)
+        .map(|i| {
+            let left = lerp_color_ratio(top_left, bottom_left, i, bands - 1);
+            let right = lerp_color_ratio(top_right, bottom_right, i, bands - 1);
+            (edge(i), edge(i + 1) - edge(i), left, right)
+        })
+        .collect()
 }
 
 /// The axis and colors of a two-color gradient (`None`: four corners).
@@ -111,24 +159,8 @@ impl SdiGradients for WasmBackend {
             let g = self.gradient(rect, horizontal, a, b)?;
             self.set_gradient_fill(&g);
             self.ctx.fill_rect(rect.0, rect.1, rect.2, rect.3);
-        } else if let GradientStyle::FourCorner {
-            top_left,
-            top_right,
-            bottom_left,
-            ..
-        } = *gradient
-        {
-            // Approximate it with a vertical gradient down the left edge and
-            // a half-transparent horizontal one along the top. (True
-            // bilinear interpolation would need per-pixel blending.)
-            let down = self.gradient(rect, false, top_left, bottom_left)?;
-            self.set_gradient_fill(&down);
-            self.ctx.fill_rect(rect.0, rect.1, rect.2, rect.3);
-            let across = self.gradient(rect, true, top_left, top_right)?;
-            self.ctx.set_global_alpha(0.5);
-            self.set_gradient_fill(&across);
-            self.ctx.fill_rect(rect.0, rect.1, rect.2, rect.3);
-            self.ctx.set_global_alpha(1.0);
+        } else {
+            self.fill_corner_bands(rect, gradient)?;
         }
         Ok(())
     }
@@ -145,15 +177,52 @@ impl SdiGradients for WasmBackend {
         if w == 0 || h == 0 {
             return Ok(());
         }
-        let Some((horizontal, a, b)) = two_stops(gradient) else {
-            // Four corners: fall back to the primary color.
-            return self.fill_rounded_rect(x, y, w, h, radius, gradient.primary_color());
-        };
         let rect = self.device_rect(x, y, w, h);
+        let radius = self.scale.len(f64::from(radius));
+        let Some((horizontal, a, b)) = two_stops(gradient) else {
+            self.ctx.save();
+            let filled = self.trace_rounded_rect(rect, radius).and_then(|()| {
+                self.ctx.clip();
+                self.fill_corner_bands(rect, gradient)
+            });
+            self.ctx.restore();
+            self.forget_fill();
+            return filled;
+        };
         let g = self.gradient(rect, horizontal, a, b)?;
-        self.trace_rounded_rect(rect, self.scale.len(f64::from(radius)))?;
+        self.trace_rounded_rect(rect, radius)?;
         self.set_gradient_fill(&g);
         self.ctx.fill();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_corner_bands_reach_every_corner_without_gaps() {
+        let [a, b, c, d] = [10, 60, 110, 160].map(|v| Color::rgb(v, v, v));
+        let gradient = GradientStyle::FourCorner {
+            top_left: a,
+            top_right: b,
+            bottom_left: c,
+            bottom_right: d,
+        };
+        for height in [2, 7, 64, 100, 271] {
+            let bands = corner_bands(&gradient, height);
+            assert_eq!((bands[0].2, bands[0].3), (a, b));
+            let last = bands[bands.len() - 1];
+            assert_eq!((last.2, last.3), (c, d), "the bottom corners");
+            let mut y = 0;
+            for band in &bands {
+                assert_eq!(band.0, y);
+                assert!(band.1 > 0);
+                y += band.1;
+            }
+            assert_eq!(y, height);
+        }
+        assert!(corner_bands(&gradient, 0).is_empty());
     }
 }

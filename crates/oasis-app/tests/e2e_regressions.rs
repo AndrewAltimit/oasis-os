@@ -79,7 +79,7 @@ fn open_with_file_asks_a_modified_text_editor_first() {
     let prompt = |h: &Harness| {
         h.frame_text()
             .iter()
-            .any(|t| t.starts_with("Unsaved changes"))
+            .any(|t| t.starts_with("Save changes to"))
     };
     assert!(prompt(&h), "prompt shown: {:?}", h.frame_text());
 
@@ -150,7 +150,7 @@ fn unsaved_changes_prompt_does_not_overlap_line_column_readout() {
     let texts = h.frame_text_calls().to_vec();
     let prompt = texts
         .iter()
-        .find(|t| t.text.starts_with("Unsaved changes"))
+        .find(|t| t.text.starts_with("Save changes to"))
         .unwrap_or_else(|| panic!("prompt drawn: {:?}", h.frame_text()));
     let width = |t: &oasis_app::headless::DrawnText| {
         oasis_core::backend::bitmap_measure_text(&t.text, t.font_size) as i32

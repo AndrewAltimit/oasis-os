@@ -134,6 +134,7 @@ impl App for FileManagerApp {
         self.explorer_visible_rows = g.rows;
         self.dual_visible_rows = view::dual_geom(0, 0, cw, ch).rows;
         self.update_menu();
+        self.menu.set_room(ch.saturating_sub(FM_MENU_H));
         self.cached_font_hint = at.font_hint;
     }
 

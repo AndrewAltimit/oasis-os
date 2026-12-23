@@ -88,8 +88,15 @@ impl OasisWasm {
             || vector_overlay::layers_animated(&theme.background_layers, reduced)
             || vector_overlay::layers_animated(&theme.chrome_layers, reduced)
             || self.shader_due()
+            || self.glitches()
             || self.video_player.is_active()
             || (self.mode == Mode::Desktop && self.windows_want_frame())
+    }
+
+    /// Whether the skin's glitch effect runs: a new one every frame.
+    pub(crate) fn glitches(&self) -> bool {
+        let modifiers = self.skin.corrupted_modifiers.as_ref();
+        !self.active_theme.ui_theme.reduced_motion && modifiers.is_some_and(|m| m.is_active())
     }
 
     /// Whether the shader wallpaper has a new picture to show.

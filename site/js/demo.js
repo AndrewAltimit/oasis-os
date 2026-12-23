@@ -1,7 +1,8 @@
 // OASIS_OS live demo chrome: skin picker, controls card, full-screen
 // toggle, boot indicator. The WASM itself is booted by index.js (copied from
 // www/index.js), which sets window.__oasisReady once the shell is running,
-// or window.__oasisBootError (+ an "oasis:boot-error" event) if it failed.
+// or window.__oasisBootError (+ an "oasis:boot-error" event) if it failed, or
+// window.__oasisCrash (+ an "oasis:crash" event) if it stopped later.
 (function () {
   "use strict";
 
@@ -185,8 +186,9 @@
   var failed = null; // null, or why the demo could not start
 
   function fail(kind) {
-    if (failed && !(failed === "slow" && kind === "error")) return;
-    if (window.__oasisReady || !boot) return;
+    var crash = kind === "crash";
+    if (failed && !crash && !(failed === "slow" && kind === "error")) return;
+    if ((window.__oasisReady && !crash) || !boot) return;
     failed = kind;
     clearTimeout(autoHide);
     if (card) card.hidden = true;
@@ -194,7 +196,10 @@
     var brand = document.querySelector(".demo-bar .brand");
     var homeHref = brand ? brand.getAttribute("href") : "../";
     var detail = window.__oasisBootError;
-    var why = kind === "error"
+    var why = crash
+      ? "The shell ran into an error and stopped. Reload to start it again: the files and " +
+        "settings it saved are kept, changes not saved in an app are lost."
+      : kind === "error"
       ? "The shell failed to start: <code>" +
         String((detail && detail.message) || detail || "unknown error")
           .replace(/&/g, "&amp;").replace(/</g, "&lt;").slice(0, 200) +
@@ -212,22 +217,23 @@
     boot.className = "boot is-failed";
     boot.innerHTML =
       '<div class="boot__card">' +
-      '<p class="boot__code">' + (kind === "slow" ? "Still booting" : kind === "error"
+      '<p class="boot__code">' + (kind === "slow" ? "Still booting" : crash ? "Shell stopped" : kind === "error"
         ? "Boot failed" : "Demo unavailable") + "</p>" +
       '<p class="boot__why">' + why + "</p>" +
       '<div class="boot__actions">' +
-      (kind === "slow" || kind === "error"
+      (kind === "slow" || kind === "error" || crash
         ? '<button type="button" class="btn btn--primary btn--sm" id="boot-reload">Reload</button>'
         : "") +
-      (kind === "error" && stored(STATE_KEY)
+      ((kind === "error" || crash) && stored(STATE_KEY)
         ? '<button type="button" class="btn btn--ghost btn--sm" id="boot-reset">Reset saved files</button>'
         : "") +
-      '<a class="btn btn--' + (kind === "slow" || kind === "error" ? "ghost" : "primary") + ' btn--sm" href="' +
+      '<a class="btn btn--' + (kind === "slow" || kind === "error" || crash ? "ghost" : "primary") + ' btn--sm" href="' +
       homeHref + '">Watch the video tour</a>' +
       '<a class="btn btn--ghost btn--sm" href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/wasm-backend.md">Build notes</a>' +
       "</div></div>";
     var reload = document.getElementById("boot-reload");
     if (reload) reload.addEventListener("click", function () { window.location.reload(); });
+    if (reload && crash) reload.focus();
     var bootReset = document.getElementById("boot-reset");
     if (bootReset) bootReset.addEventListener("click", reset);
   }
@@ -235,6 +241,7 @@
   if (typeof WebAssembly !== "object") fail("nowasm");
   if (window.__oasisBootError) fail("error");
   window.addEventListener("oasis:boot-error", function () { fail("error"); });
+  window.addEventListener("oasis:crash", function () { fail("crash"); });
   // index.js (and the pkg/ module it imports) fire "error" on the <script>
   // element when they cannot be fetched.
   Array.prototype.forEach.call(document.querySelectorAll('script[type="module"]'), function (s) {

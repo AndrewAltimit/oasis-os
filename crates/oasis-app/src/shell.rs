@@ -40,6 +40,7 @@ use oasis_core::input::{InputEvent, KeyTwinFilter};
 use oasis_core::platform::{DesktopPlatform, NetworkService, PowerService, TimeService};
 use oasis_core::plugin::{Plugin, PluginContext, PluginManager, register_builtin_plugins};
 use oasis_core::sdi::SdiRegistry;
+use oasis_core::shell_chrome::HintDevice;
 use oasis_core::skin::{Skin, resolve_skin, resolve_skin_or_classic};
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
@@ -291,6 +292,7 @@ pub struct Shell<B: ShellBackend> {
     pub backend: B,
     pub shader_bridge: Option<SdlShaderBridge>,
     key_filter: KeyTwinFilter,
+    hint_device: HintDevice,
     clipboard: ClipboardSync,
     sysmon_probe: oasis_apps::system_monitor::probe::HostProbe,
     settings_mirror: user_prefs::DiskMirror,
@@ -340,6 +342,8 @@ impl<B: ShellBackend> Shell<B> {
         make_audio: impl FnOnce() -> Box<dyn ShellAudio>,
         observer: &mut dyn BootObserver<B>,
     ) -> Result<Self> {
+        // Until a gamepad is used, hints name keys.
+        oasis_core::i18n::set_keyboard_hints(true);
         let BootOptions {
             config,
             skin,
@@ -601,7 +605,7 @@ impl<B: ShellBackend> Shell<B> {
 
         // Show a welcome toast.
         state.toasts.show(
-            format!("Skin: {}", state.skin.manifest.name),
+            oasis_core::i18n::tr!("shell.skin_is", name = state.skin.manifest.name),
             ToastLevel::Info,
             state.active_theme.toast.ttl,
         );
@@ -679,6 +683,7 @@ impl<B: ShellBackend> Shell<B> {
             backend,
             shader_bridge,
             key_filter: KeyTwinFilter::default(),
+            hint_device: HintDevice::default(),
             clipboard: ClipboardSync::default(),
             // Publishes CPU / memory / battery / uptime to /var/sysmon/status
             // for the System Monitor app.
@@ -771,6 +776,7 @@ impl<B: ShellBackend> Shell<B> {
                 self.clipboard.pull(self.backend.clipboard(), vfs);
             }
             state.ui.mouse_cursor.handle_input(event);
+            self.hint_device.observe(event);
             let result = input::handle_event(event, &mut self.key_filter, state, sdi, vfs);
             input::end_drags_on_mode_change(state, sdi, vfs, &mut self.drag_mode);
             if result == input::InputResult::Quit {
@@ -1267,7 +1273,7 @@ fn draw_frame<B: ShellBackend>(
             },
         )?;
         // Drag-to-edge snap preview, on top of the windows.
-        render::draw_snap_preview(state, backend)?;
+        oasis_core::shell_chrome::draw_snap_preview(&state.wm, backend)?;
     } else if state.mode == Mode::Dashboard
         && (state.active_theme.icon.style == "vector"
             || !state.active_theme.background_layers.is_empty())
@@ -1315,6 +1321,8 @@ fn draw_frame<B: ShellBackend>(
     // art, painted over the bar after the SDI pass. No-op while the
     // bar is hidden.
     oasis_core::statusbar::render_status_glyphs(backend, sdi)?;
+    let at = &state.active_theme;
+    state.ui.start_menu.render_icons(backend, sdi, at)?;
 
     // Paint terminal scrollbar when in terminal mode.
     if state.mode == Mode::Terminal {

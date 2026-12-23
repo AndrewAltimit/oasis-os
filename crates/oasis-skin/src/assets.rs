@@ -41,6 +41,11 @@ impl SkinAsset {
         let mut reader = decoder
             .read_info()
             .map_err(|e| OasisError::Config(format!("png: {e}").into()))?;
+        // The `png` crate panics on a palette cut within a color.
+        let palette = reader.info().palette.as_ref().map_or(0, |p| p.len());
+        if !palette.is_multiple_of(3) || palette > 256 * 3 {
+            return Err(OasisError::Config("png: broken palette".into()));
+        }
         let mut buf = vec![0u8; reader.output_buffer_size()];
         let info = reader
             .next_frame(&mut buf)
@@ -230,6 +235,24 @@ pub(crate) mod tests {
         assert_eq!(asset.width, 8);
         assert_eq!(asset.height, 4);
         assert_eq!(asset.rgba.len(), 8 * 4 * 4);
+    }
+
+    #[test]
+    fn a_palette_cut_within_a_color_is_an_error() {
+        let png = |palette: &'static [u8]| {
+            let mut out = Vec::new();
+            let mut encoder = png::Encoder::new(&mut out, 1, 1);
+            encoder.set_color(png::ColorType::Indexed);
+            encoder.set_palette(palette);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(&[0]).expect("png data");
+            drop(writer);
+            out
+        };
+        let good = SkinAsset::from_png_bytes(&png(&[1, 2, 3])).unwrap();
+        assert_eq!(good.rgba, [1, 2, 3, 255]);
+        let err = SkinAsset::from_png_bytes(&png(&[1, 2, 3, 4])).unwrap_err();
+        assert!(err.to_string().contains("broken palette"), "{err}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Every built-in app keeps its text inside its window at every skin
-//! resolution and in every language the font can draw: from a cramped 320x200 window (a PSP-size skin's typical
-//! app window) up to XGA, under every coverage theme.
+//! resolution and in the languages with the longest labels: from a cramped
+//! 320x200 window (a PSP-size skin's typical app window) up to XGA, under
+//! every coverage theme.
 //!
 //! The window clip hides overflow, so an app whose labels run past its
 //! edges still passes the clip audit; it just shows glyphs cut in half.
@@ -80,7 +81,9 @@ fn app_text_stays_inside_the_window_at_every_size_and_theme() {
             if !t.visible || t.text.trim().is_empty() {
                 continue;
             }
-            let inside = t.x >= x0 && t.x + t.w as i32 <= x1 + 1 && t.y + t.h as i32 <= y1 + 1;
+            // Of the line box (1.2 times the font size) the last sixth is empty.
+            let glyphs_h = (t.h * 5).div_ceil(6) as i32;
+            let inside = t.x >= x0 && t.x + t.w as i32 <= x1 + 1 && t.y + glyphs_h <= y1;
             if !inside {
                 overflows.push(format!("{what}: {:?}", t.text));
             }

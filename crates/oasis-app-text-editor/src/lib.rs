@@ -7,6 +7,7 @@
 //! Delete) and dragging selects; gamepad hosts reach every feature through `handle_input`
 //! (Normal / Insert / Find / Replace / prompt modes).
 
+use oasis_app_core::unsaved_prompt::UnsavedChoice;
 use oasis_app_core::{App, AppAction, AppRequest, ContentState, MAX_WHEEL_STEPS};
 use oasis_i18n::{Locale, get_locale, tr};
 use oasis_skin::ActiveTheme;
@@ -125,6 +126,9 @@ pub struct TextEditorApp {
     pub(crate) find_active: bool,
     /// Text of the Go-to-line / Save-as prompt.
     pub(crate) prompt_input: String,
+    /// The file name in the Save-as prompt is the suggestion, selected:
+    /// typing replaces it and Backspace clears it, the folder stays.
+    pub(crate) name_primed: bool,
     pub(crate) undo_stack: Vec<UndoGroup>,
     pub(crate) redo_stack: Vec<UndoGroup>,
     /// Whether the newest undo group may still absorb typing.
@@ -240,6 +244,7 @@ impl TextEditorApp {
             replace_focus: false,
             find_active: false,
             prompt_input: String::new(),
+            name_primed: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             group_open: false,
@@ -281,15 +286,14 @@ impl TextEditorApp {
                     let text = String::from_utf8_lossy(e.as_bytes()).into_owned();
                     let mut editor = Self::open_file(path, &text);
                     editor.read_only = true;
-                    editor.status_message =
-                        Some("Not UTF-8: opened read-only (Save As to keep a copy).".into());
+                    editor.status_message = Some(tr!("editor.not_utf8").into());
                     editor.rebuild_display_lines();
                     editor
                 },
             },
             Err(e) => {
                 let mut editor = Self::new("/apps/editor");
-                editor.status_message = Some(format!("Could not read {path}: {e}"));
+                editor.status_message = Some(tr!("editor.could_not_read", path = path, reason = e));
                 editor.rebuild_display_lines();
                 editor
             },
@@ -339,8 +343,7 @@ impl TextEditorApp {
             "edit.match_case" => self.toggle_match_case(),
             "view.line_numbers" => self.line_numbers = !self.line_numbers,
             "help.about" => {
-                self.status_message =
-                    Some("OASIS_OS Text Editor — Ctrl+S save, Ctrl+F find, Ctrl+H replace.".into());
+                self.status_message = Some(tr!("editor.about").into());
                 self.rebuild_display_lines();
             },
             _ => {},
@@ -495,6 +498,7 @@ impl App for TextEditorApp {
             self.menu_locale = get_locale();
         }
         self.content_size = (cw, ch);
+        self.menu.set_room(ch.saturating_sub(render::NP_MENU_H));
         let (lines, line_h) = render::notepad_viewport(ch, at);
         self.viewport_lines = lines.max(1);
         self.viewport_line_h = line_h;
@@ -569,6 +573,13 @@ impl App for TextEditorApp {
                     return AppAction::None;
                 }
             },
+        }
+
+        if self.mode == EditorMode::ConfirmDiscard {
+            return match UnsavedChoice::at(render::prompt_area(0, 0, cw, ch), lx, ly) {
+                Some(choice) => self.answer_unsaved(choice),
+                None => AppAction::None,
+            };
         }
 
         // Clicks in the title / menu-bar / status strips outside the

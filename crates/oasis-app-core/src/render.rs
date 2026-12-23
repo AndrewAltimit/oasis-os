@@ -2,7 +2,7 @@
 //! row layout [`draw_content_windowed`] draws and the inverse mappings
 //! click handlers use ([`windowed_line_at`], [`windowed_line_origin`]).
 
-use oasis_i18n::tr;
+use oasis_i18n::hint;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 
@@ -133,6 +133,35 @@ pub fn windowed_line_at(
     (row < visible).then_some(first + row)
 }
 
+/// The leading parts of a key hint that fit `max_w` pixels. Hints list their
+/// keys two spaces apart, most useful first; a key without its meaning helps
+/// nobody, so what does not fit is dropped whole.
+pub fn fit_hint<'a>(
+    backend: &dyn SdiBackend,
+    hint: &'a str,
+    font_size: u16,
+    max_w: u32,
+) -> std::borrow::Cow<'a, str> {
+    match leading_parts(backend, hint, font_size, max_w) {
+        "" => ellipsize(backend, hint, font_size, max_w),
+        shown => shown.into(),
+    }
+}
+
+/// As many of the leading parts of `hint` as fit whole, maybe none.
+fn leading_parts<'a>(
+    backend: &dyn SdiBackend,
+    hint: &'a str,
+    font_size: u16,
+    max_w: u32,
+) -> &'a str {
+    let mut shown = hint;
+    while backend.measure_text(shown, font_size) > max_w {
+        shown = shown.rfind("  ").map_or("", |end| shown[..end].trim_end());
+    }
+    shown
+}
+
 /// `text` cut to fit `max_w` pixels at `font_size`, ending in `...` when
 /// shortened (the same cut `SdiText::draw_text_ellipsis` draws), or empty
 /// when not even the ellipsis fits. For labels an app lays out or batches
@@ -180,8 +209,8 @@ pub fn font_size_fitting(backend: &dyn SdiBackend, font_size: u16, h: u32) -> u1
 /// The shared form of every app's footer / status bar. The font shrinks
 /// (from `font_size`) until a line fits the strip's height and the text is
 /// centred vertically; `left` is ellipsized to the width it has, and
-/// `right` is dropped when it would collide with `left` (the status
-/// message matters more than the hint). `colors` are `(left, right)`;
+/// `right` loses the parts (see [`fit_hint`]) that would collide with `left`
+/// (the status message matters more than the hint). `colors` are `(left, right)`;
 /// the caller fills the background.
 pub fn draw_status_strip(
     backend: &mut dyn SdiBackend,
@@ -195,16 +224,16 @@ pub fn draw_status_strip(
     const GAP: u32 = 12;
     let (x, y, w, h) = rect;
     let size = font_size_fitting(backend, font_size, h);
-    let ty = y + (h as i32 - backend.measure_text_height(size) as i32).max(0) / 2;
+    // The letters are centred, not their line box, whose empty rows below
+    // pushed them against the top edge.
+    let (room, letters) = (h as i32, backend.font_ascent(size) as i32);
+    let ty = y + ((room - letters) / 2).min(room - i32::from(size)).max(0);
     let inner_w = w.saturating_sub(2 * PAD as u32);
     let left_w = backend.measure_text(left, size);
-    let right_w = if right.is_empty() {
-        0
-    } else {
-        backend.measure_text(right, size)
-    };
+    let right = leading_parts(backend, right, size, inner_w.saturating_sub(left_w + GAP));
+    let right_w = backend.measure_text(right, size);
     let mut left_max = inner_w;
-    if right_w > 0 && left_w + GAP + right_w <= inner_w {
+    if right_w > 0 {
         let rx = x + w as i32 - PAD - right_w as i32;
         backend.draw_text(right, rx, ty, size, colors.1)?;
         left_max = inner_w - GAP - right_w;
@@ -283,10 +312,10 @@ pub fn draw_content_windowed(
             "[{}/{}]  {}",
             first + 1,
             content.lines.len().saturating_sub(max_lines) + 1,
-            tr!("ui.hint_back"),
+            hint!("ui.hint_back"),
         )
     } else {
-        tr!("ui.hint_back").to_string()
+        hint!("ui.hint_back").to_string()
     };
     let scroll_y = cy + ch as i32 - 14;
     backend.draw_text_ellipsis(&scroll_text, cx + 4, scroll_y, 10, at.app.dim_text, text_w)?;
@@ -423,6 +452,10 @@ mod tests {
         let mut rec = RecordingBackend::default();
         draw_status_strip(&mut rec, (x, y, w, 9), "tiny", "", 16, colors).unwrap();
         assert!(rec.text_positions()[0].3 < 16, "font shrank to the strip");
+        // In the File Manager's strip the letters keep clear of the top.
+        let mut rec = RecordingBackend::default();
+        draw_status_strip(&mut rec, (x, y, w, 14), "7 items", "", 10, colors).unwrap();
+        assert_eq!(rec.text_positions()[0].2, y + 2);
     }
 
     #[test]
@@ -505,5 +538,15 @@ mod tests {
             .find(|t| t.0.contains("hello"))
             .expect("content line drawn");
         assert_eq!(line.2, at.app.title_bar_height as i32);
+    }
+
+    #[test]
+    fn hints_lose_whole_parts() {
+        let b = oasis_test_backend::NullBackend::new(480, 272);
+        let hint = "Enter=Apply  Esc=Back  F1=Help";
+        let w = b.measure_text("Enter=Apply  Esc=Back  F1", 8);
+        assert_eq!(fit_hint(&b, hint, 8, w), "Enter=Apply  Esc=Back");
+        assert_eq!(fit_hint(&b, hint, 8, 1000), hint);
+        assert!(fit_hint(&b, hint, 8, 40).ends_with("..."));
     }
 }

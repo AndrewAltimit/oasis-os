@@ -99,6 +99,13 @@ fn snake_moves_in_wall_time_eats_dies_and_restarts() {
     assert_eq!(v.cells, HashSet::from([(10, 7), (9, 7), (8, 7)]));
     assert_eq!(v.score, 0);
 
+    // It waits, saying so, until it is steered.
+    h.frame(5000);
+    assert_eq!(snake_view(&h).cells, v.cells);
+    assert!(h.screen_text().contains("Steer to start"));
+    h.press(Button::Right);
+    assert!(!h.screen_text().contains("Steer to start"));
+
     // Movement is driven by wall time, not frame count: 99 ms in tiny
     // frames does not move, the 100th ms does.
     for _ in 0..99 {
@@ -209,6 +216,7 @@ fn snake_moves_in_wall_time_eats_dies_and_restarts() {
 fn snake_long_stall_does_not_replay_seconds_of_game_time() {
     let mut h = games();
     open(&mut h, 0);
+    h.press(Button::Right);
     // A 10 s host stall is clamped: at most a couple of cells, not 100
     // (which would have crashed the snake into the wall unseen).
     h.frame(10_000);
