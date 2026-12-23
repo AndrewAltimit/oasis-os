@@ -494,6 +494,15 @@ fn known_hostile_inputs() {
             "<svg width=10 height=10><rect width=5 height=5 fill='#\u{e9}1'/></svg>",
             "",
         ),
+        // Out-of-flow parts of tables moved with every layout.
+        (
+            "<table><thead style='position:fixed;inset:0'>hello</thead></table>",
+            "",
+        ),
+        (
+            "<div style='display:flex'><h1 style='display:table-cell;position:absolute'></h1></div>",
+            "",
+        ),
         // A second layout measured a line with a float in it as blocks.
         (
             "<fieldset style='float:left'>hello world<img style='float:left'></fieldset>",

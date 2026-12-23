@@ -8,11 +8,11 @@ use super::float::FIT_EPSILON;
 use super::sticky::{ScrollView, StickyFrame};
 use crate::css::values::types::PointerEvents;
 use crate::css::values::{
-    ComputedStyle, Dimension, Display, Float, Overflow, Position, Visibility,
+    BorderStyle, ComputedStyle, Dimension, Display, Float, Overflow, Position, Visibility,
 };
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
-use oasis_types::backend::TextureId;
+use oasis_types::backend::{Color, TextureId};
 use std::sync::Arc;
 
 /// A rectangle with position and size.
@@ -159,8 +159,7 @@ pub const MAX_ROWSPAN: u16 = 65534;
 /// The HTML `colspan` / `rowspan` of a table cell box.
 ///
 /// Every other box carries the default `1 x 1`. `rows == 0` is HTML's
-/// "span to the end of the row group" (`rowspan="0"`); table layout
-/// replaces it with the number of rows that is.
+/// "span to the end of the row group" (`rowspan="0"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellSpan {
     /// Columns spanned, `1..=MAX_COLSPAN`.
@@ -176,6 +175,12 @@ impl Default for CellSpan {
 }
 
 impl CellSpan {
+    /// The span of a caption, which is as wide as its table.
+    pub const CAPTION: Self = Self {
+        cols: u16::MAX,
+        rows: 1,
+    };
+
     /// Parse `colspan` / `rowspan` attribute values with HTML's rules
     /// for non-negative integers (leading whitespace, optional `+`,
     /// digits; trailing junk ignored), clamped to the HTML limits. A
@@ -216,9 +221,13 @@ pub enum BoxType {
     Flex,
     Grid,
     TableWrapper,
+    /// `<thead>`, `<tbody>`, `<tfoot>`.
+    TableRowGroup,
     TableRow,
     TableCell,
-    ListItem { marker: ListMarker },
+    ListItem {
+        marker: ListMarker,
+    },
     Replaced(ReplacedContent),
     Anonymous,
 }
@@ -323,8 +332,11 @@ struct HitWalk<'v> {
     /// to the first, so equals stay below.)
     best: Option<((i32, u32), Hit)>,
     /// Whether the point is where the current box is clipped away, and
-    /// only what is fixed to the page can show.
+    /// only what is fixed to the page or [`Layering::escapes`] can show.
     clipped: bool,
+    /// The point, frame and `clipped` in the containing block of absolutely
+    /// positioned boxes.
+    containing: ((f32, f32), Option<StickyFrame>, bool),
 }
 
 impl HitWalk<'_> {
@@ -380,9 +392,61 @@ pub struct LayoutBox {
     pub link: Option<NodeId>,
     /// Where the box is in its page (see `Layering`).
     pub layering: Layering,
+    /// The borders of a table cell in the collapsing model, in place of
+    /// those of its style: top, right, bottom, left.
+    pub collapsed_borders: Option<Box<[BorderEdge; 4]>>,
     /// On the root box, which is `<body>`: the box of `<html>`, for the
     /// background of the canvas. It has no children.
     pub html: Option<Box<LayoutBox>>,
+}
+
+/// The look of a box's border on one side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BorderEdge {
+    pub width: f32,
+    pub style: BorderStyle,
+    pub color: Color,
+}
+
+impl BorderEdge {
+    pub const NONE: Self = Self {
+        width: 0.0,
+        style: BorderStyle::None,
+        color: Color::rgba(0, 0, 0, 0),
+    };
+
+    /// The borders of a style: top, right, bottom, left.
+    pub fn of(s: &ComputedStyle) -> [Self; 4] {
+        [
+            (s.border_top_width, s.border_top_style, s.border_top_color),
+            (
+                s.border_right_width,
+                s.border_right_style,
+                s.border_right_color,
+            ),
+            (
+                s.border_bottom_width,
+                s.border_bottom_style,
+                s.border_bottom_color,
+            ),
+            (
+                s.border_left_width,
+                s.border_left_style,
+                s.border_left_color,
+            ),
+        ]
+        .map(|(width, style, color)| {
+            if style == BorderStyle::None {
+                Self::NONE
+            } else {
+                Self {
+                    width,
+                    style,
+                    color,
+                }
+            }
+        })
+    }
 }
 
 /// What painting in stacking order needs to know of a box, found by the
@@ -397,6 +461,9 @@ pub struct Layering {
     /// Whether the box or one in it is `position: fixed` in the page, and
     /// may show where the boxes around it do not.
     pub fixed: bool,
+    /// Whether an absolutely positioned box in it has its containing block
+    /// outside, and may show where this box clips.
+    pub escapes: bool,
 }
 
 /// Inline layout clones each inline-block with its subtree, so this must
@@ -512,7 +579,16 @@ impl LayoutBox {
             cell_span: self.cell_span,
             sizing: self.sizing,
             inline_source: None,
+            collapsed_borders: self.collapsed_borders.clone(),
             html: None,
+        }
+    }
+
+    /// The box's borders, as they are drawn: top, right, bottom, left.
+    pub fn border_edges(&self) -> [BorderEdge; 4] {
+        match &self.collapsed_borders {
+            Some(edges) => **edges,
+            None => BorderEdge::of(&self.style),
         }
     }
 
@@ -534,6 +610,7 @@ impl LayoutBox {
             inline_source: None,
             link: None,
             layering: Layering::default(),
+            collapsed_borders: None,
             html: None,
         }
     }
@@ -621,6 +698,9 @@ impl LayoutBox {
                 ),
             };
         }
+        if self.is_inline_container() {
+            return false;
+        }
         matches!(
             self.box_type,
             BoxType::Block
@@ -630,6 +710,16 @@ impl LayoutBox {
                 | BoxType::TableWrapper
                 | BoxType::Anonymous
         )
+    }
+
+    /// Whether this is an `inline-flex` or `inline-grid` box, which sits on
+    /// a line like an inline-block.
+    pub(crate) fn is_inline_container(&self) -> bool {
+        matches!(
+            self.style.display,
+            Display::InlineFlex | Display::InlineGrid
+        ) && matches!(self.box_type, BoxType::Flex | BoxType::Grid)
+            && !self.takes_no_space()
     }
 
     /// Whether the box lays its children out in lines. The tree builder
@@ -764,6 +854,7 @@ impl LayoutBox {
             view,
             best: None,
             clipped: false,
+            containing: ((x, y), None, false),
         };
         self.hit_box((x, y), None, None, true, &mut walk)
     }
@@ -781,6 +872,13 @@ impl LayoutBox {
         walk: &mut HitWalk<'_>,
     ) -> Option<Hit> {
         let clipped = walk.clipped;
+        let containing = walk.containing;
+        let (mut point, mut frame) = (point, frame);
+        if self.style.position == Position::Absolute {
+            point = containing.0;
+            frame = containing.1.as_ref().or(frame);
+            walk.clipped = containing.2;
+        }
         if frame.is_some_and(|f| f.fixes_to_page(self)) {
             walk.clipped = false;
         }
@@ -790,6 +888,7 @@ impl LayoutBox {
             hit = std::mem::replace(&mut walk.best, outer).map(|(_, hit)| hit);
         }
         walk.clipped = clipped;
+        walk.containing = containing;
         hit
     }
 
@@ -801,7 +900,8 @@ impl LayoutBox {
         isolated: bool,
         walk: &mut HitWalk<'_>,
     ) -> Option<Hit> {
-        if walk.clipped && !self.layering.fixed {
+        let escapes = self.layering.fixed || self.layering.escapes;
+        if walk.clipped && !escapes {
             return None;
         }
         let shift = frame.map_or((0.0, 0.0), |f| f.shift(self));
@@ -824,7 +924,7 @@ impl LayoutBox {
                 return None;
             }
             if self.clips_overflow() {
-                if !self.layering.fixed {
+                if !escapes {
                     return None;
                 }
                 walk.clipped = true;
@@ -843,6 +943,9 @@ impl LayoutBox {
             Some(frame) => frame.enter(self, walk.view),
             None => StickyFrame::new(self, walk.view),
         };
+        if super::positioning::contains_absolute_boxes(self) {
+            walk.containing = (point, Some(inner), walk.clipped);
+        }
         // In reverse paint order: floats (in-flow blocks beside a float
         // extend under it), then the other in-flow boxes, later siblings
         // first.
@@ -900,12 +1003,28 @@ impl LayoutBox {
     }
 }
 
+/// How far a fragment reaches above and below the baseline of its line.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Extent {
+    pub above: f32,
+    pub below: f32,
+    pub snap: Snap,
+}
+
+/// Which edge of the line a fragment is aligned to instead of the baseline
+/// (`vertical-align: top | bottom`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Snap {
+    #[default]
+    None,
+    Top,
+    Bottom,
+}
+
 /// A line box containing inline fragments.
 #[derive(Debug, Clone)]
 pub struct LineBox {
     pub fragments: Vec<InlineFragment>,
-    pub baseline: f32,
-    pub height: f32,
     pub width: f32,
     /// Distance of the line's start from the content box's left edge
     /// (`text-indent`, left floats).
@@ -913,6 +1032,15 @@ pub struct LineBox {
     /// Lowest y the line may start at: below the floats it did not fit
     /// beside or a `<br clear>` cleared.
     pub min_y: f32,
+    /// Reach of the baseline-aligned content, strut included.
+    pub above: f32,
+    pub below: f32,
+    /// Height of the tallest fragment aligned to the top and to the bottom
+    /// of the line.
+    snapped: (f32, f32),
+    /// Whether anything is on the line besides the places of absolutely
+    /// positioned boxes.
+    has_content: bool,
     /// Leading space of the first fragment, removed when the line is
     /// positioned, so it does not count against the width.
     lead: f32,
@@ -922,29 +1050,61 @@ pub struct LineBox {
 }
 
 impl LineBox {
-    /// Create a new empty line box with the given available width.
-    pub fn new(available_width: f32) -> Self {
+    /// Create a new empty line box with the given available width, as
+    /// tall as `strut`.
+    pub fn new(available_width: f32, strut: Extent) -> Self {
         Self {
             fragments: Vec::new(),
-            baseline: 0.0,
-            height: 0.0,
             width: available_width,
             offset: 0.0,
             min_y: f32::MIN,
+            above: strut.above,
+            below: strut.below,
+            snapped: (0.0, 0.0),
+            has_content: false,
             lead: 0.0,
             filled: 0.0,
         }
     }
 
-    /// The line's height: its tallest fragment, or `strut` (the parent's
-    /// line height) when that is zero.
-    pub fn used_height(&self, strut: f32) -> f32 {
-        let tallest = self
-            .fragments
-            .iter()
-            .map(InlineFragment::height)
-            .fold(0.0_f32, f32::max);
-        if tallest > 0.0 { tallest } else { strut }
+    /// The line's height (CSS 2.1 §10.8).
+    pub fn height(&self) -> f32 {
+        (self.baseline() + self.below).max(self.snapped.0).max(0.0)
+    }
+
+    /// The baseline's distance from the top. (A tall fragment at the bottom
+    /// makes room above the others, one at the top below them.)
+    fn baseline(&self) -> f32 {
+        self.above.max(self.snapped.1 - self.below)
+    }
+
+    /// The height with something that reaches as far as `extent` on it.
+    pub fn height_with(&self, extent: Extent) -> f32 {
+        let mut line = Self::new(0.0, Extent::default());
+        (line.above, line.below, line.snapped) = (self.above, self.below, self.snapped);
+        line.reach(extent);
+        line.height()
+    }
+
+    fn reach(&mut self, extent: Extent) {
+        let height = extent.above + extent.below;
+        match extent.snap {
+            Snap::None => {
+                self.above = self.above.max(extent.above);
+                self.below = self.below.max(extent.below);
+            },
+            Snap::Top => self.snapped.0 = self.snapped.0.max(height),
+            Snap::Bottom => self.snapped.1 = self.snapped.1.max(height),
+        }
+    }
+
+    /// Top of a fragment from the top of the line.
+    pub fn top_of(&self, extent: Extent) -> f32 {
+        match extent.snap {
+            Snap::None => self.baseline() - extent.above,
+            Snap::Top => 0.0,
+            Snap::Bottom => self.height() - extent.above - extent.below,
+        }
     }
 
     /// The current used width of this line (sum of fragment widths).
@@ -952,23 +1112,28 @@ impl LineBox {
         self.fragments.iter().map(InlineFragment::width).sum()
     }
 
-    /// Returns true if this line box has no fragments.
-    pub fn is_empty(&self) -> bool {
-        self.fragments.is_empty()
+    /// Keep the line although nothing is on it: a forced break ended it.
+    pub(super) fn mark_used(&mut self) {
+        self.has_content = true;
     }
 
-    /// Whether a fragment fits on this line, `false` if the line is full
-    /// and a new line should be started. (An empty line takes anything.)
-    /// `spaces` gives the fragment's leading and trailing collapsible
+    /// Returns true if nothing is on this line.
+    pub fn is_empty(&self) -> bool {
+        !self.has_content
+    }
+
+    /// Whether something `width` wide fits on this line, `false` if the
+    /// line is full and a new line should be started. (An empty line takes
+    /// anything.) `spaces` gives its leading and trailing collapsible
     /// space: one at either end of the line is removed and takes no
     /// room, so a line exactly as wide as its text holds it. (Asked for
     /// only when that decides.)
-    pub fn fits(&mut self, fragment: &InlineFragment, spaces: impl FnOnce() -> (f32, f32)) -> bool {
-        let end = self.filled - self.lead + fragment.width();
+    pub fn fits(&mut self, width: f32, spaces: impl FnOnce() -> (f32, f32)) -> bool {
+        let end = self.filled - self.lead + width;
         // (Slack for a width that went through a few f32 roundings since
         // it was measured from the same fragments: shrink-to-fit.)
         let limit = self.width + FIT_EPSILON;
-        if self.fragments.is_empty() {
+        if self.is_empty() {
             self.lead = spaces().0;
         } else if end > limit && end - spaces().1 > limit {
             return false;
@@ -984,12 +1149,19 @@ impl LineBox {
 
     /// Add a fragment at the end of the line.
     pub fn push(&mut self, fragment: InlineFragment) {
+        if let Some(extent) = fragment.extent() {
+            self.reach(extent);
+            self.has_content = true;
+        }
         self.filled += fragment.width();
         self.fragments.push(fragment);
     }
 }
 
 /// A fragment of inline content within a line box.
+// (Nearly all of them are words of text, the largest variant: a box around
+// its style would only add an allocation per word.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum InlineFragment {
     Text {
@@ -1005,22 +1177,44 @@ pub enum InlineFragment {
         /// When true, this fragment originated from a soft-hyphen split
         /// and a visible "-" should be appended when it ends a line.
         soft_hyphen: bool,
+        /// Whether it is the first of its text node: the line can only
+        /// break before it if the text on both sides allows.
+        run_start: bool,
+        extent: Extent,
     },
     InlineBox {
         layout_box: Box<LayoutBox>,
+        extent: Extent,
     },
     ReplacedInline {
-        replaced: ReplacedContent,
         x: f32,
-        width: f32,
-        height: f32,
-        style: ComputedStyle,
-        node: Option<NodeId>,
-        link: Option<NodeId>,
+        /// Without content of its own; as `width` x `height` says.
+        layout_box: Box<LayoutBox>,
+        extent: Extent,
+    },
+    /// Where an inline element with a background, borders, padding, ...
+    /// starts.
+    Open {
+        x: f32,
+        /// The element's box, with its edges.
+        layout_box: Box<LayoutBox>,
+        extent: Extent,
+    },
+    /// Where it ends.
+    Close {
+        x: f32,
+        /// Right margin.
+        margin: f32,
+        /// Right border and padding.
+        edges: f32,
     },
     /// A float or an absolutely positioned block among the inline
-    /// content. It is never put on a line: line breaking places it.
+    /// content. Line breaking places it. Only one that would be on a line
+    /// itself stays in one, for its static position.
     OutOfFlow {
+        x: f32,
+        /// Whether an inline element around it is its containing block.
+        in_relative: bool,
         layout_box: Box<LayoutBox>,
     },
 }
@@ -1030,25 +1224,41 @@ impl InlineFragment {
     pub fn width(&self) -> f32 {
         match self {
             InlineFragment::Text { width, .. } => *width,
-            InlineFragment::InlineBox { layout_box } => layout_box.dimensions.margin_box().width,
-            InlineFragment::ReplacedInline { width, style, .. } => {
-                *width + super::inline::inline_margins(style).horizontal()
+            InlineFragment::InlineBox { layout_box, .. }
+            | InlineFragment::ReplacedInline { layout_box, .. } => {
+                layout_box.dimensions.margin_box().width
             },
+            InlineFragment::Open { layout_box, .. } => {
+                let d = &layout_box.dimensions;
+                d.margin.left + d.border.left + d.padding.left
+            },
+            InlineFragment::Close { margin, edges, .. } => margin + edges,
             InlineFragment::OutOfFlow { .. } => 0.0,
         }
     }
 
-    /// The height of this fragment (line-height for text, border-box
-    /// for inline boxes, margin box for replaced ones).
-    pub fn height(&self) -> f32 {
+    /// Its reach on the line; `None` when it is not on it.
+    pub fn extent(&self) -> Option<Extent> {
         match self {
-            InlineFragment::Text { style, .. } => style.line_height,
-            InlineFragment::InlineBox { layout_box } => layout_box.dimensions.margin_box().height,
-            InlineFragment::ReplacedInline { height, style, .. } => {
-                *height + super::inline::inline_margins(style).vertical()
-            },
-            InlineFragment::OutOfFlow { .. } => 0.0,
+            InlineFragment::Text { extent, .. }
+            | InlineFragment::InlineBox { extent, .. }
+            | InlineFragment::ReplacedInline { extent, .. }
+            | InlineFragment::Open { extent, .. } => Some(*extent),
+            InlineFragment::Close { .. } => Some(Extent {
+                above: f32::MIN,
+                below: f32::MIN,
+                snap: Snap::None,
+            }),
+            InlineFragment::OutOfFlow { .. } => None,
         }
+    }
+
+    /// Whether this is the start or end of an element.
+    pub fn is_edge(&self) -> bool {
+        matches!(
+            self,
+            InlineFragment::Open { .. } | InlineFragment::Close { .. }
+        )
     }
 }
 
@@ -1179,7 +1389,7 @@ mod tests {
     #[test]
     fn line_box_try_add() {
         let style = ComputedStyle::default();
-        let mut line = LineBox::new(100.0);
+        let mut line = LineBox::new(100.0, Extent::default());
         assert!(line.is_empty());
 
         let frag1 = InlineFragment::Text {
@@ -1191,8 +1401,10 @@ mod tests {
             link: None,
             style_node: None,
             soft_hyphen: false,
+            run_start: true,
+            extent: Extent::default(),
         };
-        assert!(line.fits(&frag1, || (0.0, 0.0)));
+        assert!(line.fits(frag1.width(), || (0.0, 0.0)));
         line.push(frag1);
         assert_eq!(line.used_width(), 40.0);
 
@@ -1205,8 +1417,10 @@ mod tests {
             link: None,
             style_node: None,
             soft_hyphen: false,
+            run_start: true,
+            extent: Extent::default(),
         };
-        assert!(line.fits(&frag2, || (0.0, 0.0)));
+        assert!(line.fits(frag2.width(), || (0.0, 0.0)));
         line.push(frag2);
         assert_eq!(line.used_width(), 80.0);
 
@@ -1220,14 +1434,16 @@ mod tests {
             link: None,
             style_node: None,
             soft_hyphen: false,
+            run_start: true,
+            extent: Extent::default(),
         };
-        assert!(!line.fits(&frag3, || (0.0, 0.0)));
+        assert!(!line.fits(frag3.width(), || (0.0, 0.0)));
     }
 
     #[test]
     fn line_box_first_fragment_always_fits() {
         let style = ComputedStyle::default();
-        let mut line = LineBox::new(50.0);
+        let mut line = LineBox::new(50.0, Extent::default());
         // Even if wider than the line, the first fragment always fits
         // to avoid infinite loops.
         let frag = InlineFragment::Text {
@@ -1239,8 +1455,10 @@ mod tests {
             link: None,
             style_node: None,
             soft_hyphen: false,
+            run_start: true,
+            extent: Extent::default(),
         };
-        assert!(line.fits(&frag, || (0.0, 0.0)));
+        assert!(line.fits(frag.width(), || (0.0, 0.0)));
         line.push(frag);
     }
 

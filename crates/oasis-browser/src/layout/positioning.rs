@@ -52,14 +52,12 @@ fn position_children(
 ) {
     let mut blocks = *outer;
     let holds_fixed = contains_fixed_boxes(parent);
-    if holds_fixed || is_positioned(parent) {
+    if contains_absolute_boxes(parent) {
         blocks.absolute = parent.dimensions.padding_box();
     }
     if holds_fixed {
         blocks.fixed = blocks.absolute;
     }
-    // A table lays out its rows and cells, whatever their `position`.
-    let in_table = matches!(parent.box_type, BoxType::TableWrapper | BoxType::TableRow);
     for child in &mut parent.children {
         match child.style.position {
             Position::Relative => apply_relative_offset(child, &blocks.absolute),
@@ -69,8 +67,15 @@ fn position_children(
                     _ => &blocks.absolute,
                 };
                 // (Text of an inline element has its `position`, but no
-                // layout of its own.)
-                if !in_table && !matches!(child.box_type, BoxType::Inline) {
+                // layout of its own; a table lays out its rows and cells,
+                // whatever their `position`.)
+                if !matches!(
+                    child.box_type,
+                    BoxType::Inline
+                        | BoxType::TableRowGroup
+                        | BoxType::TableRow
+                        | BoxType::TableCell
+                ) {
                     layout_absolute(child, cb, measurer);
                 }
                 apply_absolute_position(child, cb);
@@ -93,17 +98,26 @@ pub(crate) fn assign_layering(root: &mut LayoutBox) {
         let items = sorts_items(b);
         let in_page = in_page && !contains_fixed_boxes(b);
         let (mut positioned, mut fixed) = (false, false);
+        let mut absolute = false;
         for child in &mut b.children {
             walk(child, order, in_page);
             child.layering.positioned |= stack_level(child, items).is_some();
             child.layering.fixed |= in_page && child.style.position == Position::Fixed;
             positioned |= child.layering.positioned;
             fixed |= child.layering.fixed;
+            absolute |= child.style.position == Position::Absolute || child.layering.escapes;
         }
         b.layering.positioned = positioned;
         b.layering.fixed = fixed;
+        b.layering.escapes = absolute && !contains_absolute_boxes(b);
     }
     walk(root, &mut 0, true);
+}
+
+/// Whether the absolutely positioned boxes in `b` are placed by it, and not
+/// by a box around it.
+pub(crate) fn contains_absolute_boxes(b: &LayoutBox) -> bool {
+    is_positioned(b) || contains_fixed_boxes(b)
 }
 
 /// Returns true if this box establishes a containing block for

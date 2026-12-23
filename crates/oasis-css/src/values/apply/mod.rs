@@ -109,6 +109,10 @@ impl ComputedStyle {
                         "list-item" => Display::ListItem,
                         "table" => Display::Table,
                         "table-row" => Display::TableRow,
+                        "table-row-group" | "table-header-group" | "table-footer-group" => {
+                            Display::TableRowGroup
+                        },
+                        "table-caption" => Display::TableCaption,
                         "table-cell" => Display::TableCell,
                         "flex" => Display::Flex,
                         "inline-flex" => Display::InlineFlex,
@@ -421,8 +425,10 @@ impl ComputedStyle {
                     return;
                 }
                 self.font_size = size;
-                // Recompute line-height at the default ratio.
-                self.line_height = self.font_size * 1.5;
+                // (A line height with a unit does not follow the font size.)
+                if let Some(factor) = self.line_height_factor {
+                    self.line_height = factor * size;
+                }
             },
             "font-weight" => {
                 self.font_weight = resolve_font_weight(value, self.font_weight);

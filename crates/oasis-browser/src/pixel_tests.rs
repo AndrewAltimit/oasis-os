@@ -317,7 +317,8 @@ fn hover_repaint_matches_a_fresh_layout() {
     for page in pages {
         let mut s = screen(&format!("<style>body{{margin:0}}</style>{page}"));
         let before = s.backend.buffer().to_vec();
-        s.hover(6, 6);
+        let link = s.browser.link_map[0].rect;
+        s.hover(link.x as i32 + 3, (link.y + link.height / 2.0) as i32 - 28);
         let repainted = s.backend.buffer().to_vec();
         assert!(before != repainted, "nothing hovered: {page}");
         s.browser.layout_dirty = true;
