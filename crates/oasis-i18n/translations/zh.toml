@@ -138,6 +138,12 @@ snap_left = "靠左对齐"
 snap_right = "靠右对齐"
 arrange_icons = "排列图标"
 quit_open_windows = "仍有 {count} 个窗口打开。再按一次 Escape 退出。"
+files_not_saved = "此浏览器无法保存文件"
+file_too_big = "文件过大，重新加载后不会保留：{name}"
+fixed_size = "浏览器版本以皮肤自身尺寸运行"
+no_custom_skins = "浏览器版本无法保存自定义皮肤"
+tiling = "平铺：{layout}"
+tiling_off = "平铺已关闭"
 
 [date]
 month_1 = "1月"

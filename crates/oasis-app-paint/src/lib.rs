@@ -755,6 +755,10 @@ impl App for PaintApp {
         changed
     }
 
+    fn has_unsaved_changes(&self) -> bool {
+        self.modified
+    }
+
     fn on_close_requested(&mut self, _vfs: &dyn Vfs) -> AppAction {
         self.menu.close();
         self.picker = None;

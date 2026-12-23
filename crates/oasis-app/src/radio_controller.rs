@@ -39,7 +39,7 @@ fn process_vfs_requests(state: &mut AppState, vfs: &mut dyn Vfs) {
 
     // Trimmed: a request written with a trailing newline (`tune 2\n`)
     // must still resolve the station index.
-    let Some(request) = crate::commands::take_request(vfs, RADIO_REQUEST_PATH) else {
+    let Some(request) = oasis_core::vfs::ipc::take_request(vfs, RADIO_REQUEST_PATH) else {
         return;
     };
 

@@ -138,6 +138,12 @@ snap_left = "Ancrer à gauche"
 snap_right = "Ancrer à droite"
 arrange_icons = "Ranger les icônes"
 quit_open_windows = "Fenêtres ouvertes : {count}. Échap encore pour quitter."
+files_not_saved = "Ce navigateur ne permet pas d'enregistrer de fichiers"
+file_too_big = "Trop gros pour être conservé après rechargement : {name}"
+fixed_size = "La version navigateur garde la taille du thème"
+no_custom_skins = "La version navigateur ne peut pas enregistrer de thèmes"
+tiling = "Mosaïque : {layout}"
+tiling_off = "Mosaïque désactivée"
 
 [date]
 month_1 = "janvier"

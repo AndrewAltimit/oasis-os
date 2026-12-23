@@ -111,6 +111,12 @@ async function boot() {
     if (document.visibilityState === "hidden") oasis.save_state();
   });
 
+  // An unsaved drawing or text is gone with the page, also when the skin
+  // picker loads it again.
+  window.addEventListener("beforeunload", (e) => {
+    if (oasis.has_unsaved_changes()) e.preventDefault();
+  });
+
   requestAnimationFrame(frame);
   document.addEventListener("visibilitychange", watchVisibility);
   watchVisibility();

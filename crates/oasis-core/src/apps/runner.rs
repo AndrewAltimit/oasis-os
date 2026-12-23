@@ -140,6 +140,12 @@ impl AppRunner {
         action
     }
 
+    /// Whether closing the app now loses work
+    /// (see [`App::has_unsaved_changes`]).
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.delegate.has_unsaved_changes()
+    }
+
     /// Whether the app's window needs to be redrawn: its content changed
     /// since the last [`Self::mark_drawn`], or the app animates
     /// continuously ([`App::wants_frame`]).

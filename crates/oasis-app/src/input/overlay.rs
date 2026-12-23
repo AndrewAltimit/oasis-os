@@ -3,7 +3,7 @@
 //! (taskbar, page dots, media tabs), pop-up lists, the window switcher and
 //! the shell's own shortcuts.
 
-use oasis_core::bottombar::BarHit;
+use oasis_core::bottombar::{BarHit, MediaTab};
 use oasis_core::input::{Button, InputEvent, Key, Modifiers};
 use oasis_core::popup::{PopupChoice, PopupEvent};
 use oasis_core::sdi::SdiRegistry;
@@ -120,15 +120,48 @@ fn close_active(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &MemoryVfs) {
     }
 }
 
-/// Escape on the dashboard quits, but not at once while (minimized) windows
-/// are still open: their unsaved work would go with them.
-pub(super) fn dashboard_cancel(state: &mut AppState) -> InputResult {
-    let open = state.wm.window_count();
-    let confirmed = state
+/// Whether quitting was warned about just now, and the user insists.
+fn quit_confirmed(state: &AppState) -> bool {
+    state
         .ui
         .quit_warned_at
-        .is_some_and(|at| state.frame_counter.saturating_sub(at) <= QUIT_CONFIRM_FRAMES);
-    if open == 0 || confirmed {
+        .is_some_and(|at| state.frame_counter.saturating_sub(at) <= QUIT_CONFIRM_FRAMES)
+}
+
+/// The host window is being closed. The first app with unsaved changes asks
+/// what to do with them instead; closing again right after quits anyway.
+pub(super) fn quit(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &MemoryVfs) -> InputResult {
+    let runners = &state.content.open_runners;
+    let unsaved = runners.iter().find(|(_, app)| app.has_unsaved_changes());
+    let Some((id, _)) = unsaved.filter(|_| !quit_confirmed(state)) else {
+        return InputResult::Quit;
+    };
+    let id = id.clone();
+    state.ui.quit_warned_at = Some(state.frame_counter);
+    if let Some(kiosk) = state.content.fullscreen_app.clone() {
+        exit_kiosk(state, sdi, &kiosk);
+    }
+    if let Some(osk) = state.osk.take() {
+        osk.hide_sdi(sdi);
+    }
+    state.ui.popup = None;
+    state.ui.start_menu.close();
+    shell_chrome::raise_window(&mut state.wm, &id, sdi);
+    state.mode = Mode::Desktop;
+    close_app_window(state, sdi, vfs, &id, CloseHow::UserChrome);
+    InputResult::Continue
+}
+
+/// Escape on the dashboard leaves a media page for the icons. From there it
+/// quits, but not at once while (minimized) windows are still open: their
+/// unsaved work would go with them.
+pub(super) fn dashboard_cancel(state: &mut AppState) -> InputResult {
+    if state.ui.bottom_bar.active_tab != MediaTab::None {
+        state.ui.bottom_bar.active_tab = MediaTab::None;
+        return InputResult::Continue;
+    }
+    let open = state.wm.window_count();
+    if open == 0 || quit_confirmed(state) {
         return InputResult::Quit;
     }
     state.ui.quit_warned_at = Some(state.frame_counter);

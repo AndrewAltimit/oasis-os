@@ -279,6 +279,13 @@ pub trait App: AsAny + std::fmt::Debug + Send {
         AppAction::Exit
     }
 
+    /// Whether the app holds work that is lost if it goes away right now.
+    /// Hosts ask before they quit then (the browser build before the page is
+    /// unloaded). Default: `false`.
+    fn has_unsaved_changes(&self) -> bool {
+        false
+    }
+
     /// Whether this app needs every frame drawn (continuous animation,
     /// video, embedded content that repaints outside the app's control).
     ///

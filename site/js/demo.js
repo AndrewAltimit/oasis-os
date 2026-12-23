@@ -10,8 +10,10 @@
   // syncPicker shows whichever it is once the shell runs.
   var DEFAULT_SKIN = "xp";
   // localStorage keys: the shell's saved files and settings
-  // (oasis-backend-wasm persist.rs), and "has seen the controls card".
+  // (oasis-backend-wasm persist.rs), a copy of ones it could not read, and
+  // "has seen the controls card".
   var STATE_KEY = "oasis-os.state";
+  var UNREADABLE_KEY = "oasis-os.state.unreadable";
   var SEEN_KEY = "oasis-os.controls-seen";
 
   // Storage may be missing or refuse (private windows, blocked cookies).
@@ -165,6 +167,7 @@
   function reset() {
     if (window.__oasis) window.__oasis.reset_saved_state();
     store(STATE_KEY, null);
+    store(UNREADABLE_KEY, null);
     window.location.reload();
   }
   var resetBtn = document.getElementById("reset-btn");
