@@ -10,28 +10,124 @@ pub(crate) const SLOT_DURATION: u64 = 1800;
 /// Number of channel rows visible at once (scrolls if more channels exist).
 pub(crate) const VISIBLE_ROWS: usize = 5;
 
-/// Maximum number of program cells per row.
-pub(crate) const MAX_CELLS: usize = 8;
+/// Seconds the visible grid spans.
+pub(crate) const GRID_SECS: u64 = VISIBLE_TIME_SLOTS as u64 * SLOT_DURATION;
 
-/// Tick mark positions for the volume bar (percentages).
-pub(crate) const VOLUME_TICK_POSITIONS: &[u32] = &[0, 25, 50, 75, 100];
+/// Width of the "earlier" / "later" arrows in the time row.
+pub(crate) const ARROW_W: u32 = 10;
 
-/// Width threshold (in pixels) at which the volume bar shows the long
-/// "VOLUME: X%" label and the per-25%-tick marks. Below this threshold
-/// the short "VOL X%" label is used and ticks are hidden.
-pub(crate) const VOLUME_BAR_WIDE_THRESHOLD: u32 = 140;
+/// Room left of the volume bar for its label, which mutes when clicked.
+pub(crate) const VOLUME_LABEL_W: i32 = 72;
 
-/// Compute the volume bar's text label and the x-offset (in pixels)
-/// from the bar's left edge at which the label should be drawn.
-///
-/// Returns the long form ("VOLUME: X%", offset 75) when the bar is at
-/// least `VOLUME_BAR_WIDE_THRESHOLD` wide, otherwise the short form
-/// ("VOL X%", offset 45).
-pub(crate) fn volume_bar_label(bar_w: u32, volume: u8) -> (String, i32) {
-    if bar_w >= VOLUME_BAR_WIDE_THRESHOLD {
-        (format!("VOLUME: {volume}%"), 75)
-    } else {
-        (format!("VOL {volume}%"), 45)
+/// A rectangle local to the content area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Area {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+}
+
+impl Area {
+    pub(crate) fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w as i32 && y < self.y + self.h as i32
+    }
+}
+
+/// Where the parts of the guide are in a `cw` x `ch` content area: what is
+/// drawn and what a click hits come from here.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GuideLayout {
+    pub(crate) header_h: u32,
+    pub(crate) time_h: u32,
+    pub(crate) footer_h: u32,
+    /// Width of the channel column.
+    pub(crate) label_w: u32,
+    /// Width of the programme grid right of it.
+    pub(crate) grid_w: u32,
+    pub(crate) row_h: u32,
+    pub(crate) rows: usize,
+    /// The video preview in the header.
+    pub(crate) preview: Area,
+}
+
+impl GuideLayout {
+    pub(crate) fn new(cw: u32, ch: u32, channels: usize) -> Self {
+        let header_h = (ch * 20 / 100).max(40);
+        let time_h = (ch * 4 / 100).max(16);
+        let footer_h = (ch * 5 / 100).max(14);
+        let label_w = (cw * 12 / 100).max(58).min(cw);
+        let rows = channels.clamp(1, VISIBLE_ROWS);
+        let grid_h = ch.saturating_sub(header_h + time_h + footer_h);
+        let preview_w = (cw * 30 / 100).max(60);
+        Self {
+            header_h,
+            time_h,
+            footer_h,
+            label_w,
+            grid_w: cw - label_w,
+            row_h: (grid_h / rows as u32).max(16),
+            rows,
+            preview: Area {
+                x: cw as i32 - preview_w as i32 - 4,
+                y: 4,
+                w: preview_w,
+                h: header_h.saturating_sub(8),
+            },
+        }
+    }
+
+    /// Top of the first channel row.
+    pub(crate) fn grid_y(&self) -> i32 {
+        (self.header_h + self.time_h) as i32
+    }
+
+    /// The visible row at `y`.
+    pub(crate) fn row_at(&self, y: i32) -> Option<usize> {
+        let row = usize::try_from(y.checked_sub(self.grid_y())?).ok()? / self.row_h as usize;
+        (row < self.rows).then_some(row)
+    }
+
+    /// Seconds from the grid's start at `x`, or `None` left of the grid.
+    pub(crate) fn secs_at(&self, x: i32) -> Option<u64> {
+        let dx = u64::try_from(x - self.label_w as i32).ok()?;
+        let w = u64::from(self.grid_w);
+        (dx < w).then(|| dx * GRID_SECS / w)
+    }
+
+    /// `x` of the moment `secs` after the grid's start.
+    pub(crate) fn x_at(&self, secs: u64) -> i32 {
+        self.label_w as i32 + (secs * u64::from(self.grid_w) / GRID_SECS) as i32
+    }
+
+    /// The time row's label, which jumps back to now when clicked.
+    pub(crate) fn now_button(&self) -> Area {
+        Area {
+            x: 0,
+            y: self.header_h as i32,
+            w: self.label_w.saturating_sub(ARROW_W),
+            h: self.time_h,
+        }
+    }
+
+    /// The "earlier" arrow, right of the label.
+    pub(crate) fn earlier_button(&self) -> Area {
+        Area {
+            x: self.label_w.saturating_sub(ARROW_W) as i32,
+            y: self.header_h as i32,
+            w: ARROW_W,
+            h: self.time_h,
+        }
+    }
+
+    /// The "later" arrow, at the right end of the time row.
+    pub(crate) fn later_button(&self) -> Area {
+        Area {
+            x: (self.label_w + self.grid_w).saturating_sub(ARROW_W) as i32,
+            y: self.header_h as i32,
+            w: ARROW_W,
+            h: self.time_h,
+        }
     }
 }
 
@@ -135,29 +231,20 @@ impl TvGuideColors {
     }
 }
 
-/// Volume bar layout rectangle (x, y, w, h) relative to content origin.
-pub(crate) struct VolumeBarRect {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) w: u32,
-    pub(crate) h: u32,
-}
-
 /// Compute the volume bar position for the bottom-right overlay area.
 ///
 /// The bar sits at the right side of the overlay strip shown when tuned.
-/// Sized to match the retro cable-TV look: wide enough for tick marks
-/// when the screen is large, but clamped down on small (PSP) layouts.
+/// Wide on large screens, but clamped down on small (PSP) layouts.
 /// `x`/`y` are clamped to ≥ 0 so very small canvases (e.g. cw < 92) do
 /// not produce a negative origin that pushes the bar off-screen.
-pub(crate) fn volume_bar_rect(cw: u32, ch: u32, expanded: bool) -> VolumeBarRect {
+pub(crate) fn volume_bar_rect(cw: u32, ch: u32, expanded: bool) -> Area {
     let bar_w = (cw / 3).clamp(80, 220);
     let bar_h = 12u32;
     let overlay_h = 20u32;
     let overlay_y = (ch as i32 - overlay_h as i32).max(0);
     let x = (cw as i32 - bar_w as i32 - 12).max(0);
     if expanded {
-        VolumeBarRect {
+        Area {
             x,
             y: (overlay_y + (overlay_h as i32 - bar_h as i32) / 2).max(0),
             w: bar_w,
@@ -167,7 +254,7 @@ pub(crate) fn volume_bar_rect(cw: u32, ch: u32, expanded: bool) -> VolumeBarRect
         // PIP mode: put in the footer bar area.
         let footer_h = (ch * 5 / 100).max(14);
         let ftr_y = (ch as i32 - footer_h as i32).max(0);
-        VolumeBarRect {
+        Area {
             x,
             y: (ftr_y + (footer_h as i32 - bar_h as i32) / 2).max(0),
             w: bar_w,
@@ -212,6 +299,16 @@ pub(crate) fn current_unix_time() -> u64 {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     }
+}
+
+/// What the user's time zone is ahead of UTC by now. A frozen clock shows
+/// the time it was given.
+pub(crate) fn current_utc_offset_secs() -> i32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    if fixed_unix_time().is_some() {
+        return 0;
+    }
+    oasis_platform::local_offset_secs(current_unix_time())
 }
 
 /// Parse `OASIS_FIXED_TIME` into a Unix timestamp, if it is set and valid.
@@ -373,28 +470,41 @@ mod tests {
         assert!(r.y >= 0, "y must be non-negative");
     }
 
-    // -- volume_bar_label --
+    // -- GuideLayout --
 
     #[test]
-    fn volume_bar_label_long_form_at_threshold() {
-        let (label, offset) = volume_bar_label(VOLUME_BAR_WIDE_THRESHOLD, 50);
-        assert_eq!(label, "VOLUME: 50%");
-        assert_eq!(offset, 75);
+    fn grid_x_and_time_are_inverse() {
+        for (cw, ch) in [(380, 196), (800, 600), (1024, 700)] {
+            let l = GuideLayout::new(cw, ch, 5);
+            assert_eq!(l.secs_at(l.label_w as i32 - 1), None);
+            assert_eq!(l.secs_at(cw as i32), None);
+            for secs in (0..GRID_SECS).step_by(333) {
+                let back = l.secs_at(l.x_at(secs)).unwrap();
+                let px = GRID_SECS / u64::from(l.grid_w) + 1;
+                assert!(back.abs_diff(secs) <= px, "{cw}: {secs} -> {back}");
+            }
+        }
     }
 
     #[test]
-    fn volume_bar_label_short_form_below_threshold() {
-        let (label, offset) = volume_bar_label(VOLUME_BAR_WIDE_THRESHOLD - 1, 75);
-        assert_eq!(label, "VOL 75%");
-        assert_eq!(offset, 45);
+    fn rows_end_where_the_grid_ends() {
+        let l = GuideLayout::new(380, 196, 12);
+        assert_eq!(l.rows, VISIBLE_ROWS);
+        assert_eq!(l.row_at(l.grid_y() - 1), None);
+        assert_eq!(l.row_at(l.grid_y()), Some(0));
+        let end = l.grid_y() + (l.row_h * l.rows as u32) as i32;
+        assert_eq!(l.row_at(end - 1), Some(l.rows - 1));
+        assert_eq!(l.row_at(end), None);
+        assert_eq!(l.row_at(i32::MIN), None);
     }
 
     #[test]
-    fn volume_tick_positions_endpoints() {
-        // The constant must start at 0 and end at 100 — the tick rendering
-        // logic relies on this for the off-by-one fix on the 100% tick.
-        assert_eq!(VOLUME_TICK_POSITIONS.first(), Some(&0));
-        assert_eq!(VOLUME_TICK_POSITIONS.last(), Some(&100));
+    fn layout_survives_degenerate_windows() {
+        for (cw, ch) in [(0, 0), (1, 1), (30, 10), (4000, 3000)] {
+            let l = GuideLayout::new(cw, ch, 0);
+            assert!(l.row_h > 0);
+            let _ = (l.secs_at(5), l.row_at(5), l.x_at(GRID_SECS));
+        }
     }
 
     // -- TvGuideColors --
@@ -429,7 +539,6 @@ mod tests {
         const {
             assert!(VISIBLE_TIME_SLOTS >= 3);
             assert!(VISIBLE_ROWS >= 3);
-            assert!(MAX_CELLS >= 4);
         }
     }
 }

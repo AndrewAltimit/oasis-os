@@ -48,13 +48,28 @@ pub const PROMPT: &str = "> ";
 pub const CONTINUATION_PROMPT: &str = ". ";
 
 /// Whether Enter after `text` should ask for another line: it ends inside
-/// a here-document or an `if` / loop / `case` block.
+/// a here-document, an `if` / loop / `case` block, or a `( ... )` /
+/// `{ ... }` group or function body.
 fn wants_more(text: &str) -> bool {
     match crate::heredoc::inline_heredocs(text) {
         Err(crate::heredoc::HeredocError::Unterminated(_)) => true,
         Err(crate::heredoc::HeredocError::MissingDelimiter) => false,
-        Ok(text) => crate::script::is_compound(&text) && crate::script::is_incomplete(&text),
+        Ok(text) => crate::script::is_incomplete(&text),
     }
+}
+
+/// The scrollback lines echoing the entered `line`, one per line of it:
+/// the first at `prompt`, the others at [`CONTINUATION_PROMPT`].
+pub fn echo_lines(prompt: &str, line: &str) -> Vec<String> {
+    line.split('\n')
+        .enumerate()
+        .map(|(i, part)| {
+            format!(
+                "{}{part}",
+                if i == 0 { prompt } else { CONTINUATION_PROMPT }
+            )
+        })
+        .collect()
 }
 
 /// What the host should do after an input was applied.
@@ -145,6 +160,16 @@ impl ShellSession {
         self.editor.display_cursor()
     }
 
+    /// Insert pasted `text` at the cursor. Line breaks in it are kept, not
+    /// taken for Enter: nothing runs until the user presses it.
+    pub fn paste(&mut self, text: &str, reg: &CommandRegistry) {
+        reg.with_history(|h| {
+            for c in text.chars().filter(|c| *c == '\n' || !c.is_control()) {
+                self.editor.apply(EditAction::InsertChar(c), h);
+            }
+        });
+    }
+
     /// Whether Ctrl+R reverse search is active.
     pub fn is_searching(&self) -> bool {
         self.editor.is_searching()
@@ -157,20 +182,20 @@ impl ShellSession {
     }
 
     /// The text to show after the prompt and the cursor column (in
-    /// characters) within it. While searching this is
-    /// `(reverse-i-search)'query': match`.
+    /// characters) within it. A line break in it shows as `¶`. While
+    /// searching this is `(reverse-i-search)'query': match`.
     pub fn display(&self) -> (String, usize) {
         if self.editor.is_searching() {
             let text = format!(
                 "(reverse-i-search)'{}': {}",
                 self.editor.search_query(),
-                self.editor.buffer()
+                self.editor.buffer().replace('\n', "¶")
             );
             let col = text.chars().count();
             (text, col)
         } else {
             (
-                self.editor.buffer().to_string(),
+                self.editor.buffer().replace('\n', "¶"),
                 self.editor.display_cursor(),
             )
         }

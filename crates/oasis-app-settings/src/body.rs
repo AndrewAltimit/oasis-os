@@ -7,11 +7,12 @@ impl SettingsApp {
     pub(super) fn display_rows(&self, rows: &mut Vec<Row>) {
         rows.push(Row::Heading(tr!("settings.skin_selection").to_string()));
         rows.push(Row::Blank);
-        for (i, name) in builtin_names().iter().enumerate() {
+        for (i, name) in self.skin_names().enumerate() {
             rows.push(Row::Item {
                 item: i,
-                label: (*name).to_string(),
-                active: *name == self.current_skin,
+                label: name.to_string(),
+                active: name == self.current_skin,
+                swatch: None,
             });
         }
         rows.push(Row::Blank);
@@ -31,6 +32,7 @@ impl SettingsApp {
                 item: i,
                 label: format!("{w}x{h}  {}", preset_label(*w, *h)),
                 active: *w == self.width && *h == self.height,
+                swatch: None,
             });
         }
         rows.push(Row::Blank);
@@ -66,6 +68,7 @@ impl SettingsApp {
                 item: i,
                 label: locale_label(*locale),
                 active: *locale == self.locale,
+                swatch: None,
             });
         }
         rows.push(Row::Blank);
@@ -120,7 +123,6 @@ impl SettingsApp {
         rows.push(Row::Blank);
         rows.push(Row::Text("VFS:           MemoryVfs".to_string()));
         rows.push(Row::Text("Rust Edition:  2024".to_string()));
-        rows.push(Row::Text("MSRV:          1.91.0".to_string()));
     }
 
     /// Rows for the About category.
@@ -131,19 +133,16 @@ impl SettingsApp {
             "Version:    {}",
             env!("CARGO_PKG_VERSION")
         )));
-        for text in [
-            "License:    MIT / Unlicense",
-            "Crates:     20 workspace crates",
-            "Apps:       16 built-in",
-            "Skins:      18 built-in",
-        ] {
-            rows.push(Row::Text(text.to_string()));
-        }
+        rows.push(Row::Text("License:    MIT / Unlicense".to_string()));
+        rows.push(Row::Text(format!(
+            "Skins:      {} built-in",
+            builtin_names().len()
+        )));
         rows.push(Row::Blank);
         for text in [
             "An embeddable operating system",
-            "framework originally ported from",
-            "Inspired by PSP homebrew (PSIX).",
+            "framework written in Rust, inspired",
+            "by PSP homebrew shells like PSIX.",
         ] {
             rows.push(Row::Text(text.to_string()));
         }

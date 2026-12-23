@@ -19,6 +19,8 @@
 use oasis_types::backend::stacks::{ClipStack, TranslateStack};
 use oasis_types::geometry::ClipRect;
 
+use crate::device::DeviceScale;
+
 /// The part of a Canvas 2D context the clip logic drives.
 pub(crate) trait ClipCanvas {
     /// `ctx.save()`.
@@ -30,24 +32,37 @@ pub(crate) trait ClipCanvas {
     fn clip_to(&self, c: ClipRect);
 }
 
-impl ClipCanvas for web_sys::CanvasRenderingContext2d {
+/// A context whose clips are given in virtual pixels.
+pub(crate) struct ScaledContext<'a> {
+    ctx: &'a web_sys::CanvasRenderingContext2d,
+    scale: DeviceScale,
+}
+
+impl<'a> ScaledContext<'a> {
+    pub(crate) fn new(ctx: &'a web_sys::CanvasRenderingContext2d, scale: DeviceScale) -> Self {
+        Self { ctx, scale }
+    }
+}
+
+impl ClipCanvas for ScaledContext<'_> {
     fn save(&self) {
-        web_sys::CanvasRenderingContext2d::save(self);
+        self.ctx.save();
     }
 
     fn restore(&self) {
-        web_sys::CanvasRenderingContext2d::restore(self);
+        self.ctx.restore();
     }
 
     fn clip_to(&self, c: ClipRect) {
-        self.begin_path();
-        self.rect(
+        let (x, y, w, h) = self.scale.rect(
             f64::from(c.x),
             f64::from(c.y),
             f64::from(c.w),
             f64::from(c.h),
         );
-        self.clip();
+        self.ctx.begin_path();
+        self.ctx.rect(x, y, w, h);
+        self.ctx.clip();
     }
 }
 
@@ -73,7 +88,11 @@ impl SurfaceClip {
 
     /// Make `clip` (surface pixels, `None` = no clip) the one clip applied
     /// on `ctx`, replacing the previous one.
+    /// Asking for the clip already in place costs nothing.
     pub(crate) fn apply(&mut self, ctx: &impl ClipCanvas, clip: Option<ClipRect>) {
+        if self.applied == clip {
+            return;
+        }
         if self.applied.take().is_some() {
             ctx.restore();
         }

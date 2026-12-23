@@ -16,6 +16,7 @@ use oasis_core::net::{RemoteClient, RemoteListener, RustlsTlsProvider, StdNetwor
 use oasis_core::osk::OskState;
 use oasis_core::platform::DesktopPlatform;
 use oasis_core::plugin::PluginManager;
+use oasis_core::popup::PopupList;
 use oasis_core::skin::Skin;
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
@@ -23,6 +24,7 @@ use oasis_core::terminal::{CommandRegistry, ShellSession};
 use oasis_core::toast::ToastManager;
 use oasis_core::transfer::FtpServer;
 use oasis_core::transition;
+use oasis_core::window_switcher::WindowSwitcher;
 use oasis_core::wm::DesktopManager;
 use oasis_core::wm::manager::WindowManager;
 
@@ -37,30 +39,7 @@ pub struct TrackFetchResult {
     pub source: Box<dyn RadioSource + Send>,
 }
 
-/// The UI modes the desktop shell supports. Apps always run in windows
-/// (a "fullscreen" app is a kiosk window, see
-/// [`ContentLayer::fullscreen_app`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Dashboard,
-    Terminal,
-    Osk,
-    Desktop,
-}
-
-impl Mode {
-    /// The mode a skin rests in with no window on screen: the dashboard,
-    /// or the fullscreen terminal on a terminal-only skin (no dashboard
-    /// and no window manager, e.g. `corrupted`), which has nothing else
-    /// to show.
-    pub fn idle_for(features: &oasis_core::skin::SkinFeatures) -> Self {
-        if !features.dashboard && !features.window_manager && features.terminal {
-            Mode::Terminal
-        } else {
-            Mode::Dashboard
-        }
-    }
-}
+pub use oasis_core::mode::Mode;
 
 /// Dashboard, status/bottom bars, taskbar, start menu, and mouse cursor.
 pub struct UiLayer {
@@ -72,6 +51,12 @@ pub struct UiLayer {
     pub mouse_cursor: CursorState,
     /// Virtual desktop manager for desktop switching.
     pub desktops: DesktopManager,
+    /// The open pop-up list (window list, window / icon menu), if any.
+    pub popup: Option<PopupList>,
+    /// Alt+Tab and its list.
+    pub switcher: WindowSwitcher,
+    /// Frame Escape on the dashboard warned about windows still open.
+    pub quit_warned_at: Option<u64>,
 }
 
 /// Terminal/shell state: command registry, CWD, I/O buffers.
@@ -117,6 +102,11 @@ impl TerminalLayer {
     /// Append one line to the scrollback.
     pub fn print(&mut self, line: impl Into<String>) {
         self.output_lines.push(line.into());
+    }
+
+    /// [`print`](Self::print) several lines.
+    pub fn print_lines(&mut self, lines: Vec<String>) {
+        self.output_lines.extend(lines);
     }
 }
 
@@ -172,6 +162,9 @@ pub struct ContentLayer {
     pub browser: Option<BrowserWidget>,
     /// Window id of the app in kiosk fullscreen, if any.
     pub fullscreen_app: Option<String>,
+    /// App window that got the pointer press still being held: motion and
+    /// the release go to it wherever the pointer is.
+    pub pointer_app: Option<String>,
     /// Runners of apps closed this frame, waiting for the shell to release
     /// their backend resources (`AppRunner::release_resources`) before
     /// they are dropped. Input handlers have no backend access.
@@ -362,8 +355,6 @@ pub struct AppState {
     pub frame_counter: u64,
     /// Backend resources built from the active skin.
     pub skin_assets: SkinAssets,
-    /// Armed or active desktop-icon drag (free icon layout only).
-    pub icon_drag: Option<crate::icon_drag::IconDrag>,
     /// Persistent key-value settings (icon positions, ...), stored in the
     /// VFS at `/system/settings.toml`.
     pub settings: crate::settings::SettingsStore,
@@ -428,6 +419,9 @@ impl AppState {
                 start_menu: StartMenuState::new(StartMenuState::default_items(&active_theme)),
                 mouse_cursor: CursorState::default(),
                 desktops: DesktopManager::new(1),
+                popup: None,
+                switcher: WindowSwitcher::default(),
+                quit_warned_at: None,
             },
             terminal: TerminalLayer::new(CommandRegistry::new(), Vec::new()),
             net: NetworkLayer::new(),
@@ -442,7 +436,6 @@ impl AppState {
             active_transition: None,
             frame_counter: 0,
             skin_assets: SkinAssets::default(),
-            icon_drag: None,
             settings: crate::settings::SettingsStore::new(),
             radio: RadioLayer::new(),
             tv: TvLayer::new(),

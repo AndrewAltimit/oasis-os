@@ -14,8 +14,8 @@ pub mod skin_commands;
 // Explicit re-exports from the oasis-terminal crate.
 pub use oasis_terminal::{
     CONTINUATION_PROMPT, Command, CommandOutput, CommandRegistry, CommandSignal, Environment,
-    PROMPT, SessionEvent, ShellSession, cmd_helpers, populate_man_pages, populate_motd,
-    populate_profile,
+    PROMPT, SessionEvent, ShellSession, cmd_helpers, echo_lines, error_text, populate_man_pages,
+    populate_motd, populate_profile,
 };
 
 pub use agent_commands::register_agent_commands;

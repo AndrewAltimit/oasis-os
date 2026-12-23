@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use oasis_browser::internals::{
-    BoxType, CascadeContext, ComputedStyle, Display, LayoutBox, NodeKind, Stylesheet, TagName,
+    BoxType, CascadeContext, Display, LayoutBox, NodeKind, SharedStyle, Stylesheet, TagName,
     TextDecorationLine, TextMeasurer, Tokenizer, TreeBuilder, build_layout_tree,
     default_stylesheet, style_tree,
 };
@@ -36,7 +36,7 @@ fn pipeline(
     html: &str,
 ) -> (
     oasis_browser::internals::Document,
-    Vec<Option<ComputedStyle>>,
+    Vec<Option<SharedStyle>>,
     LayoutBox,
 ) {
     let doc = parse(html);
@@ -57,12 +57,7 @@ fn pipeline(
 }
 
 /// Run parse + style only (no layout).
-fn parse_and_style(
-    html: &str,
-) -> (
-    oasis_browser::internals::Document,
-    Vec<Option<ComputedStyle>>,
-) {
+fn parse_and_style(html: &str) -> (oasis_browser::internals::Document, Vec<Option<SharedStyle>>) {
     let doc = parse(html);
     let ua = default_stylesheet();
     let sheets: Vec<&Stylesheet> = vec![&ua];
@@ -75,10 +70,7 @@ fn parse_and_style(
 fn parse_and_style_with_css(
     html: &str,
     css: &str,
-) -> (
-    oasis_browser::internals::Document,
-    Vec<Option<ComputedStyle>>,
-) {
+) -> (oasis_browser::internals::Document, Vec<Option<SharedStyle>>) {
     let doc = parse(html);
     let ua = default_stylesheet();
     let author = Stylesheet::parse(css);

@@ -17,6 +17,7 @@ use oasis_core::active_theme::ActiveTheme;
 use oasis_core::backend::SdiBackend;
 use oasis_core::input::Button;
 use oasis_core::vfs::Vfs;
+use oasis_i18n::{hint, tr};
 use oasis_types::backend::TextureId;
 use oasis_types::error::Result;
 
@@ -505,7 +506,7 @@ impl App for VideoEmbedApp {
             let bar_w = cw.saturating_sub(8);
             let bar_h = (SEARCH_BAR_H - 4) as u32;
             backend.fill_rect(bar_x, bar_y, bar_w, bar_h, at.app.selected_bg)?;
-            let prompt = format!("Search: {}_", self.input_buf);
+            let prompt = format!("{}_", tr!("youtube.search", text = self.input_buf));
             let right = bar_x + bar_w as i32 - 4;
             let (x, size) = (bar_x + 4, at.font_body);
             text_fit(backend, &prompt, x, bar_y + 4, size, at.app.text, right)?;
@@ -517,7 +518,7 @@ impl App for VideoEmbedApp {
                 let hint_y = cy + title_bar_h + SEARCH_BAR_H + 8;
                 text_fit(
                     backend,
-                    "Type a search query, video id, or URL.",
+                    tr!("youtube.intro"),
                     cx + 8,
                     hint_y,
                     at.font_body,
@@ -526,7 +527,7 @@ impl App for VideoEmbedApp {
                 )?;
                 text_fit(
                     backend,
-                    "Confirm = play / search   Cancel = back",
+                    hint!("youtube.hint_search"),
                     cx + 8,
                     hint_y + 14,
                     at.font_hint,
@@ -544,7 +545,7 @@ impl App for VideoEmbedApp {
                 let id = self.playing_video_id.as_deref().unwrap_or("");
                 text_fit(
                     backend,
-                    &format!("Now playing: {id}"),
+                    &tr!("youtube.now_playing", id = id),
                     cx + 6,
                     hint_y,
                     at.font_body,
@@ -553,7 +554,7 @@ impl App for VideoEmbedApp {
                 )?;
                 text_fit(
                     backend,
-                    "Cancel = back to results",
+                    hint!("youtube.hint_playing"),
                     cx + 6,
                     cy + ch as i32 - 14,
                     at.font_hint,
@@ -587,7 +588,7 @@ fn draw_results_grid(
 
     match app.results.status {
         SearchStatus::Loading => {
-            let text = "Searching YouTube...";
+            let text = tr!("youtube.searching");
             text_fit(
                 backend,
                 text,
@@ -599,8 +600,12 @@ fn draw_results_grid(
             )?;
         },
         SearchStatus::Error => {
-            let err = app.results.error.as_deref().unwrap_or("Search failed");
-            let text = format!("Error: {err}");
+            let err = app
+                .results
+                .error
+                .as_deref()
+                .unwrap_or(tr!("youtube.failed"));
+            let text = tr!("youtube.error", reason = err);
             text_fit(
                 backend,
                 &text,
@@ -612,7 +617,7 @@ fn draw_results_grid(
             )?;
             text_fit(
                 backend,
-                "Press Cancel and try a different query.",
+                hint!("youtube.try_again"),
                 cx + 8,
                 status_y + 14,
                 at.font_hint,
@@ -623,7 +628,7 @@ fn draw_results_grid(
         SearchStatus::Idle => {},
         SearchStatus::Ready => {
             if app.results.results.is_empty() {
-                let text = "No results.";
+                let text = tr!("youtube.no_results");
                 text_fit(
                     backend,
                     text,
@@ -713,14 +718,16 @@ fn draw_results_grid(
     }
 
     // Footer with paging hint.
+    let hint = hint!("youtube.hint_results");
     let footer = if app.results.status == SearchStatus::Ready && !app.results.results.is_empty() {
-        format!(
-            "Page {}/{}  -  Confirm=play  Cancel=back",
-            app.page + 1,
-            app.page_count(),
-        )
+        let page = tr!(
+            "youtube.page",
+            page = app.page + 1,
+            pages = app.page_count()
+        );
+        format!("{page}  -  {hint}")
     } else {
-        "Confirm=play  Cancel=back".to_string()
+        hint.to_string()
     };
     let right = cx + cw as i32 - 4;
     text_fit(

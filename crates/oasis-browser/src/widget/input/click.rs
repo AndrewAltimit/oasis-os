@@ -1,101 +1,58 @@
-//! Pointer clicks: links, form controls, `<label for>` and
-//! `<details>` toggling.
+//! Clicks on links, form controls, labels and summaries.
 
 use super::*;
+use crate::forms::controls::{self, Kind};
 
 impl BrowserWidget {
     /// Handle a pointer click at window-relative coordinates.
     pub fn handle_click(&mut self, x: i32, y: i32, vfs: &dyn Vfs) {
-        let rel_y = y - self.window_y;
-        let chrome_h = self.config.url_bar_height as i32;
-
-        // Click in chrome area?
-        if rel_y < chrome_h {
-            let rel_x = x - self.window_x;
-            let bw = self.config.button_width as i32;
-            // Rightmost button group, left→right: bookmark then home.
-            let home_x = self.window_w as i32 - bw;
-            let bookmark_x = home_x - bw;
-
-            if rel_x < bw {
-                // Back button.
-                self.focus = Focus::Content;
-                self.url_selection_anchor = None;
-                self.go_back(vfs);
-            } else if rel_x < bw * 2 {
-                // Forward button.
-                self.focus = Focus::Content;
-                self.url_selection_anchor = None;
-                self.go_forward(vfs);
-            } else if rel_x >= home_x {
-                // Home button.
-                self.focus = Focus::Content;
-                self.url_selection_anchor = None;
-                self.go_home(vfs);
-            } else if rel_x >= bookmark_x {
-                // Bookmark button: a quick left-click opens the
-                // bookmarks listing (vfs://bookmarks, served by
-                // NavigationController::bookmarks_page_html). A future
-                // follow-up can add long-press / right-click to toggle
-                // the current page, but just getting to the saved list
-                // is the more useful affordance for now and mirrors
-                // what Ctrl-Shift-O does on Firefox.
-                self.focus = Focus::Content;
-                self.url_selection_anchor = None;
-                self.navigate_to("vfs://bookmarks", vfs);
-            } else {
-                // URL bar area -- enter edit mode and select the whole
-                // URL so the next keystroke replaces it (Firefox/Chrome
-                // address-bar behaviour). Users reported "hard to
-                // highlight and replace text" — this is the fix.
-                self.focus_url_bar();
-            }
+        if self.popup.is_some() && self.click_popup(x, y) {
             return;
         }
-
-        // Click in content area: leave URL bar editing.
-        self.focus = Focus::Content;
-
-        // Dispatch mousedown, mouseup, then click to JS.
-        #[cfg(feature = "javascript")]
-        let default_prevented = {
-            self.dispatch_js_mouse_event(x, y, "mousedown");
-            self.dispatch_js_mouse_event(x, y, "mouseup");
-            let prevented = self.dispatch_js_click(x, y);
-            // If any handler mutated the DOM, re-cascade + relayout so
-            // collapse/expand, hidden/shown, and other class/style
-            // toggles actually show on screen.
-            self.apply_js_dom_mutations();
-            prevented
+        let double = self.is_double_click(x, y);
+        if y - self.window_y < self.config.url_bar_height as i32 {
+            self.click_chrome(x - self.window_x, double, vfs);
+            return;
+        }
+        self.leave_url_bar();
+        let Some(node) = self.node_at(x, y) else {
+            self.set_focus(None);
+            return;
         };
-        #[cfg(not(feature = "javascript"))]
-        let default_prevented = false;
 
-        // Check link hit regions (unless JS prevented default navigation).
-        if default_prevented {
+        let age = self.node_age(node);
+        if !self.fire_mouse(node, "mousedown", x, y) {
+            let doc = self.document.as_ref();
+            let focus = doc.and_then(|doc| {
+                controls::around(doc, node).find(|&n| controls::is_focusable(doc, n))
+            });
+            // (Pressing a label leaves the focus to its click.)
+            self.set_focus(focus);
+            self.place_caret(x, y, double);
+        }
+        self.fire_mouse(node, "mouseup", x, y);
+        // (The page can have moved or removed it.)
+        let is_there = |browser: &Self| {
+            let doc = browser.document.as_ref();
+            doc.is_some_and(|d| d.is_live(node)) && browser.node_age(node) == age
+        };
+        if !is_there(self) {
             return;
         }
-        if let Some((_, href)) = self.link_at(x, y) {
-            let href = href.to_string();
-            self.follow_link(&href, vfs);
-            return;
+        self.click_node(node, Some((x, y)), vfs);
+        if double && is_there(self) {
+            self.fire_mouse(node, "dblclick", x, y);
         }
+    }
 
-        // Handle <summary> click: toggle the parent <details> open state.
-        self.handle_details_toggle(x, y);
-
-        // Handle <label> clicks: focus / activate the labeled control.
-        // A click that lands on the control itself is handled below
-        // instead, so a checkbox inside its own label toggles once.
-        if self.handle_label_for_click(x, y, vfs) {
-            return;
-        }
-
-        // Handle direct clicks on <input> elements: focus text inputs,
-        // fire the form submission for submit buttons, toggle
-        // checkbox/radio state. Needed so Google's search box takes
-        // focus when clicked directly (not just via a <label>).
-        self.handle_form_element_click(x, y, vfs);
+    /// Whether a click is the second at the same place.
+    fn is_double_click(&mut self, x: i32, y: i32) -> bool {
+        let now = web_time::Instant::now();
+        let double = self.last_click.is_some_and(|(then, lx, ly)| {
+            now.duration_since(then).as_millis() < 400 && (x - lx).abs() < 4 && (y - ly).abs() < 4
+        });
+        self.last_click = (!double).then_some((now, x, y));
+        double
     }
 
     /// Convert a screen-space `(x, y)` click position into the layout
@@ -134,12 +91,19 @@ impl BrowserWidget {
             .find_map(|n| Some((n, self.href_map.get(&n)?.as_str())))
     }
 
-    /// The deepest DOM node shown at a screen position.
+    /// The deepest element shown at a screen position. (The one around a
+    /// text: events have no text nodes as targets.)
     pub(crate) fn node_at(&self, x: i32, y: i32) -> Option<NodeId> {
         let (lx, ly) = self.screen_to_layout(x, y);
-        self.layout_root
+        let hit = self
+            .layout_root
             .as_ref()?
-            .hit_test_in(lx, ly, &self.scroll_view())
+            .hit_test_in(lx, ly, &self.scroll_view())?;
+        let node = self.document.as_ref()?.nodes.get(hit)?;
+        match node.kind {
+            crate::html::dom::NodeKind::Text(_) => node.parent,
+            _ => Some(hit),
+        }
     }
 
     /// The current scroll state of the page and the containers in it.
@@ -154,299 +118,131 @@ impl BrowserWidget {
         }
     }
 
-    /// Handle clicks that fall on a form `<input>` / `<button>` element
-    /// directly (i.e. outside any `<label for="...">` wrapper).
-    ///
-    /// Text-like inputs grab focus so subsequent keystrokes flow into
-    /// them through `dispatch_form_key`. Submit buttons trigger form
-    /// submission with the clicked button's `name`/`value` pair
-    /// (propagated by `FormManager::submit_with_button`). Checkboxes
-    /// and radios toggle / select.
-    pub(super) fn handle_form_element_click(&mut self, x: i32, y: i32, vfs: &dyn Vfs) {
-        use crate::html::dom::{NodeKind, TagName};
-
-        let hit = self.node_at(x, y);
+    /// Click `node`, at a point or with the keyboard: tell the page, then
+    /// do what the element does.
+    pub(crate) fn click_node(&mut self, node: NodeId, at: Option<(i32, i32)>, vfs: &dyn Vfs) {
+        // What a click does is known before the page can change it.
         let Some(doc) = &self.document else { return };
-
-        // Walk up to the nearest form-control ancestor — the click may
-        // land on a `<span>` wrapper like Google's
-        // `<span class="lsbb"><input ...>`.
-        let mut form_elem_nid = None;
-        let mut cur = hit;
-        while let Some(id) = cur {
-            if let NodeKind::Element(ref e) = doc.nodes[id].kind
-                && matches!(
-                    e.tag,
-                    TagName::Input | TagName::Button | TagName::Textarea | TagName::Select
-                )
-            {
-                form_elem_nid = Some(id);
-                break;
+        let target = at
+            .and_then(|(x, y)| self.link_at(x, y))
+            .map(|(link, _)| Target::Link(link))
+            .or_else(|| target_of(doc, node));
+        // Boxes are toggled first, so that scripts see the new state.
+        let mut before = None;
+        if let Some(Target::Control(c, kind @ (Kind::Checkbox | Kind::Radio))) = target {
+            if controls::is_disabled(doc, c) {
+                return;
             }
-            cur = doc.nodes[id].parent;
-        }
-        let Some(target_nid) = form_elem_nid else {
-            // Clicking anywhere else blurs the focused control, so typed
-            // keys and Enter go back to page shortcuts / links.
-            if self.form_manager.focused_element.is_some() {
-                self.form_manager.focused_element = None;
-                self.form_manager.focused_form = None;
-                self.layout_dirty = true;
+            let group = controls::radio_group(doc, c);
+            let checked = group.into_iter().find(|&n| controls::is_checked(doc, n));
+            let was = controls::is_checked(doc, c);
+            before = Some((c, was, checked.filter(|&n| n != c)));
+            let on = kind == Kind::Radio || !was;
+            if on != was {
+                self.edit_document(|doc| controls::set_checked(doc, c, on));
+                self.restyle_all();
             }
+        } else if let Some(Target::Control(c, _)) = target
+            && controls::is_disabled(doc, c)
+        {
             return;
-        };
-        self.activate_form_control(target_nid, vfs);
-    }
-
-    /// Activate the form control `target_nid` as if the user clicked it:
-    /// focus it, toggle checkboxes, select radios, and submit / reset the
-    /// owning form for buttons.
-    pub(super) fn activate_form_control(&mut self, target_nid: NodeId, vfs: &dyn Vfs) {
-        use crate::html::dom::{NodeKind, TagName};
-
-        let Some(doc) = &self.document else { return };
-
-        let (tag, input_type, value, name_or_id, name_attr) = match &doc.nodes[target_nid].kind {
-            NodeKind::Element(elem) => (
-                elem.tag.clone(),
-                elem.get_attribute("type")
-                    .unwrap_or("text")
-                    .to_ascii_lowercase(),
-                elem.get_attribute("value").map(str::to_string),
-                elem.get_attribute("name")
-                    .or_else(|| elem.get_attribute("id"))
-                    .map(|s| s.to_string()),
-                elem.get_attribute("name").unwrap_or("").to_string(),
-            ),
-            _ => return,
-        };
-        // `name_or_id` is optional: anonymous reset/submit buttons
-        // (no `name`/`id`) still need to fire their form action. Only
-        // the radio and focused-element-tracking paths require a name.
-        let name = name_or_id;
-
-        // Focus tracking: mirror the hover/:focus pseudo-class state
-        // even when the form manager doesn't own this element.
-        self.focused_node = Some(target_nid);
-
-        let is_submit = matches!(input_type.as_str(), "submit" | "image")
-            || (tag == TagName::Button && !matches!(input_type.as_str(), "button" | "reset"));
-
-        // Resolve the owning form by DOM ancestry rather than by
-        // element name. Name-based matching fails for
-        // `FormElement::ResetButton` (no `name` field — `has_element`
-        // only matches the sentinel `"__reset__"`), for anonymous
-        // submit buttons, and for named elements shared across
-        // sibling forms (position returns the first match, not the
-        // actual owner). `populate_forms_from_dom` registers forms
-        // in document order, so the N-th `<form>` node corresponds
-        // to `form_manager.forms[N]`.
-        let fi_owning = {
-            let mut form_ancestor = None;
-            let mut cur = Some(target_nid);
-            while let Some(id) = cur {
-                if let NodeKind::Element(ref e) = doc.nodes[id].kind
-                    && e.tag == TagName::Form
-                {
-                    form_ancestor = Some(id);
-                    break;
-                }
-                cur = doc.nodes[id].parent;
-            }
-            form_ancestor.and_then(|target| {
-                doc.nodes
-                    .iter()
-                    .enumerate()
-                    .filter(
-                        |(_, n)| matches!(&n.kind, NodeKind::Element(e) if e.tag == TagName::Form),
-                    )
-                    .position(|(nid, _)| nid == target)
-            })
-        };
-
-        if let Some(fi) = fi_owning {
-            match name {
-                // Caret at the end of the value, like a browser.
-                Some(ref n) => self.form_manager.focus_element(fi, n),
-                None => self.form_manager.focused_form = Some(fi),
-            }
         }
 
-        let is_reset = input_type == "reset";
-
-        match input_type.as_str() {
-            "checkbox" if tag == TagName::Input => {
-                if let (Some(fi), Some(n)) = (fi_owning, name.as_deref()) {
-                    // Match on name *and* value: checkbox groups share a
-                    // name (`tags=a`, `tags=b`).
-                    let v = value.as_deref().unwrap_or("on");
-                    self.form_manager.toggle_checkbox_value(fi, n, v);
-                    self.sync_form_values_to_dom();
-                }
-            },
-            "radio" if tag == TagName::Input => {
-                if let (Some(fi), Some(n)) = (fi_owning, name.as_deref()) {
-                    let v = value.as_deref().unwrap_or("on");
-                    self.form_manager.select_radio(fi, n, v);
-                    self.sync_form_values_to_dom();
-                }
-            },
-            _ if is_submit => {
-                let submitter_value = value.unwrap_or_default();
-                if let Some(fi) = fi_owning
-                    && let Some(data) = self
-                        .form_manager
-                        .submit_with_submitter(fi, Some((&name_attr, &submitter_value)))
-                {
-                    self.handle_form_submit(&data, vfs);
-                }
-            },
-            _ if is_reset => {
-                if let Some(fi) = fi_owning {
-                    self.form_manager.reset(fi);
-                    self.sync_form_values_to_dom();
-                }
-            },
-            _ => {
-                // Plain text input — focus is enough. Typed characters
-                // now flow through `handle_input`'s focused-element
-                // routing.
-                self.layout_dirty = true;
-            },
+        let subject = target.map_or(node, Target::node);
+        let age = self.node_age(subject);
+        let prevented = self.fire_click(node, at);
+        if self.node_age(subject) != age {
+            return;
         }
-    }
-
-    /// If the click hits a `<label>`, activate its labeled control: the
-    /// element named by `for`, or else the first form control inside
-    /// the label. Returns `true` when the click was consumed.
-    ///
-    /// Clicks that land on a form control nested inside the label are
-    /// left to [`Self::handle_form_element_click`] (returning `false`),
-    /// so the control is activated exactly once.
-    pub(super) fn handle_label_for_click(&mut self, x: i32, y: i32, vfs: &dyn Vfs) -> bool {
-        use crate::html::dom::{NodeKind, TagName};
-
-        let is_control = |tag: &TagName| {
-            matches!(
-                tag,
-                TagName::Input | TagName::Button | TagName::Select | TagName::Textarea
-            )
-        };
-
-        let node_id = self.node_at(x, y);
-
-        let Some(nid) = node_id else { return false };
-        let Some(doc) = &self.document else {
-            return false;
-        };
-
-        // Walk up from the hit node to find a <label> ancestor, bailing
-        // out if the click is on a control of its own.
-        let mut label = None;
-        let mut cur = Some(nid);
-        while let Some(id) = cur {
-            if let NodeKind::Element(ref elem) = doc.nodes[id].kind {
-                if is_control(&elem.tag) {
-                    return false;
-                }
-                if elem.tag == TagName::Label {
-                    label = Some(id);
-                    break;
-                }
-            }
-            cur = doc.nodes[id].parent;
-        }
-        let Some(label_nid) = label else { return false };
-
-        let target = match doc.element(label_nid).and_then(|e| e.get_attribute("for")) {
-            Some(for_id) => doc.get_element_by_id(for_id),
-            None => {
-                // Implicit association: first labelable descendant.
-                let mut stack: Vec<usize> = doc.nodes[label_nid]
-                    .children
-                    .iter()
-                    .rev()
-                    .copied()
-                    .collect();
-                let mut found = None;
-                while let Some(id) = stack.pop() {
-                    if let NodeKind::Element(ref e) = doc.nodes[id].kind
-                        && is_control(&e.tag)
-                        && e.get_attribute("type") != Some("hidden")
-                    {
-                        found = Some(id);
-                        break;
+        if let Some((c, was, other)) = before {
+            let is = self
+                .document
+                .as_ref()
+                .is_some_and(|d| controls::is_checked(d, c));
+            if prevented {
+                self.edit_document(|doc| {
+                    controls::set_checked(doc, c, was);
+                    if let Some(other) = other {
+                        controls::set_checked(doc, other, true);
                     }
-                    stack.extend(doc.nodes[id].children.iter().rev().copied());
+                });
+                self.restyle_all();
+            } else if is != was {
+                self.fire_input(c, "");
+                self.fire(c, "change");
+            }
+            return;
+        }
+        if prevented {
+            return;
+        }
+        match target {
+            Some(Target::Link(link)) => {
+                if let Some(href) = self.href_map.get(&link).cloned() {
+                    self.follow_link(&href, vfs);
                 }
-                found
             },
-        };
-        let Some(target_nid) = target else {
-            return false;
-        };
-        let is_labelable = doc.element(target_nid).is_some_and(|e| is_control(&e.tag));
-        if !is_labelable {
-            return false;
+            Some(Target::Label(control)) if self.usable(control).is_some() => {
+                self.set_focus(Some(control));
+                if self.usable(control).is_some_and(|k| k != Kind::Select) {
+                    self.click_node(control, None, vfs);
+                }
+            },
+            Some(Target::Summary(details)) => {
+                let open = self.document.as_ref().and_then(|d| d.element(details));
+                let open = open.is_some_and(|e| e.get_attribute("open").is_some());
+                self.toggle_open(details, !open);
+                self.fire(details, "toggle");
+            },
+            Some(Target::Control(c, _)) => match self.usable(c) {
+                Some(kind) if kind.is_button() => self.press_button(c, kind, vfs),
+                Some(Kind::Select) => self.open_popup(c),
+                Some(Kind::Range) => {
+                    if let Some((x, _)) = at {
+                        self.click_range(c, x);
+                    }
+                },
+                _ => {},
+            },
+            _ => {},
         }
-        self.activate_form_control(target_nid, vfs);
-        true
     }
+}
 
-    /// If the click hits a `<summary>` element, toggle the `open`
-    /// attribute on its parent `<details>`.
-    pub(super) fn handle_details_toggle(&mut self, x: i32, y: i32) {
-        use crate::html::dom::{NodeKind, TagName};
+/// What a click on an element is for.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    Link(NodeId),
+    Control(NodeId, Kind),
+    /// A label, with its control.
+    Label(NodeId),
+    /// A `<summary>`, with its `<details>`.
+    Summary(NodeId),
+}
 
-        let node_id = self.node_at(x, y);
-
-        let Some(nid) = node_id else { return };
-        let Some(doc) = &mut self.document else {
-            return;
-        };
-
-        // Walk up from the hit node to find a <summary> ancestor.
-        let mut summary_nid = None;
-        let mut cur = Some(nid);
-        while let Some(id) = cur {
-            if let NodeKind::Element(ref elem) = doc.nodes[id].kind
-                && elem.tag == TagName::Summary
-            {
-                summary_nid = Some(id);
-                break;
-            }
-            cur = doc.nodes[id].parent;
+impl Target {
+    fn node(self) -> NodeId {
+        match self {
+            Self::Link(n) | Self::Control(n, _) | Self::Label(n) | Self::Summary(n) => n,
         }
-
-        let Some(summary_id) = summary_nid else {
-            return;
-        };
-
-        // Find the parent <details> element.
-        let Some(parent_id) = doc.nodes[summary_id].parent else {
-            return;
-        };
-        let is_details = matches!(
-            doc.nodes[parent_id].kind,
-            NodeKind::Element(ref e) if e.tag == TagName::Details
-        );
-        if !is_details {
-            return;
-        }
-
-        // Toggle the `open` attribute.
-        let has_open = doc
-            .element(parent_id)
-            .is_some_and(|e| e.get_attribute("open").is_some());
-        if let NodeKind::Element(ref mut elem) = doc.nodes[parent_id].kind {
-            if has_open {
-                elem.remove_attribute("open");
-            } else {
-                elem.set_attribute("open", "");
-            }
-        }
-
-        // Mark layout as dirty so the page re-renders.
-        self.layout_dirty = true;
     }
+}
+
+fn target_of(doc: &html::dom::Document, node: NodeId) -> Option<Target> {
+    use crate::html::dom::TagName;
+    controls::around(doc, node).find_map(|n| {
+        if let Some(kind) = controls::kind(doc, n) {
+            return Some(Target::Control(n, kind));
+        }
+        let e = doc.element(n)?;
+        match e.tag {
+            TagName::A if e.href().is_some() => Some(Target::Link(n)),
+            TagName::Label => controls::labeled(doc, n).map(Target::Label),
+            TagName::Summary => {
+                let details = doc.nodes[n].parent?;
+                (doc.element(details)?.tag == TagName::Details).then_some(Target::Summary(details))
+            },
+            _ => None,
+        }
+    })
 }

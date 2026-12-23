@@ -1,8 +1,169 @@
 # Changelog
 
-Notable changes to OASIS_OS. GitHub releases (tags `v1.1.0` ... `v1.6.1`)
+Notable changes to OASIS_OS. GitHub releases (tags `v1.1.0` ... `v1.7.0`)
 carry generated notes listing every merged PR; this file summarizes the
 larger changes by area. Breaking API changes are marked **(breaking)**.
+
+## 1.7.0
+
+The web demo opens the icon you click, looks sharp and keeps your files. New window switching,
+right-click menus and search in the shell, a browser that lays out and paints far more of the
+CSS real pages use, a shell language closer to bash, and fixes for several ways to lose data.
+
+### Breaking changes at a glance
+
+- **Terminal and scripts:** `grep` patterns are regular expressions; `seq` is `first step last` and
+  does not count down by default; `expr` divides whole numbers and exits 1 when the result is 0;
+  `diff` prints nothing for equal files; globs expand to relative paths; `cut` passes through
+  lines without the delimiter; `find` without arguments lists files; `date` rejects unknown
+  arguments; `set X` and `alias X` fail for unknown names; a malformed `test` exits 2; `rm`
+  refuses `.` and `..`.
+- **Text Editor (gamepad):** in Normal mode Select opens the menus and Square undoes; they were
+  undo and redo.
+- **oasis-app / oasis-core:** `Mode` and `settings` moved to `oasis-core` (`oasis-app` re-exports
+  them); `UserPrefs::locale` is an `Option`; `BarHit` gains `Dock`; `MAX_PAGE_DOTS` is 8.
+- **oasis-types:** `InputEvent::ContextClick`, `MediaRequest::{Queue, Seek}` are new variants.
+  `oasis-audio`: `MediaAction::Seek`. `oasis-vector`: `VectorOp::RoundedRectGradient`.
+- **oasis-net / oasis-terminal:** `ShellBackend::clipboard` is a required method;
+  `RemoteClient::poll` returns untrimmed and blank lines.
+- **oasis-css:** `style_tree` returns shared styles; `BackgroundImage`, `RadialGradient`,
+  `ConicGradient`, `GradientStop`, `ClipPath` and `BorderRadius` changed shape; `Display` gains
+  `TableRowGroup`, `TableCaption` and `FlowRoot`; `Layering` has new public fields.
+- **oasis-browser:** `forms` is private; `LayoutBox.style` and the `InlineFragment` styles are
+  `SharedStyle`; `LineBox`, `InlineFragment`, `BoxType` and `DisplayItem` changed;
+  `console_output()` returns a `Vec`; `NavigationController::go_home` is gone;
+  `PaintViewport.focused_node` is `editing`; new fields on `BrowserHistoryEntry`,
+  `BrowserFeatures` and `LayoutBox`.
+- **Web JS API:** `canvas.width` / `height` are device pixels; use `screen_width()` /
+  `screen_height()` for the skin's size.
+- **App crates:** `EditorMode::ConfirmReplace` (text editor); `DecodedImage::source_size` (media).
+- **Clipboard and snapping:** `oasis_core::clipboard::paste_into_terminal` is gone, use
+  `ShellSession::paste`; `draw_snap_preview` moved to `oasis_core::shell_chrome`.
+
+### Web demo
+
+- Clicking a desktop icon opens that icon. The web build had its own, outdated copy of the icon
+  layout: on `xp`, the default, a click on File Manager opened the Browser, and on every skin the
+  first click only selected. Desktop and web now share one implementation.
+- Right and middle clicks no longer act as left clicks, a cancelled touch or lost focus ends a
+  drag, the wheel scrolls the window under the pointer, and the page's own controls keep their
+  keys. Holding a finger down is a right click; text fields raise the phone's keyboard.
+- Drawn at the screen's real resolution, so text and curves are sharp at any size, and the shell
+  fills the window. Shader wallpapers run on the GPU, and nothing is redrawn while nothing
+  changes. Without a GPU, dragging a window costs about 10-20% more CPU than before.
+- 13 apps have icons (was 8). Files under `/home/user`, settings and icon positions survive a
+  reload (up to 2 MB, in the browser's local storage; "Reset the demo" clears them). The page
+  asks before you leave unsaved work.
+- The Settings app, start menu search, window switcher, right-click menus and clipboard work as
+  on the desktop, and the language follows the browser.
+- `?app=` accepts the names under the icons. Terminal-only skins start in the terminal.
+- If the shell crashes, the page says so and offers Reload; the files saved last are kept.
+- The start menu offers Terminal instead of an Exit that did nothing. Option characters are typed
+  on a Mac. The `corrupted` skin glitches, unless reduced motion is on, and dragging a window
+  shows where it will snap.
+
+### Shell and windows
+
+- The start menu lists every app and searches as you type (Alt+F1 or Ctrl+Escape). Alt+Tab shows
+  a list that includes minimized windows. Alt+F4, Super+W or Ctrl+Alt+W closes a window.
+- Right-click menus on icons, titlebars, taskbar buttons and the desktop.
+- Taskbar labels no longer overlap; windows that do not fit are behind a "+N" button.
+- Icon pages turn with the wheel, a swipe, Page Up / Page Down or clickable dots. `psix-hifi` had
+  no way to do this with a mouse. Its transport, seek and volume controls work too.
+- A slow click is a click: holding the button for a quarter second used to start a drag.
+- Closing the window with unsaved work brings that app forward first. With every window
+  minimized, Escape no longer quits and drops unsaved work.
+- The clocks show local time (they showed UTC). Dates, window titles and most app menus are
+  translated. The new translations have not been reviewed by native speakers.
+- The fullscreen terminal has a close button for mouse and touch. Windows reopen where they were.
+- Hints name the keys or the gamepad buttons, whichever you used last. Prompts, tabs and status
+  lines fit at 480x272, in German and French too.
+
+### Apps
+
+- **Paint:** draw by dragging with a live preview of shapes, brush size for outlines, a colour
+  picker, `.bmp` files, and Save / Discard / Cancel before unsaved work is dropped.
+- **Text Editor:** mouse selection, line numbers, case-insensitive find, and a question before
+  Save As replaces a file.
+- **Calculator:** percentages, implied multiplication; `-2^2` is -4.
+- **Photo Viewer:** BMP, EXIF rotation, dragging a zoomed photo.
+- **File Manager:** range selection from the keyboard, type to jump, a movable caret in Rename.
+- **Music Player:** plays on through the folder, with seek, volume, repeat and cover pictures; it
+  used to stop after one track.
+- **TV Guide:** readable two-line labels, a line at the present time, programme details, volume,
+  mute and retry. **Radio:** favourites and a draggable volume bar.
+- **Games:** 2048 is new; Snake can be steered by swiping.
+- The Video Embed app is called YouTube.
+- A PNG with a broken palette no longer crashes the shell. Snake waits for the first direction.
+
+### Browser
+
+- **Layout:** margins collapse as CSS says; dropdowns are no longer cut off by an
+  `overflow: hidden` bar they pass through; inline elements with backgrounds and borders get a box
+  on every line; baselines and `vertical-align`; spaces between inline items; buttons and inputs
+  use the page's padding; row backgrounds, shared borders and shrink-to-fit in tables; wrapping
+  flex columns.
+- **Painting:** every background layer, radial / conic / repeating gradients, gradient text,
+  `box-shadow`, `backdrop-filter` (not on PSP), `data:` images, SVG images, rounded images and
+  real `clip-path` shapes. All HTML named character references are known.
+- **Fixed:** absolutely positioned images and inputs no longer push other content away; clicks
+  follow rounded corners and `clip-path`; `display: flow-root` and numbers such as `1e3px` work;
+  extreme sizes no longer stall the browser.
+- **Use:** a caret and selection in form fields, Tab through links and fields, validation messages,
+  select lists, find in page (Ctrl+F), bookmarks (Ctrl+D), page zoom, scroll restoration, and a
+  page that stays usable while the next one loads. Words typed in the URL bar are searched for
+  with DuckDuckGo (`BrowserFeatures::search_url`).
+- **Scripts:** `URL`, `FormData`, `MutationObserver`, `XMLHttpRequest`, `AbortController`,
+  `pushState`, `TextEncoder` and more.
+- **Hardening:** a page can no longer freeze the shell from inside JavaScript's built-in functions,
+  and runaway recursion no longer closes it on Windows. Scripts can recurse less deeply on Windows
+  and PSP than before. QuickJS is built from a patched copy, `vendor/rquickjs-sys`, that
+  `scripts/vendor-rquickjs-sys.sh` rebuilds and checks.
+- The URL bar shows the address of the page on screen until a page-started load arrives. Local
+  paths typed there are not sent to the search engine. A click cannot reach an element that
+  replaced its target, and links, forms and `fetch` follow `<base>`.
+
+### Terminal
+
+- `$(( ))`, `[[ ]]`, `( )` and `{ }` groups, `{1..5}`, `while read`, `source`, `eval`, `printf`,
+  `sed`, `tac`, `rev`, `nl`, `basename`, `dirname`; 80 commands and 33 builtins.
+- **Fixed data loss:** `cp a b dir` copied a over b, `mv a b dir` lost b, `mv a d/a e` lost a file,
+  and `rm -rf "$UNSET"` and `rm -rf .` deleted the working directory.
+- Copy and paste reach the system clipboard, which is read only when you paste. Pasting several
+  lines no longer runs them; they wait for Enter.
+- One line can no longer crash or freeze the shell through `grep` patterns or arithmetic, also
+  from a remote client. A line starts no new command after 30 seconds.
+- `fetch`, `curl`, `browse` and `skin lint` report failures instead of looking successful.
+
+### Skins
+
+- Shaded, scalable app icons for `xp`, `macos` and `classic`, new pixel art for `win95`, coloured
+  tiles for `modern`. `desktop` shows its apps instead of an empty wallpaper.
+- Empty top bars are gone or show the clock; menu bars match dark windows; the START button of
+  `corrupted` and the page dots of `solarized` are readable.
+- For skin authors: `vector_preset = "color"`, `icon_container = "tile"`, `statusbar_height = 0`.
+
+### Performance
+
+Medians of alternating runs on a busy machine, software framebuffer; see `docs/testing.md`.
+
+- An article page lays out in 6.5-7.7 ms instead of 9.6-13.8 and peaks at 7.9 MiB instead of 18.3.
+  Scrolling a long page takes 0.56 ms a frame instead of 1.37.
+- `xp` boots in about 14 ms instead of 36-46. A page without scripts starts no JavaScript engine.
+
+### PSP
+
+- Long pages no longer crash the shell: they are cut at 700 nodes.
+- Games app, L / R to switch windows, music that plays through its folder, smooth gradients.
+- Dashboard CPU time per frame 2.9 ms instead of 4.9 in PPSSPP; free memory is 440 KB lower, and
+  pages heavy on effects draw more slowly. Not tested on hardware.
+
+### CI, documentation and website
+
+- Pull requests build the web version and run `scripts/wasm-smoke.mjs`: every skin in headless
+  Chrome, a real mouse click on every icon, and the main user flows.
+- `docs/controls.md` lists the controls of every platform. The tutorials were followed step by
+  step and repaired. The website has a new video and links straight into apps in the demo.
 
 ## 1.6.1
 

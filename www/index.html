@@ -67,6 +67,11 @@
 
   <main id="container">
     <h1 class="sr-only">OASIS_OS live demo</h1>
+    <noscript>
+      <style>#oasis, .boot, .instructions, .skin-picker, #help-btn { display: none !important; }</style>
+      <p>The demo runs on JavaScript and WebAssembly, and JavaScript is off here.
+        The <a href="../site/">project site</a> has a video and pictures of every skin.</p>
+    </noscript>
     <canvas id="oasis" width="480" height="272" tabindex="0" aria-label="OASIS_OS shell"></canvas>
     <div class="boot" id="boot" role="status">
       <div class="boot__panel">
@@ -76,27 +81,40 @@
         <span class="boot__bar" aria-hidden="true"></span>
       </div>
     </div>
-    <section class="instructions" id="instructions" aria-labelledby="controls-title">
-      <h2 id="controls-title">Controls</h2>
+    <section class="instructions" id="instructions" aria-label="Things to try, and controls">
+      <h2 id="try-title">Things to try</h2>
+      <ul class="instructions__try" aria-labelledby="try-title">
+        <li><a href="?app=Games" data-app="Games">Play a game</a></li>
+        <li><a href="?app=Terminal" data-app="Terminal">Use the terminal</a></li>
+        <li><a href="?app=Paint" data-app="Paint">Draw in Paint</a></li>
+        <li><a href="?app=TV+Guide" data-app="TV Guide">Watch archive TV</a></li>
+        <li><a href="?app=Internet+Radio" data-app="Internet Radio">Hear the radio</a></li>
+      </ul>
+      <h2>Controls</h2>
       <div class="instructions__grid">
-        <div>
+        <div class="instructions__keys">
           <h3>Keyboard</h3>
           <ul>
-            <li><span class="keys"><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&rarr;</kbd><kbd>&darr;</kbd></span> navigate</li>
-            <li><span class="keys"><kbd>Enter</kbd></span> select</li>
-            <li><span class="keys"><kbd>Esc</kbd></span> back</li>
+            <li><span class="keys"><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&rarr;</kbd><kbd>&darr;</kbd></span> move</li>
+            <li><span class="keys"><kbd>Enter</kbd> <kbd>Esc</kbd></span> open, go back</li>
+            <li><span class="keys"><kbd>Alt</kbd><kbd>F1</kbd></span> start menu: type to search</li>
+            <li><span class="keys"><kbd>Alt</kbd><kbd>`</kbd></span> switch windows</li>
+            <li><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>W</kbd></span> close the window</li>
+            <li><span class="keys"><kbd>F1</kbd></span> terminal</li>
           </ul>
         </div>
         <div>
           <h3>Mouse &amp; touch</h3>
           <ul>
-            <li>Click or tap icons to open apps</li>
-            <li>Drag title bars to move windows; drag edges to resize</li>
-            <li>Type in the Terminal app</li>
+            <li>Click or tap an icon to open it</li>
+            <li>Right-click, or hold a finger down, for menus</li>
+            <li>Drag title bars to move windows, edges to resize</li>
+            <li>Scroll or swipe the desktop for more icons</li>
           </ul>
         </div>
       </div>
-      <p class="instructions__note">This WebAssembly build has no in-page JavaScript engine or raw TCP; live web pages and YouTube open in an overlay above the canvas.</p>
+      <p class="instructions__note"><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/controls.md">All controls</a>. Files and settings are kept in this browser. <button type="button" class="linklike" id="reset-btn">Reset the demo</button></p>
+      <p class="instructions__note">Not in the web build: JavaScript inside OASIS pages, and raw TCP. Web pages and YouTube open in a frame over the canvas.</p>
       <p class="instructions__rotate">Turn your phone sideways for a bigger screen.</p>
       <div class="instructions__foot">
         <a href="../site/#skins">Compare all 17 skins &rarr;</a>
@@ -104,7 +122,6 @@
       </div>
     </section>
   </main>
-  <noscript>OASIS_OS needs JavaScript and WebAssembly.</noscript>
   <script src="../site/js/demo.js" defer></script>
   <script type="module" src="index.js"></script>
 </body>

@@ -8,10 +8,10 @@ use oasis_core::apps::{AppAction, AppRunner};
 use oasis_core::browser::BrowserWidget;
 use oasis_core::dashboard::AppEntry;
 use oasis_core::sdi::SdiRegistry;
+pub(crate) use oasis_core::shell_chrome::raise_window;
 use oasis_core::transition;
 use oasis_core::vfs::MemoryVfs;
-use oasis_core::wm::manager::WindowManager;
-use oasis_core::wm::window::{WindowConfig, WindowState, WindowType};
+use oasis_core::wm::window::{WindowConfig, WindowType};
 
 use crate::app_state::{AppState, Mode};
 
@@ -54,19 +54,6 @@ impl LaunchOpts {
         sound: true,
         fade: false,
     };
-}
-
-/// Bring an already-open window back to the user: restore it if it is
-/// minimized, then focus it. (Focusing alone would make a minimized,
-/// invisible window the keyboard target.)
-pub(crate) fn raise_window(wm: &mut WindowManager, id: &str, sdi: &mut SdiRegistry) {
-    if wm
-        .get_window(id)
-        .is_some_and(|w| w.state == WindowState::Minimized)
-    {
-        let _ = wm.restore_window(id, sdi);
-    }
-    let _ = wm.focus_window(id, sdi);
 }
 
 /// Create the app window `id` titled `title` at the default size.
@@ -234,9 +221,15 @@ pub fn open_by_title(
     file: Option<&str>,
     opts: LaunchOpts,
 ) -> Result<String, String> {
-    let (exact, opens_files) = if title.eq_ignore_ascii_case(BROWSER_TITLE) {
-        (BROWSER_TITLE.to_string(), false)
-    } else {
+    // The host's own window, not in the registry. Its files are pages.
+    if title.eq_ignore_ascii_case(BROWSER_TITLE) {
+        launch_title(state, sdi, vfs, BROWSER_TITLE, opts);
+        if let (Some(file), Some(bw)) = (file, state.content.browser.as_mut()) {
+            bw.navigate_vfs(&oasis_core::browser::file_url(file), vfs);
+        }
+        return Ok(BROWSER_TITLE.to_string());
+    }
+    let (exact, opens_files) = {
         let Some(reg) = state.content.apps.find(title) else {
             return Err(format!(
                 "unknown app '{title}'. Available: {}",

@@ -65,16 +65,21 @@ wm.set_snap_enabled(true);         // drag-to-edge snapping (on by default)
 wm.set_motion_enabled(!skin.features.reduced_motion); // animations (off by default)
 ```
 
+A window's title is English: hosts look windows up by it. What is drawn
+(titlebar, taskbar, switcher) is `oasis_i18n::translate_window_title` of it, so
+an app name, also in "Example - Browser", is in the current language. After a
+language change call `wm.retranslate_titles(sdi)`.
+
 Lifecycle (all take `&mut SdiRegistry`):
 
 | Method | Effect |
 |--------|--------|
-| `create_window(&WindowConfig, sdi) -> Result<WindowId>` | Create chrome objects, cascade position (pulled back so the frame stays on screen, between the top and bottom placement insets; a window taller than that space is shortened to fit it), focus the window |
+| `create_window(&WindowConfig, sdi) -> Result<WindowId>` | Create chrome objects, cascade position (pulled back so the frame stays on screen, between the top and bottom placement insets; a window taller than that space is shortened to fit it), focus the window. A window the user moved or resized before closing it reopens where it was (per `id`, for the life of the `WindowManager`), unless the config gives a position |
 | `close_window(id, sdi)` / `close_all(sdi)` | Remove the window; with motion on, its chrome animates out before the SDI objects are destroyed |
 | `minimize_window` / `maximize_window` / `restore_window` | State changes; maximize fills the work area. Focus passes to the topmost *visible* window when the active one is minimized or closed. A window minimized while maximized is restored maximized (`Window::minimized_from_maximized`); the next restore returns it to its pre-maximize geometry. Maximizing a minimized window shows it again |
 | `enter_fullscreen` / `exit_fullscreen` | Kiosk fullscreen for an app window |
 | `focus_window(id, sdi)` | Bring to front and mark active (does not restore a minimized window; hosts call `restore_window` first) |
-| `cycle_focus(forward, sdi) -> Option<WindowId>` | Alt+Tab behavior, skipping minimized windows |
+| `cycle_focus(forward, sdi) -> Option<WindowId>` | Focus the next window, skipping minimized ones. Alt+Tab goes through `oasis_core::window_switcher` instead (below) |
 | `move_window` / `resize_window` | Programmatic geometry changes |
 | `hide_all_window_sdi` / `show_all_window_sdi` | Hide or show every window's objects (e.g. when switching to the fullscreen terminal); `show_all` keeps a kiosk window's chrome hidden |
 
@@ -152,12 +157,15 @@ and `snap_zone_geometry(zone)` expose the same logic programmatically.
 
 `keyboard_snap_window(id, KeyboardSnapDirection, sdi)` and
 `cycle_tiling(sdi) -> Option<TilingLayout>` implement the shortcuts; the
-desktop host (`crates/oasis-app/src/input/mod.rs`, `handle_wm_shortcut`)
-maps keys to them before routing keys to the focused app:
+hosts (`WindowManager::handle_shortcut` and `oasis_core::shell_chrome`) map keys to them before routing keys to
+the focused app:
 
 | Shortcut | Action |
 |----------|--------|
-| Alt+Tab / Alt+Shift+Tab | Cycle focus forward / backward, skipping minimized windows (disabled while a modal is open) |
+| Alt+Tab / Alt+Shift+Tab, or Alt+\` with and without Shift; the L / R trigger events when there is one virtual desktop | Switch windows, with the list on screen (disabled while a modal is open) |
+| Alt+F4, Super+W or Ctrl+Alt+W | Close the active window; the app may ask first. Alt+F4 with no window quits |
+| Super+Space or Ctrl+Alt+Space | Menu of the active window |
+| Alt+F1 or Ctrl+Escape | Open / close the start menu (typing searches the apps) |
 | Super+Left/Right or Ctrl+Alt+Left/Right | Snap the active window to that half; the opposite direction unsnaps |
 | Super+Up or Ctrl+Alt+Up | Maximize |
 | Super+Down or Ctrl+Alt+Down | Restore a maximized/snapped window, otherwise minimize |
@@ -172,6 +180,41 @@ quarters split odd sizes the same way (`w / 2` and `w - w / 2`).
 Every combo needs Ctrl, Alt or Super, so plain Tab, arrows and letters
 still reach text-entry windows. Ctrl+Alt+Arrow exists because desktop
 OSes often swallow Super+Arrow.
+
+## Window switcher and menus
+
+These live in `oasis-core`, so every host can use them:
+
+- `window_switcher::WindowSwitcher` is Alt+Tab. `step(forward, wm, sdi, at)`
+  focuses the next window in the order they were last used, minimized ones
+  last and dimmed, and keeps the list to draw in `list()`. A minimized window
+  is restored while it is highlighted and minimized again when stepped past.
+  The list goes away after about 50 frames without a step (`tick`) or on any
+  other input (`finish`); the next step then starts from the new order, so
+  single steps alternate between two windows. (There is no key-release event
+  to end it on.)
+- `window_switcher::window_list` is the list behind the taskbar's "+N"
+  button, and `window_menu` the menu of one window (restore, minimize,
+  maximize, snap, close; only what applies). `apply_window_action` carries an
+  action out, except `Close`, which it leaves to the host so the app is asked.
+- `popup::PopupList` draws all of these and takes hover, click, wheel and
+  d-pad input. The hosts also use it for the menu of dashboard icons.
+
+`shell_chrome` holds what both hosts decide alike: which key is which shortcut
+(`shell_shortcut`), what a right click opens (`context_menu`) and what a
+click on a taskbar button does.
+
+A right click (`InputEvent::ContextClick`), or a long press in the browser, on
+a titlebar or taskbar button opens the window menu. With every window minimized the
+dashboard is back, its taskbar still there; Escape then warns before quitting.
+On a media page (R trigger, or E) Escape first goes back to the icons.
+A right click elsewhere closes the start menu, as a left click does; one on the
+open menu does nothing. Closing the host's own window (or Exit in its start menu)
+brings an app with unsaved changes to the front
+with its prompt; closing it again within a few seconds quits regardless.
+
+The taskbar gives every window a button while they fit at their minimum
+width. The rest are behind "+N"; the active window always has a button.
 
 ## Animations
 

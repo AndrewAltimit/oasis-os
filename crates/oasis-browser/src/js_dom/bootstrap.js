@@ -31,7 +31,7 @@
     if (w !== undefined) return w;
     var proto;
     switch (__oasis_node_type(nid)) {
-      case 1: proto = Element.prototype; break;
+      case 1: proto = __element_proto(__oasis_tagname(nid)); break;
       case 3: proto = Text.prototype; break;
       case 8: proto = Comment.prototype; break;
       case 9: return document;
@@ -44,6 +44,54 @@
     __cache[nid] = w;
     return w;
   }
+
+  // -- Mutation records -----------------------------------------------
+  // Changes go through these stand-ins for the host's functions, which
+  // tell the `MutationObserver`s (window.js), if there are any.
+  var __observe = {active: false, note: null};
+  function __noting(change, note) {
+    return function(a, b, c) {
+      if (!__observe.active) return change(a, b, c);
+      return note(change, a, b, c);
+    };
+  }
+  var __children_changed = function(change, nid, b, c) {
+    var before = __oasis_child_nodes(nid).map(__wrap);
+    var r = change(nid, b, c);
+    // (A new node can have the place of a freed one.)
+    __sync_freed();
+    var after = __oasis_child_nodes(nid).map(__wrap);
+    __observe.note('childList', nid, {
+      addedNodes: after.filter(function(n) { return before.indexOf(n) < 0; }),
+      removedNodes: before.filter(function(n) { return after.indexOf(n) < 0; })
+    });
+    return r;
+  };
+  var __attribute_changed = function(change, nid, name, value) {
+    var old = __oasis_getattr(nid, name);
+    var r = change(nid, name, value);
+    __observe.note('attributes', nid, {
+      attributeName: name, oldValue: old === undefined ? null : old
+    });
+    return r;
+  };
+  var __oasis_setattr = __noting(globalThis.__oasis_setattr, __attribute_changed);
+  var __oasis_rmattr = __noting(globalThis.__oasis_rmattr, __attribute_changed);
+  var __oasis_append = __noting(globalThis.__oasis_append, __children_changed);
+  var __oasis_insertbefore = __noting(globalThis.__oasis_insertbefore, __children_changed);
+  var __oasis_settext = __noting(globalThis.__oasis_settext, __children_changed);
+  var __oasis_set_inner_html = __noting(globalThis.__oasis_set_inner_html, __children_changed);
+  var __oasis_remove = __noting(globalThis.__oasis_remove, function(change, nid) {
+    var parent = __oasis_parent_node(nid);
+    if (parent < 0) return change(nid);
+    return __children_changed(function() { return change(nid); }, parent);
+  });
+  var __oasis_set_node_value = __noting(globalThis.__oasis_set_node_value,
+    function(change, nid, value) {
+      var old = __oasis_node_value(nid);
+      change(nid, value);
+      __observe.note('characterData', nid, {oldValue: old});
+    });
 
   // Array subclass standing in for NodeList / HTMLCollection.
   var NodeListProto = Object.create(Array.prototype);
@@ -70,8 +118,26 @@
       }
       delete __cache[ids[i]];
       delete __listeners[ids[i]];
+      delete __inline[ids[i]];
+      if (__oasis_focus() === ids[i]) __oasis_focus_set(-1);
     }
   }
+
+  // -- Element classes ------------------------------------------------
+  // `HTMLInputElement` and the others, by tag. They add nothing to
+  // `Element`, but scripts test for them, and libraries take the `value`
+  // property from their prototypes.
+  var __classes = Object.create(null);
+  function __element_class(name, tags) {
+    var C = function() { throw new TypeError('Illegal constructor'); };
+    Object.defineProperty(C, 'name', {value: name});
+    C.prototype = Object.create(HTMLElement.prototype);
+    Object.defineProperty(C.prototype, 'constructor', {value: C, writable: true});
+    tags.forEach(function(t) { __classes[t.toUpperCase()] = C.prototype; });
+    globalThis[name] = C;
+    return C;
+  }
+  function __element_proto(tag) { return __classes[tag] || HTMLElement.prototype; }
 
   function __id(n) {
     if (!n || typeof n.__oasis_node_id !== 'number') {
@@ -125,15 +191,19 @@
   function Text(nid) { return __wrap(nid); }
   function Comment(nid) { return __wrap(nid); }
   function Element(nid) { return __wrap(nid); }
+  function HTMLElement(nid) { return __wrap(nid); }
   function DocumentFragment(nid) { return __wrap(nid); }
   function Document(nid) { return __wrap(nid); }
+  function EventTarget() {}
+  Node.prototype = Object.create(EventTarget.prototype);
   CharacterData.prototype = Object.create(Node.prototype);
   Text.prototype = Object.create(CharacterData.prototype);
   Comment.prototype = Object.create(CharacterData.prototype);
   Element.prototype = Object.create(Node.prototype);
+  HTMLElement.prototype = Object.create(Element.prototype);
   DocumentFragment.prototype = Object.create(Node.prototype);
   Document.prototype = Object.create(Node.prototype);
-  [CharacterData, Text, Comment, Element, DocumentFragment, Document].forEach(function(C) {
+  [Node, CharacterData, Text, Comment, Element, HTMLElement, DocumentFragment, Document].forEach(function(C) {
     Object.defineProperty(C.prototype, 'constructor', {value: C, writable: true});
   });
 
@@ -418,6 +488,8 @@
   DOMTokenList.prototype._get = function() {
     var c = __oasis_getattr(this._nid, 'class');
     if (!c) return [];
+    // (One class, the usual case, needs no splitting.)
+    if (!/\s/.test(c)) return [c];
     return c.split(/\s+/).filter(function(x) { return x.length > 0; });
   };
   DOMTokenList.prototype._set = function(tokens) {
@@ -444,13 +516,13 @@
   };
   DOMTokenList.prototype.toggle = function(t, force) {
     t = __tok_check(t);
-    var has = this.contains(t);
-    if (force === true || (force === undefined && !has)) {
-      if (!has) this.add(t);
-      return true;
-    }
-    if (has) this.remove(t);
-    return false;
+    var toks = this._get(), has = toks.indexOf(t) !== -1;
+    var want = force === undefined ? !has : !!force;
+    if (want === has) return has;
+    if (want) toks.push(t);
+    else toks = toks.filter(function(x) { return x !== t; });
+    this._set(toks);
+    return want;
   };
   DOMTokenList.prototype.replace = function(oldT, newT) {
     oldT = __tok_check(oldT);
@@ -528,12 +600,22 @@
       return prop.replace(/[A-Z]/g, function(m) { return '-' + m.toLowerCase(); });
     }
     return new Proxy({
-      setProperty: function(p, v) { __oasis_style_set(nid, p, String(v)); },
+      setProperty: function(p, v, priority) {
+        __oasis_style_set(nid, p, String(v) + (priority === 'important' ? ' !important' : ''));
+      },
+      removeProperty: function(p) {
+        var old = __oasis_style_get(nid, p);
+        __oasis_style_set(nid, p, '');
+        return old;
+      },
       getPropertyValue: function(p) { return __oasis_style_get(nid, p); }
     }, {
       set: function(target, prop, value) {
         if (prop === 'cssText') __oasis_style_set_text(nid, String(value));
-        else if (typeof prop === 'string') __oasis_style_set(nid, kebab(prop), String(value));
+        else if (prop === 'cssFloat') __oasis_style_set(nid, 'float', String(value));
+        else if (typeof prop === 'string') {
+          __oasis_style_set(nid, kebab(prop), value === null ? '' : String(value));
+        }
         return true;
       },
       get: function(target, prop) {
@@ -560,13 +642,6 @@
   function __local(el) { return __oasis_tagname(el.__oasis_node_id).toLowerCase(); }
 
   function __options(el) { return el.getElementsByTagName('option'); }
-  function __selected_index(el) {
-    var opts = __options(el);
-    for (var i = 0; i < opts.length; i++) {
-      if (opts[i].hasAttribute('selected')) return i;
-    }
-    return opts.length ? 0 : -1;
-  }
 
   __props(Element.prototype, {
     tagName: {
@@ -614,9 +689,12 @@
       }
     },
     innerHTML: {
-      get: function() { return __oasis_inner_html(this.__oasis_node_id); },
+      get: function() {
+        return __oasis_inner_html((this.__oasis_content || this).__oasis_node_id);
+      },
       set: function(v) {
-        __oasis_set_inner_html(this.__oasis_node_id, v == null ? '' : String(v));
+        var nid = (this.__oasis_content || this).__oasis_node_id;
+        __oasis_set_inner_html(nid, v == null ? '' : String(v));
         __sync_freed();
       }
     },
@@ -636,62 +714,171 @@
       get: function() { return this.textContent; },
       set: function(v) { this.textContent = v; }
     },
-    // -- Form control reflection --
+    // -- Form controls --
+    // What a control contains is kept by the host, apart from the
+    // attributes, which say what it contains at first.
     value: {
       get: function() {
         var tag = __local(this);
         if (tag === 'select') {
-          var opts = __options(this), i = __selected_index(this);
-          return i >= 0 ? opts[i].value : '';
+          var i = __oasis_selected(this.__oasis_node_id)[0];
+          return i === undefined ? '' : __options(this)[i].value;
         }
-        var v = this.getAttribute('value');
-        if (tag === 'textarea') return v !== null ? v : this.textContent;
-        if (tag === 'option') return v !== null ? v : this.textContent.trim();
-        if (v !== null) return v;
-        var type = (this.getAttribute('type') || '').toLowerCase();
-        return type === 'checkbox' || type === 'radio' ? 'on' : '';
+        if (tag === 'li' || tag === 'progress' || tag === 'meter') {
+          return Number(this.getAttribute('value')) || 0;
+        }
+        if (tag === 'output') return this.textContent;
+        return __oasis_value(this.__oasis_node_id) || '';
       },
       set: function(v) {
         v = v == null ? '' : String(v);
         var tag = __local(this);
         if (tag === 'select') {
-          var opts = __options(this), found = false;
-          for (var i = 0; i < opts.length; i++) {
-            var hit = !found && opts[i].value === v;
-            opts[i].toggleAttribute('selected', hit);
-            if (hit) found = true;
-          }
-          return;
+          var opts = __options(this), found = -1;
+          for (var i = 0; i < opts.length && found < 0; i++) if (opts[i].value === v) found = i;
+          __oasis_select_option(this.__oasis_node_id, found, '');
+        } else if (tag === 'input' || tag === 'textarea') {
+          // (Setting what is there leaves the caret alone.)
+          if (v !== this.value) __oasis_set_value(this.__oasis_node_id, 0, v);
+        } else if (tag === 'output') {
+          this.textContent = v;
+        } else {
+          this.setAttribute('value', v);
         }
-        this.setAttribute('value', v);
-        if (tag === 'textarea') this.textContent = v;
       }
+    },
+    defaultValue: {
+      get: function() {
+        return __local(this) === 'textarea' ? this.textContent : this.getAttribute('value') || '';
+      },
+      set: function(v) {
+        if (__local(this) === 'textarea') this.textContent = v;
+        else this.setAttribute('value', v);
+      }
+    },
+    valueAsNumber: {
+      get: function() { return this.value === '' ? NaN : Number(this.value); },
+      set: function(v) { this.value = String(v); }
     },
     selectedIndex: {
-      get: function() { return __selected_index(this); },
-      set: function(idx) {
+      get: function() {
+        var i = __oasis_selected(this.__oasis_node_id)[0];
+        return i === undefined ? -1 : i;
+      },
+      set: function(i) { __oasis_select_option(this.__oasis_node_id, i | 0, ''); }
+    },
+    selectedOptions: {
+      get: function() {
         var opts = __options(this);
-        for (var i = 0; i < opts.length; i++) opts[i].toggleAttribute('selected', i === idx);
+        return __oasis_selected(this.__oasis_node_id).map(function(i) { return opts[i]; });
       }
     },
-    options: { get: function() { return __options(this); } },
-    checked: {
-      get: function() { return this.hasAttribute('checked'); },
-      set: function(v) {
-        v = !!v;
-        var name = this.getAttribute('name');
-        if (v && name && (this.getAttribute('type') || '').toLowerCase() === 'radio') {
-          var inputs = document.getElementsByTagName('input');
-          for (var i = 0; i < inputs.length; i++) {
-            var r = inputs[i];
-            if (r !== this && r.getAttribute('name') === name &&
-                (r.getAttribute('type') || '').toLowerCase() === 'radio') {
-              r.removeAttribute('checked');
-            }
-          }
-        }
-        this.toggleAttribute('checked', v);
+    options: {
+      get: function() {
+        var opts = __options(this), select = this;
+        Object.defineProperty(opts, 'selectedIndex', {
+          get: function() { return select.selectedIndex; },
+          set: function(i) { select.selectedIndex = i; }
+        });
+        return opts;
       }
+    },
+    checked: {
+      get: function() { return !!__oasis_is_on(this.__oasis_node_id); },
+      set: function(v) { __oasis_set_on(this.__oasis_node_id, v ? 1 : 0, ''); }
+    },
+    defaultChecked: {
+      get: function() { return this.hasAttribute('checked'); },
+      set: function(v) { this.toggleAttribute('checked', !!v); }
+    },
+    selected: {
+      get: function() {
+        var select = this.closest('select');
+        if (!select) return !!__oasis_is_on(this.__oasis_node_id);
+        return select.selectedOptions.indexOf(this) >= 0;
+      },
+      set: function(v) {
+        var select = this.closest('select');
+        if (v && select && !select.multiple) select.selectedIndex = this.index;
+        else __oasis_set_on(this.__oasis_node_id, v ? 1 : 0, '');
+      }
+    },
+    defaultSelected: { get: function() { return this.hasAttribute('selected'); } },
+    index: {
+      get: function() {
+        var select = this.closest('select');
+        return select ? __options(select).indexOf(this) : 0;
+      }
+    },
+    text: {
+      get: function() {
+        return __local(this) === 'option' ? __oasis_label(this.__oasis_node_id) : this.textContent;
+      },
+      set: function(v) { this.textContent = v; }
+    },
+    label: {
+      get: function() {
+        return this.getAttribute('label') ||
+          (__local(this) === 'option' ? __oasis_label(this.__oasis_node_id) : '');
+      },
+      set: function(v) { this.setAttribute('label', v); }
+    },
+    form: {
+      get: function() {
+        var f = __oasis_form(this.__oasis_node_id);
+        return f === undefined ? null : __wrap(f);
+      }
+    },
+    control: {
+      get: function() {
+        var c = __oasis_labeled(this.__oasis_node_id);
+        return c === undefined ? null : __wrap(c);
+      }
+    },
+    labels: {
+      get: function() {
+        var self = this;
+        return document.getElementsByTagName('label').filter(function(l) {
+          return l.control === self;
+        });
+      }
+    },
+    validationMessage: {
+      get: function() { return __oasis_problem(this.__oasis_node_id) || ''; }
+    },
+    validity: {
+      get: function() {
+        var valid = this.validationMessage === '';
+        return {
+          valid: valid,
+          valueMissing: !valid && this.required && this.value === '',
+          customError: !valid && !!this.__oasis_custom
+        };
+      }
+    },
+    willValidate: {
+      get: function() { return !__oasis_disabled(this.__oasis_node_id) && !this.readOnly; }
+    },
+    selectionStart: {
+      get: function() { return __selection(this)[0]; },
+      set: function(v) { this.setSelectionRange(v, Math.max(v, this.selectionEnd)); }
+    },
+    selectionEnd: {
+      get: function() { return __selection(this)[1]; },
+      set: function(v) { this.setSelectionRange(Math.min(this.selectionStart, v), v); }
+    },
+    // -- <template> --
+    content: {
+      get: function() {
+        if (__local(this) !== 'template') return this.getAttribute('content') || '';
+        var self = this;
+        return __stash(this, '__oasis_content', function() {
+          var frag = document.createDocumentFragment();
+          while (self.firstChild) frag.appendChild(self.firstChild);
+          return frag;
+        });
+      },
+      set: function(v) { this.setAttribute('content', v); }
     },
     type: {
       get: function() {
@@ -711,9 +898,99 @@
       set: function(v) { this.setAttribute('for', v); }
     }
   });
+  // The selection in a text control: known for the one with the focus.
+  function __selection(el) {
+    if (__oasis_focus() === el.__oasis_node_id) return __oasis_selection();
+    var end = String(el.value).length;
+    return [end, end];
+  }
+  Element.prototype.setSelectionRange = function(start, end) {
+    if (__oasis_focus() !== this.__oasis_node_id) return;
+    __oasis_select(Math.max(start | 0, 0), Math.max(end | 0, 0));
+  };
+  Element.prototype.select = function() {
+    this.focus();
+    this.setSelectionRange(0, String(this.value).length);
+  };
+  Element.prototype.setCustomValidity = function(message) {
+    __stash(this, '__oasis_custom', function() { return true; });
+    __oasis_set_problem(this.__oasis_node_id, 0, String(message));
+  };
+  function __controls(form) { return __wrap_all(__oasis_controls(form.__oasis_node_id) || []); }
+  Element.prototype.checkValidity = function() {
+    var all = __local(this) === 'form' ? __controls(this) : [this], ok = true;
+    all.forEach(function(c) {
+      if (!c.validationMessage) return;
+      ok = false;
+      __dispatch(c, new Event('invalid', {cancelable: true}));
+    });
+    return ok;
+  };
+  Element.prototype.reportValidity = function() {
+    var ok = this.checkValidity();
+    if (!ok) {
+      var bad = __local(this) === 'form'
+        ? __controls(this).filter(function(c) { return c.validationMessage; })[0] : this;
+      if (bad) {
+        bad.focus();
+        __oasis_ask('notice', -1, bad.validationMessage);
+      }
+    }
+    return ok;
+  };
+  Element.prototype.stepUp = function(n) {
+    this.value = String((Number(this.value) || 0) +
+      (n === undefined ? 1 : n) * (Number(this.getAttribute('step')) || 1));
+  };
+  Element.prototype.stepDown = function(n) { this.stepUp(n === undefined ? -1 : -n); };
+
+  // An address in an attribute, made absolute.
+  function __absolute(el, attr) {
+    var v = el.getAttribute(attr);
+    if (v === null) return '';
+    var u = __oasis_url(v, document.baseURI);
+    return u ? __join_url(u) : v;
+  }
+  function __join_url(u) {
+    if (u[0] === 'javascript' || u[0] === 'data' || u[0] === 'mailto' || u[0] === 'about') {
+      return u[0] + ':' + u[1] + u[3] + u[4] + u[5];
+    }
+    return u[0] + '://' + u[1] + (u[2] ? ':' + u[2] : '') + (u[3] || '/') + u[4] + u[5];
+  }
+  ['href', 'src', 'action'].forEach(function(attr) {
+    var d = {};
+    d[attr] = {
+      get: function() { return __absolute(this, attr); },
+      set: function(v) { this.setAttribute(attr, v); }
+    };
+    __props(Element.prototype, d);
+  });
+  // Number attributes.
+  [['maxLength', 'maxlength', -1], ['minLength', 'minlength', -1], ['size', 'size', 20],
+   ['rows', 'rows', 2], ['cols', 'cols', 20], ['colSpan', 'colspan', 1],
+   ['rowSpan', 'rowspan', 1]].forEach(function(p) {
+    var d = {};
+    d[p[0]] = {
+      get: function() { var n = parseInt(this.getAttribute(p[1]), 10); return isNaN(n) ? p[2] : n; },
+      set: function(v) { this.setAttribute(p[1], v | 0); }
+    };
+    __props(Element.prototype, d);
+  });
+  __props(Element.prototype, {
+    tabIndex: {
+      get: function() {
+        var n = parseInt(this.getAttribute('tabindex'), 10);
+        if (!isNaN(n)) return n;
+        return __oasis_focusable(this.__oasis_node_id) ? 0 : -1;
+      },
+      set: function(v) { this.setAttribute('tabindex', v | 0); }
+    },
+    contentEditable: { get: function() { return 'inherit'; }, set: function() {} },
+    isContentEditable: { get: function() { return false; } }
+  });
   // Plain string / boolean attribute reflection.
-  ['name', 'href', 'src', 'title', 'alt', 'placeholder', 'rel', 'target', 'lang',
-   'action', 'method'].forEach(function(attr) {
+  ['name', 'title', 'alt', 'placeholder', 'rel', 'target', 'lang', 'method', 'role',
+   'min', 'max', 'step', 'pattern', 'autocomplete', 'enctype', 'dir', 'scope'].forEach(function(attr) {
     var d = {};
     d[attr] = {
       get: function() { return this.getAttribute(attr) || ''; },
@@ -721,8 +998,9 @@
     };
     __props(Element.prototype, d);
   });
-  [['disabled', 'disabled'], ['selected', 'selected'], ['hidden', 'hidden'],
-   ['required', 'required'], ['readOnly', 'readonly'], ['multiple', 'multiple']
+  [['disabled', 'disabled'], ['hidden', 'hidden'], ['open', 'open'],
+   ['required', 'required'], ['readOnly', 'readonly'], ['multiple', 'multiple'],
+   ['autofocus', 'autofocus'], ['noValidate', 'novalidate'], ['draggable', 'draggable']
   ].forEach(function(pair) {
     var d = {};
     d[pair[0]] = {
@@ -823,11 +1101,108 @@
   Element.prototype.insertAdjacentText = function(where, text) {
     __adjacent(this, where, __id(document.createTextNode(String(text))));
   };
+  // -- Clicks by script -------------------------------------------------
+  // `el.click()` and dispatched `click` events do what a click by the user
+  // does.
+  function __is_box(el) {
+    return __local(el) === 'input' && (el.type === 'checkbox' || el.type === 'radio');
+  }
+  function __click(el, evt) {
+    if (__is_box(el)) {
+      if (__oasis_disabled(el.__oasis_node_id)) return true;
+      var was = el.checked, other = null;
+      if (el.type === 'radio' && el.name) {
+        other = (el.form || document).querySelectorAll('input').filter(function(r) {
+          return r !== el && r.type === 'radio' && r.name === el.name && r.checked &&
+            r.form === el.form;
+        })[0];
+      }
+      el.checked = el.type === 'radio' || !was;
+      if (!__dispatch(el, evt)) {
+        el.checked = was;
+        if (other) other.checked = true;
+        return false;
+      }
+      if (el.checked !== was && el.isConnected) {
+        __dispatch(el, new Event('input', {bubbles: true}));
+        __dispatch(el, new Event('change', {bubbles: true}));
+      }
+      return true;
+    }
+    if (!__dispatch(el, evt)) return false;
+    for (var n = el; n && n.nodeType === 1; n = n.parentNode) {
+      var tag = __local(n);
+      if (tag === 'a' && n.hasAttribute('href')) {
+        location.assign(n.href);
+        return true;
+      }
+      if (tag === 'button' || tag === 'input') {
+        var form = n.form;
+        if (!form || __oasis_disabled(n.__oasis_node_id)) return true;
+        if (n.type === 'submit' || n.type === 'image') {
+          HTMLFormElement.prototype.requestSubmit.call(form, n);
+        } else if (n.type === 'reset') {
+          HTMLFormElement.prototype.reset.call(form);
+        }
+        return true;
+      }
+      if (tag === 'label') {
+        var c = n.control;
+        if (c && c !== el) { c.focus(); c.click(); }
+        return true;
+      }
+      if (tag === 'summary' && n.parentElement && __local(n.parentElement) === 'details') {
+        n.parentElement.open = !n.parentElement.open;
+        __dispatch(n.parentElement, new Event('toggle'));
+        return true;
+      }
+      if (tag === 'select' || tag === 'textarea') return true;
+    }
+    return true;
+  }
   Element.prototype.click = function() {
-    this.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    if (__oasis_disabled(this.__oasis_node_id)) return;
+    __click(this, new MouseEvent('click', {bubbles: true, cancelable: true, composed: true}));
   };
-  Element.prototype.focus = function() {};
-  Element.prototype.blur = function() {};
+
+  // -- Focus --------------------------------------------------------------
+  // Move the focus, telling the page. The host uses it too.
+  function __move_focus(to) {
+    var old = __oasis_focus();
+    if (old === to) return;
+    var from = __wrap(old), target = __wrap(to);
+    __oasis_focus_set(to);
+    if (from && from.isConnected) {
+      __dispatch(from, new FocusEvent('blur', {relatedTarget: target}));
+      __dispatch(from, new FocusEvent('focusout', {bubbles: true, relatedTarget: target}));
+    }
+    // (Unless a listener moved it on.)
+    if (target && __oasis_focus() === to) {
+      __dispatch(target, new FocusEvent('focus', {relatedTarget: from}));
+      __dispatch(target, new FocusEvent('focusin', {bubbles: true, relatedTarget: from}));
+    }
+  }
+  Element.prototype.focus = function() {
+    if (this.isConnected && __oasis_focusable(this.__oasis_node_id)) {
+      __move_focus(this.__oasis_node_id);
+    }
+  };
+  Element.prototype.blur = function() {
+    if (__oasis_focus() === this.__oasis_node_id) __move_focus(-1);
+  };
+
+  // -- Dialogs --------------------------------------------------------------
+  Element.prototype.show = Element.prototype.showModal = function() {
+    this.open = true;
+    var first = this.querySelector('[autofocus], input, button, select, textarea, a[href]');
+    if (first) first.focus();
+  };
+  Element.prototype.close = function(value) {
+    if (!this.open) return;
+    if (value !== undefined) this.returnValue = String(value);
+    this.open = false;
+    __dispatch(this, new Event('close'));
+  };
 
   // -- Events ----------------------------------------------------------
   function Event(type, init) {
@@ -910,6 +1285,18 @@
   var InputEvent = __event_class(UIEvent, {data: null, inputType: '', isComposing: false});
 
   function __key(node) { return node === globalThis ? 'w' : node.__oasis_node_id; }
+  // The listeners of a target by type: the window's and those of nodes are
+  // in `__listeners` (wrappers come and go), others keep their own.
+  function __listeners_of(target, create) {
+    var key = __key(target);
+    if (key !== undefined) {
+      return __listeners[key] || (create ? __listeners[key] = Object.create(null) : undefined);
+    }
+    if (create && !target.__listeners) {
+      Object.defineProperty(target, '__listeners', {value: Object.create(null)});
+    }
+    return target.__listeners;
+  }
 
   function __parse_opts(opts) {
     var c = false, o = false, p = false;
@@ -923,9 +1310,9 @@
   function __add_listener(node, type, fn, opts) {
     if (!fn) return;
     var o = __parse_opts(opts);
-    var key = __key(node);
-    var map = __listeners[key] || (__listeners[key] = Object.create(null));
+    var map = __listeners_of(node, true);
     var arr = map[type] || (map[type] = []);
+    __used[type] = true;
     for (var i = 0; i < arr.length; i++) {
       if (arr[i].fn === fn && arr[i].capture === o.capture) return;
     }
@@ -940,7 +1327,7 @@
   }
 
   function __remove_listener(node, type, fn, capture) {
-    var map = __listeners[__key(node)];
+    var map = __listeners_of(node);
     var arr = map && map[type];
     if (!arr) return;
     for (var i = 0; i < arr.length; i++) {
@@ -974,7 +1361,7 @@
 
   // phase: 1 = capture, 2 = at target, 3 = bubble.
   function __invoke(node, evt, phase) {
-    var map = __listeners[__key(node)];
+    var map = __listeners_of(node);
     var arr = map && map[evt.type];
     evt.currentTarget = node;
     evt.eventPhase = phase;
@@ -989,12 +1376,75 @@
         if (evt._stopImm) return;
       }
     }
-    // `el.onclick = fn` / `window.onload = fn` style handlers.
+    // `el.onclick = fn` / `window.onload = fn` / `onclick="..."` handlers.
     if (phase !== 1) {
       var h = node['on' + evt.type];
       if (typeof h === 'function' && __call(h, node, evt) === false) evt.preventDefault();
     }
   }
+
+  // -- Event handler attributes and properties ----------------------------
+  // key -> attribute name -> {fn, source}: `source` is that of the
+  // attribute it was compiled from, undefined for one set by a script.
+  var __inline = Object.create(null);
+  function __body_is_window(node) {
+    return node !== globalThis && __oasis_tagname(node.__oasis_node_id) === 'BODY';
+  }
+  function __handler(node, name) {
+    var key = __key(node), map = __inline[key], entry = map && map[name];
+    if (entry && entry.source === undefined) return entry.fn;
+    if (node === globalThis) return null;
+    var source = __oasis_getattr(node.__oasis_node_id, name);
+    if (source === undefined) return null;
+    if (!entry || entry.source !== source) {
+      // Set by a script after the page was loaded.
+      globalThis.__oasis_compiled = null;
+      try {
+        __oasis_handler(node.__oasis_node_id, name);
+      } catch (e) {
+        __report(e);
+      }
+      entry = {fn: globalThis.__oasis_compiled, source: source};
+      map = map || (__inline[key] = Object.create(null));
+      map[name] = entry;
+    }
+    return entry.fn;
+  }
+  function __set_handler(node, name, fn) {
+    var key = __key(node), map = __inline[key] || (__inline[key] = Object.create(null));
+    fn = typeof fn === 'function' ? fn : null;
+    map[name] = {fn: fn, source: undefined};
+    if (fn) __used[name.slice(2)] = true;
+  }
+  // The host compiled the attribute `name` of a parsed element.
+  globalThis.__oasis_inline = function(nid, name) {
+    var fn = globalThis.__oasis_compiled;
+    var node = __wrap(nid);
+    // `<body onload>` and the like are handlers of the window.
+    if (__body_is_window(node) && /^on(load|scroll|resize|hashchange|popstate)$/.test(name)) {
+      if (!__handler(globalThis, name)) __set_handler(globalThis, name, fn);
+      fn = null;
+    }
+    var map = __inline[nid] || (__inline[nid] = Object.create(null));
+    if (map[name] && map[name].source === undefined) return;
+    map[name] = {fn: fn, source: __oasis_getattr(nid, name)};
+    __used[name.slice(2)] = true;
+  };
+  // Event types someone listens to, for those that come often.
+  var __used = Object.create(null);
+  ('abort animationend blur cancel change click close contextmenu dblclick error focus ' +
+   'focusin focusout hashchange input invalid keydown keypress keyup load message mousedown ' +
+   'mouseenter mouseleave mousemove mouseout mouseover mouseup pointerdown pointerup popstate ' +
+   'reset resize scroll select submit toggle touchend touchstart transitionend wheel'
+  ).split(' ').forEach(function(type) {
+    [HTMLElement.prototype, Document.prototype, globalThis].forEach(function(target) {
+      Object.defineProperty(target, 'on' + type, {
+        get: function() { return __handler(this === undefined ? globalThis : this, 'on' + type); },
+        set: function(fn) { __set_handler(this === undefined ? globalThis : this, 'on' + type, fn); },
+        configurable: true
+      });
+    });
+  });
 
   function __dispatch(target, evt) {
     evt.target = target;
@@ -1003,7 +1453,7 @@
     evt._stopImm = false;
     // Ancestors, nearest first; connected nodes end at document, window.
     var path = [];
-    if (target !== globalThis) {
+    if (target.__oasis_node_id !== undefined) {
       var p = __oasis_parent_node(target.__oasis_node_id);
       while (p >= 0) {
         var w = __wrap(p);
@@ -1042,14 +1492,20 @@
     return evt;
   }
 
-  Node.prototype.addEventListener = function(type, fn, opts) {
-    __add_listener(this, String(type), fn, opts);
+  // (Called without a target, these are the window's.)
+  EventTarget.prototype.addEventListener = function(type, fn, opts) {
+    __add_listener(this || globalThis, String(type), fn, opts);
   };
-  Node.prototype.removeEventListener = function(type, fn, opts) {
-    __remove_listener(this, String(type), fn, __parse_opts(opts).capture);
+  EventTarget.prototype.removeEventListener = function(type, fn, opts) {
+    __remove_listener(this || globalThis, String(type), fn, __parse_opts(opts).capture);
+  };
+  EventTarget.prototype.dispatchEvent = function(evt) {
+    return __dispatch(this || globalThis, __as_event(evt));
   };
   Node.prototype.dispatchEvent = function(evt) {
-    return __dispatch(this, __as_event(evt));
+    evt = __as_event(evt);
+    if (evt.type === 'click' && this.nodeType === 1) return __click(this, evt);
+    return __dispatch(this, evt);
   };
 
   function __host_event(type, init) {
@@ -1057,6 +1513,7 @@
       return new MouseEvent(type, init);
     }
     if (/^key/.test(type)) return new KeyboardEvent(type, init);
+    if (type === 'input') return new InputEvent(type, init);
     return new Event(type, init);
   }
 
@@ -1096,19 +1553,70 @@
     return evt.defaultPrevented;
   };
 
-  // Thin dispatch helpers called from Rust via `Function::call` on the
-  // already-compiled JS function (see `dispatch_js_event_fast` in
-  // widget/input.rs). These wrappers exist so the hot click/mousemove/
-  // keydown paths don't have to `format!` a JS source string and invoke
-  // `engine.eval()` — which parses and compiles the snippet every time.
-  globalThis.__oasis_dispatch_click_fast = function(nid, type) {
-    return !!__oasis_dispatch_with_bubbling(nid, type, null);
+  // The host's entry point for what the user does: `init` is JSON.
+  var QUIET = /^(focus|blur|mouseenter|mouseleave|toggle|close|invalid|load|cancel)$/;
+  var FINAL = /^(input|change|toggle|close|scroll|load|mouseenter|mouseleave)$/;
+  // Whether the user is doing something right now.
+  globalThis.__oasis_fire = function(nid, type, init) {
+    var target = nid < 0 ? globalThis : __wrap(nid);
+    if (!target) return false;
+    init = JSON.parse(init);
+    init.bubbles = !QUIET.test(type);
+    init.cancelable = !FINAL.test(type);
+    if (init.clientX !== undefined) {
+      var view = __oasis_view();
+      init.pageX = init.clientX + view[2];
+      init.pageY = init.clientY + view[3];
+      if (target.nodeType === 1) {
+        var box = __oasis_box(nid);
+        init.offsetX = init.pageX - box[0];
+        init.offsetY = init.pageY - box[1];
+      }
+    }
+    var evt;
+    if (type === 'submit') {
+      evt = new Event(type, init);
+      evt.submitter = __wrap(init.submitter);
+    } else {
+      evt = __host_event(type, init);
+    }
+    evt.isTrusted = true;
+    return !__dispatch(target, evt);
   };
-  globalThis.__oasis_dispatch_mouse_fast = function(nid, type, x, y) {
-    __oasis_dispatch_with_bubbling(nid, type, {clientX: x, clientY: y});
-  };
-  globalThis.__oasis_dispatch_key_fast = function(nid, type, key, code) {
-    __oasis_dispatch_with_bubbling(nid, type, {key: key, code: code});
+  globalThis.__oasis_set_focus = function(nid) { __move_focus(nid); return false; };
+
+  // The pointer is over `nid` (-1: over nothing).
+  var __pointer = null;
+  globalThis.__oasis_pointer = function(nid, x, y) {
+    var to = __wrap(nid), from = __pointer;
+    if (from && !(from.__oasis_node_id >= 0)) from = null;
+    if (to === from && !__used.mousemove) return false;
+    var send = function(node, type, related, bubbles) {
+      var evt = new MouseEvent(type, {
+        bubbles: bubbles, cancelable: bubbles, clientX: x, clientY: y, relatedTarget: related
+      });
+      evt.isTrusted = true;
+      __dispatch(node, evt);
+    };
+    if (to !== from) {
+      __pointer = to;
+      if (from) {
+        send(from, 'mouseout', to, true);
+        for (var a = from; a && a.nodeType === 1 && !(to && a.contains(to)); a = a.parentNode) {
+          send(a, 'mouseleave', to, false);
+        }
+      }
+      if (to) {
+        send(to, 'mouseover', from, true);
+        var entered = [];
+        for (var b = to; b && b.nodeType === 1 && !(from && b.contains(from)); b = b.parentNode) {
+          entered.unshift(b);
+        }
+        entered.forEach(function(n) { send(n, 'mouseenter', from, false); });
+      }
+    }
+    if (to && __used.mousemove) send(to, 'mousemove', null, true);
+    return false;
   };
 
   // -- document ----------------------------------------------------------
@@ -1162,7 +1670,19 @@
     },
     head: { get: function() { return __wrap(__oasis_head()); } },
     body: { get: function() { return __wrap(__oasis_body()); } },
-    activeElement: { get: function() { return this.body; } },
+    activeElement: {
+      get: function() {
+        var el = __wrap(__oasis_focus());
+        return el && el.isConnected ? el : this.body;
+      }
+    },
+    baseURI: {
+      get: function() {
+        var base = this.querySelector('base[href]'), here = __oasis_location();
+        var u = base && __oasis_url(base.getAttribute('href'), here);
+        return u ? __join_url(u) : here;
+      }
+    },
     title: {
       get: function() { return __oasis_title(); },
       set: function(v) {
@@ -1198,12 +1718,13 @@
   };
 
   globalThis.document = document;
+  globalThis.EventTarget = EventTarget;
   globalThis.Node = Node;
   globalThis.CharacterData = CharacterData;
   globalThis.Text = Text;
   globalThis.Comment = Comment;
   globalThis.Element = Element;
-  globalThis.HTMLElement = Element;
+  globalThis.HTMLElement = HTMLElement;
   globalThis.DocumentFragment = DocumentFragment;
   globalThis.Document = Document;
   globalThis.HTMLDocument = Document;
@@ -1219,15 +1740,9 @@
   globalThis.self = globalThis;
 
   // -- window as an event target ------------------------------------------
-  globalThis.addEventListener = function(type, fn, opts) {
-    __add_listener(globalThis, String(type), fn, opts);
-  };
-  globalThis.removeEventListener = function(type, fn, opts) {
-    __remove_listener(globalThis, String(type), fn, __parse_opts(opts).capture);
-  };
-  globalThis.dispatchEvent = function(evt) {
-    return __dispatch(globalThis, __as_event(evt));
-  };
+  ['addEventListener', 'removeEventListener', 'dispatchEvent'].forEach(function(name) {
+    globalThis[name] = EventTarget.prototype[name];
+  });
 
   // -- requestAnimationFrame (timer-backed, ~60 Hz) ------------------------
   var __time_origin = Date.now();
@@ -1244,55 +1759,9 @@
     globalThis.cancelAnimationFrame = function(id) { clearTimeout(id); };
   }
 
-  // -- location object with assign() and href setter --
-  var __oasis_loc = {
-    get href() { return __oasis_location(); },
-    set href(v) { __oasis_location_assign(String(v)); },
-    assign: function(url) { __oasis_location_assign(String(url)); },
-    replace: function(url) { __oasis_location_assign(String(url)); },
-    reload: function() { __oasis_location_assign(__oasis_location()); },
-    toString: function() { return __oasis_location(); }
-  };
-  Object.defineProperty(globalThis, 'location', {
-    get: function() { return __oasis_loc; },
-    set: function(v) { __oasis_location_assign(String(v)); },
-    configurable: true
-  });
-
-  // -- history object --
-  globalThis.history = {
-    __state: null,
-    back: function() { __oasis_history_back(); },
-    forward: function() { __oasis_history_forward(); },
-    go: function(delta) {
-      if (delta < 0) __oasis_history_back();
-      else if (delta > 0) __oasis_history_forward();
-      else __oasis_location_assign(__oasis_location());
-    },
-    pushState: function(state, title, url) {
-      this.__state = state;
-      if (url) __oasis_location_push(String(url));
-    },
-    replaceState: function(state, title, url) {
-      this.__state = state;
-      if (url) __oasis_location_push(String(url));
-    },
-    get state() { return this.__state; },
-    get length() { return 1; }
-  };
-
   // -- fetch API --
   // `fetch` / `Response` / `Headers` come from oasis-js (real Promises);
   // js_dom/fetch.rs binds the page's origin-aware transport behind them.
-
-  // -- getComputedStyle --
-  globalThis.getComputedStyle = function(el) {
-    return {
-      getPropertyValue: function(prop) {
-        return __oasis_computed_style(el.__oasis_node_id, prop);
-      }
-    };
-  };
 
   // -- localStorage / sessionStorage --
   // kind: 0 = localStorage, 1 = sessionStorage (separate, per-origin
@@ -1328,4 +1797,11 @@
     set: function(v) { __oasis_cookie_set(String(v)); },
     configurable: true
   });
+
+  // For window.js, which removes it.
+  globalThis.__oasis_internals = {
+    wrap: __wrap, wrapAll: __wrap_all, props: __props, dispatch: __dispatch, id: __id,
+    observe: __observe, joinUrl: __join_url, elementClass: __element_class,
+    eventClass: __event_class, controls: __controls, stash: __stash, local: __local
+  };
 })();

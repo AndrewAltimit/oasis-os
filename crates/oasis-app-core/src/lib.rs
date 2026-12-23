@@ -4,16 +4,18 @@
 //! trait and its [`AppAction`] / [`AppRequest`] vocabulary, [`ContentState`]
 //! plus [`impl_content_app_methods!`] for line-list apps, the windowed
 //! line-list renderer ([`render`]), file viewers ([`file_viewer`]), audio
-//! file tags ([`audio_tags`]), VFS helpers ([`vfs_util`]) and, behind the
+//! file tags ([`audio_tags`]), BMP decoding ([`bmp`]), VFS helpers ([`vfs_util`]) and, behind the
 //! `testing` feature, an end-to-end app harness.
 
 mod app_trait;
 pub mod audio_tags;
+pub mod bmp;
 pub mod file_viewer;
 pub mod id3;
 pub mod render;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod unsaved_prompt;
 pub mod vfs_util;
 
 pub use app_trait::{App, AppRequest, AsAny, ContentState, MAX_WHEEL_STEPS};

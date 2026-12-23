@@ -20,6 +20,9 @@ const LONGHANDS: [&str; 7] = [
     "background-clip",
 ];
 
+/// Most layers one `background` may have.
+const MAX_LAYERS: usize = crate::values::MAX_BACKGROUND_LAYERS;
+
 /// One comma-separated layer of a `background`.
 #[derive(Default)]
 struct Layer {
@@ -38,9 +41,8 @@ struct Layer {
 /// for those it leaves at their initial value. An invalid declaration is
 /// one `unnamed`, and sets nothing.
 ///
-/// The engine paints one image: the first `url()`, else the first
-/// gradient (a transparent gradient is a common overlay on a picture),
-/// with the position, size, ... of its layer.
+/// The value of a longhand is a list ([`CssValue::Layers`]) when the
+/// background has several layers.
 pub(crate) fn parse_background(tokens: &[CssToken]) -> CssValue {
     // Most are one of these. (A colour function may have more after it,
     // which `try_parse_color` does not look at.)
@@ -65,41 +67,46 @@ pub(crate) fn parse_background(tokens: &[CssToken]) -> CssValue {
     if parsed.iter().any(|l| l.color.is_some()) {
         return unnamed();
     }
-    let gradient = |l: &Layer| {
-        matches!(
-            l.image,
-            Some(CssValue::Gradient(_) | CssValue::RadialGradient(_))
-        )
+    if parsed.len() > MAX_LAYERS {
+        return unnamed();
+    }
+    let mut out = vec![color.unwrap_or_else(unnamed)];
+    // Each longhand has a value in every layer, or none at all.
+    let mut longhand = |initial: CssValue, values: Vec<Option<CssValue>>| {
+        let named = values.iter().any(Option::is_some);
+        let mut values = values
+            .into_iter()
+            .map(|v| v.unwrap_or_else(|| initial.clone()))
+            .collect::<Vec<_>>();
+        out.push(match values.len() {
+            _ if !named => unnamed(),
+            1 => values.swap_remove(0),
+            _ => CssValue::Layers(values),
+        });
     };
-    let shown = parsed
-        .iter()
-        .position(|l| matches!(l.image, Some(CssValue::Url(_))))
-        .or_else(|| parsed.iter().position(gradient))
-        .unwrap_or(0);
-    let layer = parsed.swap_remove(shown);
-
     let list = |mut values: Vec<CssValue>| match values.len() {
-        0 => unnamed(),
-        1 => values.swap_remove(0),
-        _ => CssValue::Multiple(values),
+        0 => None,
+        1 => Some(values.swap_remove(0)),
+        _ => Some(CssValue::Multiple(values)),
     };
+    let keyword = |name: &str| CssValue::Keyword(name.into());
+    let mut each = |initial, value: &mut dyn FnMut(&mut Layer) -> Option<CssValue>| {
+        longhand(initial, parsed.iter_mut().map(value).collect());
+    };
+    each(keyword("none"), &mut |l| l.image.take());
+    let top_left = CssValue::Multiple(vec![CssValue::Percentage(0.0); 2]);
+    each(top_left, &mut |l| list(std::mem::take(&mut l.position)));
+    each(keyword("auto"), &mut |l| list(std::mem::take(&mut l.size)));
+    each(keyword("repeat"), &mut |l| {
+        list(std::mem::take(&mut l.repeat))
+    });
     let is_text = |v: &CssValue| matches!(v, CssValue::Keyword(kw) if kw == "text");
-    let (origin, clip) = match &layer.boxes[..] {
-        [] => (None, None),
+    each(keyword("padding-box"), &mut |l| {
         // (`text` is no origin.)
-        [clip] if is_text(clip) => (None, Some(clip.clone())),
-        [both] => (Some(both.clone()), Some(both.clone())),
-        [origin, clip, ..] => (Some(origin.clone()), Some(clip.clone())),
-    };
-    CssValue::Multiple(vec![
-        color.unwrap_or_else(unnamed),
-        layer.image.unwrap_or_else(unnamed),
-        list(layer.position),
-        list(layer.size),
-        list(layer.repeat),
-        origin.unwrap_or_else(unnamed),
-        clip.unwrap_or_else(unnamed),
-    ])
+        l.boxes.first().filter(|v| !is_text(v)).cloned()
+    });
+    each(keyword("border-box"), &mut |l| l.boxes.last().cloned());
+    CssValue::Multiple(out)
 }
 
 /// Stands for no value.
@@ -140,7 +147,10 @@ fn parse_layer(tokens: &[CssToken]) -> Option<Layer> {
                 to.push(value);
                 continue;
             },
-            CssValue::Url(_) | CssValue::Gradient(_) | CssValue::RadialGradient(_) => {
+            CssValue::Url(_)
+            | CssValue::Gradient(_)
+            | CssValue::RadialGradient(_)
+            | CssValue::ConicGradient(_) => {
                 set(&mut layer.image, value)?;
                 continue;
             },

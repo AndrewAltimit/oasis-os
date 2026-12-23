@@ -1,5 +1,7 @@
 //! CSS value type definitions (enums and structs).
 
+use std::sync::Arc;
+
 use oasis_types::backend::Color;
 
 /// Default root font size in pixels. Standard CSS uses 16px but the
@@ -61,6 +63,8 @@ pub fn current_root_font_size() -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display {
     Block,
+    /// A block that contains its floats and margins.
+    FlowRoot,
     Inline,
     InlineBlock,
     Flex,
@@ -70,6 +74,8 @@ pub enum Display {
     ListItem,
     Table,
     TableRow,
+    TableRowGroup,
+    TableCaption,
     TableCell,
     None,
 }
@@ -612,6 +618,65 @@ pub struct GradientStop {
     pub position: f32,
     /// How many px further along the line than that it is.
     pub px: f32,
+    /// ... and how many times the element's font size. Zero in a computed
+    /// style, where it is part of `px`.
+    pub em: f32,
+    /// ... and how many times the root element's. As `em`.
+    pub rem: f32,
+}
+
+/// A `<length-percentage>` in a gradient: a fraction of some size, and
+/// lengths on top.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GradientLength {
+    pub fraction: f32,
+    pub px: f32,
+    /// Times the element's font size (zero in a computed style).
+    pub em: f32,
+    /// Times the root element's font size (zero in a computed style).
+    pub rem: f32,
+}
+
+impl GradientLength {
+    /// A fraction of the size, nothing else.
+    pub const fn fraction(fraction: f32) -> Self {
+        Self {
+            fraction,
+            px: 0.0,
+            em: 0.0,
+            rem: 0.0,
+        }
+    }
+
+    /// The length in px, for a size of `full` px.
+    pub fn resolve(&self, full: f32) -> f32 {
+        self.fraction * full + self.px
+    }
+
+    fn compute(&mut self, font_size: f32) {
+        self.px += self.em * font_size + self.rem * current_root_font_size();
+        (self.em, self.rem) = (0.0, 0.0);
+    }
+}
+
+impl GradientStop {
+    /// `color` at a fraction of the gradient line.
+    pub const fn new(color: Color, position: f32) -> Self {
+        Self {
+            color,
+            position,
+            px: 0.0,
+            em: 0.0,
+            rem: 0.0,
+        }
+    }
+}
+
+fn compute_stops(stops: &mut [GradientStop], font_size: f32) {
+    for stop in stops {
+        stop.px += stop.em * font_size + stop.rem * current_root_font_size();
+        (stop.em, stop.rem) = (0.0, 0.0);
+    }
 }
 
 /// CSS linear-gradient direction.
@@ -623,6 +688,12 @@ pub enum GradientDirection {
     ToRight,
     ToBottom,
     ToLeft,
+    /// To a corner: the colour half way is the one of the two corners
+    /// beside it, so the angle depends on the shape of the box.
+    ToCorner {
+        right: bool,
+        bottom: bool,
+    },
 }
 
 /// A parsed CSS `linear-gradient(...)` value.
@@ -635,12 +706,42 @@ pub struct LinearGradient {
     pub repeating: bool,
 }
 
+/// How far a radial gradient reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum RadialSize {
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    #[default]
+    FarthestCorner,
+    /// The horizontal and the vertical radius.
+    Explicit(GradientLength, GradientLength),
+}
+
 /// A parsed CSS `radial-gradient(...)` value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadialGradient {
     /// `true` = circle, `false` = ellipse (default).
     pub shape_circle: bool,
+    pub size: RadialSize,
+    /// The middle, measured from the top left corner.
+    pub center: (GradientLength, GradientLength),
     pub stops: Vec<GradientStop>,
+    /// Whether this is a `repeating-radial-gradient()`.
+    pub repeating: bool,
+}
+
+/// A parsed CSS `conic-gradient(...)` value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConicGradient {
+    /// Where the first colour is, in degrees clockwise from the top.
+    pub from: f32,
+    /// The middle, measured from the top left corner.
+    pub center: (GradientLength, GradientLength),
+    /// Positions are fractions of the whole turn.
+    pub stops: Vec<GradientStop>,
+    /// Whether this is a `repeating-conic-gradient()`.
+    pub repeating: bool,
 }
 
 /// CSS `background-size` property.
@@ -700,10 +801,71 @@ pub enum BackgroundImage {
     None,
     Url(String),
     Gradient(LinearGradient),
-    RadialGradient(RadialGradient),
+    // (Boxed: every computed style has room for two of these.)
+    RadialGradient(Box<RadialGradient>),
+    ConicGradient(Box<ConicGradient>),
 }
 
-/// CSS `border-radius` with per-corner values.
+impl BackgroundImage {
+    /// Whether it is painted from colours, and has no size of its own.
+    pub fn is_gradient(&self) -> bool {
+        matches!(
+            self,
+            Self::Gradient(_) | Self::RadialGradient(_) | Self::ConicGradient(_)
+        )
+    }
+
+    /// Turn the font-relative lengths of a gradient into px.
+    pub(super) fn compute_lengths(&mut self, font_size: f32) {
+        match self {
+            Self::None | Self::Url(_) => {},
+            Self::Gradient(g) => compute_stops(&mut g.stops, font_size),
+            Self::RadialGradient(g) => {
+                compute_stops(&mut g.stops, font_size);
+                g.center.0.compute(font_size);
+                g.center.1.compute(font_size);
+                if let RadialSize::Explicit(x, y) = &mut g.size {
+                    x.compute(font_size);
+                    y.compute(font_size);
+                }
+            },
+            Self::ConicGradient(g) => {
+                g.center.0.compute(font_size);
+                g.center.1.compute(font_size);
+            },
+        }
+    }
+}
+
+/// The values of the `background-*` lists after the first ones, which are
+/// in [`ComputedStyle`](super::ComputedStyle) itself: most backgrounds
+/// have one layer.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MoreBackgrounds {
+    pub images: Vec<BackgroundImage>,
+    pub sizes: Vec<BackgroundSize>,
+    pub positions: Vec<BackgroundPosition>,
+    pub repeats: Vec<BackgroundRepeat>,
+    pub clips: Vec<BackgroundBox>,
+    pub origins: Vec<BackgroundBox>,
+}
+
+/// One layer of a background.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackgroundLayer<'a> {
+    pub image: &'a BackgroundImage,
+    pub size: BackgroundSize,
+    pub position: BackgroundPosition,
+    pub repeat: BackgroundRepeat,
+    pub clip: BackgroundBox,
+    pub origin: BackgroundBox,
+}
+
+/// Most layers of one background that are painted.
+pub const MAX_BACKGROUND_LAYERS: usize = 32;
+
+/// CSS `border-radius` with per-corner values: px, or a percentage of the
+/// box as a negative number (see [`BorderRadius::corners`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderRadius {
     pub top_left: f32,
@@ -745,12 +907,57 @@ impl BorderRadius {
             && self.bottom_right == self.bottom_left
     }
 
-    /// Returns the maximum corner radius (used for single-value fallback).
+    /// The horizontal and vertical radius of each corner, clockwise from
+    /// the top left one, on a border box of `w` x `h`. Radii that would
+    /// overlap shrink together (CSS Backgrounds 3, 4.5).
+    pub fn corners(&self, w: f32, h: f32) -> [(f32, f32); 4] {
+        let radii = [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ];
+        let mut r = radii.map(|r| {
+            if r < 0.0 {
+                (w * -r / 100.0, h * -r / 100.0)
+            } else {
+                (r, r)
+            }
+        });
+        let fits = |side: f32, a: f32, b: f32| {
+            if a + b > side { side / (a + b) } else { 1.0 }
+        };
+        let shrink = fits(w, r[0].0, r[1].0)
+            .min(fits(w, r[3].0, r[2].0))
+            .min(fits(h, r[0].1, r[3].1))
+            .min(fits(h, r[1].1, r[2].1));
+        for corner in &mut r {
+            corner.0 *= shrink;
+            corner.1 *= shrink;
+        }
+        r
+    }
+
+    /// Returns the maximum corner radius in px (used for single-value
+    /// fallback).
     pub fn max_radius(&self) -> f32 {
         self.top_left
             .max(self.top_right)
             .max(self.bottom_right)
             .max(self.bottom_left)
+            .max(0.0)
+    }
+
+    /// Whether a corner depends on the size of the box.
+    pub fn has_percentage(&self) -> bool {
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ]
+        .iter()
+        .any(|r| *r < 0.0)
     }
 }
 
@@ -968,17 +1175,19 @@ pub enum FilterFunction {
 /// Values are resolved to pixel offsets relative to the element's border
 /// box at style-apply time. Percentage inputs are stored as pre-resolved
 /// fractions (0.0..=1.0) and multiplied by the border box at paint time.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ClipPath {
-    /// `inset(top right bottom left)` — insets from the border box edges.
+    /// `inset(top right bottom left round radius)` -- insets from the
+    /// border box edges.
     /// Each component is either a pixel length or a fraction (0..=1).
     Inset {
         top: ClipLength,
         right: ClipLength,
         bottom: ClipLength,
         left: ClipLength,
+        radius: BorderRadius,
     },
-    /// `rect(top, right, bottom, left)` — legacy rect form, pixel values
+    /// `rect(top, right, bottom, left)` -- legacy rect form, pixel values
     /// measured from the border box top-left.  `None` = `auto` (use the
     /// border-box edge), resolved at paint time.
     Rect {
@@ -987,19 +1196,37 @@ pub enum ClipPath {
         bottom: Option<f32>,
         left: Option<f32>,
     },
-    /// `circle(r at cx cy)` — approximated to its bounding box for now.
+    /// `circle(r at cx cy)`.
     Circle {
         cx: ClipLength,
         cy: ClipLength,
-        r: ClipLength,
+        r: ClipRadius,
     },
-    /// `ellipse(rx ry at cx cy)` — approximated to its bounding box.
+    /// `ellipse(rx ry at cx cy)`.
     Ellipse {
         cx: ClipLength,
         cy: ClipLength,
-        rx: ClipLength,
-        ry: ClipLength,
+        rx: ClipRadius,
+        ry: ClipRadius,
     },
+    /// `polygon(x y, ...)`, at most [`MAX_CLIP_POINTS`] points.
+    Polygon {
+        points: Arc<[(ClipLength, ClipLength)]>,
+        even_odd: bool,
+    },
+}
+
+/// Most points of a `clip-path: polygon()`.
+pub const MAX_CLIP_POINTS: usize = 256;
+
+/// The radius of a `circle()` or `ellipse()`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ClipRadius {
+    Length(ClipLength),
+    /// As far as the nearest side.
+    ClosestSide,
+    /// As far as the farthest side.
+    FarthestSide,
 }
 
 /// A length that is either an absolute pixel value or a fraction of the
@@ -1009,6 +1236,8 @@ pub enum ClipLength {
     Px(f32),
     /// 0.0..=1.0 fraction of the reference dimension.
     Frac(f32),
+    /// A fraction of the reference dimension and px on top.
+    Sum(f32, f32),
 }
 
 impl ClipLength {
@@ -1017,6 +1246,7 @@ impl ClipLength {
         match self {
             ClipLength::Px(v) => v,
             ClipLength::Frac(f) => f * reference,
+            ClipLength::Sum(f, px) => f * reference + px,
         }
     }
 }

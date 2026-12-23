@@ -5,7 +5,8 @@
 //! agree; colors come from [`SettingsColors`] (theme + `[app_themes.settings]`
 //! overrides) and widget styling from the active theme's `ui_theme`.
 
-use oasis_i18n::tr;
+use oasis_app_core::render::fit_hint;
+use oasis_i18n::hint;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::color::{lerp_color, over};
@@ -37,6 +38,9 @@ fn fit(backend: &dyn SdiBackend, text: &str, font: u16, max_w: u32) -> String {
 fn text_dy(h: u32, font: u16) -> i32 {
     (h.saturating_sub(u32::from(font)) / 2) as i32
 }
+
+/// Width of the colour sample in an Appearance row.
+const SWATCH_W: u32 = 12;
 
 impl SettingsApp {
     /// Draw the whole Settings UI into the content rect.
@@ -99,13 +103,13 @@ impl SettingsApp {
         }
 
         // Scroll indicator + footer hint.
-        let keys = tr!("settings.footer_hint");
+        let keys = hint!("settings.footer_hint");
         let hint = if rows.len() > visible {
             format!("[{}/{}]  {keys}", scroll + 1, rows.len() - visible + 1)
         } else {
             keys.to_string()
         };
-        let hint = fit(backend, &hint, at.font_hint, l.footer.w);
+        let hint = fit_hint(backend, &hint, at.font_hint, l.footer.w);
         backend.draw_text(
             &hint,
             l.footer.x,
@@ -160,12 +164,24 @@ impl SettingsApp {
                 let y = r.y + text_dy(r.h, at.font_hint);
                 backend.draw_text(&s, r.x + 8, y, at.font_hint, colors.dim_text)?;
             },
-            Row::Item { label, active, .. } => {
-                let marker_w = if *active {
-                    backend.measure_text(" *", font) + 4
-                } else {
-                    0
+            Row::Item {
+                label,
+                active,
+                swatch,
+                ..
+            } => {
+                let marker_w = match swatch {
+                    Some(_) => SWATCH_W + 4,
+                    None if *active => backend.measure_text(" *", font) + 4,
+                    None => 0,
                 };
+                if let Some(color) = swatch {
+                    let x = r.x + (r.w.saturating_sub(SWATCH_W + 2)) as i32;
+                    let h = r.h.saturating_sub(4).max(1);
+                    // The frame tells a swatch in the page's own colour.
+                    backend.fill_rect(x, r.y + 2, SWATCH_W, h, text_color)?;
+                    backend.fill_rect(x + 1, r.y + 3, SWATCH_W - 2, h.saturating_sub(2), *color)?;
+                }
                 let label = fit(backend, label, font, r.w.saturating_sub(12 + marker_w));
                 backend.draw_text(&label, r.x + 10, ty, font, text_color)?;
                 if *active {

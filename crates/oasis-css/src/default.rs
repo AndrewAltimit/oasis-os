@@ -106,17 +106,16 @@ ul, ol {
     margin-bottom: 1em;
     padding-left: 40px;
 }
-ul li {
-    display: list-item;
-    list-style-type: disc;
+ul { list-style-type: disc; }
+ol { list-style-type: decimal; }
+li { display: list-item; }
+/* (HTML §15.3.7: lists in lists have no margins of their own.) */
+ul ul, ul ol, ul dl, ol ul, ol ol, ol dl, dl ul, dl ol, dl dl {
+    margin-top: 0;
+    margin-bottom: 0;
 }
-ol li {
-    display: list-item;
-    list-style-type: decimal;
-}
-li {
-    display: list-item;
-}
+ul ul, ol ul { list-style-type: circle; }
+ul ul ul, ul ol ul, ol ul ul, ol ol ul { list-style-type: square; }
 dl {
     display: block;
     margin-top: 1em;
@@ -164,8 +163,8 @@ mark {
     color: #000000;
 }
 small { font-size: 0.83em; }
-sub { font-size: 0.83em; }
-sup { font-size: 0.83em; }
+sub { font-size: 0.83em; vertical-align: sub; }
+sup { font-size: 0.83em; vertical-align: super; }
 abbr { text-decoration: underline; }
 dfn { font-style: italic; }
 
@@ -211,39 +210,26 @@ a {
 /* -- Tables --------------------------------------------------------- */
 table {
     display: table;
-    border-collapse: collapse;
+    box-sizing: border-box;
+    border-spacing: 2px;
+    border-color: #808080;
 }
 caption {
-    display: block;
+    display: table-caption;
     text-align: center;
     font-weight: bold;
     padding-top: 4px;
     padding-bottom: 4px;
 }
-thead { display: block; }
-tbody { display: block; }
-tfoot { display: block; }
+thead, tbody, tfoot { display: table-row-group; vertical-align: middle; }
 colgroup { display: none; }
 col { display: none; }
-tr { display: table-row; }
+tr { display: table-row; vertical-align: inherit; }
 td, th {
     display: table-cell;
-    padding-top: 2px;
-    padding-bottom: 2px;
-    padding-left: 4px;
-    padding-right: 4px;
-    border-top-width: 1px;
-    border-right-width: 1px;
-    border-bottom-width: 1px;
-    border-left-width: 1px;
-    border-top-style: solid;
-    border-right-style: solid;
-    border-bottom-style: solid;
-    border-left-style: solid;
-    border-top-color: #ccc;
-    border-right-color: #ccc;
-    border-bottom-color: #ccc;
-    border-left-color: #ccc;
+    vertical-align: inherit;
+    padding: 1px;
+    border-color: #808080;
 }
 th {
     font-weight: bold;
@@ -297,8 +283,35 @@ head, script, style, link, meta, title, noscript, template {
     display: none;
 }
 
-input[type="hidden"] {
+/* Their width and height include their padding and border (HTML 15.5). */
+button, select, input[type="submit"], input[type="button"], input[type="reset"],
+input[type="file"], input[type="search"], input[type="checkbox"], input[type="radio"] {
+    box-sizing: border-box;
+}
+
+[hidden], input[type="hidden"], dialog:not([open]) {
     display: none;
+}
+
+/* Controls do not take the colors of the text around them. */
+input, textarea, select, button {
+    color: #000;
+    background-color: #fff;
+    border-width: 1px;
+    border-style: solid;
+    border-color: #767676;
+}
+button, input[type="submit"], input[type="button"], input[type="reset"], input[type="file"] {
+    background-color: #efefef;
+}
+input[type="checkbox"], input[type="radio"], input[type="range"], input[type="image"] {
+    background-color: transparent;
+    border-width: 0;
+}
+input:disabled, textarea:disabled, select:disabled, button:disabled {
+    color: #8c8c8c;
+    background-color: #f4f4f4;
+    border-color: #c8c8c8;
 }
 
 /* -- Focus ring ----------------------------------------------------- */

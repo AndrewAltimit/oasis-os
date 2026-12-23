@@ -24,11 +24,26 @@ pub(super) struct SeenState {
 }
 
 impl SettingsApp {
+    /// Take over the shell's list of installed custom skins. Returns `true`
+    /// when it changed.
+    pub(super) fn sync_custom_skins(&mut self, vfs: &dyn Vfs) -> bool {
+        let list = read_utf8(vfs, CUSTOM_SKINS_STATE_PATH).unwrap_or_default();
+        let names = list.lines().map(str::trim).filter(|n| !n.is_empty());
+        if names
+            .clone()
+            .eq(self.custom_skins.iter().map(String::as_str))
+        {
+            return false;
+        }
+        self.custom_skins = names.map(str::to_string).collect();
+        true
+    }
+
     /// Re-read the shell-published state from VFS. Called on input and on
     /// every tick so the UI reflects changes applied by the shell after we
     /// posted a request. Returns `true` when anything changed.
     pub(super) fn sync_from_vfs(&mut self, vfs: &dyn Vfs) -> bool {
-        let mut changed = false;
+        let mut changed = self.sync_custom_skins(vfs);
 
         if let Some(skin) = read_utf8(vfs, SKIN_STATE_PATH)
             && skin != self.current_skin
@@ -42,15 +57,16 @@ impl SettingsApp {
                 self.ensure_appearance_palette();
             }
             if self.category == Category::Display {
-                let names = builtin_names();
-                if let Some(idx) = names.iter().position(|n| *n == self.current_skin) {
+                let count = self.skin_names().count();
+                let active = self.skin_names().position(|n| n == self.current_skin);
+                if let Some(idx) = active {
                     self.item_cursor = idx;
                 } else {
-                    // Shell published a skin not in the builtin list (e.g.
-                    // external TOML). Keep the cursor in bounds so navigation
+                    // Shell published a skin that is not listed (loaded from
+                    // a path). Keep the cursor in bounds so navigation
                     // and `handle_confirm` stay safe even if the builtin list
                     // shrinks between syncs.
-                    let max = names.len().saturating_sub(1);
+                    let max = count.saturating_sub(1);
                     if self.item_cursor > max {
                         self.item_cursor = max;
                     }

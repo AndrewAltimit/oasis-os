@@ -6,8 +6,8 @@ use rustc_hash::FxHashMap;
 
 use crate::css;
 use crate::css::transition::TransitionEngine;
-use crate::css::values::ComputedStyle;
 use crate::css::values::types::Transition;
+use crate::css::values::{ComputedStyle, SharedStyle};
 use crate::html;
 use crate::html::dom::NodeId;
 use crate::layout::box_model::LayoutBox;
@@ -139,81 +139,51 @@ pub(crate) fn styles_geometry_equal(a: &ComputedStyle, b: &ComputedStyle) -> boo
 }
 
 impl BrowserWidget {
-    // ---------------------------------------------------------------
-    // URL-bar selection helpers
-    // ---------------------------------------------------------------
-
-    /// Return the `(lo, hi)` byte range of the current URL-bar
-    /// selection — `lo` and `hi` are sorted so callers don't need to
-    /// care which way the user dragged. Returns `None` if there is no
-    /// selection or the selection is collapsed (anchor == cursor).
-    pub(crate) fn url_selection_range(&self) -> Option<(usize, usize)> {
-        let anchor = self.url_selection_anchor?;
-        if anchor == self.url_cursor {
-            None
-        } else if anchor < self.url_cursor {
-            Some((anchor, self.url_cursor))
-        } else {
-            Some((self.url_cursor, anchor))
-        }
-    }
-
-    /// Delete the selected range from `url_input` and position the
-    /// cursor at the deletion point. Returns `true` if anything was
-    /// deleted. Callers use the return value to decide whether a
-    /// follow-up action (like Backspace's single-char delete) is still
-    /// needed.
-    fn url_delete_selection(&mut self) -> bool {
-        if let Some((lo, hi)) = self.url_selection_range() {
-            self.url_input.replace_range(lo..hi, "");
-            self.url_cursor = lo;
-            self.url_selection_anchor = None;
-            true
-        } else {
-            self.url_selection_anchor = None;
-            false
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // Input handling
-    // ---------------------------------------------------------------
-
     /// Whether keyboard typing currently goes into a text field (the URL
-    /// bar or a focused form control). Hosts use this to stop printable
-    /// keys from also firing their gamepad-style shortcuts (Space ->
-    /// reader mode, Q/E -> page scroll) while the user is typing.
+    /// bar, the find bar or a focused form control). Hosts use this to stop
+    /// printable keys from also firing their gamepad-style shortcuts (Space
+    /// -> reader mode, Q/E -> page scroll) while the user is typing.
     pub fn accepts_text(&self) -> bool {
-        self.focus == Focus::UrlBar || self.form_manager.focused_accepts_text()
+        self.focus != Focus::Content || self.edit.is_some()
     }
 
-    /// Handle a raw keyboard shortcut (hosts deliver [`InputEvent::Key`]
-    /// here before its gamepad-style twin). Returns `true` if the key was
-    /// a browser shortcut and has been handled; the host must then drop
-    /// the twin.
+    /// Handle a raw key (hosts deliver [`InputEvent::Key`] here before its
+    /// gamepad-style twin). Returns `true` if the key has been handled; the
+    /// host must then drop the twin.
     ///
     /// | Key | Action |
     /// |---|---|
     /// | F5, Ctrl+R | Reload |
     /// | Alt+Left / Alt+Right | Back / forward |
     /// | Ctrl+L, F6 | Focus the URL bar (whole URL selected) |
-    /// | Page Up / Page Down | Scroll one page (not while typing) |
-    /// | Home / End | Scroll to top / bottom (not while typing) |
+    /// | Ctrl+F, F3 / Shift+F3 | Find in the page, next / previous |
+    /// | Ctrl+D | Add or remove a bookmark |
+    /// | Ctrl+B, Ctrl+H | Show the bookmarks, the history |
+    /// | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom |
+    /// | Page Up / Page Down, Home / End | Scroll |
+    ///
+    /// Text being edited takes the usual editing keys: arrows, Home and End
+    /// (with Shift to select, with Ctrl by words), Delete, Ctrl+A. The host
+    /// owns the clipboard: see [`Self::paste`] and [`Self::copy`].
     pub fn handle_key(&mut self, key: Key, mods: Modifiers, vfs: &dyn Vfs) -> bool {
+        self.clear_notice();
+        if self.shortcut(key, mods, vfs) {
+            return true;
+        }
+        if self.focus != Focus::Content {
+            return self.bar_key(key, mods);
+        }
+        // (Characters are told to the page when they are typed.)
+        if !key.produces_text(mods) && self.fire_key(key, mods) {
+            return true;
+        }
+        if self.control_key(key, mods, vfs) {
+            return true;
+        }
+        if !mods.is_empty() || self.accepts_text() {
+            return false;
+        }
         match key {
-            Key::F(5) if mods.is_empty() => self.reload(vfs),
-            Key::Char('r') if mods.only(Modifiers::CTRL) => self.reload(vfs),
-            Key::Left if mods.only(Modifiers::ALT) => {
-                self.leave_url_bar();
-                self.go_back(vfs);
-            },
-            Key::Right if mods.only(Modifiers::ALT) => {
-                self.leave_url_bar();
-                self.go_forward(vfs);
-            },
-            Key::F(6) if mods.is_empty() => self.focus_url_bar(),
-            Key::Char('l') if mods.only(Modifiers::CTRL) => self.focus_url_bar(),
-            _ if !mods.is_empty() || self.accepts_text() => return false,
             Key::PageUp => self.scroll.page_up(),
             Key::PageDown => self.scroll.page_down(),
             Key::Home => self.scroll.scroll_to_top(),
@@ -223,295 +193,193 @@ impl BrowserWidget {
         true
     }
 
-    /// Put keyboard focus in the URL bar with the whole URL selected, as
-    /// a click on it does.
-    pub fn focus_url_bar(&mut self) {
-        self.focus = Focus::UrlBar;
-        self.url_input = self.nav.current_url().unwrap_or("about:blank").to_string();
-        self.url_cursor = self.url_input.len();
-        self.url_selection_anchor = if self.url_input.is_empty() {
-            None
-        } else {
-            Some(0)
-        };
+    /// The browser's own shortcuts, which a page cannot take.
+    fn shortcut(&mut self, key: Key, mods: Modifiers, vfs: &dyn Vfs) -> bool {
+        let ctrl = mods.only(Modifiers::CTRL);
+        match key {
+            Key::F(5) if mods.is_empty() => self.reload(vfs),
+            Key::Char('r') if ctrl => self.reload(vfs),
+            Key::Left if mods.only(Modifiers::ALT) => {
+                self.leave_url_bar();
+                self.go_back(vfs);
+            },
+            Key::Right if mods.only(Modifiers::ALT) => {
+                self.leave_url_bar();
+                self.go_forward(vfs);
+            },
+            Key::F(6) if mods.is_empty() => self.focus_url_bar(),
+            Key::Char('l') if ctrl => self.focus_url_bar(),
+            Key::Char('f') if ctrl => self.open_find(),
+            Key::F(3) if mods.is_empty() => self.find_next(true),
+            Key::F(3) if mods.only(Modifiers::SHIFT) => self.find_next(false),
+            Key::Char('d') if ctrl => self.toggle_bookmark(),
+            Key::Char('b') if ctrl => self.navigate_to("vfs://bookmarks", vfs),
+            Key::Char('h') if ctrl => self.navigate_to("vfs://history", vfs),
+            // (The key of "+" is "=" where it needs Shift.)
+            Key::Char('+' | '=') if mods.contains(Modifiers::CTRL) => self.zoom_in(),
+            Key::Char('-') if ctrl => self.zoom_out(),
+            Key::Char('0') if ctrl => self.reset_zoom(),
+            _ => return false,
+        }
+        true
     }
 
-    /// Whether the URL bar has keyboard focus.
-    pub fn url_bar_focused(&self) -> bool {
-        self.focus == Focus::UrlBar
-    }
-
-    /// Leave URL-bar editing without navigating.
-    fn leave_url_bar(&mut self) {
-        self.focus = Focus::Content;
-        self.url_selection_anchor = None;
+    fn clear_notice(&mut self) {
+        if self.notice.take().is_some() {
+            self.full_repaint_needed = true;
+        }
     }
 
     /// Handle an input event. Returns `true` if the event was
     /// consumed.
     pub fn handle_input(&mut self, event: &InputEvent, vfs: &dyn Vfs) -> bool {
-        // URL-bar editing mode intercepts most keys.
-        if self.focus == Focus::UrlBar {
-            match event {
-                InputEvent::TextInput(ch) => {
-                    // If there's an active selection, typing replaces it.
-                    // This is the standard "click URL bar, type to
-                    // replace" flow users expect from Firefox/Chrome.
-                    self.url_delete_selection();
-                    self.url_input.insert(self.url_cursor, *ch);
-                    self.url_cursor += ch.len_utf8();
-                    return true;
-                },
-                InputEvent::Backspace => {
-                    if self.url_delete_selection() {
-                        // Selection was non-empty — deletion already
-                        // happened, nothing more to do.
-                    } else if self.url_cursor > 0 {
-                        // No selection: delete the character before
-                        // the cursor on a character boundary.
-                        let prev = self.url_input[..self.url_cursor]
-                            .char_indices()
-                            .next_back()
-                            .map(|(i, _)| i)
-                            .unwrap_or(0);
-                        self.url_input.remove(prev);
-                        self.url_cursor = prev;
-                    }
-                    return true;
-                },
-                InputEvent::ButtonPress(Button::Confirm) => {
-                    let url = self.url_input.clone();
-                    self.focus = Focus::Content;
-                    self.url_selection_anchor = None;
-                    if !url.is_empty() {
-                        self.navigate_to(&url, vfs);
-                    }
-                    return true;
-                },
-                InputEvent::ButtonPress(Button::Cancel) => {
-                    // Discard edits.
-                    self.focus = Focus::Content;
-                    self.url_input.clear();
-                    self.url_cursor = 0;
-                    self.url_selection_anchor = None;
-                    return true;
-                },
-                InputEvent::ButtonPress(Button::Left) => {
-                    // If there's a selection, collapse to its left edge
-                    // instead of moving further. Matches GTK/Chrome.
-                    if let Some((lo, _hi)) = self.url_selection_range() {
-                        self.url_cursor = lo;
-                        self.url_selection_anchor = None;
-                    } else if self.url_cursor > 0 {
-                        let prev = self.url_input[..self.url_cursor]
-                            .char_indices()
-                            .next_back()
-                            .map(|(i, _)| i)
-                            .unwrap_or(0);
-                        self.url_cursor = prev;
-                    }
-                    return true;
-                },
-                InputEvent::ButtonPress(Button::Right) => {
-                    if let Some((_lo, hi)) = self.url_selection_range() {
-                        self.url_cursor = hi;
-                        self.url_selection_anchor = None;
-                    } else if self.url_cursor < self.url_input.len() {
-                        let next = self.url_input[self.url_cursor..]
-                            .chars()
-                            .next()
-                            .map(|c| self.url_cursor + c.len_utf8())
-                            .unwrap_or(self.url_input.len());
-                        self.url_cursor = next;
-                    }
-                    return true;
-                },
-                InputEvent::Tab => {
-                    // Tab from URL bar enters content focus at the first
-                    // focusable element.
-                    self.focus = Focus::Content;
-                    self.tab_focus_forward();
-                    return true;
-                },
-                InputEvent::ShiftTab => {
-                    self.focus = Focus::Content;
-                    self.tab_focus_backward();
-                    return true;
-                },
-                InputEvent::PointerClick { x, y } => {
-                    self.handle_click(*x, *y, vfs);
-                    return true;
-                },
-                _ => return false,
-            }
-        }
-
         match event {
-            InputEvent::ButtonPress(Button::Up) => {
-                // A focused <select> takes the arrows to change option.
-                if self.form_manager.focused_is_select() {
-                    self.dispatch_form_key(crate::forms::FormKey::Up, vfs);
-                    return true;
-                }
-                self.scroll.scroll_up();
-                true
-            },
-            InputEvent::ButtonPress(Button::Down) => {
-                if self.form_manager.focused_is_select() {
-                    self.dispatch_form_key(crate::forms::FormKey::Down, vfs);
-                    return true;
-                }
-                self.scroll.scroll_down();
-                true
-            },
-            InputEvent::ButtonPress(Button::Left) => {
-                self.select_prev_link();
-                true
-            },
-            InputEvent::ButtonPress(Button::Right) => {
-                self.select_next_link();
-                true
-            },
-            InputEvent::ButtonPress(Button::Confirm) => {
-                // Enter / Confirm on a focused text input submits its
-                // form — the dominant interaction path for search
-                // boxes. Falls through to link activation when no
-                // form element has focus.
-                if self.form_manager.focused_element.is_some() {
-                    self.dispatch_form_key(crate::forms::FormKey::Enter, vfs);
-                    return true;
-                }
-                self.activate_selected_link(vfs);
-                true
-            },
-            InputEvent::ButtonPress(Button::Cancel) => {
-                // Cancel in a focused text field leaves the field (like
-                // Escape blurring an input); otherwise it goes back.
-                if self.form_manager.focused_accepts_text() {
-                    self.form_manager.focused_element = None;
-                    self.form_manager.focused_form = None;
-                    self.layout_dirty = true;
-                    return true;
-                }
-                self.go_back(vfs);
-                true
-            },
-            InputEvent::ButtonPress(Button::Triangle) => {
-                self.toggle_reader_mode();
-                true
-            },
-            InputEvent::ButtonPress(Button::Square) => {
-                self.go_home(vfs);
-                true
-            },
-            InputEvent::TriggerPress(Trigger::Left) => {
-                self.scroll.page_up();
-                true
-            },
-            InputEvent::TriggerPress(Trigger::Right) => {
-                self.scroll.page_down();
-                true
-            },
-            InputEvent::MouseWheel { delta } => {
-                // Check if cursor is over a nested scroll container.
-                if let Some(nid) = self.find_scroll_container_at_cursor() {
-                    let amount = *delta as f32 * crate::scroll::SCROLL_WHEEL as f32;
-                    let entry = self.nested_scroll_offsets.entry(nid).or_insert((0.0, 0.0));
-                    let prev = entry.1;
-                    entry.1 += amount;
-                    // Clamp to content bounds (computed during layout).
-                    if let Some(layout) = &self.layout_root
-                        && let Some(bounds) = Self::find_scroll_bounds(layout, nid)
-                    {
-                        entry.1 = entry.1.clamp(0.0, bounds);
-                    }
-                    if (entry.1 - prev).abs() > f32::EPSILON {
-                        self.layout_dirty = true;
-                    } else {
-                        // At scroll limit — bubble to main page scroll.
-                        self.scroll.wheel_scroll(*delta);
-                    }
-                } else {
-                    self.scroll.wheel_scroll(*delta);
-                }
-                true
-            },
             InputEvent::CursorMove { x, y } => {
                 self.last_cursor = Some((*x, *y));
                 self.handle_cursor_move(*x, *y);
-                true
-            },
-            InputEvent::Tab => {
-                self.tab_focus_forward();
-                true
-            },
-            InputEvent::ShiftTab => {
-                self.tab_focus_backward();
-                true
+                return true;
             },
             InputEvent::PointerClick { x, y } => {
+                self.clear_notice();
                 self.handle_click(*x, *y, vfs);
-                true
+                return true;
+            },
+            InputEvent::ButtonPress(_)
+            | InputEvent::TextInput(_)
+            | InputEvent::Backspace
+            | InputEvent::MouseWheel { .. } => self.clear_notice(),
+            _ => {},
+        }
+        // The URL bar and the find bar take most keys.
+        if self.focus != Focus::Content
+            && let Some(handled) = self.bar_input(event, vfs)
+        {
+            return handled;
+        }
+
+        const NONE: Modifiers = Modifiers::NONE;
+        match event {
+            InputEvent::ButtonPress(Button::Up) => {
+                if !self.control_key(Key::Up, NONE, vfs) {
+                    self.scroll.scroll_up();
+                }
+            },
+            InputEvent::ButtonPress(Button::Down) => {
+                if !self.control_key(Key::Down, NONE, vfs) {
+                    self.scroll.scroll_down();
+                }
+            },
+            InputEvent::ButtonPress(Button::Left) => {
+                if !self.control_key(Key::Left, NONE, vfs) {
+                    self.select_prev_link();
+                }
+            },
+            InputEvent::ButtonPress(Button::Right) => {
+                if !self.control_key(Key::Right, NONE, vfs) {
+                    self.select_next_link();
+                }
+            },
+            InputEvent::ButtonPress(Button::Confirm) => self.confirm(vfs),
+            InputEvent::ButtonPress(Button::Cancel) => {
+                // Out of a list or text field; stop loading; else back.
+                if self.popup.is_some() {
+                    self.close_popup();
+                } else if self.stop_loading() {
+                } else if self.edit.is_some() {
+                    self.set_focus(None);
+                } else {
+                    self.go_back(vfs);
+                }
+            },
+            InputEvent::ButtonPress(Button::Triangle) => self.toggle_reader_mode(),
+            InputEvent::ButtonPress(Button::Square) => self.go_home(vfs),
+            InputEvent::TriggerPress(Trigger::Left) => self.scroll.page_up(),
+            InputEvent::TriggerPress(Trigger::Right) => self.scroll.page_down(),
+            InputEvent::MouseWheel { delta } => self.wheel(*delta),
+            InputEvent::Tab => {
+                self.close_popup();
+                self.step_focus(true, false);
+            },
+            InputEvent::ShiftTab => {
+                self.close_popup();
+                self.step_focus(false, false);
             },
             InputEvent::Backspace => {
-                // Delete a char from the focused text input, if any.
-                // Without this branch Backspace is silently dropped in
-                // Content focus — forms that rely on physical keyboard
-                // editing (e.g. the Google search box) appear broken.
-                if self.form_manager.focused_accepts_text() {
-                    self.dispatch_form_key(crate::forms::FormKey::Backspace, vfs);
-                    self.layout_dirty = true;
-                    return true;
+                if self.edit.is_none() {
+                    return false;
                 }
-                false
+                self.control_key(Key::Backspace, NONE, vfs);
             },
-            // keydown, the edit, then keyup + input (so `input`
-            // handlers read the new value), to the focused node or body.
             InputEvent::TextInput(ch) => {
-                // When a text input is focused, deliver the character
-                // to the form manager instead of treating it as a page
-                // shortcut — typing in Google's search box shouldn't
-                // trigger zoom because the user pressed `+`.
-                let typing = self.form_manager.focused_accepts_text();
-                #[cfg(feature = "javascript")]
-                let target = self.focused_node.or(self.body_node_id);
-                #[cfg(feature = "javascript")]
-                if let (Some(engine), Some(nid)) = (&self.js_engine, target) {
-                    Self::dispatch_js_key_event(engine, nid, *ch);
-                }
-                #[cfg(feature = "javascript")]
-                self.apply_js_dom_mutations();
-                if typing {
-                    self.dispatch_form_key(crate::forms::FormKey::Char(*ch), vfs);
-                    self.layout_dirty = true;
-                }
-                #[cfg(feature = "javascript")]
-                if let (Some(engine), Some(nid)) = (&self.js_engine, target) {
-                    Self::dispatch_js_key_event_typed(engine, nid, *ch, "keyup");
-                    if typing {
-                        Self::dispatch_js_event(engine, nid, "input");
-                    }
-                }
-                #[cfg(feature = "javascript")]
-                self.apply_js_dom_mutations();
-                if typing {
-                    return true;
-                }
-                // Zoom: + / - / 0 keys when not in URL bar.
-                match ch {
-                    '+' | '=' => self.zoom_in(),
-                    '-' => self.zoom_out(),
-                    '0' => self.reset_zoom(),
-                    _ => {},
-                }
-                true
+                let ch = *ch;
+                self.fire_char(ch, |browser| browser.char_typed(ch));
             },
-            _ => false,
+            _ => return false,
         }
+        true
+    }
+
+    /// A character that the page left to the browser.
+    fn char_typed(&mut self, ch: char) {
+        let mut utf8 = [0; 4];
+        if self.type_text(ch.encode_utf8(&mut utf8), "insertText") || self.popup_char(ch) {
+            return;
+        }
+        match ch {
+            '+' | '=' => self.zoom_in(),
+            '-' => self.zoom_out(),
+            '0' => self.reset_zoom(),
+            _ => {},
+        }
+    }
+
+    /// Enter or the confirm button: use what has the focus.
+    fn confirm(&mut self, vfs: &dyn Vfs) {
+        use crate::forms::Kind;
+        if self.popup.is_some() {
+            self.control_key(Key::Enter, Modifiers::NONE, vfs);
+            return;
+        }
+        match self.focused_control() {
+            Some((_, Kind::TextArea)) => {
+                self.type_text("\n", "insertLineBreak");
+            },
+            Some((node, Kind::Text | Kind::Range)) => self.submit_from_field(node, vfs),
+            Some((node, _)) => self.click_node(node, None, vfs),
+            None => self.activate_selected_link(vfs),
+        }
+    }
+
+    /// Scroll the container under the cursor, or else the page.
+    fn wheel(&mut self, delta: i32) {
+        if self.scroll_popup(delta) {
+            return;
+        }
+        if let Some(nid) = self.find_scroll_container_at_cursor() {
+            let amount = delta as f32 * crate::scroll::SCROLL_WHEEL as f32;
+            let entry = self.nested_scroll_offsets.entry(nid).or_insert((0.0, 0.0));
+            let prev = entry.1;
+            entry.1 += amount;
+            // Clamp to content bounds (computed during layout).
+            if let Some(layout) = &self.layout_root
+                && let Some(bounds) = Self::find_scroll_bounds(layout, nid)
+            {
+                entry.1 = entry.1.clamp(0.0, bounds);
+            }
+            if (entry.1 - prev).abs() > f32::EPSILON {
+                self.layout_dirty = true;
+                return;
+            }
+            // At scroll limit — bubble to main page scroll.
+        }
+        self.scroll.wheel_scroll(delta);
     }
 }
 
+pub(crate) mod chrome;
 mod click;
+mod clipboard;
+pub(crate) mod control;
 mod focus;
 mod forms;
 mod history;

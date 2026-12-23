@@ -317,7 +317,7 @@ pub fn publish_net_state(state: &AppState, vfs: &mut MemoryVfs) {
     if !vfs.exists("/system/state") {
         let _ = vfs.mkdir("/system/state");
     }
-    super::publish_if_changed(vfs, NET_STATE_PATH, &st.to_text());
+    oasis_core::vfs::ipc::publish_if_changed(vfs, NET_STATE_PATH, &st.to_text());
 }
 
 /// Poll the remote client for received data.

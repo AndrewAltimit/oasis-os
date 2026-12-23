@@ -21,8 +21,8 @@ use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use crate::app_state::AppState;
-use crate::commands::{publish_if_changed, take_request};
 use crate::launch::{self, LaunchOpts};
+use oasis_core::vfs::ipc::{publish_if_changed, take_request};
 
 pub use oasis_core::ipc::{
     BROWSER_REQUEST_PATH, NOTIFY_PATH, SCREENSHOT_REQUEST_PATH, THEME_STATUS_PATH,
@@ -104,20 +104,7 @@ fn apply_browse_request(
     let Some(bw) = state.content.browser.as_mut() else {
         return;
     };
-    match request {
-        BrowserRequest::Open(url) => bw.navigate_vfs(&url, vfs),
-        BrowserRequest::Sandbox(url) => {
-            bw.config.features.sandbox_only = true;
-            bw.navigate_vfs(&url, vfs);
-        },
-        BrowserRequest::Back => bw.go_back(vfs),
-        BrowserRequest::Forward => bw.go_forward(vfs),
-        BrowserRequest::Reload => bw.reload(vfs),
-        BrowserRequest::Home => bw.go_home(vfs),
-        BrowserRequest::Reader => bw.toggle_reader_mode(),
-        BrowserRequest::Bookmarks => bw.navigate_vfs("vfs://bookmarks", vfs),
-        BrowserRequest::History => bw.navigate_vfs("vfs://history", vfs),
-    }
+    bw.apply_request(&request, vfs);
 }
 
 /// Encode `rgba` (`w`x`h`, RGBA8) for `path`: PNG when it ends in

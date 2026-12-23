@@ -38,7 +38,8 @@ src/paint/
 ├── stacking.rs         stacking-context / compositing-layer / positioned predicates
 ├── transforms.rs       element matrix, transform-origin, perspective-origin
 ├── projected.rs        Projection + the SdiBackend adapter that draws through it
-├── clip_path.rs        clip-path bounding rect, rect intersection
+├── region.rs           rounded boxes and clip-path shapes as lists of rects
+├── shadow.rs           box-shadow as rings of one opacity
 ├── background.rs       background-image tiling, gradient-stop sampling
 ├── markers.rs          ordered list-marker formatting (incl. @counter-style)
 ├── replaced.rs         object-fit geometry
@@ -60,10 +61,13 @@ pub enum DisplayItem {
     BlitSub { texture, src_*, dst_* },                        // atlas sprites
     Gradient { x, y, w, h, style },
     BorderEdge { x, y, w, h, color, style, horizontal },
-    Shadow { x, y, w, h, blur, spread, offset_x, offset_y, color, radius },
+    Shadow { x, y, w, h, shadow, parts },                     // cut once per shape
+    FillRegion { rects: Rc<[ClipBox]>, color },               // a shape in one color
+    PaintedText { text, cells },                              // background-clip: text
+    Backdrop { x, y, w, h, filters, opacity },                // what is under the box
     Svg { element: Rc<SvgElement>, x, y, width, height },
     Canvas { state: Rc<RefCell<CanvasState>>, x, y, w, h },
-    PushClip { x, y, w, h }, PopClip,
+    PushClip { x, y, w, h }, PushClipRegion { rects }, PopClip,
     PushLayer { opacity }, PopLayer,                          // opacity fast path
     PushCompositingLayer { bounds, opacity, blend, filters, mask },
     PopCompositingLayer,
@@ -93,16 +97,24 @@ holds its style and size.
 Per box the recorder also:
 
 - culls boxes outside the (scroll-buffered) viewport unless their
-  descendants may overflow into it;
+  descendants may overflow into it. Layout notes the rows a box and all
+  in it can show on (`Layering::rows`, `LayoutBox::measure_rows`; none for
+  sticky, fixed and transformed content), with shadows, outlines and blurs,
+  so a subtree above or below is passed over without a walk. Hit testing uses the same rows;
 - opens a `PushSticky` group for `position: sticky`, and a
   `PushTransform` group for any transform but a plain translation;
 - pushes a clip for `overflow: hidden | scroll | auto` and for
-  `clip-path` (the shape's bounding box, which clips the box's own
-  decorations and layer too), and applies the box's nested
-  scroll offset to its descendants;
+  `clip-path` (which clips the box's own decorations and layer too): a
+  rectangle, or the region of a rounded box or a shape; and applies the
+  box's nested scroll offset to its descendants;
 - opens an opacity layer, or a compositing layer for
-  `mix-blend-mode`, `isolation`, box-level `filter`, `mask-*`,
-  `will-change` and `backdrop-filter`.
+  `mix-blend-mode`, `isolation`, box-level `filter`, `mask-*` and
+  `will-change`, as large as all that is painted in it
+  (`LayoutBox::painted_extent`).
+
+The walk recurses to the depth of the document (256), on a main thread with
+1 MB of stack on Windows. `record_box` therefore leaves everything that
+needs much stack to functions that are not inlined.
 
 `visibility: hidden` skips the box's own painting but not its
 children. SVG and canvas are ordinary items, so they stack under later
@@ -154,11 +166,18 @@ or culled across them.
 
 ## Replay
 
+Items with no row inside the clip (the buffer zone, mostly) are skipped,
+except under a transform or a compositing layer. The rectangles of a box
+shadow are kept in the list's `ShadowCache`, one entry for each size,
+radius, offset, blur and spread; its colour is not part of the shape.
+
 Replay walks the items in order and keeps:
 
 - a clip stack, intersecting each `PushClip` with its parent (or the
   base clip, the widget's content viewport) and restoring the parent on
-  `PopClip`;
+  `PopClip`. Inside a region an item that fits one of its rectangles is
+  drawn as usual, any other once for each rectangle it reaches into, up to
+  a budget past which the box around the shape is the clip;
 - an opacity stack, multiplied into item colors;
 - a layer stack: a `PushCompositingLayer` binds an offscreen render
   target when the backend supports one, and the pop composites it back
@@ -167,7 +186,10 @@ Replay walks the items in order and keeps:
   render targets (PSP) or readback a compositing layer degrades to plain
   opacity, and its box-level `filter` to the per-color approximation
   (`filters.rs`) applied to every item color inside the layer. Recorded
-  colors are never pre-filtered, so a filter is applied exactly once;
+  colors are never pre-filtered, so a filter is applied exactly once.
+  The target covers the part in view and as much around it as a blur
+  reaches; past `MAX_FILTER_SURFACES` in a frame a filter is applied to
+  the colors, too;
 - a sticky stack that recomputes each sticky group's offset for the
   replay scroll position, so scrolling can replay a cached list.
 
@@ -176,7 +198,9 @@ Consecutive `FillRect`s are submitted through
 through `submit_text_batch`. SVG and canvas items call
 `svg::paint_svg` / `canvas::paint_canvas`; under a translucent opacity
 layer they draw into a render target composited at the layer opacity
-when the backend supports render targets, and opaque otherwise.
+when the backend supports render targets (inside transforms too), and
+opaque otherwise. A `Backdrop` reads the bound surface back, filters it and
+draws it over itself; without `read_pixels` it does nothing.
 
 Clips are intersected in screen space and translated into the bound
 offscreen layer when applied, so a clip inside a translucent / filtered
@@ -196,13 +220,13 @@ properties into the layout tree and records again without a layout.
 
 - Text under a rotation, skew or perspective is drawn with the bitmap
   font, whatever font the skin uses.
-- SVG and canvas inside a transform ignore translucent opacity layers.
 - A clip inside a rotated group is exact for the innermost transform and
   a bounding box for the ones around it; masks and layer bounds are
   bounding boxes.
-- `clip-path` clips to the shape's bounding box (no stencil).
-- `backdrop-filter` isolates the element into a compositing layer, but
-  the backdrop is not sampled or filtered.
+- Regions are whole pixels: rounded clips and `clip-path` are not
+  antialiased, and their rows are three pixels tall under a rotation.
+- `backdrop-filter` is skipped inside a rotation, and inside a compositing
+  layer it sees only that layer.
 - Without render-target readback, box-level `filter` is a per-color
   approximation: `blur()` / `drop-shadow()` have no effect and images
   inside the layer are not filtered.

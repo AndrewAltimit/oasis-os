@@ -28,6 +28,8 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/site.css">
   <link rel="stylesheet" href="css/home.css">
+  <!-- Without JavaScript there are no tabs: show every panel. -->
+  <noscript><style>[role="tabpanel"][hidden] { display: block; } .console__tabs, .contract__code .tabs, .copy, .gallery__filters, .stage-bar, .gallery__hint { display: none; }</style></noscript>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -37,7 +39,7 @@
     "codeRepository": "https://github.com/AndrewAltimit/oasis-os",
     "programmingLanguage": "Rust",
     "license": ["https://opensource.org/licenses/MIT", "https://unlicense.org/"],
-    "version": "1.6.0",
+    "version": "1.7.0",
     "url": "https://andrewaltimit.github.io/oasis-os/"
   }
   </script>
@@ -55,6 +57,7 @@
       <span class="brand__mark" aria-hidden="true"></span>
       <span class="brand__name">OASIS<span class="brand__us">_</span>OS</span>
     </a>
+    <a class="btn btn--primary btn--sm topbar__demo" href="demo/">Live demo</a>
     <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
       <span class="sr-only">Menu</span>
       <span class="nav-toggle__bar" aria-hidden="true"></span>
@@ -86,7 +89,7 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="hero__grid wrap">
     <div class="hero__copy">
-      <p class="badge"><span class="dot" aria-hidden="true"></span> v1.6.1 &middot; Rust 2024 &middot; MIT / Unlicense</p>
+      <p class="badge"><span class="dot" aria-hidden="true"></span> v1.7.0 &middot; Rust 2024 &middot; MIT / Unlicense</p>
       <h1 class="hero__title" id="hero-title">
         One OS shell.<br>
         <span class="hero__title-accent">Any pixel buffer.</span>
@@ -107,11 +110,16 @@
           Source on GitHub
         </a>
       </div>
+      <p class="hero__try">Or start with
+        <a href="demo/?skin=xp&amp;app=Games">a game</a>,
+        <a href="demo/?skin=gnome&amp;app=Terminal">the terminal</a>,
+        <a href="demo/?skin=win95&amp;app=Paint">Paint</a> or
+        <a href="demo/?skin=classic&amp;app=TV+Guide">the TV Guide</a>.</p>
       <dl class="hero__stats">
         <div><dt>Targets</dt><dd>5</dd></div>
         <div><dt>Skins</dt><dd>17</dd></div>
         <div><dt>Crates</dt><dd>51</dd></div>
-        <div><dt>Tests</dt><dd>9k+</dd></div>
+        <div><dt>Tests</dt><dd>10k+</dd></div>
       </dl>
     </div>
 
@@ -119,17 +127,17 @@
       <div class="screen">
         <div class="screen__bar" aria-hidden="true">
           <span class="screen__lights"><i></i><i></i><i></i></span>
-          <span class="screen__title">oasis_demo.mp4</span>
+          <span class="screen__title">web demo</span>
           <span class="screen__rec">REC</span>
         </div>
         <video class="screen__video"
-               src="https://github.com/AndrewAltimit/oasis-os/raw/refs/heads/main/assets/oasis_demo.mp4"
+               src="img/demo.mp4" poster="img/demo-poster.jpg" width="1024" height="768"
                autoplay loop muted playsinline preload="metadata"
-               aria-label="OASIS_OS demo: windowed Settings, Terminal and TV Guide apps streaming Internet Archive video"></video>
+               aria-label="The web demo in use: a game of 2048, an app found by typing in the start menu, a drawing in Paint, and terminal commands that switch the skin"></video>
       </div>
       <figcaption class="hero__caption">
-        <span class="mono">&#9656;</span> Recorded in the classic skin: draggable windows, the terminal, and
-        the TV Guide streaming video from the Internet Archive.
+        <span class="mono">&#9656;</span> Recorded in the web demo: a game, start menu search, Paint, and the
+        terminal switching skins on the running shell.
       </figcaption>
     </figure>
   </div>
@@ -293,7 +301,7 @@
       <li class="pillar">
         <svg class="pillar__icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></svg>
         <h3>Actually useful inside</h3>
-        <p>A from-scratch browser, 110+ commands and builtins, video, radio &mdash; 15 apps.</p>
+        <p>A from-scratch browser, 130+ commands and builtins, video, radio &mdash; 15 apps.</p>
       </li>
       <li class="pillar">
         <svg class="pillar__icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M2 13v2M22 13v2"/></svg>
@@ -391,7 +399,7 @@
           <div class="pf__copy">
             <h3>WebAssembly</h3>
             <p class="pf__crate">oasis-backend-wasm</p>
-            <p>Canvas 2D rendering, DOM input and HTML <code>&lt;audio&gt;</code> playback. Real web pages and YouTube play in an iframe overlaid on the canvas.</p>
+            <p>Canvas 2D rendering, DOM input and HTML <code>&lt;audio&gt;</code> playback, at the screen&rsquo;s own resolution. Files and settings are kept in the browser. Real web pages and YouTube play in an iframe overlaid on the canvas.</p>
             <dl class="spec">
               <div><dt>Video</dt><dd>Browser &lt;video&gt; &rarr; canvas</dd></div>
               <div><dt>JS</dt><dd>Off (no C toolchain for wasm)</dd></div>
@@ -595,8 +603,8 @@
 
     <dl class="numbers">
       <div><dt>Apps</dt><dd>15</dd><dd class="numbers__note">browser to paint</dd></div>
-      <div><dt>Commands</dt><dd>95</dd><dd class="numbers__note">desktop build</dd></div>
-      <div><dt>Shell builtins</dt><dd>21</dd><dd class="numbers__note">if &middot; for &middot; case</dd></div>
+      <div><dt>Commands</dt><dd>100</dd><dd class="numbers__note">desktop build</dd></div>
+      <div><dt>Shell builtins</dt><dd>33</dd><dd class="numbers__note">if &middot; for &middot; case</dd></div>
       <div><dt>UI widgets</dt><dd>27</dd><dd class="numbers__note">plus flex &amp; grid</dd></div>
       <div><dt>Shaders</dt><dd>8</dd><dd class="numbers__note">GLSL + CPU each</dd></div>
       <div><dt>Locales</dt><dd>7</dd><dd class="numbers__note">en de es fr ja ko zh</dd></div>
@@ -634,8 +642,8 @@
       <article class="tile tile--wm">
         <p class="tile__tag">oasis-wm</p>
         <h3>A real window manager</h3>
-        <p>Drag, resize, minimize, maximize, edge snapping with previews, Alt+Tab, five tiling
-          layouts and open/close/minimize animations.</p>
+        <p>Drag, resize, minimize, maximize, edge snapping with previews, a window switcher, five
+          tiling layouts, right-click menus and open/close/minimize animations.</p>
         <div class="wm-mini" aria-hidden="true">
           <div class="wm-mini__win wm-mini__win--a"><i></i></div>
           <div class="wm-mini__win wm-mini__win--b"><i></i></div>
@@ -698,28 +706,28 @@ nightfall_theme.mp3
 
     <div class="app-shots" role="group" aria-label="App screenshots">
       <figure>
-        <a href="screenshots/apps/games_brickfall.png"><img src="screenshots/apps/games_brickfall.png" alt="Brickfall app: one of five games, on the Modern skin" width="480" height="272" loading="lazy" decoding="async"></a>
-        <figcaption><strong>Brickfall</strong> one of five games, on the Modern skin</figcaption>
+        <a href="screenshots/apps/games_brickfall.png"><img src="screenshots/apps/games_brickfall.png" alt="Games app: Brickfall, on the Modern skin" width="480" height="272" loading="lazy" decoding="async"></a>
+        <figcaption><strong>Brickfall</strong> one of six games, on Modern. <a href="demo/?skin=modern&amp;app=Games">Try it</a></figcaption>
       </figure>
       <figure>
         <a href="screenshots/apps/music_player.png"><img src="screenshots/apps/music_player.png" alt="Music Player app: ID3 and Vorbis tags, on Altimit" width="480" height="272" loading="lazy" decoding="async"></a>
-        <figcaption><strong>Music Player</strong> ID3 and Vorbis tags, on Altimit</figcaption>
+        <figcaption><strong>Music Player</strong> tags, covers and seeking, on Altimit. <a href="demo/?skin=altimit&amp;app=Music+Player">Try it</a></figcaption>
       </figure>
       <figure>
         <a href="screenshots/apps/system_monitor.png"><img src="screenshots/apps/system_monitor.png" alt="System Monitor app: CPU, memory and frame-time graphs, on Classic" width="480" height="272" loading="lazy" decoding="async"></a>
         <figcaption><strong>System Monitor</strong> CPU, memory and frame-time graphs, on Classic</figcaption>
       </figure>
       <figure>
-        <a href="screenshots/apps/games_minefield.png"><img src="screenshots/apps/games_minefield.png" alt="Minefield app: mouse, keyboard or gamepad, on Win95" width="640" height="480" loading="lazy" decoding="async"></a>
-        <figcaption><strong>Minefield</strong> mouse, keyboard or gamepad, on Win95</figcaption>
+        <a href="screenshots/apps/games_minefield.png"><img src="screenshots/apps/games_minefield.png" alt="Games app: Minefield, on the Win95 skin" width="640" height="480" loading="lazy" decoding="async"></a>
+        <figcaption><strong>Minefield</strong> mouse, keyboard or gamepad, on Win95. <a href="demo/?skin=win95&amp;app=Games">Try it</a></figcaption>
       </figure>
       <figure>
         <a href="screenshots/apps/file_manager.png"><img src="screenshots/apps/file_manager.png" alt="File Manager app: sorting, filter and multi-select, on XP" width="640" height="480" loading="lazy" decoding="async"></a>
-        <figcaption><strong>File Manager</strong> sorting, filter and multi-select, on XP</figcaption>
+        <figcaption><strong>File Manager</strong> sorting, filter and multi-select, on XP. <a href="demo/?skin=xp&amp;app=File+Manager">Try it</a></figcaption>
       </figure>
       <figure>
         <a href="screenshots/apps/terminal.png"><img src="screenshots/apps/terminal.png" alt="Terminal app: here-documents and multi-line loops, on GNOME" width="640" height="480" loading="lazy" decoding="async"></a>
-        <figcaption><strong>Terminal</strong> here-documents and multi-line loops, on GNOME</figcaption>
+        <figcaption><strong>Terminal</strong> here-documents and multi-line loops, on GNOME. <a href="demo/?skin=gnome&amp;app=Terminal">Try it</a></figcaption>
       </figure>
     </div>
     <p class="app-shots__note">Rendered by <code>oasis-screenshot -- --apps</code> from the real shell with sample files and sample readings.</p>
@@ -1054,7 +1062,7 @@ nightfall_theme.mp3
           <li><strong>TLS 1.3 in pure Rust</strong> on firmware that ships SSL 3.0 and 2008-era root CAs.</li>
           <li><strong>Hardware H.264</strong> through a reverse-engineered Media Engine RPC protocol &mdash; 22 command IDs, 47 NIDs &mdash; with a kernel watchdog for a firmware deadlock.</li>
           <li><strong>QuickJS-NG</strong> cross-compiled with pspdev&rsquo;s toolchain against a hand-rolled libc shim.</li>
-          <li><strong>Zero-touch development:</strong> WiFi deploy, remote input and screen capture, a 154&nbsp;KB recovery EBOOT, and a relay-driven actuator for hard reboots.</li>
+          <li><strong>Zero-touch development:</strong> WiFi deploy, remote input and screen capture, a ~190&nbsp;KB recovery EBOOT, and a relay-driven actuator for hard reboots.</li>
         </ol>
         <div class="psp__ctas">
           <a class="btn btn--ghost btn--sm" href="journal/07-psp-media-engine.html">Media Engine RE &rarr;</a>
@@ -1221,35 +1229,32 @@ OASIS_MCP=1 ./target/release/oasis-app
 </section>
 
 <!-- ============================================================ -->
-<!-- What's new (numbers from CHANGELOG.md, overhaul 4)            -->
+<!-- What's new: each card opens the demo where the change shows   -->
 <!-- ============================================================ -->
 <section class="section section--alt" id="whats-new" aria-labelledby="new-title">
   <div class="wrap">
     <header class="section__head section__head--split">
       <div>
         <p class="kicker">09 &mdash; What&rsquo;s new</p>
-        <h2 id="new-title">Better apps, truer layout, faster frames.</h2>
+        <h2 id="new-title">New this round, and where to try it.</h2>
       </div>
       <p class="section__lede">
-        The latest overhaul. Frame times are medians of the <code>shell_scenarios</code> bench on the
-        software framebuffer (UE5 and tests, not SDL&rsquo;s GPU path), with identical pixels before and
-        after. Request times are loopback, for an 8&nbsp;KiB response.
+        The web version caught up with the desktop shell: the same menus, shortcuts, music and
+        settings, drawn at your screen&rsquo;s own resolution. The cards open it at the right spot.
       </p>
     </header>
 
-    <dl class="numbers">
-      <div><dt>Games</dt><dd>5</dd><dd class="numbers__note">Brickfall and Minefield are new</dd></div>
-      <div><dt>HTTPS request</dt><dd>0.1&nbsp;ms</dd><dd class="numbers__note">reused connection; about 1.9&nbsp;ms on a new one</dd></div>
-      <div><dt>Page scroll</dt><dd>2.8&times;</dd><dd class="numbers__note">long page: 2.47 &rarr; 0.89&nbsp;ms a frame</dd></div>
-      <div><dt>CPU shader frame</dt><dd>2.7&times;</dd><dd class="numbers__note">Paper: 4.09 &rarr; 1.51&nbsp;ms; Balatro unchanged</dd></div>
-      <div><dt>Window drag</dt><dd>1.6&times;</dd><dd class="numbers__note">macOS skin: 2.10 &rarr; 1.29&nbsp;ms a frame</dd></div>
-      <div><dt>PSP tests</dt><dd>2.0.2</dd><dd class="numbers__note">PPSSPP; bad memory accesses now fail</dd></div>
-    </dl>
-
+    <ul class="docs-links docs-links--demo">
+      <li><a href="demo/?skin=xp&amp;app=Games"><strong>2048</strong><span>The sixth game. Arrow keys or swipes; it keeps your best score.</span></a></li>
+      <li><a href="demo/?skin=macos&amp;app=Text+Editor"><strong>Files that stay</strong><span>What you write, draw or set in the web demo is still there on your next visit.</span></a></li>
+      <li><a href="demo/?skin=win95"><strong>Start menu search</strong><span>Open Start and type a few letters of an app.</span></a></li>
+      <li><a href="demo/?skin=xp&amp;app=File+Manager"><strong>Right-click menus</strong><span>On icons, the desktop, title bars and the taskbar. On a phone, hold a finger down.</span></a></li>
+      <li><a href="demo/?skin=altimit&amp;app=Music+Player"><strong>Music Player</strong><span>Plays on through a folder; seeking, volume and cover pictures.</span></a></li>
+      <li><a href="demo/?skin=classic&amp;app=TV+Guide"><strong>TV Guide</strong><span>A grid you can read, a line that marks now, and your own time zone.</span></a></li>
+    </ul>
     <ul class="docs-links">
-      <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/browser-engine.md"><strong>Browser</strong><span>Flex and grid sizing, named grid lines, text around floats, kept-alive connections, stricter CSP and cookies</span></a></li>
-      <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/terminal-commands.md"><strong>Shell</strong><span>Here-documents, multi-line commands, wrapped and colored window output</span></a></li>
-      <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/skin-authoring.md"><strong>Skins</strong><span>Generated hills and clouds, label plates, bars that scale with the screen</span></a></li>
+      <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/browser-engine.md"><strong>Browser engine</strong><span>Collapsing margins, baselines, real table rows; layered backgrounds, box shadows and rounded clips</span></a></li>
+      <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/docs/skin-authoring.md"><strong>Skins</strong><span>Full-color icon sets, bars that show only what they need, themed menus</span></a></li>
       <li><a href="https://github.com/AndrewAltimit/oasis-os/blob/main/CHANGELOG.md"><strong>Changelog</strong><span>Every change, with breaking ones marked</span></a></li>
     </ul>
   </div>
@@ -1262,7 +1267,7 @@ OASIS_MCP=1 ./target/release/oasis-app
   <div class="wrap cta-band__inner">
     <div>
       <h2 id="cta-title">Boot it right here.</h2>
-      <p>The WebAssembly build runs the real shell in this browser tab &mdash; all 17 skins, the terminal and the apps. No install.</p>
+      <p>The WebAssembly build runs the real shell in this browser tab &mdash; all 17 skins, the terminal, six games and the rest of the apps. No install, and your files stay in this browser.</p>
     </div>
     <div class="cta-band__ctas">
       <a class="btn btn--primary btn--lg" href="demo/">Launch the live demo</a>
@@ -1281,7 +1286,7 @@ OASIS_MCP=1 ./target/release/oasis-app
         <span class="brand__name">OASIS<span class="brand__us">_</span>OS</span>
       </a>
       <p>An embeddable OS framework, built from scratch in Rust. One shell, any pixel buffer.</p>
-      <p class="footer__status mono" aria-hidden="true">333MHz &middot; 480&times;272 &middot; v1.6.1</p>
+      <p class="footer__status mono" aria-hidden="true">333MHz &middot; 480&times;272 &middot; v1.7.0</p>
     </div>
     <nav class="footer__nav" aria-label="Footer">
       <div>

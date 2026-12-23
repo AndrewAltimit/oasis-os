@@ -4,6 +4,8 @@
 //! episode is playing. The schedule is deterministic: same catalog + same
 //! timestamp = same result, regardless of when the app was started.
 
+use oasis_platform::SystemTime;
+
 use crate::catalog::{ChannelCatalog, VideoEpisode};
 
 /// A scheduled time slot — what's playing and when.
@@ -109,18 +111,12 @@ pub fn align_to_slot(unix_time: u64) -> u64 {
     (unix_time / 1800) * 1800
 }
 
-/// Format a Unix timestamp as "H:MM PM" for display.
-pub fn format_time(unix_time: u64) -> String {
-    let seconds_in_day = unix_time % 86400;
-    let hours_24 = (seconds_in_day / 3600) as u32;
-    let minutes = ((seconds_in_day % 3600) / 60) as u32;
-    let (hours_12, ampm) = match hours_24 {
-        0 => (12, "AM"),
-        1..=11 => (hours_24, "AM"),
-        12 => (12, "PM"),
-        _ => (hours_24 - 12, "PM"),
-    };
-    format!("{hours_12}:{minutes:02} {ampm}")
+/// The time of day of `secs` (seconds since 1970, on the user's clock) as the
+/// current language writes it: "3:30 PM" or "15:30".
+pub fn format_time(secs: u64) -> String {
+    let hour = (secs / 3600 % 24) as u8;
+    let minute = (secs / 60 % 60) as u8;
+    oasis_i18n::format_time(hour, minute)
 }
 
 /// Format a duration in seconds as "M:SS" or "H:MM:SS".
@@ -136,42 +132,13 @@ pub fn format_duration(secs: f64) -> String {
     }
 }
 
-/// Format a Unix timestamp as "WEEKDAY, MON DD, YYYY" (e.g. "FRIDAY, FEB 28, 2026").
-///
-/// Uses the Rata Die / Euclidean civil date algorithm — no external crate needed.
-pub fn format_date(unix_time: u64) -> String {
-    const WEEKDAYS: [&str; 7] = [
-        "THURSDAY",
-        "FRIDAY",
-        "SATURDAY",
-        "SUNDAY",
-        "MONDAY",
-        "TUESDAY",
-        "WEDNESDAY",
-    ];
-    const MONTHS: [&str; 12] = [
-        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-    ];
-
-    // Days since Unix epoch (Jan 1 1970 = Thursday).
-    let days = unix_time / 86400;
-    let weekday = WEEKDAYS[(days % 7) as usize];
-
-    // Civil date from days since epoch (Euclidean affine algorithm).
-    // Shift epoch to March 1, 0000.
-    let z = days as i64 + 719468;
-    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
-    let doe = (z - era * 146097) as u64; // day of era [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // year of era [0, 399]
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of year [0, 365]
-    let mp = (5 * doy + 2) / 153; // month index [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // day [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // month [1, 12]
-    let y = if m <= 2 { y + 1 } else { y };
-
-    let month_name = MONTHS[(m - 1) as usize];
-    format!("{weekday}, {month_name} {d}, {y}")
+/// The day `secs` (seconds since 1970, on the user's clock) falls on, in
+/// capitals and in the current language: "FRIDAY, FEB 28, 2026".
+pub fn format_date(secs: u64) -> String {
+    let day = SystemTime::from_unix(secs);
+    // 1970-01-01 was a Thursday; Monday is day 1.
+    let weekday = ((secs / 86400 + 3) % 7 + 1) as u8;
+    oasis_i18n::format_weekday_date(weekday, day.year, day.month, day.day).to_uppercase()
 }
 
 /// Create a deterministic seed from a channel number.

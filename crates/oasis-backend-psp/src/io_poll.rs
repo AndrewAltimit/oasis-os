@@ -36,8 +36,11 @@ pub(crate) fn poll_io_responses(
                     pv.tex = backend.load_texture_inner(width, height, &rgba);
                     pv.img_w = width;
                     pv.img_h = height;
-                    pv.viewing = true;
+                    pv.viewing = pv.tex.is_some();
                     pv.loading = false;
+                    if pv.tex.is_none() {
+                        dbg_log(&format!("[PHOTO] no texture for {width}x{height}"));
+                    }
                 }
             },
             IoResponse::Error { path, msg } => {

@@ -56,22 +56,6 @@ pub enum IndicatorStyle {
     Text,
 }
 
-/// Month names for date display.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// Plain SDI objects owned by the bar strip (tabs and glyph slots are
 /// tracked by their modules). `bar_cpu` is a legacy object (CPU text is
 /// merged into the battery label) kept hidden.
@@ -84,6 +68,36 @@ const BAR_OBJECTS: [&str; 7] = [
     "bar_cpu",
     "bar_mso",
 ];
+
+/// Gap between the tray indicators and the bottom bar's clock.
+const TRAY_GAP: i32 = 8;
+
+/// Where the bottom bar's clock starts (the screen's edge without one).
+pub(crate) fn clock_left(sdi: &SdiRegistry, at: &ActiveTheme) -> i32 {
+    sdi.get("bar_bottom_clock")
+        .ok()
+        .filter(|c| c.visible)
+        .map_or(at.screen_w as i32, |c| c.x)
+}
+
+/// Move the indicators a skin without a top bar shows in the bottom bar by
+/// `dx`, and return their left edge (`None` when there are none). The status
+/// bar placed them by the clock of the frame before; `dx` is how far the
+/// clock moved since.
+pub(crate) fn shift_tray(sdi: &mut SdiRegistry, at: &ActiveTheme, dx: i32) -> Option<i32> {
+    if at.statusbar_height > 0 {
+        return None;
+    }
+    GLYPH_SLOTS
+        .iter()
+        .chain(&["bar_battery"])
+        .filter_map(|name| {
+            let obj = sdi.get_mut(name).ok().filter(|obj| obj.visible)?;
+            obj.x += dx;
+            Some(obj.x)
+        })
+        .min()
+}
 
 /// Runtime state for the top status bar.
 #[derive(Debug)]
@@ -148,12 +162,7 @@ impl StatusBar {
     pub fn update_info(&mut self, time: Option<&SystemTime>, power: Option<&PowerInfo>) {
         if let Some(t) = time {
             self.clock_text = format!("{:02}:{:02}", t.hour, t.minute);
-            let month_name = if t.month >= 1 && t.month <= 12 {
-                MONTHS[(t.month - 1) as usize]
-            } else {
-                "???"
-            };
-            self.date_text = format!("{month_name} {}, {}", t.day, t.year);
+            self.date_text = oasis_i18n::format_date(t.year, t.month, t.day);
         }
         let mut power_label = String::new();
         if let Some(p) = power {
@@ -225,6 +234,22 @@ impl StatusBar {
         let font_small = at.font_small;
         let screen_w = at.screen_w;
 
+        if bar_h == 0 {
+            hide_objects(sdi, &BAR_OBJECTS);
+            self.update_tray(sdi, at, features);
+            update_tab_row(
+                sdi,
+                at,
+                features.show_tabs,
+                self.active_tab,
+                TabTextures {
+                    active: self.tab_texture_active,
+                    inactive: self.tab_texture_inactive,
+                },
+            );
+            return;
+        }
+
         // Semi-transparent background bar.
         if !sdi.contains("bar_top") {
             let obj = sdi.create("bar_top");
@@ -278,6 +303,7 @@ impl StatusBar {
             );
             if let Ok(obj) = sdi.get_mut("bar_battery") {
                 obj.x = text_x;
+                obj.y = text_y;
                 obj.set_text(text);
                 obj.visible = true;
                 apply_text_shadow(obj, at);
@@ -367,6 +393,44 @@ impl StatusBar {
 
         // Hide legacy CPU text object (merged into battery display).
         hide_objects(sdi, &["bar_cpu"]);
+    }
+
+    /// Skins without a top bar (`statusbar_height = 0`) show the power and
+    /// Wi-Fi indicators in the bottom bar instead, left of its clock.
+    fn update_tray(
+        &self,
+        sdi: &mut SdiRegistry,
+        at: &ActiveTheme,
+        features: &crate::skin::SkinFeatures,
+    ) {
+        if !features.show_battery {
+            hide_objects(sdi, &GLYPH_SLOTS);
+            return;
+        }
+        let bar_y = at.screen_h.saturating_sub(at.bottombar_height) as i32;
+        let font = at.font_small;
+        let label_w = text_px(&self.glyph_display, font);
+        // Laid out from 0 to learn the width, then moved into place.
+        let glyphs_w = layout_glyph_slots(sdi, at, 0, self.wifi_glyph, self.power_glyph);
+        let x = clock_left(sdi, at) - TRAY_GAP - label_w - glyphs_w;
+        for slot in GLYPH_SLOTS {
+            if let Ok(obj) = sdi.get_mut(slot) {
+                obj.x += x;
+                obj.y = bar_y + (at.bottombar_height as i32 - obj.h as i32) / 2;
+            }
+        }
+        if self.glyph_display.is_empty() {
+            return;
+        }
+        let y = bar_y + (at.bottombar_height as i32 - i32::from(font)) / 2;
+        ensure_text(sdi, "bar_battery", x, y, font, at.bar.battery_color);
+        if let Ok(obj) = sdi.get_mut("bar_battery") {
+            obj.x = x + glyphs_w;
+            obj.y = y;
+            obj.set_text(&self.glyph_display);
+            obj.visible = true;
+            apply_text_shadow(obj, at);
+        }
     }
 
     /// Hide all status bar SDI objects.

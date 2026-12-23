@@ -9,6 +9,7 @@ mod id;
 mod tests;
 mod theme;
 
+use oasis_i18n::translate_window_title;
 use oasis_types::bitmap_font::glyph_advance_scaled;
 
 use crate::hit_test::ButtonKind;
@@ -426,7 +427,8 @@ impl Window {
     }
 
     /// Lay out the title text: where it starts, the space available to it,
-    /// and the (possibly ellipsized) string that fits in that space.
+    /// and the (possibly ellipsized) string that fits in that space. App
+    /// names are in the current language.
     ///
     /// The button group plus a gap is reserved on the button side. For
     /// `title_align == "center"` the same reservation is mirrored on the
@@ -460,7 +462,7 @@ impl Window {
         };
         let region_w = region_w.clamp(0, i64::from(i32::MAX)) as i32;
 
-        let text = truncate_to_width(&self.title, font, region_w);
+        let text = truncate_to_width(&translate_window_title(&self.title), font, region_w);
         let text_w = text_px(&text, font).min(region_w);
         let (rw, text_w64) = (i64::from(region_w), i64::from(text_w));
         let x = if theme.title_align == "center" {

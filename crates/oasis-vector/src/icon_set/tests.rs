@@ -1,6 +1,6 @@
 //! Tests for the icon presets.
 
-use super::pixel::{PIXEL_BAND, PIXEL_BORDER, PIXEL_SIZE, pixel_files};
+use super::pixel::PIXEL_SIZE;
 use super::*;
 
 #[test]
@@ -121,7 +121,8 @@ fn classifier_routes_new_categories() {
 #[test]
 fn every_icon_stays_inside_its_box() {
     type IconFn = fn(IconCategory, Color) -> IconDef;
-    let sets: [(&str, IconFn); 3] = [
+    let sets: [(&str, IconFn); 4] = [
+        ("color", color_icon),
         ("outline", outline_icon),
         ("solid", solid_icon),
         ("pixel", pixel_icon),
@@ -236,18 +237,17 @@ fn pixel_icons_produce_ops_for_all_categories() {
     }
 }
 
+/// The full-colour sets show things in their own colours; only the generic
+/// icon carries the app's.
 #[test]
-fn pixel_chrome_is_first_four_ops() {
-    // Regression: the container chrome must render first so the glyph sits
-    // on top of the silver tile body.
-    let icon = pixel_files(Color::WHITE);
-    match &icon.ops[0] {
-        VectorOp::FillRect { color, .. } => assert_eq!(*color, PIXEL_BORDER),
-        other => panic!("expected border rect first, got {other:?}"),
-    }
-    match &icon.ops[2] {
-        VectorOp::FillRect { color, .. } => assert_eq!(*color, PIXEL_BAND),
-        other => panic!("expected band rect third, got {other:?}"),
+fn color_and_pixel_icons_keep_their_palette() {
+    for make in [color_icon, pixel_icon] {
+        for cat in IconCategory::ALL {
+            let red = make(cat, Color::rgb(201, 3, 7));
+            let green = make(cat, Color::rgb(3, 201, 7));
+            let same = format!("{:?}", red.ops) == format!("{:?}", green.ops);
+            assert_eq!(same, cat != IconCategory::Generic, "{cat:?}");
+        }
     }
 }
 

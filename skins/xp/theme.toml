@@ -50,7 +50,7 @@ title_text_shadow = true
 title_text_shadow_color = "#00000060"
 content_stroke_width = 1
 content_stroke_color = "#0054E320"
-maximize_top_inset = 52
+maximize_top_inset = 0
 maximize_bottom_inset = 40
 inactive_frame_alpha = 160
 
@@ -108,10 +108,11 @@ phase = 0.08
 slope = 0.06
 
 [geometry]
-statusbar_height = 30
+# No top bar, as on the original: the power glyph sits by the clock.
+statusbar_height = 0
 bottombar_height = 40
-icon_width = 30
-icon_height = 33
+icon_width = 28
+icon_height = 28
 font_small = 16
 tab_row_height = 0
 font_body = 14
@@ -144,12 +145,12 @@ label_color = "#FFFFFF"
 label_shadow_color = "#000000B0"
 # Selected icon: tinted tile with a Luna-blue label, like a desktop icon.
 label_selected_bg_color = "#0B3B9E"
-cursor_color = "#0A2F8090"
+cursor_color = "#316AC570"
 cursor_stroke_width = 2
 icon_border_radius = 3
 cursor_border_radius = 5
 icon_style = "vector"
-vector_preset = "pixel"
+vector_preset = "color"
 icon_container = "none"
 cursor_style = "fill"
 

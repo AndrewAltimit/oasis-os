@@ -1,7 +1,7 @@
 # WASM Backend
 
 `crates/oasis-backend-wasm` runs the OASIS_OS shell in a web browser. It
-renders with the Canvas 2D API, maps DOM keyboard / mouse / touch events to
+renders with the Canvas 2D API, maps DOM keyboard and pointer (mouse / touch / pen) events to
 `InputEvent`s, plays audio through HTML `<audio>` elements, and delegates real web pages
 and YouTube playback to a native `<iframe>` overlaid on the canvas. The live
 demo on GitHub Pages is built from this crate on every push to `main`.
@@ -35,10 +35,35 @@ cargo check -p oasis-backend-wasm --target wasm32-unknown-unknown
 
 ### Tests
 
-There is no headless-browser (`wasm-bindgen-test`) job: the CI image has no
-browser or WebDriver. Instead the backend's browser-independent logic is
-factored out and tested on the host with `cargo test -p oasis-backend-wasm`
-(part of `cargo test --workspace`, so CI runs it):
+**In a browser:** `scripts/wasm-smoke.mjs` (Node 22+, any Chrome / Chromium,
+no npm packages) serves the repo, boots every skin in headless Chrome and
+clicks every desktop icon on every page of icons, checking that the app drawn
+there opens. It then runs user flows with real mouse, touch and key events:
+start menu and its search, terminal, right-click and long-press menus, window
+keys, toasts, the media dock, paging, an interrupted drag, taps, the on-screen
+keyboard field, the browser's language and time zone, and files, settings and
+icon positions across a reload. The whole run takes about 25 seconds.
+
+```bash
+./scripts/build-wasm.sh --release && node scripts/wasm-smoke.mjs
+node scripts/wasm-smoke.mjs --skins xp,classic --flows none   # some skins
+node scripts/wasm-smoke.mjs --skins none --flows touch        # one flow
+node scripts/wasm-smoke.mjs --shots /tmp/shots                # screenshots
+
+# Exactly as CI does, in the image of docker/wasm-ci.Dockerfile
+docker compose --profile ci run --rm wasm-ci \
+  bash -c 'scripts/build-wasm.sh --release && node scripts/wasm-smoke.mjs'
+```
+
+A flow is a function in the script's `FLOWS` table. It finds things on the
+screen through `ui_state()` (see [JavaScript API](#javascript-api)) and clicks
+where that says they are. CI builds and runs this on every pull request and
+before each Pages deploy, and keeps the screenshots as the `wasm-smoke`
+artifact.
+
+**On the host:** the backend's browser-independent logic is factored out and
+tested with `cargo test -p oasis-backend-wasm` (part of
+`cargo test --workspace`):
 
 - **Clip state machine** (`src/clip.rs`): Canvas 2D clips only intersect, so
   each applied clip must be exactly one `save()` level. `SurfaceClip` (set /
@@ -46,18 +71,20 @@ factored out and tested on the host with `cargo test -p oasis-backend-wasm`
   a three-method `ClipCanvas` trait and tested against a model of Canvas 2D
   `save` / `restore` / `clip` semantics, including long pseudo-random op
   sequences checked against `ClipStack`.
-- **Input and key mapping** (`src/input.rs`), letterbox point scaling, audio
-  MIME sniffing, the demo VFS contents.
+- **Input and key mapping** (`src/input.rs`): pointer presses and releases,
+  wheel steps, letterbox point scaling; also audio MIME sniffing and the demo
+  VFS contents.
+- **Saved state** (`src/persist.rs`): round trips, the size cap, damaged data.
 - **Site skin lists** (`tests/site_skins.rs`, see [Skin list](#skin-list)).
 
-The rendering itself is checked by loading the release build in a browser
-(see [Previewing the Pages layout](#previewing-the-pages-layout)).
+What the canvas looks like is not compared automatically: look at the
+`--shots` pictures.
 
 ### Cargo features
 
 | Feature | Default | Effect |
 |---------|---------|--------|
-| `wasm-youtube` | Yes | Adds a **Video Embed** dashboard app with YouTube search (via Invidious) and playback in the iframe overlay; forwards `oasis-apps/video-embed` |
+| `wasm-youtube` | Yes | Adds the **YouTube** dashboard app (registered as `Video Embed`) with YouTube search (via Invidious) and playback in the iframe overlay; forwards `oasis-apps/video-embed` |
 
 Build without it via
 `wasm-pack build crates/oasis-backend-wasm --target web --no-default-features`.
@@ -87,17 +114,25 @@ is there for manual testing of remote media that lacks CORS headers.
 
 | File | Role |
 |------|------|
-| `www/index.html` | Local page shell: `<canvas id="oasis">` inside `#container` (the positioned parent the iframe overlay attaches to), a skin `<select>` grouped like the landing page that reloads with `?skin=<name>`, a controls card, a full-screen toggle and a boot panel. Styles and chrome script come from `site/css/{site,demo}.css` and `site/js/demo.js`, shared with the deployed `site/demo/index.html` |
-| `www/index.js` | Loads `pkg/oasis_backend_wasm.js`, constructs `OasisWasm`, drives `tick()` from `requestAnimationFrame`, letterbox-fits the canvas to `#container`; sets `window.__oasisReady` once booted. The Pages deploy copies it to `demo/index.js` |
+| `www/index.html` | Local page shell: `<canvas id="oasis">` inside `#container` (the positioned parent the iframe overlay attaches to), a skin `<select>` grouped like the landing page that reloads with `?skin=<name>` (and follows skin changes made inside the shell, through the `oasis:skin` event), a card with things to try (`data-app` links that call `launch_app`), the controls and the button that resets the saved state (over the canvas it goes away on the first press there; on a phone held upright it sits below the canvas and stays), a full-screen toggle and a boot panel. Styles and chrome script come from `site/css/{site,demo}.css` and `site/js/demo.js`, shared with the deployed `site/demo/index.html` |
+| `www/index.js` | Loads `pkg/oasis_backend_wasm.js`, constructs `OasisWasm`, drives `tick()` from `requestAnimationFrame` (up to 60 Hz), letterbox-fits the canvas to `#container`; sets `window.__oasisReady` once booted. The Pages deploy copies it to `demo/index.js` |
 
-**Canvas fit.** The canvas buffer is the skin's resolution; `index.js` sizes
-its CSS box to fit `#container` with the buffer's aspect ratio (the container
-centers it, so the rest is letterbox). The scale is a whole number when 2x or
-more fits (crisp pixels for the 480x272 skins) and fractional below that,
-rounded down to whole device pixels so the canvas never overflows the
-container (which would clip its right / bottom edge). A `ResizeObserver` on
+**Canvas fit.** `index.js` sizes the canvas's CSS box to fit `#container` with
+the skin's aspect ratio (the container centers it, so the rest is letterbox)
+and tells the shell the density with `set_display_scale`, so the canvas buffer
+has one pixel per *device* pixel and the browser never enlarges anything. The
+scale fills the space, except that a whole number of device pixels per screen
+pixel is preferred when it costs at most a tenth of the size (pixel art is
+then perfectly even). Below 1 (a phone) the buffer stays at the skin's
+resolution and the browser shrinks it smoothly. The box is a whole number of
+device pixels and is nudged onto whole ones. A `ResizeObserver` on
 `#container` re-fits when the demo bar wraps or the web font loads, not only
-on window resize.
+on window resize, and a `matchMedia` listener when the density changes.
+
+**Frame loop.** `index.js` ticks at most 60 times a second: the shell's
+animations advance one step per tick, so a 144 Hz screen would run them too
+fast. While the page is hidden, a one-second timer calls `tick_hidden()`
+instead, so the radio still moves on to its next track.
 
 ### Skin list
 
@@ -138,8 +173,16 @@ URL parameters read by `index.js`:
 
 - `?skin=<name>` -- any **built-in** skin name (the browser has no filesystem,
   so directory skins are unavailable; unknown names fall back to `classic`).
-  Without the parameter the constructor defaults to `xp`.
-- `?app=<title>` -- launch a dashboard app on boot, e.g. `?app=TV+Guide`.
+  Without the parameter the skin last picked in the Settings app is used,
+  or `xp`.
+- `?app=<title>` -- launch an app on boot, e.g. `?app=TV+Guide`. Case does not matter, and
+  the name under the icon works too (`?app=YouTube`, whose title is `Video Embed`).
+
+### The home page's video
+
+`site/img/demo.mp4` and its poster are recorded from this build by
+`node scripts/record-site-demo.mjs` (after `build-wasm.sh --release`; needs
+ffmpeg). Run it again when the shell's look has changed.
 
 ## JavaScript API
 
@@ -147,37 +190,68 @@ URL parameters read by `index.js`:
 
 | Method | Description |
 |--------|-------------|
-| `new OasisWasm(canvasId, skinName?)` | Attach to a `<canvas>`; resizes its buffer to the skin's declared resolution (e.g. classic 480x272, xp 1024x768) |
-| `tick(dt)` | Poll input, update, and render one frame |
+| `new OasisWasm(canvasId, skinName?)` | Attach to a `<canvas>`; resizes its buffer to the skin's declared resolution (e.g. classic 480x272, xp 1024x768) until `set_display_scale` |
+| `tick(dt)` | Poll input, update, and render one frame if anything can have changed |
+| `tick_hidden()` | Stand-in for `tick` while the page is hidden: radio, music and TV Guide go on, nothing is drawn |
+| `set_display_scale(scale)` | Draw with `scale` canvas pixels per screen pixel (clamped to between 1 and about 4K in all) from the next frame on. Coordinates, `ui_state()` and `read_pixels()` stay in screen pixels |
 | `send_command(cmd)` | Run a terminal command; returns its text output (also echoed to the in-canvas terminal) |
-| `read_pixels()` | RGBA framebuffer (`width * height * 4` bytes), e.g. for Playwright screenshots |
+| `read_pixels()` | RGBA framebuffer at the skin's resolution (`screen_width * screen_height * 4` bytes), e.g. for Playwright screenshots |
 | `add_vfs_file(path, bytes)` | Write a file into the in-memory VFS |
 | `screen_width()` / `screen_height()` | Current virtual resolution |
-| `launch_app(title)` | Launch an app by title, case-insensitive: any registered app (with or without a dashboard tile), `"Browser"`, or a VFS-discovered tile |
+| `skin_name()` | Name of the active skin |
+| `save_state()` | Save the user's files and settings now if they changed; the page calls it when it is hidden or closed |
+| `reset_saved_state()` | Delete the saved files and settings and save nothing more until the next load |
+| `has_unsaved_changes()` | Whether an open app (Text Editor, Paint) holds changes that are not in a file yet |
+| `ui_state()` | JSON for tests, in virtual screen pixels: mode, icons, page dots, windows, start button, menu items and search, taskbar buttons, open menu, toasts, media dock, terminal prompt and last lines |
+| `launch_app(title)` | Launch an app by title, case-insensitive: any registered app (with or without a dashboard tile), `"Browser"`, a VFS-discovered tile, or the name under an icon |
 
 `index.js` also exposes the instance as `window.__oasis` and sets
 `window.__oasisReady = true` for automated tests. If the boot fails it sets
 `window.__oasisBootError` to the error and dispatches an `oasis:boot-error` event,
 which the page chrome (`site/js/demo.js`) turns into an error card.
 
+A Rust panic later on leaves the shell's memory half changed, and
+`catch_unwind` catches nothing in WASM. `index.js` then stops the loop for good,
+does not save any more (the last saved files stay as they are), sets
+`window.__oasisCrash` and dispatches `oasis:crash`; the card says so and offers
+to reload.
+
 ## Input mapping
 
 `WasmInputBackend` (`src/input.rs`) listens for keyboard events on `window`
 and pointer events on the canvas. Pointer coordinates are converted from CSS
 pixels to virtual-screen pixels accounting for the letterboxed canvas and
-device scale.
+device scale. What the events then do is decided by the same code as on the
+desktop shell where possible: icon hit test, drag and paging
+(`oasis_core::dashboard`), start menu (`StartMenuState::press`), page dots,
+media tabs and media dock (`BottomBar::hit_test`), window close buttons and
+shortcuts (`WindowManager`), modes (`oasis_core::mode`), window switcher and
+menus (`oasis_core::window_switcher`), and which shortcut or right click means
+what (`oasis_core::shell_chrome`). `src/chrome.rs` carries these out.
 
 | DOM event | `InputEvent` |
 |-----------|--------------|
-| `mousemove` / `touchmove` | `CursorMove { x, y }` |
-| `mousedown` / `touchstart` | `PointerClick { x, y }` |
-| `mouseup` (on `window`, after a press on the canvas, so a drag released outside the canvas still ends) / `touchend` | `PointerRelease { x, y }` |
-| `wheel` | `MouseWheel { delta }`: the sign of the vertical motion (a purely sideways scroll emits nothing) |
+| any pointer event | `CursorMove { x, y }` |
+| left button, pen tip or first finger down | `PointerClick { x, y }` |
+| the same up | `PointerRelease { x, y }`. The canvas captures the pointer, so this comes wherever it happens; one the page never saw is made up for on the next motion |
+| right button down, or a finger held down for half a second on something with a menu | `ContextClick { x, y }`. On such a thing a finger's `PointerClick` waits until it moves or lifts |
+| `pointercancel` (the browser took a touch away) | `FocusLost` |
+| `wheel` | `MouseWheel { delta }`: one step per mouse notch, one per 40 px of trackpad motion. Ctrl+wheel is left to the browser (zoom) |
 | window `focus` / `blur` | `FocusGained` / `FocusLost` |
 | `keydown` | `Key { key, mods }`, then its gamepad-style twin (if any), then `TextInput(ch)` |
 | `keyup` | the gamepad-style release twin (if any) |
 
+The middle button and further fingers do nothing, and the canvas has no
+browser context menu. `FocusLost` ends an icon or window drag where it is,
+without launching anything.
+
 ### Keyboard
+
+Keys typed at the page's own controls (skin picker, buttons, links) stay
+theirs. On touch devices a tap that ends on something that takes text
+(terminal, URL bar, editor) focuses an invisible text field, which raises the
+on-screen keyboard; its contents are turned into typing
+(`text_edit_events`).
 
 Every `keydown` that maps to a [`Key`](../crates/oasis-types/src/input.rs)
 first produces a raw `InputEvent::Key { key, mods }` (the same contract as the
@@ -213,10 +287,32 @@ a text-entry target (terminal, browser URL bar / form field, or an app that
 accepts text) -- a `KeyTwinFilter` drops the gamepad-style twin, so typing `q`
 in the terminal does not also fire the left trigger.
 
+Before that come window shortcuts (`WindowManager::handle_shortcut`), those of
+the shell, and an open start menu, which takes arrows, Enter, Escape and
+typing. The [shortcuts](window-manager.md#keyboard-window-management) are the
+desktop's; of each one's keys, these get past browser and OS: Alt+\` (switch
+windows), Alt+F1 (start menu), Ctrl+Alt+W (close the window), Ctrl+Alt+Space
+(its menu), Page Up / Page Down (dashboard pages). AltGr is not treated as
+Ctrl+Alt, so the characters it types arrive. Nor is Option on a Mac treated as
+Alt while something takes text, but for the shell's own shortcuts.
+
+There is no quitting a web page, so the start menu has the Terminal where the
+desktop's has Exit.
+
 `preventDefault()` is called for keys with a gamepad twin, for
 Delete/Home/End/PageUp/PageDown (page scrolling), and for Ctrl/Cmd+letter
 shortcuts **except Ctrl+R**, so page reload keeps working. F5 and other
 browser keys are left alone.
+
+### Clipboard
+
+Ctrl/Cmd+V, Ctrl+Shift+V and Shift+Insert are left to the browser, which
+answers with a `paste` event: its text goes to `/var/clipboard` and the shell
+then gets the paste key. That needs no permission. What an app or command puts
+on `/var/clipboard` goes to `navigator.clipboard.writeText`
+(`src/clipboard.rs`), which browsers offer only on secure pages (`https:` or
+`localhost`) and may refuse; the text can then still be pasted within the
+shell, until the page loses the focus.
 
 ## Windows and apps
 
@@ -256,13 +352,48 @@ and WM nine-patch chrome.
 
 The Music Player and the `music` terminal command talk to the host through
 `/var/audio/request` (`play_file <path>`, `play`, `pause`, `resume`, `stop`,
-`next`, `prev`, `vol`, `repeat`, `shuffle`). The WASM host serves them with
+`next`, `prev`, `vol`, `repeat`, `shuffle`, `queue`, `seek`). The WASM host serves them with
 the same `oasis_audio::MusicController` as the desktop shell (`src/media.rs`),
 publishing `/var/audio/position` (progress bar) and `/var/audio/status`
 (`music status`). Starting a track stops the radio, and tuning the radio
 stops the track. The demo VFS ships one sample track,
 `/home/user/music/ambient_dawn.mp3` (shared with the desktop's demo VFS).
 Uploaded files (`add_vfs_file`) under `/home/user/music` play too.
+
+## Saved files and settings
+
+The VFS is in memory, but what the user makes of it survives a reload
+(`src/persist.rs`): under the `localStorage` key `oasis-os.state` the host
+keeps, as versioned JSON,
+
+- the difference between `/home/user` and the files the demo ships there:
+  added and changed files (base64), new directories, deleted samples;
+- `/system/settings.toml`: the Settings app's preferences and the positions of
+  dragged icons, with the keys the desktop shell uses
+  (`oasis_core::settings`).
+
+It looks for changes every two seconds and when the page is hidden or closed.
+At most 2 MB of file data is saved; when there is more, the largest files are
+left out and a toast names one. A browser that refuses to store (private
+windows, a full quota) gets one toast and a working shell; unreadable data or
+another format version is ignored, with a copy kept under
+`oasis-os.state.unreadable`. Files elsewhere, permissions and open windows are
+not saved. Tabs open at the same time each have their own files until they are
+loaded again; one saves only what changed in it, so they keep each other's
+files, and the last one to change the same file (or a setting) wins. The page
+asks before it unloads while an app holds unsaved changes. "Reset the demo" on the controls card (or on the boot-error card)
+deletes it all.
+
+Of the Settings app's requests (`src/settings_ipc.rs`) the browser version
+carries out skin, theme preview, volume, language, font scale, reduced motion
+and high contrast; resolution and saving a custom skin answer with a toast.
+
+## Language and time
+
+Until the user picks a language in the Settings app, the shell uses the first
+of `navigator.languages` it has and can draw, else English
+(`Locale::preferred`). That default is not saved, so it follows the browser.
+Clock, `date` and TV Guide show the browser's time zone.
 
 ## Iframe overlay
 
@@ -325,9 +456,7 @@ to `/tmp/video_embed_request`, and the backend publishes a JSON result blob to
 
 - **Rendering** (`src/renderer.rs`, `shapes.rs`, `gradients.rs`,
   `textures.rs`, `batch.rs`): Canvas 2D implementation of all `SdiBackend`
-  traits. Text uses the shared `oasis-rasterize` glyph cache. Shader
-  wallpapers are rendered by the software renderer in `oasis-shader` and
-  blitted to the canvas (`src/shader_bridge.rs`).
+  traits, see [Rendering](#rendering).
 - **Audio** (`src/audio.rs`): in-memory tracks (`load_track`, music) are
   wrapped in a typed `Blob` and played by an `<audio>` element, so the
   browser decodes MP3 / Ogg / WAV / FLAC natively and reports real position
@@ -345,15 +474,42 @@ to `/tmp/video_embed_request`, and the backend publishes a JSON result blob to
   `NetworkBackend` returns errors; remote terminal / FTP / MCP are unavailable.
   HTTP goes through `fetch` (catalogs, search) or the iframe.
 - **VFS**: an in-memory `MemoryVfs` seeded with demo content
-  (`src/vfs_content.rs`); nothing persists across reloads.
+  (`src/vfs_content.rs`), which also installs the apps the desktop shell
+  shows; see [Saved files and settings](#saved-files-and-settings).
 - **JavaScript in pages**: the `javascript` feature is off, so the OASIS
   browser engine does not execute `<script>` on VFS pages (framed pages run
   their scripts natively in the iframe).
 
+## Rendering
+
+- **Density.** Callers work in virtual screen pixels; `DeviceScale`
+  (`src/device.rs`) converts them to canvas pixels. It rounds the *edges* of a
+  rectangle, not its size, so rectangles that touch on screen still touch at
+  a fractional scale. The canvas transform stays the identity. Render targets
+  get the density of the surface they will be drawn on.
+- **Text.** `src/glyphs.rs` rasterizes the bitmap font at the canvas density
+  with one stroke width for the whole glyph, where plain enlargement by 1.3
+  makes some strokes one pixel wide and others two. Glyphs live in one atlas
+  canvas and a run of text crosses to JS as one call.
+- **Images** are drawn unsmoothed at whole-number scales and smoothed in
+  between. A large texture (the wallpaper) keeps a copy at its drawn size.
+- **Shader wallpapers** (`src/shader_bridge.rs`) run on the GPU: the GLSL
+  sources of `oasis-shader` on a small WebGL2 canvas, drawn like an image, 30
+  times a second. Without hardware WebGL2, or if the context is lost, the CPU
+  renderer takes over at a third of the resolution.
+- **Idle frames** (`src/frame.rs`). `tick` draws only if the scene graph
+  changed, something is animating, a visible window wants a frame, or there
+  was input in the last quarter second, and at least once a second. A JS
+  entry point that changes what is on screen must call `frame.touch()`.
+
+`scripts/wasm-smoke.mjs` checks the density, the alignment and the idle rule
+in a real browser.
+
 ## Deployment
 
 The `deploy-pages` job in `.github/workflows/main-ci.yml` runs
-`./scripts/build-wasm.sh --release` on pushes to `main` and publishes `pkg/`
+`./scripts/build-wasm.sh --release` in the `wasm-ci` image on pushes to
+`main`, after the `ci` job has built and smoke-tested it there, and publishes `pkg/`
 together with the `site/` directory (the demo page lives under `site/demo/`,
 with `www/index.js` copied next to it; see
 [Previewing the Pages layout](#previewing-the-pages-layout) to reproduce it

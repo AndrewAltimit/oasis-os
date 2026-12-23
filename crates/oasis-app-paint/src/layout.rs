@@ -146,6 +146,32 @@ impl PaintLayout {
         Some(((x - self.canvas.x) / s, (y - self.canvas.y) / s))
     }
 
+    /// Canvas position under `(x, y)`; outside the canvas for a point off
+    /// it (a pointer stroke leaving the picture).
+    pub(crate) fn canvas_pos(&self, x: i32, y: i32) -> (i32, i32) {
+        let s = self.scale as i32;
+        (
+            (x - self.canvas.x).div_euclid(s),
+            (y - self.canvas.y).div_euclid(s),
+        )
+    }
+
+    /// The visible canvas pixel closest to `(x, y)`.
+    pub(crate) fn nearest_visible_pixel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let (c, v) = (self.canvas, self.view);
+        let axis = |p: i32, c0: i32, cs: u32, v0: i32, vs: u32| {
+            let last = (c0 + cs as i32).min(v0 + vs as i32) - 1;
+            p.min(last).max(c0.max(v0))
+        };
+        self.canvas_pixel_at(axis(x, c.x, c.w, v.x, v.w), axis(y, c.y, c.h, v.y, v.h))
+    }
+
+    /// What the unsaved-changes prompt is centred over: the canvas's height
+    /// of the whole window's width.
+    pub(crate) fn prompt_area(&self) -> (i32, i32, u32, u32) {
+        (self.menu.x, self.view.y, self.menu.w, self.view.h)
+    }
+
     /// The pan closest to `pan` that keeps canvas pixel `(px, py)` inside
     /// [`Self::view`] (scrolls only once the pixel would leave it, so a
     /// mouse stroke over visible pixels never moves the canvas).

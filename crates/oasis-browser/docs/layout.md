@@ -53,6 +53,7 @@ pub enum BoxType {
     Flex,
     Grid,
     TableWrapper,
+    TableRowGroup,
     TableRow,
     TableCell,
     ListItem { marker: ListMarker },
@@ -76,13 +77,14 @@ the `LayoutBox` tree by dispatching on each element's `display`:
 - `flex` / `inline-flex` → flex container
 - `grid` / `inline-grid` → grid container
 - `table` / `table-row` / `table-cell` → table layout
+- `flow-root` → block container with a formatting context of its own
 - `none` → skipped entirely (no `LayoutBox` is created)
 
 Anonymous boxes are inserted as needed: inline children of a
 `display: flex` / `grid` container become anonymous `Block` items (one
 per inline element, carrying its flex / grid properties; one per text
-run; whitespace-only runs dropped); a `<td>` outside a `<tr>` gets
-wrapped in an anonymous `TableRow`.
+run; whitespace-only runs dropped); the parts a table misses are made up
+(`fix_table`, `wrap_table_parts`).
 
 ## Block layout
 
@@ -114,6 +116,12 @@ breaking on:
 - Emergency breaks inside long words when `overflow-wrap: break-word`
   or `word-break: break-all` is set.
 - Soft hyphens (U+00AD) — the line break renders a visible `-` glyph.
+
+What is on a line reaches some way above and below its baseline
+(`Extent`), and the line is as tall as the largest of both (CSS 2.1
+§10.8.1). An inline element that draws or takes up space leaves `Open` and
+`Close` fragments among those of its text; `lines_to_children` turns them
+into a box on every line in between.
 
 A block inside inline content splits it (CSS 2.1 §9.2.1.1): the tree
 builder puts the inline content before and after the block into anonymous
@@ -178,9 +186,12 @@ which makes lookups effectively free for steady-state pages.
   items' min- and max-content contributions. Items are aligned in their
   areas by `justify-*` / `align-*` and stretched by default. Subgrid is
   **not** implemented.
-- **Table** (`table.rs`) implements `border-collapse: separate` and the
-  HTML table model with auto-sizing columns. `border-collapse: collapse`
-  is parsed and stored but the painter still draws separate borders.
+- **Table** (`table.rs`) implements the HTML table model with auto-sizing
+  columns. The rows and row groups of the tree stay boxes of the table;
+  their cells are taken out for layout and put back at their places. For
+  `border-collapse: collapse`, `resolve_cell_edges` gives every shared
+  border to one of the two cells (`LayoutBox::collapsed_borders`), which
+  paint reads instead of the style.
 
 ## Relayout
 
@@ -205,6 +216,8 @@ one that existed skipped repositioning clean subtrees, floats and
   block, table, list, and gradient pages.
 - `src/sizing_tests.rs` — flex / grid sizing and alignment, named
   lines, floats and `clear`, by element id.
+- `src/sizing_tests/flow.rs` — margins, lines, inline boxes, tables and
+  blocks beside floats, against the numbers the CSS rules give.
 - `src/pixel_tests.rs` — rendered pages at several scroll positions:
   sticky boxes, hover, transforms, clicks, cached vs fresh recording.
 - `src/relayout_tests.rs` — relayout vs fresh layout over the corpus.

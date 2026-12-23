@@ -15,7 +15,7 @@ use super::{
     JsNavAction, NO_NODE, SharedCsp, SharedDirty, SharedDoc, SharedNavActions, SharedStyles,
     mark_dirty,
 };
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::widget::pipeline::page_csp::style_attribute_refused;
 
@@ -689,23 +689,46 @@ fn set_text_logged(doc: &mut Document, id: NodeId, text: &str, freed: &FreedLog)
     }
 }
 
-/// Most history traversals (`back` / `forward`) queued between drains.
-pub(super) const MAX_PENDING_TRAVERSALS: usize = 16;
+/// Longest address scripts can go to or put in the history, in bytes. The
+/// history keeps a hundred, outside of the JS heap limit.
+const MAX_SCRIPT_URL_BYTES: usize = 128 * 1024;
+
+/// Most actions other than loading a page queued between drains.
+pub(super) const MAX_PENDING_ACTIONS: usize = 16;
 
 /// Queue `action`, keeping the queue bounded. The queue lives outside the
 /// JS heap limit and every queued `Navigate` used to be loaded in turn,
 /// so `for (;;) location.href = big + i` both grew host memory and
 /// queued unbounded page loads. As in a browser, a new navigation
-/// cancels the pending ones; traversals are capped at
-/// [`MAX_PENDING_TRAVERSALS`].
-fn queue_nav(nav: &SharedNavActions, action: JsNavAction) {
+/// cancels the pending ones; the others are capped at
+/// [`MAX_PENDING_ACTIONS`]. Returns whether it was queued.
+pub(super) fn queue_nav(nav: &SharedNavActions, action: JsNavAction) -> bool {
+    if let JsNavAction::Navigate(url) | JsNavAction::State { url, .. } = &action
+        && url.len() > MAX_SCRIPT_URL_BYTES
+    {
+        log::warn!("a script's address of {} bytes is ignored", url.len());
+        return false;
+    }
     let mut queue = nav.borrow_mut();
     if matches!(action, JsNavAction::Navigate(_)) {
-        queue.clear();
-    } else if queue.len() >= MAX_PENDING_TRAVERSALS {
-        return;
+        // (What does not load a page stays.)
+        queue.retain(|a| {
+            !matches!(
+                a,
+                JsNavAction::Navigate(_) | JsNavAction::Back | JsNavAction::Forward
+            )
+        });
+    }
+    // Only the last position counts.
+    if matches!(action, JsNavAction::ScrollTo(_)) {
+        queue.retain(|a| !matches!(a, JsNavAction::ScrollTo(_)));
+    }
+    let is_load = matches!(action, JsNavAction::Navigate(_));
+    if !is_load && queue.len() >= MAX_PENDING_ACTIONS {
+        return false;
     }
     queue.push(action);
+    true
 }
 
 /// Install `location.assign()` / `history.back()` / `history.forward()`
@@ -765,7 +788,7 @@ pub(super) fn install_computed_style_binding(
         globals.set(
             "__oasis_computed_style",
             Function::new(ctx.clone(), move |nid: i32, prop: String| -> String {
-                let styles_borrow: std::cell::Ref<'_, Vec<Option<ComputedStyle>>> =
+                let styles_borrow: std::cell::Ref<'_, Vec<Option<SharedStyle>>> =
                     styles_ref.borrow();
                 let id = nid as NodeId;
                 if id < styles_borrow.len()
@@ -774,35 +797,6 @@ pub(super) fn install_computed_style_binding(
                     return style.get_property_value(&prop);
                 }
                 String::new()
-            })?,
-        )?;
-    }
-
-    Ok(())
-}
-
-/// Install `__oasis_location` / `__oasis_location_push` (the latter
-/// used by `history.pushState` URL updates).
-pub(super) fn install_location_bindings(ctx: &Ctx<'_>, url: &str) -> JsResult<()> {
-    let globals = ctx.globals();
-
-    // -- __oasis_location_push(url) -- for history.pushState URL updates --
-    {
-        let pushed_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        let pu1 = Rc::clone(&pushed_url);
-        globals.set(
-            "__oasis_location_push",
-            Function::new(ctx.clone(), move |url: String| {
-                *pu1.borrow_mut() = Some(url);
-            })?,
-        )?;
-        // Also override __oasis_location to return the pushed URL if set.
-        let pu2 = Rc::clone(&pushed_url);
-        let orig_url = url.to_string();
-        globals.set(
-            "__oasis_location",
-            Function::new(ctx.clone(), move || -> String {
-                pu2.borrow().clone().unwrap_or_else(|| orig_url.clone())
             })?,
         )?;
     }
@@ -845,6 +839,10 @@ fn find_matching(
         }
         // Push children in reverse order for DFS document order.
         let children = &doc.nodes[nid].children;
+        // (What a `<template>` holds is not in the document.)
+        if doc.element(nid).is_some_and(|e| e.tag == TagName::Template) {
+            continue;
+        }
         for &child in children.iter().rev() {
             stack.push(child);
         }

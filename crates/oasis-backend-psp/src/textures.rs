@@ -7,6 +7,9 @@ use oasis_core::backend::TextureId;
 
 use crate::PspBackend;
 
+/// Largest texture width and height the GE can sample.
+const MAX_TEXTURE_DIM: u32 = 512;
+
 /// A loaded texture stored in RAM or volatile memory.
 pub(crate) struct Texture {
     pub(crate) width: u32,
@@ -99,6 +102,11 @@ impl PspBackend {
         height: u32,
         rgba_data: &[u8],
     ) -> Option<TextureId> {
+        // The GE samples textures of at most 512x512. Checking first also
+        // keeps the size products below from wrapping.
+        if !(1..=MAX_TEXTURE_DIM).contains(&width) || !(1..=MAX_TEXTURE_DIM).contains(&height) {
+            return None;
+        }
         let expected = (width * height * 4) as usize;
         if rgba_data.len() != expected {
             return None;

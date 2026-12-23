@@ -1,23 +1,34 @@
-//! Core filesystem and shell commands: ls, cd, pwd, cat, mkdir, rm, echo, clear,
-//! status, touch, cp, mv, find.
+//! Core filesystem and shell commands: ls, cd, pwd, cat, mkdir, rm, clear,
+//! status, touch, cp, mv, find, basename, dirname.
+
+use std::collections::BTreeSet;
 
 use oasis_types::error::{OasisError, Result};
-use oasis_vfs::EntryKind;
+use oasis_vfs::{EntryKind, Vfs};
 
-use crate::cmd_helpers::{FlagSpec, parse_flags, require_args};
-use crate::interpreter::{CommandOutput, resolve_path};
-
-/// Maximum file size for `cat` display (10 MiB).
-const CAT_MAX_SIZE: usize = 10 * 1024 * 1024;
+use crate::cmd_helpers::{FlagSpec, complain, error_text, parse_flags, read_inputs, require_args};
+use crate::interpreter::{CommandOutput, Environment, resolve_path};
 
 /// Maximum file size for `cp`/`mv` operations (100 MiB).
-const COPY_MAX_SIZE: usize = 100 * 1024 * 1024;
+const COPY_MAX_SIZE: u64 = 100 * 1024 * 1024;
 
 register_commands!(
     register_core_commands,
     [
-        LsCmd, CdCmd, PwdCmd, CatCmd, MkdirCmd, RmCmd, EchoCmd, ClearCmd, StatusCmd, TouchCmd,
-        CpCmd, MvCmd, FindCmd,
+        LsCmd,
+        CdCmd,
+        PwdCmd,
+        CatCmd,
+        MkdirCmd,
+        RmCmd,
+        ClearCmd,
+        StatusCmd,
+        TouchCmd,
+        CpCmd,
+        MvCmd,
+        FindCmd,
+        BasenameCmd,
+        DirnameCmd,
     ]
 );
 
@@ -25,7 +36,7 @@ register_commands!(
 // ls
 // ---------------------------------------------------------------------------
 
-const LS_USAGE: &str = "ls [-al] [path...]";
+const LS_USAGE: &str = "ls [-aAdhlrRS1] [path...]";
 
 /// `text`, or no output at all when it is empty (so an empty listing adds
 /// no blank line to a command list's output).
@@ -37,42 +48,84 @@ fn text_or_none(text: String) -> CommandOutput {
     }
 }
 
-/// One `ls` listing of `path`: names (directories as `name/`, in the
-/// skin's bright-blue ANSI slot, SGR 94, which the shell UI resolves via
-/// its ANSI palette and pipes / `$(...)` / redirects strip), dotfiles only
-/// with `all`, `kind size name` rows with `long`.
-fn ls_lines(
-    vfs: &mut dyn oasis_vfs::Vfs,
-    path: &str,
+/// Path of `name` in directory `dir`.
+fn child(dir: &str, name: &str) -> String {
+    format!("{}/{name}", dir.trim_end_matches('/'))
+}
+
+fn is_dir(vfs: &dyn Vfs, path: &str) -> bool {
+    vfs.stat(path).is_ok_and(|m| m.kind == EntryKind::Directory)
+}
+
+/// How `ls` shows entries: names (directories as `name/`, in the skin's
+/// bright-blue ANSI slot, SGR 94, which the shell UI resolves via its ANSI
+/// palette and pipes / `$(...)` / redirects strip), or `kind size name`
+/// rows.
+struct Listing {
     all: bool,
     long: bool,
-) -> Result<Vec<String>> {
-    let meta = vfs.stat(path)?;
-    if meta.kind != EntryKind::Directory {
-        let name = path.rsplit('/').next().unwrap_or(path).to_string();
-        return Ok(vec![if long {
-            format!("-  {:>8}  {name}", meta.size)
-        } else {
-            name
-        }]);
-    }
-    let mut lines = Vec::new();
-    for e in vfs.readdir(path)? {
-        if !all && e.name.starts_with('.') {
-            continue;
-        }
-        let shown = if e.kind == EntryKind::Directory {
-            crate::pipeline::dir_colored(&format!("{}/", e.name))
-        } else {
-            e.name.clone()
+    human: bool,
+    by_size: bool,
+    reverse: bool,
+    recursive: bool,
+}
+
+impl Listing {
+    fn row(&self, name: &str, kind: EntryKind, size: u64) -> String {
+        let shown = match kind {
+            EntryKind::Directory if name.ends_with('/') => crate::pipeline::dir_colored(name),
+            EntryKind::Directory => crate::pipeline::dir_colored(&format!("{name}/")),
+            EntryKind::File => name.to_string(),
         };
-        lines.push(match (long, e.kind) {
+        let size = if self.human {
+            crate::file_commands::format_size(size)
+        } else {
+            size.to_string()
+        };
+        match (self.long, kind) {
             (false, _) => shown,
             (true, EntryKind::Directory) => format!("d  {:>8}  {shown}", "-"),
-            (true, EntryKind::File) => format!("-  {:>8}  {shown}", e.size),
-        });
+            (true, EntryKind::File) => format!("-  {size:>8}  {shown}"),
+        }
     }
-    Ok(lines)
+
+    /// List directory `dir` (shown as `name`) as a section of `out`; with
+    /// `-R` its subdirectories follow.
+    fn directory(
+        &self,
+        vfs: &dyn Vfs,
+        dir: &str,
+        name: &str,
+        heading: bool,
+        depth: usize,
+        out: &mut Vec<String>,
+    ) -> Result<()> {
+        let mut entries = vfs.readdir(dir)?;
+        entries.retain(|e| self.all || !e.name.starts_with('.'));
+        if self.by_size {
+            entries.sort_by_key(|e| std::cmp::Reverse(e.size));
+        }
+        if self.reverse {
+            entries.reverse();
+        }
+        let mut lines: Vec<String> = Vec::new();
+        if heading {
+            lines.push(format!("{name}:"));
+        }
+        lines.extend(entries.iter().map(|e| self.row(&e.name, e.kind, e.size)));
+        if !lines.is_empty() {
+            out.push(lines.join("\n"));
+        }
+        if self.recursive && depth < MAX_TREE_DEPTH {
+            for e in entries.iter().filter(|e| e.kind == EntryKind::Directory) {
+                let path = child(dir, &e.name);
+                if !vfs.is_symlink(&path) {
+                    self.directory(vfs, &path, &child(name, &e.name), true, depth + 1, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 define_command!(
@@ -82,32 +135,50 @@ define_command!(
     LS_USAGE,
     "filesystem",
     |args, env| {
-        let flags = parse_flags(args, &FlagSpec::switches("al"), LS_USAGE)?;
-        let (all, long) = (flags.has('a'), flags.has('l'));
-        let paths: Vec<String> = if flags.positional.is_empty() {
-            vec![env.cwd.clone()]
-        } else {
-            flags
-                .positional
-                .iter()
-                .map(|p| resolve_path(&env.cwd, p))
-                .collect()
+        let flags = parse_flags(args, &FlagSpec::switches("aAdhlrRS1"), LS_USAGE)?;
+        let listing = Listing {
+            all: flags.has('a') || flags.has('A'),
+            long: flags.has('l'),
+            human: flags.has('h'),
+            by_size: flags.has('S'),
+            reverse: flags.has('r'),
+            recursive: flags.has('R'),
         };
-        if let [path] = &paths[..] {
-            let lines = ls_lines(env.vfs, path, all, long)?;
-            return Ok(text_or_none(lines.join("\n")));
+        let here = ["."];
+        let operands = match &flags.positional[..] {
+            [] => &here[..],
+            operands => operands,
+        };
+        // Files first, as one group; then a section per directory.
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let mut failed = false;
+        for &operand in operands {
+            let path = resolve_path(&env.cwd, operand);
+            match env.vfs.stat(&path) {
+                Ok(meta) if meta.kind == EntryKind::Directory && !flags.has('d') => {
+                    dirs.push((path, operand));
+                },
+                Ok(meta) => files.push(listing.row(operand, meta.kind, meta.size)),
+                Err(e) if operands.len() == 1 => return Err(e),
+                Err(e) => {
+                    complain(env, "ls", &error_text(&e));
+                    failed = true;
+                },
+            }
         }
         let mut sections = Vec::new();
-        for path in &paths {
-            let lines = ls_lines(env.vfs, path, all, long)?;
-            let mut section = format!("{path}:");
-            for line in lines {
-                section.push('\n');
-                section.push_str(&line);
-            }
-            sections.push(section);
+        if !files.is_empty() {
+            sections.push(files.join("\n"));
         }
-        Ok(CommandOutput::Text(sections.join("\n\n")))
+        let heading = operands.len() > 1 || listing.recursive;
+        for (path, name) in dirs {
+            listing.directory(env.vfs, &path, name, heading, 0, &mut sections)?;
+        }
+        Ok(CommandOutput::status(
+            i32::from(failed),
+            text_or_none(sections.join("\n\n")),
+        ))
     }
 );
 
@@ -159,30 +230,42 @@ define_command!(
 // cat
 // ---------------------------------------------------------------------------
 
+const CAT_USAGE: &str = "cat [-n] [file...]";
+
 define_command!(
     CatCmd,
     "cat",
     "Display file contents",
-    "cat [file]",
+    CAT_USAGE,
     "filesystem",
     |args, env| {
+        let flags = parse_flags(args, &FlagSpec::switches("n"), CAT_USAGE)?;
         // `echo x | cat`, `cat < f`, `cat <<< word`: pass stdin through.
-        if args.is_empty()
-            && let Some(stdin) = env.stdin.as_ref()
-        {
-            return Ok(CommandOutput::Text(stdin.clone()));
+        if flags.positional.is_empty() && env.stdin.is_none() {
+            return Err(OasisError::Command(format!("usage: {CAT_USAGE}").into()));
         }
-        require_args(args, 1, "cat [file]")?;
-        let path = resolve_path(&env.cwd, args[0]);
-        let meta = env.vfs.stat(&path)?;
-        if meta.size as usize > CAT_MAX_SIZE {
-            return Err(OasisError::Command(
-                format!("file too large ({} bytes, max {})", meta.size, CAT_MAX_SIZE).into(),
-            ));
+        let mut inputs = read_inputs("cat", &flags.positional, env)?;
+        let mut text = String::new();
+        for (_, part) in std::mem::take(&mut inputs.texts) {
+            // Each file starts on its own line.
+            if text.is_empty() {
+                text = part;
+                continue;
+            }
+            if !text.ends_with('\n') && !part.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&part);
         }
-        let data = env.vfs.read(&path)?;
-        let text = String::from_utf8_lossy(&data).into_owned();
-        Ok(CommandOutput::Text(text))
+        if flags.has('n') {
+            let lines: Vec<String> = text
+                .lines()
+                .enumerate()
+                .map(|(i, line)| format!("{:>6}  {line}", i + 1))
+                .collect();
+            text = lines.join("\n");
+        }
+        Ok(inputs.finish(0, CommandOutput::Text(text)))
     }
 );
 
@@ -249,36 +332,52 @@ define_command!(
         if !force {
             require_args(&flags.positional, 1, RM_USAGE)?;
         }
-        for arg in &flags.positional {
-            let path = resolve_path(&env.cwd, arg);
+        let cwd = env.cwd.clone();
+        transfer_each("rm", &flags.positional, env, |vfs, operand| {
+            // `rm -rf "$UNSET"` must not mean the working directory.
+            if operand.is_empty() && force {
+                return Ok(None);
+            }
+            let path = &operand_path("rm", &cwd, operand)?;
+            if is_dot_operand(operand) {
+                return Err(OasisError::Command(
+                    format!("rm: refusing to remove '.' or '..': {operand}").into(),
+                ));
+            }
             if path == "/" {
                 return Err(OasisError::Command("rm: refusing to remove '/'".into()));
             }
-            let meta = match env.vfs.stat(&path) {
+            let meta = match vfs.stat(path) {
                 Ok(meta) => meta,
-                Err(_) if force => continue,
+                Err(_) if force => return Ok(None),
                 Err(e) => return Err(e),
             };
-            if recursive && meta.kind == EntryKind::Directory && !env.vfs.is_symlink(&path) {
-                remove_tree(env.vfs, &path, 0)?;
+            if meta.kind != EntryKind::Directory || vfs.is_symlink(path) {
+                vfs.remove(path)?;
+            } else if recursive {
+                remove_tree(vfs, path, 0)?;
+            } else if vfs.readdir(path)?.is_empty() {
+                vfs.remove(path)?;
             } else {
-                env.vfs.remove(&path)?;
+                return Err(OasisError::Command(
+                    format!("rm: {path}: directory not empty (use -r)").into(),
+                ));
             }
-        }
-        Ok(CommandOutput::None)
+            Ok(None)
+        })
     }
 );
 
 const RM_USAGE: &str = "rm [-rf] <path>...";
 
-/// Directory depth `rm -r` descends before giving up.
-const MAX_REMOVE_DEPTH: usize = 64;
+/// Directory depth the recursive commands descend before giving up.
+const MAX_TREE_DEPTH: usize = 64;
 
 /// Remove `dir` and everything under it, deepest first.
 fn remove_tree(vfs: &mut dyn oasis_vfs::Vfs, dir: &str, depth: usize) -> Result<()> {
-    if depth >= MAX_REMOVE_DEPTH {
+    if depth >= MAX_TREE_DEPTH {
         return Err(OasisError::Command(
-            format!("rm: {dir}: nested deeper than {MAX_REMOVE_DEPTH}").into(),
+            format!("rm: {dir}: nested deeper than {MAX_TREE_DEPTH}").into(),
         ));
     }
     for entry in vfs.readdir(dir)? {
@@ -294,19 +393,6 @@ fn remove_tree(vfs: &mut dyn oasis_vfs::Vfs, dir: &str, depth: usize) -> Result<
     vfs.remove(dir)?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// echo
-// ---------------------------------------------------------------------------
-
-define_command!(
-    EchoCmd,
-    "echo",
-    "Print text",
-    "echo [text...]",
-    "general",
-    |args, _env| { Ok(CommandOutput::Text(args.join(" "))) }
-);
 
 // ---------------------------------------------------------------------------
 // clear
@@ -356,7 +442,7 @@ define_command!(
     |args, env| {
         require_args(args, 1, "touch <file>...")?;
         for arg in args {
-            let path = resolve_path(&env.cwd, arg);
+            let path = operand_path("touch", &env.cwd, arg)?;
             if !env.vfs.exists(&path) {
                 env.vfs.write(&path, &[])?;
             }
@@ -366,106 +452,225 @@ define_command!(
 );
 
 // ---------------------------------------------------------------------------
-// cp
+// cp / mv
 // ---------------------------------------------------------------------------
 
-/// Resolve the destination of `cp`/`mv`: an existing directory receives the
-/// source under its own base name (`mv a.txt dir` -> `dir/a.txt`).
-fn transfer_target(env: &crate::interpreter::Environment<'_>, src: &str, dst: String) -> String {
-    let dst_is_dir = env
-        .vfs
-        .stat(&dst)
-        .is_ok_and(|m| m.kind == EntryKind::Directory);
-    if !dst_is_dir || dst == src {
-        return dst;
+const CP_USAGE: &str = "cp [-rnv] <src>... <dst>";
+const MV_USAGE: &str = "mv [-nv] <src>... <dst>";
+
+/// The path operand `arg` of `command` names. An empty one names nothing
+/// (it is not the working directory).
+fn operand_path(command: &str, cwd: &str, arg: &str) -> Result<String> {
+    if arg.is_empty() {
+        return Err(OasisError::Command(
+            format!("{command}: '': no such path").into(),
+        ));
     }
-    let base = src.rsplit('/').next().unwrap_or(src);
-    if dst == "/" {
-        format!("/{base}")
-    } else {
-        format!("{dst}/{base}")
-    }
+    Ok(resolve_path(cwd, arg))
 }
 
-fn same_file_error(src: &str, dst: &str) -> OasisError {
-    OasisError::Command(format!("'{src}' and '{dst}' are the same file").into())
+/// Whether the last component of `operand` is `.` or `..`.
+fn is_dot_operand(operand: &str) -> bool {
+    let last = operand.trim_end_matches('/').rsplit('/').next();
+    matches!(last, Some("." | ".."))
+}
+
+/// Split `cp` / `mv` operands into sources and the destination's path.
+/// Several sources need an existing directory to go into.
+fn transfer_operands<'o, 'a>(
+    command: &str,
+    usage: &str,
+    operands: &'o [&'a str],
+    env: &Environment<'_>,
+) -> Result<(&'o [&'a str], String)> {
+    let [sources @ .., last] = operands else {
+        return Err(OasisError::Command(format!("usage: {usage}").into()));
+    };
+    if sources.is_empty() {
+        return Err(OasisError::Command(
+            format!("{command}: missing destination after '{last}'\nusage: {usage}").into(),
+        ));
+    }
+    let dst = operand_path(command, &env.cwd, last)?;
+    if !is_dir(env.vfs, &dst) && (sources.len() > 1 || last.ends_with('/')) {
+        return Err(OasisError::Command(
+            format!("{command}: {last}: not a directory").into(),
+        ));
+    }
+    Ok((sources, dst))
+}
+
+/// Where `src` goes: an existing directory receives it under its own base
+/// name (`mv a.txt dir` -> `dir/a.txt`).
+fn transfer_target(vfs: &dyn Vfs, src: &str, dst: &str) -> String {
+    if dst == src || !is_dir(vfs, dst) {
+        return dst.to_string();
+    }
+    child(dst, src.rsplit('/').next().unwrap_or(src))
+}
+
+/// Record that `src` goes to `dst`. Of several sources with the same name
+/// only the first may: the next would overwrite it (`mv a/x b/x dir`).
+fn note_target(command: &str, src: &str, dst: &str, written: &mut BTreeSet<String>) -> Result<()> {
+    if written.insert(dst.to_string()) {
+        return Ok(());
+    }
+    Err(OasisError::Command(
+        format!("{command}: will not overwrite just-created '{dst}' with '{src}'").into(),
+    ))
+}
+
+/// Reject copying or moving `src` onto itself or into its own subtree.
+fn check_transfer(command: &str, src: &str, dst: &str) -> Result<()> {
+    if dst == src {
+        return Err(OasisError::Command(
+            format!("{command}: '{src}' and '{dst}' are the same file").into(),
+        ));
+    }
+    if src == "/" || dst.starts_with(&format!("{src}/")) {
+        return Err(OasisError::Command(
+            format!("{command}: cannot put '{src}' into itself ('{dst}')").into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Do `one` for every source, reporting failures of single files and going
+/// on when there are several.
+fn transfer_each(
+    command: &str,
+    sources: &[&str],
+    env: &mut Environment<'_>,
+    mut one: impl FnMut(&mut dyn Vfs, &str) -> Result<Option<String>>,
+) -> Result<CommandOutput> {
+    let mut lines = Vec::new();
+    let mut failed = false;
+    for src in sources {
+        match one(env.vfs, src) {
+            Ok(line) => lines.extend(line),
+            Err(e) if sources.len() == 1 => return Err(e),
+            Err(e) => {
+                complain(env, command, &error_text(&e));
+                failed = true;
+            },
+        }
+    }
+    Ok(CommandOutput::status(
+        i32::from(failed),
+        text_or_none(lines.join("\n")),
+    ))
+}
+
+fn copy_file(vfs: &mut dyn Vfs, src: &str, dst: &str) -> Result<()> {
+    let size = vfs.stat(src)?.size;
+    if size > COPY_MAX_SIZE {
+        return Err(OasisError::Command(
+            format!("{src}: file too large ({size} bytes, max {COPY_MAX_SIZE})").into(),
+        ));
+    }
+    let data = vfs.read(src)?;
+    vfs.write(dst, &data)
+}
+
+/// Copy directory `src` to `dst`, merging into an existing directory.
+fn copy_tree(vfs: &mut dyn Vfs, src: &str, dst: &str, depth: usize) -> Result<()> {
+    if depth >= MAX_TREE_DEPTH {
+        return Err(OasisError::Command(
+            format!("cp: {src}: nested deeper than {MAX_TREE_DEPTH}").into(),
+        ));
+    }
+    let entries = vfs.readdir(src)?;
+    vfs.mkdir(dst)?;
+    for entry in entries {
+        let (from, to) = (child(src, &entry.name), child(dst, &entry.name));
+        if entry.kind == EntryKind::Directory {
+            copy_tree(vfs, &from, &to, depth + 1)?;
+        } else {
+            copy_file(vfs, &from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 define_command!(
     CpCmd,
     "cp",
-    "Copy a file",
-    "cp <src> <dst>",
+    "Copy files (-r: directories)",
+    CP_USAGE,
     "filesystem",
     |args, env| {
-        require_args(args, 2, "cp <src> <dst>")?;
-        let src = resolve_path(&env.cwd, args[0]);
-        let meta = env.vfs.stat(&src)?;
-        if meta.kind == EntryKind::Directory {
-            return Err(OasisError::Command(
-                format!("{src} is a directory (not copied)").into(),
-            ));
-        }
-        let dst = transfer_target(env, &src, resolve_path(&env.cwd, args[1]));
-        if dst == src {
-            return Err(same_file_error(&src, &dst));
-        }
-        if meta.size as usize > COPY_MAX_SIZE {
-            return Err(OasisError::Command(
-                format!(
-                    "file too large ({} bytes, max {})",
-                    meta.size, COPY_MAX_SIZE
-                )
-                .into(),
-            ));
-        }
-        let data = env.vfs.read(&src)?;
-        env.vfs.write(&dst, &data)?;
-        Ok(CommandOutput::None)
+        let flags = parse_flags(args, &FlagSpec::switches("rRafnpv"), CP_USAGE)?;
+        let recursive = flags.has('r') || flags.has('R') || flags.has('a');
+        let (sources, dst) = transfer_operands("cp", CP_USAGE, &flags.positional, env)?;
+        let cwd = env.cwd.clone();
+        let mut written = BTreeSet::new();
+        transfer_each("cp", sources, env, |vfs, operand| {
+            let src = &operand_path("cp", &cwd, operand)?;
+            let from_dir = vfs.stat(src)?.kind == EntryKind::Directory;
+            if from_dir && !recursive {
+                return Err(OasisError::Command(
+                    format!("cp: {src} is a directory (use -r)").into(),
+                ));
+            }
+            // `cp -r . dir` copies what is in `.`, not a directory of the
+            // name `.` happens to have.
+            let dst = if is_dot_operand(operand) {
+                dst.clone()
+            } else {
+                transfer_target(vfs, src, &dst)
+            };
+            check_transfer("cp", src, &dst)?;
+            if !from_dir {
+                note_target("cp", src, &dst, &mut written)?;
+            }
+            if flags.has('n') && vfs.exists(&dst) {
+                return Ok(None);
+            }
+            if from_dir {
+                copy_tree(vfs, src, &dst, 0)?;
+            } else {
+                copy_file(vfs, src, &dst)?;
+            }
+            Ok(flags.has('v').then(|| format!("{src} -> {dst}")))
+        })
     }
 );
-
-// ---------------------------------------------------------------------------
-// mv
-// ---------------------------------------------------------------------------
 
 define_command!(
     MvCmd,
     "mv",
-    "Move/rename a file or directory",
-    "mv <src> <dst>",
+    "Move/rename files or directories",
+    MV_USAGE,
     "filesystem",
     |args, env| {
-        require_args(args, 2, "mv <src> <dst>")?;
-        let src = resolve_path(&env.cwd, args[0]);
-        // Fails (without side effects) when the source does not exist.
-        env.vfs.stat(&src)?;
-        if src == "/" {
-            return Err(OasisError::Command("cannot move the root directory".into()));
-        }
-        let dst = transfer_target(env, &src, resolve_path(&env.cwd, args[1]));
-        // Moving a path onto itself used to copy it and then delete the
-        // source -- i.e. the only copy.
-        if dst == src {
-            return Err(same_file_error(&src, &dst));
-        }
-        if dst.starts_with(&format!("{src}/")) {
-            return Err(OasisError::Command(
-                format!("cannot move '{src}' into itself ('{dst}')").into(),
-            ));
-        }
-        if env
-            .vfs
-            .stat(&dst)
-            .is_ok_and(|m| m.kind == EntryKind::Directory)
-        {
-            return Err(OasisError::Command(
-                format!("destination exists and is a directory: {dst}").into(),
-            ));
-        }
-        // A rename moves files and whole directories without copying.
-        env.vfs.rename(&src, &dst)?;
-        Ok(CommandOutput::None)
+        let flags = parse_flags(args, &FlagSpec::switches("fnv"), MV_USAGE)?;
+        let (sources, dst) = transfer_operands("mv", MV_USAGE, &flags.positional, env)?;
+        let cwd = env.cwd.clone();
+        let mut written = BTreeSet::new();
+        transfer_each("mv", sources, env, |vfs, operand| {
+            let src = &operand_path("mv", &cwd, operand)?;
+            if is_dot_operand(operand) {
+                return Err(OasisError::Command(
+                    format!("mv: cannot move '{operand}'").into(),
+                ));
+            }
+            // Fails (without side effects) when the source does not exist.
+            vfs.stat(src)?;
+            let dst = transfer_target(vfs, src, &dst);
+            check_transfer("mv", src, &dst)?;
+            note_target("mv", src, &dst, &mut written)?;
+            if flags.has('n') && vfs.exists(&dst) {
+                return Ok(None);
+            }
+            if is_dir(vfs, &dst) {
+                return Err(OasisError::Command(
+                    format!("mv: destination exists and is a directory: {dst}").into(),
+                ));
+            }
+            // A rename moves files and whole directories without copying.
+            vfs.rename(src, &dst)?;
+            Ok(flags.has('v').then(|| format!("{src} -> {dst}")))
+        })
     }
 );
 
@@ -473,60 +678,264 @@ define_command!(
 // find
 // ---------------------------------------------------------------------------
 
+const FIND_USAGE: &str = "find [path...] [-name <glob>] [-iname <glob>] [-type f|d] [-empty] \
+                          [-maxdepth N] [-mindepth N] [!] | find [path] <text>";
+
+/// One condition of a `find` command line.
+enum Test {
+    Name { glob: String, ignore_case: bool },
+    Path(String),
+    Kind(EntryKind),
+    Empty,
+}
+
+struct Find {
+    /// Conditions (all must hold) and whether each is negated.
+    tests: Vec<(Test, bool)>,
+    min_depth: usize,
+    max_depth: usize,
+    results: Vec<String>,
+}
+
+impl Find {
+    fn matches(&self, vfs: &dyn Vfs, path: &str, shown: &str, kind: EntryKind, size: u64) -> bool {
+        let name = match shown.trim_end_matches('/').rsplit('/').next() {
+            Some(name) if !name.is_empty() => name,
+            _ => shown,
+        };
+        self.tests.iter().all(|(test, negate)| {
+            let holds = match test {
+                Test::Name { glob, ignore_case } if *ignore_case => {
+                    crate::expander::glob_match(&glob.to_lowercase(), &name.to_lowercase())
+                },
+                Test::Name { glob, .. } => crate::expander::glob_match(glob, name),
+                Test::Path(glob) => crate::expander::glob_match(glob, shown),
+                Test::Kind(k) => *k == kind,
+                Test::Empty if kind == EntryKind::File => size == 0,
+                Test::Empty => vfs.readdir(path).is_ok_and(|e| e.is_empty()),
+            };
+            holds != *negate
+        })
+    }
+
+    /// Visit `path` (shown as `shown`) and what is below it.
+    fn visit(
+        &mut self,
+        vfs: &dyn Vfs,
+        path: &str,
+        shown: &str,
+        kind: EntryKind,
+        size: u64,
+        depth: usize,
+    ) -> Result<()> {
+        if depth >= self.min_depth && self.matches(vfs, path, shown, kind, size) {
+            self.results.push(shown.to_string());
+        }
+        if kind != EntryKind::Directory
+            || depth >= self.max_depth
+            || depth > 0 && vfs.is_symlink(path)
+        {
+            return Ok(());
+        }
+        for entry in vfs.readdir(path)? {
+            self.visit(
+                vfs,
+                &child(path, &entry.name),
+                &child(shown, &entry.name),
+                entry.kind,
+                entry.size,
+                depth + 1,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 define_command!(
     FindCmd,
     "find",
-    "Find files by name pattern",
-    "find [path] <pattern>",
+    "Find files by name, type or depth",
+    FIND_USAGE,
     "filesystem",
     |args, env| {
-        let (root, pattern) = match args.len() {
-            0 => {
-                return Err(OasisError::Command("usage: find [path] <pattern>".into()));
-            },
-            1 => (env.cwd.clone(), args[0]),
-            _ => (resolve_path(&env.cwd, args[0]), args[1]),
+        let error = |msg: String| OasisError::Command(format!("find: {msg}").into());
+        let split = args
+            .iter()
+            .position(|a| *a == "!" || a.starts_with('-') && a.len() > 1)
+            .unwrap_or(args.len());
+        let (paths, mut rest) = args.split_at(split);
+        let mut find = Find {
+            tests: Vec::new(),
+            min_depth: 0,
+            max_depth: MAX_TREE_DEPTH,
+            results: Vec::new(),
         };
-        // A pattern without glob characters keeps the historical
-        // substring search (`find / log` finds `syslog.txt`).
-        let pattern = if pattern.contains(['*', '?', '[']) {
-            pattern.to_string()
-        } else {
-            format!("*{pattern}*")
-        };
-        let mut results = Vec::new();
-        find_recursive(env.vfs, &root, &pattern, &mut results, 0)?;
-        Ok(text_or_none(results.join("\n")))
+        let mut roots: Vec<String> = paths.iter().map(|p| (*p).to_string()).collect();
+        // The short form `find [path] TEXT`: names containing TEXT, or
+        // matching it when it is a pattern. A lone directory is listed.
+        if rest.is_empty()
+            && let [.., text] = paths
+            && (paths.len() == 2
+                || paths.len() == 1 && !env.vfs.exists(&resolve_path(&env.cwd, text)))
+        {
+            roots.pop();
+            if roots.is_empty() {
+                roots.push(env.cwd.clone());
+            }
+            let glob = if text.contains(['*', '?', '[']) {
+                (*text).to_string()
+            } else {
+                format!("*{text}*")
+            };
+            find.min_depth = 1;
+            find.tests.push((
+                Test::Name {
+                    glob,
+                    ignore_case: false,
+                },
+                false,
+            ));
+        }
+        if roots.is_empty() {
+            roots.push(".".to_string());
+        }
+        let mut negate = false;
+        while let [option, tail @ ..] = rest {
+            rest = tail;
+            match *option {
+                "!" | "-not" => {
+                    negate = !negate;
+                    continue;
+                },
+                "-print" | "-a" | "-and" => continue,
+                "-empty" => {
+                    find.tests.push((Test::Empty, std::mem::take(&mut negate)));
+                    continue;
+                },
+                "-name" | "-iname" | "-path" | "-type" | "-maxdepth" | "-mindepth" => {},
+                "-exec" | "-delete" => {
+                    return Err(error(format!(
+                        "{option} is not supported; pipe the result: find ... | xargs <command>"
+                    )));
+                },
+                other => {
+                    return Err(error(format!(
+                        "unknown condition '{other}'\nusage: {FIND_USAGE}"
+                    )));
+                },
+            }
+            let [value, tail @ ..] = rest else {
+                return Err(error(format!("{option} needs a value")));
+            };
+            rest = tail;
+            let test = match (*option, *value) {
+                ("-name" | "-iname", glob) => Test::Name {
+                    glob: glob.to_string(),
+                    ignore_case: *option == "-iname",
+                },
+                ("-path", glob) => Test::Path(glob.to_string()),
+                ("-type", "f") => Test::Kind(EntryKind::File),
+                ("-type", "d") => Test::Kind(EntryKind::Directory),
+                ("-type", other) => {
+                    return Err(error(format!(
+                        "-type {other}: use f (file) or d (directory)"
+                    )));
+                },
+                (_, depth) => {
+                    let depth: usize = depth
+                        .parse()
+                        .map_err(|_| error(format!("{option} {depth}: not a number")))?;
+                    if *option == "-maxdepth" {
+                        find.max_depth = depth.min(MAX_TREE_DEPTH);
+                    } else {
+                        find.min_depth = depth;
+                    }
+                    continue;
+                },
+            };
+            find.tests.push((test, std::mem::take(&mut negate)));
+        }
+        let mut failed = false;
+        for root in &roots {
+            let path = resolve_path(&env.cwd, root);
+            let vfs = &*env.vfs;
+            let result = vfs
+                .stat(&path)
+                .and_then(|meta| find.visit(vfs, &path, root, meta.kind, meta.size, 0));
+            match result {
+                Ok(()) => {},
+                Err(e) if roots.len() == 1 => return Err(e),
+                Err(e) => {
+                    complain(env, "find", &error_text(&e));
+                    failed = true;
+                },
+            }
+        }
+        Ok(CommandOutput::status(
+            i32::from(failed),
+            text_or_none(find.results.join("\n")),
+        ))
     }
 );
 
-/// Recursively search for entries whose name matches glob `pattern`.
-fn find_recursive(
-    vfs: &mut dyn oasis_vfs::Vfs,
-    dir: &str,
-    pattern: &str,
-    results: &mut Vec<String>,
-    depth: usize,
-) -> Result<()> {
-    if depth >= MAX_REMOVE_DEPTH {
-        return Ok(());
-    }
-    let entries = vfs.readdir(dir)?;
-    for entry in &entries {
-        let full = if dir == "/" {
-            format!("/{}", entry.name)
-        } else {
-            format!("{}/{}", dir, entry.name)
+// ---------------------------------------------------------------------------
+// basename / dirname
+// ---------------------------------------------------------------------------
+
+define_command!(
+    BasenameCmd,
+    "basename",
+    "Print the last component of a path",
+    "basename <path> [suffix]",
+    "filesystem",
+    |args, _env| {
+        let (path, suffix) = match args {
+            [path] => (*path, ""),
+            [path, suffix] => (*path, *suffix),
+            _ => {
+                return Err(OasisError::Command(
+                    "usage: basename <path> [suffix]".into(),
+                ));
+            },
         };
-        if crate::expander::glob_match(pattern, &entry.name) {
-            results.push(full.clone());
-        }
-        if entry.kind == EntryKind::Directory {
-            find_recursive(vfs, &full, pattern, results, depth + 1)?;
-        }
+        let trimmed = path.trim_end_matches('/');
+        let name = match trimmed.rsplit('/').next() {
+            Some("") | None if !path.is_empty() => "/",
+            name => name.unwrap_or(""),
+        };
+        let name = match name.strip_suffix(suffix) {
+            Some(stem) if !stem.is_empty() => stem,
+            _ => name,
+        };
+        Ok(CommandOutput::Text(name.to_string()))
     }
-    Ok(())
-}
+);
+
+define_command!(
+    DirnameCmd,
+    "dirname",
+    "Print a path without its last component",
+    "dirname <path>...",
+    "filesystem",
+    |args, _env| {
+        require_args(args, 1, "dirname <path>...")?;
+        let lines: Vec<&str> = args
+            .iter()
+            .map(|path| {
+                let trimmed = path.trim_end_matches('/');
+                match trimmed.rfind('/') {
+                    Some(i) if !trimmed[..i].trim_end_matches('/').is_empty() => {
+                        trimmed[..i].trim_end_matches('/')
+                    },
+                    Some(_) => "/",
+                    None if trimmed.is_empty() && !path.is_empty() => "/",
+                    None => ".",
+                }
+            })
+            .collect();
+        Ok(CommandOutput::Text(lines.join("\n")))
+    }
+);
 
 #[cfg(test)]
 mod tests {
@@ -652,16 +1061,6 @@ mod tests {
     }
 
     #[test]
-    fn echo_output() {
-        let (reg, mut vfs) = setup();
-        let mut cwd = "/".to_string();
-        assert_eq!(
-            assert_text!(exec(&reg, &mut vfs, &mut cwd, "echo hello world").unwrap()),
-            "hello world"
-        );
-    }
-
-    #[test]
     fn clear_returns_clear() {
         let (reg, mut vfs) = setup();
         let mut cwd = "/".to_string();
@@ -754,9 +1153,12 @@ mod tests {
     }
 
     #[test]
-    fn find_no_args() {
+    fn find_lists_everything_without_arguments() {
         let (reg, mut vfs) = setup();
-        let mut cwd = "/".to_string();
-        assert!(exec(&reg, &mut vfs, &mut cwd, "find").is_err());
+        let mut cwd = "/home".to_string();
+        assert_eq!(
+            assert_text!(exec(&reg, &mut vfs, &mut cwd, "find").unwrap()),
+            ".\n./user\n./user/readme.txt"
+        );
     }
 }

@@ -22,8 +22,8 @@ use super::box_model::{BoxType, IntrinsicWidths, LayoutBox, MAX_LAYOUT_PX, Repla
 use super::inline::{for_each_word, inline_margins, replaced_used_size};
 use super::text::{measure_space, web_font_of};
 use crate::css::values::{
-    BorderStyle, BoxSizing, Clear, ComputedStyle, Dimension, FlexDirection, FlexWrap, Float,
-    OverflowWrap, WhiteSpace, WordBreak,
+    BorderCollapse, BorderStyle, BoxSizing, Clear, ComputedStyle, Dimension, Display,
+    FlexDirection, FlexWrap, Float, OverflowWrap, WhiteSpace, WordBreak,
 };
 
 thread_local! {
@@ -52,6 +52,34 @@ impl PassGuard {
 impl Drop for PassGuard {
     fn drop(&mut self) {
         DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+/// How deep layouts that may lay their content out more than once nest.
+const MAX_RETRY_DEPTH: u32 = 3;
+
+thread_local! {
+    static RETRY_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Permission to lay a box out again when the size it got moves it: a
+/// block beside floats, the items of a multi-line column. Each level of
+/// that multiplies the work for what is inside, so only a few nest.
+pub(crate) struct RetryGuard;
+
+impl RetryGuard {
+    pub(crate) fn enter() -> Option<Self> {
+        let depth = RETRY_DEPTH.get();
+        (depth < MAX_RETRY_DEPTH).then(|| {
+            RETRY_DEPTH.set(depth + 1);
+            Self
+        })
+    }
+}
+
+impl Drop for RetryGuard {
+    fn drop(&mut self) {
+        RETRY_DEPTH.set(RETRY_DEPTH.get() - 1);
     }
 }
 
@@ -95,7 +123,8 @@ pub(crate) fn content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> 
 /// width (or its content's intrinsic widths) within `min-width` /
 /// `max-width`, plus its own padding, border and (non-auto) margins.
 pub(crate) fn contribution(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> IntrinsicWidths {
-    if matches!(b.box_type, BoxType::Anonymous) {
+    // (One with a node is an inline element as a flex item, with its style.)
+    if matches!(b.box_type, BoxType::Anonymous) && b.node.is_none() {
         // Its style is a copy of its parent's, for the inherited half.
         return content_widths(b, measurer);
     }
@@ -146,7 +175,8 @@ pub(crate) fn fit_content(b: &mut LayoutBox, available: f32, measurer: &dyn Text
 fn compute_content_widths(b: &mut LayoutBox, measurer: &dyn TextMeasurer) -> IntrinsicWidths {
     match &b.box_type {
         BoxType::Replaced(r) => {
-            let w = replaced_used_size(r, &b.style, None, (None, None), (0.0, 0.0)).0;
+            let edges = (horizontal_edges(&b.style, false), 0.0);
+            let w = replaced_used_size(r, &b.style, None, (None, None), edges).0;
             return IntrinsicWidths { min: w, max: w };
         },
         BoxType::Grid => return super::grid::intrinsic_widths(b, measurer),
@@ -276,8 +306,14 @@ struct LineWidths {
     /// Width of a collapsible space ending the current line (trimmed if
     /// the line ends there).
     trailing_space: f32,
-    /// Widest single fragment: lines can break between any two.
+    /// Widest run that a line cannot break in.
     unbreakable: f32,
+    /// Width of the run the content so far ends in, and its text.
+    run: f32,
+    run_text: String,
+    /// Edges of the elements that started since: they stay with what
+    /// comes next.
+    edges: f32,
 }
 
 impl LineWidths {
@@ -285,11 +321,46 @@ impl LineWidths {
     /// or trimmed.
     fn push(&mut self, w: f32, unbreakable: f32, trailing_space: f32) {
         self.line += w;
-        self.unbreakable = self.unbreakable.max(unbreakable);
+        self.run = std::mem::take(&mut self.edges) + unbreakable;
+        self.run_text.clear();
+        self.unbreakable = self.unbreakable.max(self.run);
         self.trailing_space = trailing_space;
     }
 
+    /// [`push`](Self::push) a word; one that starts a text node may go on
+    /// from the one before (`<b>so</b>,`).
+    fn push_text(&mut self, text: &str, starts: bool, sizes: (f32, f32, f32)) {
+        let before = if starts && super::inline::text_is_glued(&self.run_text, text) {
+            self.run
+        } else {
+            0.0
+        };
+        self.push(sizes.0, before + sizes.1, sizes.2);
+        self.run_text.push_str(text);
+    }
+
+    /// Add the left edge of an inline element.
+    fn open(&mut self, w: f32) {
+        self.line += w;
+        self.edges += w;
+        self.unbreakable = self.unbreakable.max(self.edges);
+        if w > 0.0 {
+            self.trailing_space = 0.0;
+        }
+    }
+
+    /// Add the right edge of an inline element.
+    fn close(&mut self, w: f32) {
+        self.line += w;
+        self.run += w;
+        self.unbreakable = self.unbreakable.max(self.run + self.edges);
+        if w > 0.0 {
+            self.trailing_space = 0.0;
+        }
+    }
+
     fn end_line(&mut self) {
+        self.run_text.clear();
         self.widest = self.widest.max(self.line - self.trailing_space);
         self.line = 0.0;
         self.trailing_space = 0.0;
@@ -323,7 +394,9 @@ fn add_text(
         web_font_of(style),
         measurer,
     );
+    let mut starts = true;
     for_each_word(text, style, measurer, |text, width, _| {
+        let starts = std::mem::replace(&mut starts, false);
         if text == "\n" {
             lines.end_line();
             return;
@@ -352,7 +425,7 @@ fn add_text(
             width
         };
         let trimmed = if blank { edge(true) } else { trail };
-        lines.push(w, word, trimmed);
+        lines.push_text(&text, starts && !mode.any_char, (w, word, trimmed));
     });
 }
 
@@ -391,33 +464,20 @@ fn add_inline_children(
                 if let Some(text) = &c.text {
                     add_text(lines, text, &c.style, mode, measurer);
                 } else {
-                    // Inline layout adds an inline box's positive
-                    // horizontal margins around its content (not its
-                    // padding); negative ones are not subtracted.
-                    let ml = if c.style.margin_left_auto {
-                        0.0
-                    } else {
-                        c.style.margin_left.max(0.0)
-                    };
-                    let mr = if c.style.margin_right_auto {
-                        0.0
-                    } else {
-                        c.style.margin_right.max(0.0)
-                    };
-                    lines.push(ml, 0.0, 0.0);
+                    let (left, right) = inline_sides(&c.style);
+                    lines.open(left);
                     add_inline_children(lines, &mut c.children, mode, measurer);
-                    let trailing = if mr > 0.0 { 0.0 } else { lines.trailing_space };
-                    lines.push(mr, 0.0, trailing);
+                    lines.close(right);
                 }
             },
             BoxType::Replaced(ReplacedContent::LineBreak) => lines.end_line(),
             BoxType::Replaced(_) => {
-                // Inline layout does not add a replaced box's padding
-                // and border.
-                let m = inline_margins(&c.style).horizontal();
                 let w = contribution(c, measurer);
-                let edges = horizontal_edges(&c.style, true);
-                lines.push(w.max - edges + m, w.min - edges + m, 0.0);
+                lines.push(w.max, w.min, 0.0);
+            },
+            _ if c.is_inline_container() => {
+                let w = contribution(c, measurer);
+                lines.push(w.max, w.min, 0.0);
             },
             BoxType::InlineBlock => {
                 let w = contribution(c, measurer);
@@ -434,15 +494,50 @@ fn add_inline_children(
     }
 }
 
+/// Left and right margin, border and padding of an inline element;
+/// percentages count as `0`.
+fn inline_sides(s: &ComputedStyle) -> (f32, f32) {
+    let margins = inline_margins(s);
+    let side = |style, border, pct: Option<f32>, padding| {
+        let border = if style == BorderStyle::None {
+            0.0
+        } else {
+            border
+        };
+        border + if pct.is_some() { 0.0 } else { padding }
+    };
+    (
+        margins.left
+            + side(
+                s.border_left_style,
+                s.border_left_width,
+                s.padding_left_pct,
+                s.padding_left,
+            ),
+        margins.right
+            + side(
+                s.border_right_style,
+                s.border_right_width,
+                s.padding_right_pct,
+                s.padding_right,
+            ),
+    )
+}
+
 /// Padding + border (+ non-auto margins when `margins`) on the inline
 /// axis, from the style; percentages count as `0`.
 pub(crate) fn horizontal_edges(s: &ComputedStyle, margins: bool) -> f32 {
+    let in_cells = s.display == Display::Table && s.border_collapse == BorderCollapse::Collapse;
     let pct = |pct: Option<f32>, v: f32| if pct.is_some() { 0.0 } else { v };
     let border = |style: BorderStyle, w: f32| if style == BorderStyle::None { 0.0 } else { w };
     let mut e = pct(s.padding_left_pct, s.padding_left)
         + pct(s.padding_right_pct, s.padding_right)
         + border(s.border_left_style, s.border_left_width)
         + border(s.border_right_style, s.border_right_width);
+    if in_cells {
+        // (Its cells have the borders, and it has no padding.)
+        e = 0.0;
+    }
     if margins {
         if !s.margin_left_auto {
             e += pct(s.margin_left_pct, s.margin_left);

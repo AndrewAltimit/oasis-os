@@ -24,9 +24,10 @@
 //! set_locale(Locale::English);
 //! ```
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde::Deserialize;
 
@@ -110,6 +111,12 @@ impl Locale {
         }
     }
 
+    /// Whether times are written "3:30 PM" rather than "15:30".
+    #[must_use]
+    pub fn uses_12_hour_clock(self) -> bool {
+        self == Self::English
+    }
+
     /// List all supported locales.
     #[must_use]
     pub fn all() -> &'static [Locale] {
@@ -148,6 +155,18 @@ impl Locale {
         }
     }
 
+    /// The first of `codes` ([`Self::from_code`]), a user's languages in
+    /// order of preference, that the UI has and can draw; English when there
+    /// is none.
+    #[must_use]
+    pub fn preferred(codes: impl IntoIterator<Item = String>) -> Self {
+        codes
+            .into_iter()
+            .filter_map(|code| Self::from_code(&code))
+            .find(|&locale| bitmap_font_supports(locale))
+            .unwrap_or(Self::English)
+    }
+
     fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::Japanese,
@@ -176,6 +195,44 @@ pub fn set_locale(locale: Locale) {
 #[must_use]
 pub fn get_locale() -> Locale {
     Locale::from_u8(CURRENT_LOCALE.load(Ordering::Relaxed))
+}
+
+// ---------------------------------------------------------------------------
+// Key hints
+// ---------------------------------------------------------------------------
+
+static KEYBOARD_HINTS: AtomicBool = AtomicBool::new(false);
+
+/// Make [`hint!`](crate::hint) name keys ("Enter: Play") or gamepad buttons
+/// ("Confirm: Play"). Hosts call this for the device last used; until one
+/// does, hints name buttons.
+pub fn set_keyboard_hints(on: bool) {
+    KEYBOARD_HINTS.store(on, Ordering::Relaxed);
+}
+
+/// Whether hints name keys.
+#[must_use]
+pub fn keyboard_hints() -> bool {
+    KEYBOARD_HINTS.load(Ordering::Relaxed)
+}
+
+/// The key hint `key` in the current locale, for the device last used: a
+/// hint that names buttons has a twin `<key>_keys` that names keys.
+#[must_use]
+pub fn translate_hint(key: &str) -> &str {
+    translate_hint_for(key, get_locale(), keyboard_hints())
+}
+
+/// [`translate_hint`] in `locale`, for the keyboard or the gamepad.
+#[must_use]
+pub fn translate_hint_for(key: &str, locale: Locale, keyboard: bool) -> &str {
+    let twin = keyboard
+        .then(|| CATALOG.locales.get(&locale)?.get(&format!("{key}_keys")))
+        .flatten();
+    match twin {
+        Some(text) => text,
+        None => translate_for(key, locale),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +393,7 @@ pub fn app_title_key(title: &str) -> Option<&'static str> {
         "Network" => "app.network",
         "System Monitor" => "app.system_monitor",
         "Package Manager" => "app.package_manager",
+        "Video Embed" => "app.video_embed",
         _ => return None,
     })
 }
@@ -348,6 +406,99 @@ pub fn translate_app_title(title: &str) -> &str {
         Some(key) => translate(key),
         None => title,
     }
+}
+
+/// What a window title reads in the current locale. A window's own title
+/// stays English, since hosts look windows up by it; only what is drawn is
+/// translated: an app's name ([`translate_app_title`]), also after a
+/// document's ("Example - Browser").
+#[must_use]
+pub fn translate_window_title(title: &str) -> Cow<'_, str> {
+    if let Some((document, app)) = title.rsplit_once(" - ")
+        && app_title_key(app).is_some()
+    {
+        return Cow::Owned(format!("{document} - {}", translate_app_title(app)));
+    }
+    Cow::Borrowed(translate_app_title(title))
+}
+
+// ---------------------------------------------------------------------------
+// Dates and times
+// ---------------------------------------------------------------------------
+
+/// `prefix` + `n` for a day or month number, "???" for one that is not in
+/// the calendar.
+fn numbered(prefix: &str, n: u8, last: u8, locale: Locale) -> String {
+    if (1..=last).contains(&n) {
+        translate_for(&format!("{prefix}{n}"), locale).to_string()
+    } else {
+        "???".to_string()
+    }
+}
+
+/// A date in the order and words of the current locale: "May 4, 2026",
+/// "4. Mai 2026". `month` counts from 1.
+#[must_use]
+pub fn format_date(year: u16, month: u8, day: u8) -> String {
+    format_date_for(year, month, day, get_locale())
+}
+
+/// [`format_date`] in `locale`.
+#[must_use]
+pub fn format_date_for(year: u16, month: u8, day: u8, locale: Locale) -> String {
+    date_with("date.month_", (year, month, day), locale)
+}
+
+/// A date with the day of the week and the month shortened: "Friday, Feb 28,
+/// 2026", "Freitag, 28. Feb. 2026". `weekday` counts from 1, Monday.
+#[must_use]
+pub fn format_weekday_date(weekday: u8, year: u16, month: u8, day: u8) -> String {
+    format_weekday_date_for(weekday, year, month, day, get_locale())
+}
+
+/// [`format_weekday_date`] in `locale`.
+#[must_use]
+pub fn format_weekday_date_for(
+    weekday: u8,
+    year: u16,
+    month: u8,
+    day: u8,
+    locale: Locale,
+) -> String {
+    let date = date_with("date.short_month_", (year, month, day), locale);
+    let weekday = numbered("date.weekday_", weekday, 7, locale);
+    translate_with_for(
+        "date.with_weekday",
+        &[("weekday", &weekday), ("date", &date)],
+        locale,
+    )
+}
+
+fn date_with(months: &str, (year, month, day): (u16, u8, u8), locale: Locale) -> String {
+    let month = numbered(months, month, 12, locale);
+    let (day, year) = (day.to_string(), year.to_string());
+    let args = [("month", &*month), ("day", &*day), ("year", &*year)];
+    translate_with_for("date.format", &args, locale)
+}
+
+/// A time of day in the current locale: "3:30 PM", "15:30".
+#[must_use]
+pub fn format_time(hour: u8, minute: u8) -> String {
+    format_time_for(hour, minute, get_locale())
+}
+
+/// [`format_time`] in `locale`.
+#[must_use]
+pub fn format_time_for(hour: u8, minute: u8, locale: Locale) -> String {
+    if !locale.uses_12_hour_clock() {
+        return format!("{hour:02}:{minute:02}");
+    }
+    let half = if hour < 12 { "AM" } else { "PM" };
+    let hour = match hour % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    format!("{hour}:{minute:02} {half}")
 }
 
 // ---------------------------------------------------------------------------
@@ -446,6 +597,20 @@ macro_rules! tr {
         $crate::translate_with($key, &[
             $( (stringify!($name), &$val.to_string()) ),+
         ])
+    };
+}
+
+/// Look up a key hint for the input device last used (see
+/// [`translate_hint`]).
+///
+/// ```no_run
+/// use oasis_i18n::hint;
+/// let s = hint!("ui.hint_back"); // "Cancel=back" or "Esc=back"
+/// ```
+#[macro_export]
+macro_rules! hint {
+    ($key:expr) => {
+        $crate::translate_hint($key)
     };
 }
 
@@ -781,6 +946,7 @@ mod tests {
     fn test_app_title_translation() {
         assert_eq!(app_title_key("File Manager"), Some("app.file_manager"));
         assert_eq!(app_title_key("Internet Radio"), Some("app.radio"));
+        assert_eq!(translate_app_title("Video Embed"), "YouTube");
         assert_eq!(app_title_key("My Plugin"), None);
         assert_eq!(
             translate_for("app.file_manager", Locale::German),
@@ -802,7 +968,8 @@ mod tests {
 
     /// Literal keys passed to `tr!` / `translate*` in a Rust source file.
     fn literal_keys(src: &str) -> Vec<String> {
-        const CALLS: [&str; 5] = [
+        const CALLS: [&str; 6] = [
+            "hint!(",
             "tr!(",
             "translate(",
             "translate_for(",
@@ -858,6 +1025,60 @@ mod tests {
     }
 
     #[test]
+    fn test_window_titles() {
+        // English is the locale of this process' tests.
+        for title in ["Calculator", "Some Page - Browser", "a - b", ""] {
+            assert_eq!(translate_window_title(title), title);
+        }
+        assert_eq!(translate_window_title("x - Video Embed"), "x - YouTube");
+    }
+
+    #[test]
+    fn test_preferred_locale() {
+        let pick = |codes: &[&str]| Locale::preferred(codes.iter().map(|c| c.to_string()));
+        assert_eq!(pick(&["de-AT", "en"]), Locale::German);
+        assert_eq!(pick(&["pt-BR", "es-419", "en-US"]), Locale::Spanish);
+        // Not drawable: the next one that is.
+        assert_eq!(pick(&["ja", "fr"]), Locale::French);
+        assert_eq!(pick(&["ja"]), Locale::English);
+        assert_eq!(pick(&[]), Locale::English);
+    }
+
+    #[test]
+    fn test_dates_and_times() {
+        use Locale::{English, French, German, Spanish};
+        for (locale, date, weekday_date, time) in [
+            (English, "May 4, 2026", "Monday, May 4, 2026", "3:30 PM"),
+            (German, "4. Mai 2026", "Montag, 4. Mai 2026", "15:30"),
+            (French, "4 mai 2026", "lundi 4 mai 2026", "15:30"),
+            (
+                Spanish,
+                "4 de mayo de 2026",
+                "lunes, 4 de may. de 2026",
+                "15:30",
+            ),
+        ] {
+            assert_eq!(format_date_for(2026, 5, 4, locale), date);
+            assert_eq!(format_weekday_date_for(1, 2026, 5, 4, locale), weekday_date);
+            assert_eq!(format_time_for(15, 30, locale), time);
+        }
+        assert_eq!(format_time_for(0, 5, English), "12:05 AM");
+        assert_eq!(format_time_for(12, 0, English), "12:00 PM");
+        assert_eq!(format_date_for(2026, 13, 4, English), "??? 4, 2026");
+        // The numbered keys are built at run time.
+        for locale in Locale::all() {
+            for n in 1..=12 {
+                for text in [
+                    format_date_for(2026, n, 1, *locale),
+                    format_weekday_date_for((n - 1) % 7 + 1, 2026, n, 1, *locale),
+                ] {
+                    assert!(!text.contains("date."), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_literal_keys_parser() {
         let src = r#"tr!("a.b"); translate_for( "c.d", l); my_translate("x.y"); tr!(k)"#;
         assert_eq!(literal_keys(src), ["a.b", "c.d"]);
@@ -897,6 +1118,21 @@ mod tests {
             "keys missing from en.toml:\n{}",
             missing.join("\n")
         );
+    }
+
+    #[test]
+    fn test_hints_name_the_device_in_use() {
+        let hint = |keyboard| translate_hint_for("games.hint_snake", Locale::English, keyboard);
+        assert_eq!(hint(false), "D-pad: Steer  Start: Pause");
+        assert_eq!(hint(true), "Arrows: Steer  P: Pause");
+        // A hint without a twin is the same for both.
+        let same = |keyboard| translate_hint_for("settings.a11y_hint", Locale::English, keyboard);
+        assert_eq!(same(true), same(false));
+        // Every twin has the hint it stands in for.
+        let en = CATALOG.locales.get(&Locale::English).expect("en catalog");
+        for key in en.keys().filter_map(|k| k.strip_suffix("_keys")) {
+            assert!(en.contains_key(key), "{key}_keys without {key}");
+        }
     }
 
     #[test]

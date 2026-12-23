@@ -1,6 +1,6 @@
 # Testing
 
-OASIS_OS has five layers of automated tests:
+OASIS_OS has six layers of automated tests:
 
 | Layer | Where | What it catches |
 |-------|-------|-----------------|
@@ -9,6 +9,7 @@ OASIS_OS has five layers of automated tests:
 | **App end-to-end** | `crates/oasis-app-*/tests/e2e.rs` | One app driven through the `App` trait the way the shell hosts it (`AppHarness`) |
 | **Shell end-to-end** | `crates/oasis-app/tests/e2e_*.rs` | Full user flows through the real desktop shell |
 | **Backend parity** | `crates/oasis-backend-sdl/tests/backend_parity.rs`, `crates/oasis-app/tests/sdl_parity.rs` | SDL rendering differently from the software rasterizer the harness uses |
+| **Browser smoke test** | `scripts/wasm-smoke.mjs` | The WASM build not booting, and mouse / touch / keyboard flows in a real headless browser (see [wasm-backend.md](wasm-backend.md#tests)) |
 
 Unit tests alone miss *wiring* bugs: a Settings slider that updates app
 state but never reaches the audio path, a key the host swallows before the
@@ -261,7 +262,9 @@ Observation
   (keyboard focus, text vs. gamepad twins, WM shortcuts, Escape per app,
   start menu, OSK, pointer, taskbar, window drag/resize/snap, resolution
   changes), `e2e_soak.rs` (leak baselines over open/close, skin and
-  resolution cycles; seeded random-input fuzz; idle-frame counts),
+  resolution cycles; seeded random-input fuzz, a short one over every skin; idle-frame counts),
+  `e2e_chrome.rs` (start menu search, full taskbars, window switcher,
+  context menus, dashboard pages, minimized windows, toasts),
   `e2e_media.rs`, `e2e_apps.rs` (the app registry: `open <app> [file]`,
   plugin apps, the Network app's live state), `e2e_plugins.rs` (plugin
   lifecycle through the shell: scene objects, per-frame `update`,
@@ -362,6 +365,11 @@ Times are the software framebuffer's (UE5, harness), not SDL's GPU path. On a
 busy machine keep a copy of the old bench binary (`target/release/deps/`) and
 alternate it with the new one.
 
+`crates/oasis-browser/benches/page_scenarios.rs` does the same for whole pages:
+time to parse, style, lay out, record and draw, heap kept by the styles and the
+layout tree, allocations, a pixel hash, and (with `--features javascript`) the
+cost of starting the script engine and of scripts that change a long list.
+
 ## Coverage, hangs and suite health
 
 **Coverage.** CI's advisory job runs
@@ -401,7 +409,7 @@ test that draws from real names and hostile values instead of random
 bytes (random strings almost never reach the interesting arms).
 
 **Suite health.** `cargo nextest run --workspace --profile ci` runs about
-9 300 tests in under two minutes on a 32-core host. Check flakiness by
+10,400 tests in under two minutes on a 32-core host. Check flakiness by
 archiving once and replaying (`cargo nextest archive ...` then
 `cargo nextest run --archive-file ...` a few times). Sockets bind
 `127.0.0.1:0`; network waits poll under a deadline. The slowest tests are

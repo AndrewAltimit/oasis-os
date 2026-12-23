@@ -32,6 +32,7 @@ use oasis_core::apps::content_scale::draw_scaled;
 use oasis_core::backend::SdiBackend;
 use oasis_core::bottombar::BottomBar;
 use oasis_core::browser::BrowserConfig;
+use oasis_core::clipboard::{self, ClipboardSync};
 use oasis_core::config::OasisConfig;
 use oasis_core::cursor::CursorState;
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState};
@@ -39,6 +40,7 @@ use oasis_core::input::{InputEvent, KeyTwinFilter};
 use oasis_core::platform::{DesktopPlatform, NetworkService, PowerService, TimeService};
 use oasis_core::plugin::{Plugin, PluginContext, PluginManager, register_builtin_plugins};
 use oasis_core::sdi::SdiRegistry;
+use oasis_core::shell_chrome::HintDevice;
 use oasis_core::skin::{Skin, resolve_skin, resolve_skin_or_classic};
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
@@ -61,8 +63,8 @@ use crate::audio_out::ShellAudio;
 use crate::launch::{BROWSER_WIN, LaunchOpts};
 use crate::shell_backend::ShellBackend;
 use crate::{
-    commands, frame_stats, icon_drag, input, launch, media_controller, radio_controller, render,
-    sysinfo, terminal_input, tv_controller, ui_ipc, ui_sfx, user_prefs, vfs_setup,
+    commands, frame_stats, input, launch, media_controller, radio_controller, render, sysinfo,
+    terminal_input, tv_controller, ui_ipc, ui_sfx, user_prefs, vfs_setup,
 };
 
 /// How often the status bar clock / battery / Wi-Fi, the System Monitor
@@ -290,6 +292,8 @@ pub struct Shell<B: ShellBackend> {
     pub backend: B,
     pub shader_bridge: Option<SdlShaderBridge>,
     key_filter: KeyTwinFilter,
+    hint_device: HintDevice,
+    clipboard: ClipboardSync,
     sysmon_probe: oasis_apps::system_monitor::probe::HostProbe,
     settings_mirror: user_prefs::DiskMirror,
     disk_sample_rx: Option<mpsc::Receiver<(String, Vec<u8>)>>,
@@ -338,6 +342,8 @@ impl<B: ShellBackend> Shell<B> {
         make_audio: impl FnOnce() -> Box<dyn ShellAudio>,
         observer: &mut dyn BootObserver<B>,
     ) -> Result<Self> {
+        // Until a gamepad is used, hints name keys.
+        oasis_core::i18n::set_keyboard_hints(true);
         let BootOptions {
             config,
             skin,
@@ -553,7 +559,6 @@ impl<B: ShellBackend> Shell<B> {
             active_transition,
             frame_counter: 0,
             skin_assets: SkinAssets::default(),
-            icon_drag: None,
             settings: SettingsStore::new(),
             radio: RadioLayer::new(),
             tv: TvLayer::new(),
@@ -583,7 +588,7 @@ impl<B: ShellBackend> Shell<B> {
         if let Err(e) = state.audio_backend.set_volume(prefs.volume) {
             log::warn!("Restoring volume failed: {e}");
         }
-        icon_drag::load_icon_positions(
+        crate::settings::load_icon_positions(
             &state.settings,
             &state.skin.manifest.name,
             &mut state.ui.dashboard,
@@ -600,7 +605,7 @@ impl<B: ShellBackend> Shell<B> {
 
         // Show a welcome toast.
         state.toasts.show(
-            format!("Skin: {}", state.skin.manifest.name),
+            oasis_core::i18n::tr!("shell.skin_is", name = state.skin.manifest.name),
             ToastLevel::Info,
             state.active_theme.toast.ttl,
         );
@@ -678,6 +683,8 @@ impl<B: ShellBackend> Shell<B> {
             backend,
             shader_bridge,
             key_filter: KeyTwinFilter::default(),
+            hint_device: HintDevice::default(),
+            clipboard: ClipboardSync::default(),
             // Publishes CPU / memory / battery / uptime to /var/sysmon/status
             // for the System Monitor app.
             sysmon_probe: oasis_apps::system_monitor::probe::HostProbe::new(
@@ -753,7 +760,23 @@ impl<B: ShellBackend> Shell<B> {
         }
 
         for event in events {
+            // Text copied in another program is taken over only when it may
+            // be pasted: `/var/clipboard` is open to scripts and, with the
+            // servers on, to remote users.
+            let pastes = match event {
+                InputEvent::Key { key, mods } => {
+                    clipboard::is_paste_key(*key, *mods) || paste_menu_open(state)
+                },
+                InputEvent::PointerClick { .. } | InputEvent::ButtonPress(_) => {
+                    paste_menu_open(state)
+                },
+                _ => false,
+            };
+            if pastes {
+                self.clipboard.pull(self.backend.clipboard(), vfs);
+            }
             state.ui.mouse_cursor.handle_input(event);
+            self.hint_device.observe(event);
             let result = input::handle_event(event, &mut self.key_filter, state, sdi, vfs);
             input::end_drags_on_mode_change(state, sdi, vfs, &mut self.drag_mode);
             if result == input::InputResult::Quit {
@@ -838,6 +861,8 @@ impl<B: ShellBackend> Shell<B> {
         for (_, runner) in &mut state.content.open_runners {
             runner.apply_vfs_ops(vfs);
         }
+        self.clipboard
+            .push(vfs, !events.is_empty(), self.backend.clipboard());
 
         // Advance time-driven app state (game loops, slideshows) by wall
         // time, every iteration — elided frames included — so it runs at
@@ -937,6 +962,8 @@ impl<B: ShellBackend> Shell<B> {
 
         // Remote / MCP / IPC / app actions above may have switched modes.
         input::end_drags_on_mode_change(state, sdi, vfs, &mut self.drag_mode);
+
+        input::sync_window_mode(state);
 
         // Update SDI scene graph for the active mode.
         render::update_sdi(state, sdi, vfs);
@@ -1246,7 +1273,7 @@ fn draw_frame<B: ShellBackend>(
             },
         )?;
         // Drag-to-edge snap preview, on top of the windows.
-        render::draw_snap_preview(state, backend)?;
+        oasis_core::shell_chrome::draw_snap_preview(&state.wm, backend)?;
     } else if state.mode == Mode::Dashboard
         && (state.active_theme.icon.style == "vector"
             || !state.active_theme.background_layers.is_empty())
@@ -1294,6 +1321,8 @@ fn draw_frame<B: ShellBackend>(
     // art, painted over the bar after the SDI pass. No-op while the
     // bar is hidden.
     oasis_core::statusbar::render_status_glyphs(backend, sdi)?;
+    let at = &state.active_theme;
+    state.ui.start_menu.render_icons(backend, sdi, at)?;
 
     // Paint terminal scrollbar when in terminal mode.
     if state.mode == Mode::Terminal {
@@ -1323,6 +1352,13 @@ fn draw_frame<B: ShellBackend>(
     #[cfg(feature = "mcp")]
     crate::mcp_tools::draw_agent_overlay(backend, &state.agent_activity, &state.active_theme)?;
     Ok(())
+}
+
+/// Whether the focused app's next click or button may paste.
+fn paste_menu_open(state: &AppState) -> bool {
+    let active = state.wm.active_window();
+    let mut runners = state.content.open_runners.iter();
+    runners.any(|(id, runner)| Some(id.as_str()) == active && runner.may_paste())
 }
 
 /// Drain the VFS requests of the retired (closed or replaced) runners,
@@ -1468,6 +1504,9 @@ fn build_ui_layer(
         start_menu: StartMenuState::new_with_theme(StartMenuState::default_items(at), at),
         mouse_cursor,
         desktops: oasis_core::wm::DesktopManager::new(1),
+        popup: None,
+        switcher: oasis_core::window_switcher::WindowSwitcher::default(),
+        quit_warned_at: None,
     }
 }
 

@@ -3,12 +3,17 @@ use oasis_types::backend::TextureId;
 use crate::catalog::{ChannelCatalog, VideoEpisode};
 use crate::channel::Channel;
 use crate::grid_layout::{
-    SLOT_DURATION, VISIBLE_ROWS, current_unix_time, truncate_title, volume_bar_rect,
+    Area, GuideLayout, SLOT_DURATION, VISIBLE_ROWS, VOLUME_LABEL_W, current_unix_time,
+    current_utc_offset_secs, truncate_title, volume_bar_rect,
 };
-use crate::schedule::{self, CachedSchedule};
+use crate::schedule::{self, CachedSchedule, ScheduleSlot};
+use oasis_i18n::tr;
 
 /// Initial TV Guide video volume (0–100).
 pub const DEFAULT_VOLUME: u8 = 25;
+
+/// Volume change per key press or wheel notch.
+const VOLUME_STEP: u8 = 5;
 
 /// Runtime state for the TV Guide app.
 pub struct TvGuideState {
@@ -24,6 +29,10 @@ pub struct TvGuideState {
     pub tuned_channel: Option<usize>,
     /// Current Unix timestamp (updated each frame from system time).
     pub current_time: u64,
+    /// What the user's time zone is ahead of UTC by. Only what the guide
+    /// shows is local; the schedules are worked out from Unix time, so
+    /// everyone sees the same programme on.
+    pub utc_offset_secs: i32,
     /// Pre-computed shuffled playlists (rebuilt when catalogs arrive).
     pub(crate) cached_schedules: Vec<Option<CachedSchedule>>,
     /// Whether a catalog fetch has been attempted (prevents infinite retry).
@@ -49,6 +58,13 @@ pub struct TvGuideState {
     pub volume: u8,
     /// Set to `true` whenever `volume` changes so the backend can sync.
     pub volume_changed: bool,
+    /// The level to go back to while muted.
+    muted_volume: Option<u8>,
+    /// Whether the pointer holds the volume bar.
+    dragging_volume: bool,
+    /// A moment in the programme picked with the mouse, whose details the
+    /// header shows instead of what is on now.
+    pub(crate) picked_time: Option<u64>,
 }
 
 impl std::fmt::Debug for TvGuideState {
@@ -76,6 +92,7 @@ impl TvGuideState {
             time_offset: 0,
             tuned_channel: None,
             current_time: current_unix_time(),
+            utc_offset_secs: current_utc_offset_secs(),
             cached_schedules: (0..channel_count).map(|_| None).collect(),
             fetch_attempted: false,
             fetch_in_progress: false,
@@ -86,7 +103,57 @@ impl TvGuideState {
             video_expanded: false,
             volume: DEFAULT_VOLUME,
             volume_changed: false,
+            muted_volume: None,
+            dragging_volume: false,
+            picked_time: None,
         }
+    }
+
+    /// Set the volume (0-100); ends muting.
+    pub fn set_volume(&mut self, volume: u8) {
+        self.volume = volume.min(100);
+        self.volume_changed = true;
+        self.muted_volume = None;
+    }
+
+    /// One step louder or quieter (from the level before muting).
+    pub fn step_volume(&mut self, louder: bool) {
+        let level = self.muted_volume.unwrap_or(self.volume);
+        self.set_volume(if louder {
+            level.saturating_add(VOLUME_STEP)
+        } else {
+            level.saturating_sub(VOLUME_STEP)
+        });
+    }
+
+    /// Mute, or go back to the level before.
+    pub fn toggle_mute(&mut self) {
+        match self.muted_volume {
+            Some(level) => self.set_volume(level),
+            None => {
+                let level = self.volume;
+                self.set_volume(0);
+                self.muted_volume = Some(if level == 0 { DEFAULT_VOLUME } else { level });
+            },
+        }
+    }
+
+    /// Whether [`Self::toggle_mute`] silenced the sound.
+    pub fn is_muted(&self) -> bool {
+        self.muted_volume.is_some()
+    }
+
+    /// Show the current time window again.
+    pub fn jump_to_now(&mut self) {
+        self.time_offset = 0;
+        self.picked_time = None;
+    }
+
+    /// Nothing loaded and the last attempt failed: only a retry helps.
+    pub(crate) fn needs_retry(&self) -> bool {
+        !self.fetch_in_progress
+            && self.fetch_attempted
+            && self.catalogs.iter().all(|c| c.as_ref().is_none())
     }
 
     /// Reset fetch state so catalogs can be re-fetched from scratch.
@@ -115,10 +182,17 @@ impl TvGuideState {
     /// Update current time from system clock.
     pub fn update_time(&mut self) {
         self.current_time = current_unix_time();
+        self.utc_offset_secs = current_utc_offset_secs();
+    }
+
+    /// Unix time `time` on the user's clock, for the `format_*` functions.
+    pub(crate) fn local(&self, time: u64) -> u64 {
+        time.saturating_add_signed(self.utc_offset_secs.into())
     }
 
     /// Navigate channel selection up (auto-scrolls).
     pub fn select_up(&mut self) {
+        self.picked_time = None;
         if self.selected_channel > 0 {
             self.selected_channel -= 1;
             if self.selected_channel < self.scroll_offset {
@@ -129,6 +203,7 @@ impl TvGuideState {
 
     /// Navigate channel selection down (auto-scrolls).
     pub fn select_down(&mut self) {
+        self.picked_time = None;
         if self.selected_channel + 1 < self.channels.len() {
             self.selected_channel += 1;
             if self.selected_channel >= self.scroll_offset + VISIBLE_ROWS {
@@ -140,11 +215,13 @@ impl TvGuideState {
     /// Scroll time window left (earlier).
     pub fn scroll_left(&mut self) {
         self.time_offset -= 1;
+        self.picked_time = None;
     }
 
     /// Scroll time window right (later).
     pub fn scroll_right(&mut self) {
         self.time_offset += 1;
+        self.picked_time = None;
     }
 
     /// Current page number (1-based).
@@ -201,9 +278,11 @@ impl TvGuideState {
         self.video_expanded = false;
     }
 
-    /// Get the grid's start time (aligned to 30-min boundary, with offset).
+    /// Get the grid's start time (aligned to a half hour of the user's
+    /// clock, with offset).
     pub(crate) fn grid_start_time(&self) -> u64 {
-        let base = schedule::align_to_slot(self.current_time);
+        let local = self.local(self.current_time);
+        let base = self.current_time - (local - schedule::align_to_slot(local));
         if self.time_offset >= 0 {
             base + (self.time_offset as u64) * SLOT_DURATION
         } else {
@@ -281,6 +360,19 @@ impl TvGuideState {
     // Header helpers
     // ---------------------------------------------------------------
 
+    /// The channel being watched and what is on there, for the strip over
+    /// the full-size video.
+    pub(crate) fn watching_text(&self) -> String {
+        let idx = self.tuned_channel.unwrap_or(self.selected_channel);
+        let Some(ch) = self.channels.get(idx) else {
+            return String::new();
+        };
+        match self.slot_at(idx, self.current_time) {
+            Some(slot) => format!("{} {}  |  {}", ch.call_sign, ch.number, slot.episode.title),
+            None => format!("{} {}", ch.call_sign, ch.number),
+        }
+    }
+
     /// Build channel info line for the header (e.g. "RETRO 2").
     pub(crate) fn build_channel_info(&self) -> String {
         if let Some(ch) = self.channels.get(self.selected_channel) {
@@ -290,25 +382,106 @@ impl TvGuideState {
         }
     }
 
-    /// Build "Now Playing" title line (ALL CAPS).
-    pub(crate) fn build_now_playing_title(&self) -> String {
-        let idx = self.selected_channel;
-        if let Some(Some(cached)) = self.cached_schedules.get(idx)
-            && let Some(slot) = cached.at(self.current_time)
-        {
-            return truncate_title(&slot.episode.title.to_uppercase(), 35);
+    /// The programme on channel `idx` at `time`.
+    fn slot_at(&self, idx: usize, time: u64) -> Option<ScheduleSlot> {
+        self.cached_schedules.get(idx)?.as_ref()?.at(time)
+    }
+
+    /// The programme the header describes: the picked one, else the one on
+    /// now, or the first in view after scrolling to another time.
+    pub(crate) fn detail_slot(&self) -> Option<ScheduleSlot> {
+        let time = match self.picked_time {
+            Some(time) => time,
+            None if self.time_offset == 0 => self.current_time,
+            None => self.grid_start_time(),
+        };
+        self.slot_at(self.selected_channel, time)
+    }
+
+    /// `"13m left  2:00 PM - 2:41 PM"` for a programme.
+    pub(crate) fn slot_times(&self, slot: &ScheduleSlot) -> String {
+        let end = slot.start_time + slot.episode.duration_secs as u64;
+        // Whole minutes, as on the clock next to it, and never "0m".
+        let span = |from: u64, to: u64| match (to - from).div_ceil(60) {
+            minutes @ 0..60 => format!("{minutes}m"),
+            minutes => format!("{}h {:02}m", minutes / 60, minutes % 60),
+        };
+        let when = if self.current_time >= end {
+            tr!("tv.ended").to_string()
+        } else if self.current_time >= slot.start_time {
+            tr!("tv.time_left", time = span(self.current_time, end))
+        } else {
+            tr!(
+                "tv.starts_in",
+                time = span(self.current_time, slot.start_time)
+            )
+        };
+        format!(
+            "{when}  {} - {}",
+            schedule::format_time(self.local(slot.start_time)),
+            schedule::format_time(self.local(end))
+        )
+    }
+
+    /// The title of [`Self::detail_slot`] in capitals, or why there is none.
+    pub(crate) fn detail_title(&self) -> String {
+        if let Some(slot) = self.detail_slot() {
+            return slot.episode.title.to_uppercase();
         }
-        if self.catalogs.get(idx).and_then(|c| c.as_ref()).is_none() {
+        let loaded = matches!(self.catalogs.get(self.selected_channel), Some(Some(_)));
+        if !loaded {
             if let Some(ref err) = self.fetch_error {
-                return format!("Error: {err}");
+                return tr!("tv.error", reason = err);
             }
             if self.fetch_in_progress || !self.fetch_attempted {
-                let dots = ".".repeat((self.current_time % 4) as usize + 1);
-                return format!("Loading catalog{dots}");
+                return tr!("tv.loading").to_string();
             }
-            return "No content available".to_string();
         }
-        "No content available".to_string()
+        tr!("tv.no_content").to_string()
+    }
+
+    /// What a channel row without programmes says instead.
+    pub(crate) fn row_status(&self, idx: usize) -> &'static str {
+        if matches!(self.catalogs.get(idx), Some(Some(_))) {
+            tr!("tv.no_programmes")
+        } else if self.fetch_in_progress || !self.fetch_attempted {
+            tr!("tv.loading_row")
+        } else {
+            tr!("tv.unavailable")
+        }
+    }
+
+    /// The label beside the volume bar.
+    pub(crate) fn volume_label(&self) -> String {
+        if self.is_muted() {
+            tr!("tv.muted").to_string()
+        } else {
+            tr!("tv.volume", pct = self.volume)
+        }
+    }
+
+    /// Set the volume from a pointer at `lx` on the bar `bar`. Dividing by
+    /// `w - 1` lets the rightmost pixel reach 100%.
+    fn volume_from_pointer(&mut self, bar: Area, lx: i32) {
+        let span = bar.w.saturating_sub(1).max(1) as f32;
+        let frac = ((lx - bar.x) as f32 / span).clamp(0.0, 1.0);
+        self.set_volume((frac * 100.0).round() as u8);
+    }
+
+    /// The pointer moved with the button held: follow the volume bar when
+    /// the press was on it. Returns whether the volume changed.
+    pub(crate) fn handle_drag(&mut self, lx: i32, cw: u32, ch: u32) -> bool {
+        if !self.dragging_volume || self.tuned_channel.is_none() {
+            return false;
+        }
+        let before = self.volume;
+        self.volume_from_pointer(volume_bar_rect(cw, ch, self.video_expanded), lx);
+        self.volume != before
+    }
+
+    /// The button was released.
+    pub(crate) fn end_drag(&mut self) {
+        self.dragging_volume = false;
     }
 
     /// Handle a click at content-local coordinates.
@@ -320,17 +493,25 @@ impl TvGuideState {
     ///
     /// When the video is expanded (fullscreen), any click collapses back to
     /// PIP mode. When in PIP mode, clicking the video preview area expands
-    /// it to fullscreen.
+    /// it to fullscreen. A programme that is not on now is not tuned to: a
+    /// click shows its details in the header.
     pub fn handle_click(&mut self, lx: i32, ly: i32, cw: u32, ch: u32) -> Option<TuneRequest> {
         // Volume bar click (available in both expanded and PIP modes).
+        self.dragging_volume = false;
         if self.tuned_channel.is_some() {
-            let vr = volume_bar_rect(cw, ch, self.video_expanded);
-            if lx >= vr.x && lx < vr.x + vr.w as i32 && ly >= vr.y && ly < vr.y + vr.h as i32 {
-                // Divide by w-1 so the rightmost pixel reaches 100%.
-                let span = vr.w.saturating_sub(1).max(1) as f32;
-                let frac = ((lx - vr.x) as f32 / span).clamp(0.0, 1.0);
-                self.volume = (frac * 100.0).round() as u8;
-                self.volume_changed = true;
+            let bar = volume_bar_rect(cw, ch, self.video_expanded);
+            let label = Area {
+                x: bar.x - VOLUME_LABEL_W,
+                w: VOLUME_LABEL_W as u32,
+                ..bar
+            };
+            if bar.contains(lx, ly) {
+                self.volume_from_pointer(bar, lx);
+                self.dragging_volume = true;
+                return None;
+            }
+            if label.contains(lx, ly) {
+                self.toggle_mute();
                 return None;
             }
         }
@@ -342,54 +523,58 @@ impl TvGuideState {
         }
 
         // Check if clicking the video preview area (PIP) to expand.
-        if self.tuned_channel.is_some() && self.preview_texture.is_some() {
-            let usable_h = ch;
-            let header_h = (usable_h * 20 / 100).max(40);
-            let preview_w = (cw * 30 / 100).max(60);
-            let preview_h = header_h.saturating_sub(8);
-            let preview_x = cw as i32 - preview_w as i32 - 4;
-            let preview_y = 4i32;
-
-            if lx >= preview_x
-                && lx < preview_x + preview_w as i32
-                && ly >= preview_y
-                && ly < preview_y + preview_h as i32
-            {
-                self.video_expanded = true;
-                return None;
-            }
+        let layout = GuideLayout::new(cw, ch, self.channels.len());
+        if self.tuned_channel.is_some()
+            && self.preview_texture.is_some()
+            && layout.preview.contains(lx, ly)
+        {
+            self.video_expanded = true;
+            return None;
         }
 
         if self.channels.is_empty() || ly < 0 || lx < 0 {
             return None;
         }
 
-        // Recompute layout from content dimensions.
-        let usable_h = ch;
-        // Same minimums as `draw_windowed`.
-        let header_h = (usable_h * 20 / 100).max(40);
-        let time_header_h = (usable_h * 4 / 100).max(16);
-        let footer_h = (usable_h * 5 / 100).max(14);
-        let grid_h = usable_h.saturating_sub(header_h + time_header_h + footer_h);
-
-        let row_count = self.channels.len().clamp(1, VISIBLE_ROWS) as u32;
-        let row_h = (grid_h / row_count).max(16);
-
-        let grid_y = header_h + time_header_h;
-
-        let ly_u = ly as u32;
-        if ly_u < grid_y || ly_u >= grid_y + row_count * row_h {
+        if layout.now_button().contains(lx, ly) {
+            self.jump_to_now();
+            return None;
+        }
+        if layout.earlier_button().contains(lx, ly) {
+            self.scroll_left();
+            return None;
+        }
+        if layout.later_button().contains(lx, ly) {
+            self.scroll_right();
             return None;
         }
 
-        let vis_row = ((ly_u - grid_y) / row_h) as usize;
-        let channel_idx = self.scroll_offset + vis_row;
+        let channel_idx = self.scroll_offset + layout.row_at(ly)?;
         if channel_idx >= self.channels.len() {
             return None;
         }
+        if self.needs_retry() {
+            self.selected_channel = channel_idx;
+            self.reset_for_retry();
+            return None;
+        }
 
+        // A programme that is on at another time only shows its details.
+        let time = layout
+            .secs_at(lx)
+            .map(|secs| self.grid_start_time() + secs)
+            .filter(|&time| {
+                self.slot_at(channel_idx, time).is_some_and(|slot| {
+                    let end = slot.start_time + slot.episode.duration_secs as u64;
+                    !(slot.start_time..end).contains(&self.current_time)
+                })
+            });
+        self.picked_time = time;
         if self.selected_channel == channel_idx {
             // Already selected -- tune (same as Confirm).
+            if time.is_some() {
+                return None;
+            }
             self.tune()
         } else {
             // Select this channel.
@@ -475,37 +660,37 @@ mod tests {
         assert_eq!(state.build_channel_info(), "TV Guide");
     }
 
-    // -- build_now_playing_title --
+    // -- detail_title --
 
     #[test]
-    fn build_now_playing_title_no_catalog() {
+    fn detail_title_no_catalog() {
         let state = default_state();
         // No catalogs loaded, not fetched yet.
-        let title = state.build_now_playing_title();
+        let title = state.detail_title();
         assert!(title.starts_with("Loading catalog"));
     }
 
     #[test]
-    fn build_now_playing_title_with_error() {
+    fn detail_title_with_error() {
         let mut state = default_state();
         state.fetch_attempted = true;
         state.fetch_error = Some("connection refused".into());
-        let title = state.build_now_playing_title();
+        let title = state.detail_title();
         assert_eq!(title, "Error: connection refused");
     }
 
     #[test]
-    fn build_now_playing_title_fetch_done_no_content() {
+    fn detail_title_fetch_done_no_content() {
         let mut state = default_state();
         state.fetch_attempted = true;
-        let title = state.build_now_playing_title();
+        let title = state.detail_title();
         assert_eq!(title, "No content available");
     }
 
     #[test]
-    fn build_now_playing_title_with_catalog() {
+    fn detail_title_with_catalog() {
         let state = state_with_catalog();
-        let title = state.build_now_playing_title();
+        let title = state.detail_title();
         // Should be uppercase and non-empty.
         assert!(!title.is_empty());
         assert_eq!(title, title.to_uppercase());
@@ -593,7 +778,8 @@ mod tests {
 
     #[test]
     fn grid_start_time_no_offset() {
-        let state = default_state();
+        let mut state = default_state();
+        state.utc_offset_secs = 0;
         let start = state.grid_start_time();
         // Should be aligned to 30-minute boundary.
         assert_eq!(start % 1800, 0);

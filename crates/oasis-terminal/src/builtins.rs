@@ -39,35 +39,35 @@ pub(crate) static BUILTINS: &[BuiltinSpec] = &[
     BuiltinSpec {
         name: "help",
         category: "general",
-        usage: "help [--category <cat>] [command]",
+        usage: "help [command | category | word | syntax]",
         description: "List commands or describe one",
         run: |reg, args, _| reg.execute_help(args),
     },
     BuiltinSpec {
         name: "which",
         category: "general",
-        usage: "which <command>",
+        usage: "which <name>...",
         description: "Say whether a name is a builtin, command, alias or function",
         run: |reg, args, _| reg.execute_which(args),
     },
     BuiltinSpec {
         name: "history",
         category: "general",
-        usage: "history [clear]",
+        usage: "history [N | clear]",
         description: "Show or clear the command history",
         run: |reg, args, _| reg.execute_history_cmd(args),
     },
     BuiltinSpec {
         name: "set",
         category: "config",
-        usage: "set [VAR=value | VAR]",
+        usage: "set [VAR=value | VAR | -- args...]",
         description: "Set a shell variable, or show one / all",
         run: |reg, args, _| reg.execute_set(args),
     },
     BuiltinSpec {
         name: "unset",
         category: "config",
-        usage: "unset <VAR>...",
+        usage: "unset [-fv] <name>...",
         description: "Remove shell variables",
         run: |reg, args, _| reg.execute_unset(args),
     },
@@ -144,6 +144,90 @@ pub(crate) static BUILTINS: &[BuiltinSpec] = &[
         run: |reg, _, _| reg.execute_continue(),
     },
     BuiltinSpec {
+        name: "type",
+        category: "general",
+        usage: "type <name>...",
+        description: "Say what a name runs (same as which)",
+        run: |reg, args, _| reg.execute_which(args),
+    },
+    BuiltinSpec {
+        name: "command",
+        category: "general",
+        usage: "command [-v|-V] <name> [args...]",
+        description: "Run a command, or say whether it exists (-v)",
+        run: |reg, args, env| reg.execute_command(args, env),
+    },
+    BuiltinSpec {
+        name: "time",
+        category: "general",
+        usage: "time <command> [args...]",
+        description: "Run a command and report how long it took",
+        run: |reg, args, env| reg.execute_time(args, env),
+    },
+    BuiltinSpec {
+        name: "watch",
+        category: "general",
+        usage: "watch <command> [args...]",
+        description: "Run a command once under a heading",
+        run: |reg, args, env| reg.execute_watch(args, env),
+    },
+    BuiltinSpec {
+        name: "export",
+        category: "config",
+        usage: "export [NAME[=VALUE]...]",
+        description: "Set shell variables (all are visible to commands)",
+        run: |reg, args, _| reg.execute_export(args),
+    },
+    BuiltinSpec {
+        name: "source",
+        category: "scripting",
+        usage: "source <file> [args...]",
+        description: "Run a script in this shell, keeping what it sets",
+        run: |reg, args, env| reg.execute_source(args, env),
+    },
+    BuiltinSpec {
+        name: ".",
+        category: "scripting",
+        usage: ". <file> [args...]",
+        description: "Same as source",
+        run: |reg, args, env| reg.execute_source(args, env),
+    },
+    BuiltinSpec {
+        name: "eval",
+        category: "scripting",
+        usage: "eval <text>...",
+        description: "Run text as a command line",
+        run: |reg, args, env| reg.execute_eval(args, env),
+    },
+    BuiltinSpec {
+        name: "read",
+        category: "scripting",
+        usage: "read [-r] [VAR...]",
+        description: "Read a line of input into variables",
+        run: |reg, args, env| reg.execute_read(args, env),
+    },
+    BuiltinSpec {
+        name: "shift",
+        category: "scripting",
+        usage: "shift [N]",
+        description: "Drop the first script arguments",
+        run: |reg, args, _| reg.execute_shift(args),
+    },
+    BuiltinSpec {
+        name: "exit",
+        category: "scripting",
+        usage: "exit [code]",
+        description: "End the script or subshell",
+        run: |reg, args, _| reg.execute_exit(args),
+    },
+    BuiltinSpec {
+        name: ":",
+        category: "scripting",
+        usage: ":",
+        description: "Do nothing, successfully",
+        run: |_, _, _| Ok(CommandOutput::None),
+    },
+    BuiltinSpec {
         name: "true",
         category: "scripting",
         usage: "true",
@@ -186,6 +270,11 @@ pub(crate) static BUILTINS: &[BuiltinSpec] = &[
         run: |reg, args, _| reg.execute_kill(args),
     },
 ];
+
+/// `text` as an exit status, which is 0 to 255 (`exit 256` is 0).
+pub(crate) fn exit_status(text: &str) -> Option<i32> {
+    text.parse::<i32>().ok().map(|code| code.rem_euclid(256))
+}
 
 /// Look up a builtin by (lower-case) name.
 pub(crate) fn builtin(name: &str) -> Option<&'static BuiltinSpec> {
@@ -231,9 +320,19 @@ impl CommandRegistry {
                         "{} ({}, shell built-in)\n  {}\n  Usage: {}",
                         b.name, b.category, b.description, b.usage
                     ))),
-                    None => Err(OasisError::Command(
-                        format!("unknown command: {name}").into(),
+                    None if name_lower == "syntax" => Ok(CommandOutput::Text(
+                        crate::shell_builtins::SYNTAX_HELP.to_string(),
                     )),
+                    None if positional.len() == 1
+                        && filter_cat.is_none()
+                        && self.is_category(&name_lower) =>
+                    {
+                        self.execute_help(&["--category", name])
+                    },
+                    None => self
+                        .help_search(name)
+                        .map(CommandOutput::Text)
+                        .ok_or_else(|| self.unknown_command(name)),
                 },
             }
         } else {
@@ -288,46 +387,56 @@ impl CommandRegistry {
                     }
                 }
             }
-            out.push_str("\nType 'help <command>' for details.");
+            out.push_str(
+                "\n'help <command>' for details, 'help <category>' or 'help <word>' to search, \
+                 'help syntax' for the shell language.",
+            );
             Ok(CommandOutput::Text(out))
         }
     }
 
-    /// Built-in `which` command.
+    /// Whether some command's category is `name`.
+    fn is_category(&self, name: &str) -> bool {
+        BUILTINS.iter().any(|b| b.category == name)
+            || self.commands.values().any(|c| c.category() == name)
+    }
+
+    /// Built-in `which` / `type`: what each name runs. Fails when any is
+    /// unknown.
     pub(crate) fn execute_which(&self, args: &[&str]) -> Result<CommandOutput> {
         if args.is_empty() {
-            return Err(OasisError::Command("usage: which <command>".into()));
+            return Err(OasisError::Command("usage: which <name>...".into()));
         }
-        let name = args[0].to_ascii_lowercase();
-        // Check intercepted commands first.
-        if builtin(&name).is_some() {
-            return Ok(CommandOutput::Text(format!("{name}: shell built-in")));
+        let mut lines = Vec::new();
+        let mut missing = Vec::new();
+        for arg in args {
+            let name = arg.to_ascii_lowercase();
+            if let Some(expansion) = self.aliases.borrow().get(&name) {
+                lines.push(format!("{name}: aliased to '{expansion}'"));
+            } else if builtin(&name).is_some() {
+                lines.push(format!("{name}: shell built-in"));
+            } else if let Some(cmd) = self.commands.get(name.as_str()) {
+                lines.push(format!(
+                    "{}: {} ({})",
+                    cmd.name(),
+                    cmd.description(),
+                    cmd.category()
+                ));
+            } else if self.functions.borrow().contains_key(&name) {
+                lines.push(format!("{name}: shell function"));
+            } else {
+                missing.push(format!("{arg}: not found"));
+            }
         }
-        match self.commands.get(name.as_str()) {
-            Some(cmd) => Ok(CommandOutput::Text(format!(
-                "{}: {} ({})",
-                cmd.name(),
-                cmd.description(),
-                cmd.category()
-            ))),
-            None => {
-                // Check aliases.
-                let aliases = self.aliases.borrow();
-                if let Some(expansion) = aliases.get(&name) {
-                    Ok(CommandOutput::Text(format!(
-                        "{name}: aliased to '{expansion}'"
-                    )))
-                } else {
-                    // Check functions.
-                    let funcs = self.functions.borrow();
-                    if funcs.contains_key(&name) {
-                        Ok(CommandOutput::Text(format!("{name}: shell function")))
-                    } else {
-                        Err(OasisError::Command(format!("{name}: not found").into()))
-                    }
-                }
-            },
+        if lines.is_empty() {
+            return Err(OasisError::Command(missing.join("\n").into()));
         }
+        let code = i32::from(!missing.is_empty());
+        lines.extend(missing);
+        Ok(CommandOutput::status(
+            code,
+            CommandOutput::Text(lines.join("\n")),
+        ))
     }
 
     /// Built-in `function` command: define a shell function.
@@ -472,7 +581,11 @@ impl CommandRegistry {
                 },
                 Err(e) => {
                     failed = true;
-                    outputs.push(CommandOutput::Text(format!("xargs: {}: {e}", words[0])));
+                    outputs.extend(self.emit_error(format!(
+                        "xargs: {}: {}",
+                        words[0],
+                        crate::cmd_helpers::error_text(&e)
+                    )));
                 },
             }
             env.stdin = None;
@@ -483,31 +596,40 @@ impl CommandRegistry {
 
     /// Built-in `return` command: set exit code from within a function.
     pub(crate) fn execute_return(&self, args: &[&str]) -> Result<CommandOutput> {
-        if self.call_depth.get() == 0 {
+        if self.call_depth.get() == 0 && self.script_depth.get() == 0 {
             return Err(OasisError::Command(
-                "return: can only be used inside a function".into(),
+                "return: can only be used inside a function or sourced script".into(),
             ));
         }
         let code: i32 = if let Some(s) = args.first() {
-            s.parse().unwrap_or(1)
+            exit_status(s).unwrap_or(1)
         } else {
-            0
+            self.previous_status()
         };
-        self.last_exit_code.set(code);
-        self.set_variable("?", &code.to_string());
+        self.set_status(code);
         self.return_flag.set(true);
         Ok(CommandOutput::None)
     }
 
+    /// The status of the previous command, which `return` and `exit`
+    /// without a number pass on.
+    pub(crate) fn previous_status(&self) -> i32 {
+        self.get_variable("?")
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// Built-in `break` command — sets the break flag for the enclosing loop.
     pub(crate) fn execute_break(&self) -> Result<CommandOutput> {
-        self.break_flag.set(true);
+        // Without a loop to leave there is nothing to do.
+        self.break_flag.set(self.loop_start.get().is_some());
         Ok(CommandOutput::None)
     }
 
     /// Built-in `continue` command — sets the continue flag for the enclosing loop.
     pub(crate) fn execute_continue(&self) -> Result<CommandOutput> {
-        self.continue_flag.set(true);
+        // Without a loop to leave there is nothing to do.
+        self.continue_flag.set(self.loop_start.get().is_some());
         Ok(CommandOutput::None)
     }
 
@@ -556,16 +678,23 @@ impl CommandRegistry {
 
     /// Built-in `history` command.
     pub(crate) fn execute_history_cmd(&self, args: &[&str]) -> Result<CommandOutput> {
-        if args.first() == Some(&"clear") {
+        if matches!(args.first(), Some(&"clear" | &"-c")) {
             self.history.borrow_mut().clear();
             return Ok(CommandOutput::Text("History cleared.".to_string()));
         }
+        let last: usize = match args.first() {
+            None => usize::MAX,
+            Some(n) => n
+                .parse()
+                .map_err(|_| OasisError::Command("usage: history [N | clear]".into()))?,
+        };
         let hist = self.history.borrow();
         if hist.is_empty() {
             return Ok(CommandOutput::Text("(no history)".to_string()));
         }
         let mut out = String::new();
-        for (i, entry) in hist.iter().enumerate() {
+        let skip = hist.len().saturating_sub(last);
+        for (i, entry) in hist.iter().enumerate().skip(skip) {
             out.push_str(&format!("  {:4}  {entry}\n", i + 1));
         }
         Ok(CommandOutput::Text(out.trim_end().to_string()))
@@ -589,6 +718,9 @@ impl CommandRegistry {
             }
             return Ok(CommandOutput::None);
         }
+        if let Some(result) = self.execute_set_options(args) {
+            return result;
+        }
         let assignment = args.join(" ");
         if let Some((name, value)) = assignment.split_once('=') {
             // `set X = 5` / `set X= 5`: the spaces around a separate `=`
@@ -608,18 +740,32 @@ impl CommandRegistry {
             // Just show the variable value.
             match self.get_variable(args[0]) {
                 Some(val) => Ok(CommandOutput::Text(format!("{}={val}", args[0]))),
-                None => Ok(CommandOutput::Text(format!("{}: not set", args[0]))),
+                None => Err(OasisError::Command(
+                    format!("set: {}: not set", args[0]).into(),
+                )),
             }
         }
     }
 
-    /// Built-in `unset` command.
+    /// Built-in `unset` command: `-v` removes variables, `-f` functions;
+    /// without either a name that is no variable may be a function.
     pub(crate) fn execute_unset(&self, args: &[&str]) -> Result<CommandOutput> {
         if args.is_empty() {
-            return Err(OasisError::Command("usage: unset <VAR>".into()));
+            return Err(OasisError::Command("usage: unset [-fv] <name>...".into()));
         }
-        for name in args {
-            self.unset_variable(name);
+        let (kind, names) = match args {
+            ["-f", names @ ..] => ('f', names),
+            ["-v", names @ ..] => ('v', names),
+            names => (' ', names),
+        };
+        for name in names {
+            if kind == 'f' || kind == ' ' && self.get_variable(name).is_none() {
+                self.functions
+                    .borrow_mut()
+                    .remove(&name.to_ascii_lowercase());
+            } else {
+                self.unset_variable(name);
+            }
         }
         Ok(CommandOutput::None)
     }
@@ -676,7 +822,9 @@ impl CommandRegistry {
             let aliases = self.aliases.borrow();
             match aliases.get(args[0]) {
                 Some(val) => Ok(CommandOutput::Text(format!("alias {}='{val}'", args[0]))),
-                None => Ok(CommandOutput::Text(format!("{}: not aliased", args[0]))),
+                None => Err(OasisError::Command(
+                    format!("alias: {}: not found", args[0]).into(),
+                )),
             }
         }
     }

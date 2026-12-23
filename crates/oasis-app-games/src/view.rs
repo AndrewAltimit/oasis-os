@@ -5,8 +5,8 @@
 //! panel (score, buttons); windows too small for both show the board while
 //! playing and the panel otherwise.
 
-use oasis_app_core::render::{draw_status_strip, font_size_fitting};
-use oasis_i18n::tr;
+use oasis_app_core::render::{draw_status_strip, fit_hint, font_size_fitting};
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::bitmap_font::bitmap_line_height;
@@ -14,6 +14,7 @@ use oasis_types::color::contrast_ratio;
 use oasis_types::error::Result;
 
 use crate::brickfall::{BRICK_KINDS, Brick, WELL_H, WELL_W, brick_cells};
+use crate::twenty48::{SIDE, SLIDE_STEPS, tile_value};
 use crate::{ActiveGame, GAMES, GameState, GamesApp, PanelAction};
 
 /// `app_themes` key for the Games app.
@@ -255,6 +256,7 @@ fn game_name(game: ActiveGame) -> &'static str {
         ActiveGame::Puzzle => tr!("games.puzzle"),
         ActiveGame::Brickfall => tr!("games.brickfall"),
         ActiveGame::Minefield => tr!("games.minefield"),
+        ActiveGame::Twenty48 => "2048",
     }
 }
 
@@ -267,6 +269,7 @@ fn game_blurb(game: ActiveGame) -> &'static str {
         ActiveGame::Puzzle => tr!("games.puzzle_blurb"),
         ActiveGame::Brickfall => tr!("games.brickfall_blurb"),
         ActiveGame::Minefield => tr!("games.minefield_blurb"),
+        ActiveGame::Twenty48 => tr!("games.twenty48_blurb"),
     }
 }
 
@@ -381,6 +384,35 @@ fn icon(b: &mut dyn SdiBackend, game: ActiveGame, rect: Rect, c: &Colors) -> Res
             cells(&[(3, 4), (4, 4), (4, 3)], c.pieces[2])
         },
         ActiveGame::Minefield => mine(b, rect.inset(u / 2), c.bad),
+        ActiveGame::Twenty48 => {
+            // Tiles of three values, the big one just merged.
+            for (x, y, exp) in [(0, 0, 11), (3, 0, 5), (0, 3, 5), (3, 3, 1)] {
+                let size = if exp == 11 { 3 * u } else { 2 * u };
+                let r = Rect::new(left + x * u, top + y * u, size, size);
+                block(b, r, tile_color(exp, c))?;
+            }
+            Ok(())
+        },
+    }
+}
+
+/// Fill of a 2048 tile: from the skin's tile color over the accent (64) to
+/// the success color (2048 and up).
+fn tile_color(exp: u8, c: &Colors) -> Color {
+    let t = f32::from(exp.clamp(1, 11) - 1) / 5.0;
+    if t <= 1.0 {
+        c.tile.lerp(c.accent, t)
+    } else {
+        c.accent.lerp(c.good, t - 1.0)
+    }
+}
+
+/// Black or white, whichever reads better on `bg`.
+fn ink_on(bg: Color) -> Color {
+    if contrast_ratio(Color::WHITE, bg) >= contrast_ratio(Color::BLACK, bg) {
+        Color::WHITE
+    } else {
+        Color::BLACK
     }
 }
 
@@ -416,7 +448,8 @@ impl GamesApp {
         let strip = l.strip.offset(cx, cy);
         if strip.h > 0 {
             let rect = (strip.x, strip.y, strip.w as u32, strip.h as u32);
-            draw_status_strip(b, rect, self.hint(), "", at.font_hint, (c.dim, c.dim))?;
+            let hint = fit_hint(b, self.hint(), at.font_hint, rect.2.saturating_sub(8));
+            draw_status_strip(b, rect, &hint, "", at.font_hint, (c.dim, c.dim))?;
         }
         Ok(())
     }
@@ -424,13 +457,14 @@ impl GamesApp {
     /// Key help for the current screen.
     fn hint(&self) -> &'static str {
         match (self.active_game, self.state()) {
-            (ActiveGame::Menu, _) => tr!("games.hint_menu"),
-            (_, s) if s != GameState::Playing => tr!("games.hint_panel"),
-            (ActiveGame::Snake, _) => tr!("games.hint_snake"),
-            (ActiveGame::Memory, _) => tr!("games.hint_memory"),
-            (ActiveGame::Puzzle, _) => tr!("games.hint_puzzle"),
-            (ActiveGame::Brickfall, _) => tr!("games.hint_brickfall"),
-            (ActiveGame::Minefield, _) => tr!("games.hint_minefield"),
+            (ActiveGame::Menu, _) => hint!("games.hint_menu"),
+            (_, s) if s != GameState::Playing => hint!("games.hint_panel"),
+            (ActiveGame::Snake, _) => hint!("games.hint_snake"),
+            (ActiveGame::Memory, _) => hint!("games.hint_memory"),
+            (ActiveGame::Puzzle, _) => hint!("games.hint_puzzle"),
+            (ActiveGame::Brickfall, _) => hint!("games.hint_brickfall"),
+            (ActiveGame::Minefield, _) => hint!("games.hint_minefield"),
+            (ActiveGame::Twenty48, _) => hint!("games.hint_twenty48"),
         }
     }
 
@@ -490,6 +524,7 @@ impl GamesApp {
             ActiveGame::Memory => best(s.memory_moves, number),
             ActiveGame::Puzzle => best(s.puzzle_moves, number),
             ActiveGame::Brickfall => best(s.brickfall, number),
+            ActiveGame::Twenty48 => best(s.twenty48, number),
             ActiveGame::Minefield => best(s.minefield_secs[self.minefield.size as usize], clock),
         }
     }
@@ -511,6 +546,11 @@ impl GamesApp {
                 (tr!("games.score"), self.brickfall.score.to_string()),
                 (tr!("games.level"), self.brickfall.level().to_string()),
                 (tr!("games.rows"), self.brickfall.rows.to_string()),
+            ],
+            ActiveGame::Twenty48 => vec![
+                (tr!("games.score"), self.twenty48.score.to_string()),
+                (tr!("games.top_tile"), self.twenty48.top_tile().to_string()),
+                (tr!("games.moves"), self.twenty48.moves.to_string()),
             ],
             ActiveGame::Minefield => vec![
                 (tr!("games.mines"), self.minefield.mines_left().to_string()),
@@ -606,6 +646,7 @@ impl GamesApp {
     fn button_label(&self, action: PanelAction) -> &'static str {
         match action {
             PanelAction::Pause if self.state() == GameState::Paused => tr!("games.resume"),
+            PanelAction::Pause if self.state() == GameState::Won => tr!("games.keep_going"),
             PanelAction::Pause => tr!("games.pause"),
             PanelAction::Restart => tr!("games.new_game"),
             PanelAction::Turn => tr!("games.turn"),
@@ -703,6 +744,49 @@ impl GamesApp {
             },
             ActiveGame::Brickfall => self.draw_well(b, &at, c)?,
             ActiveGame::Minefield => self.draw_field(b, &at, glyph_size, c)?,
+            ActiveGame::Twenty48 => self.draw_twenty48(b, &at, cell, c)?,
+        }
+        Ok(())
+    }
+
+    /// The 2048 board; tiles glide to their new cells after a move, then the
+    /// merged and new ones show.
+    fn draw_twenty48(
+        &self,
+        b: &mut dyn SdiBackend,
+        at: &dyn Fn(i32, i32) -> Rect,
+        cell: i32,
+        c: &Colors,
+    ) -> Result<()> {
+        let game = &self.twenty48;
+        let spot = |i: usize| at((i % SIDE) as i32, (i / SIDE) as i32).inset(1 + cell / 24);
+        let tile = |b: &mut dyn SdiBackend, rect: Rect, exp: u8| -> Result<()> {
+            let color = tile_color(exp, c);
+            block(b, rect, color)?;
+            let text = tile_value(exp).to_string();
+            let size = (cell / 2).clamp(8, 48) as u16;
+            centered(b, &text, rect.inset(1 + cell / 16), size, ink_on(color))
+        };
+        for i in 0..SIDE * SIDE {
+            spot(i).fill(b, c.board.lerp(c.text, 0.08))?;
+        }
+        if game.anim_steps > 0 {
+            let left = game.anim_steps as i32;
+            let total = SLIDE_STEPS as i32;
+            for &(from, to, exp) in &game.slides {
+                let (a, z) = (spot(from), spot(to));
+                let glide = |from: i32, to: i32| to + (from - to) * left / total;
+                let rect = Rect {
+                    x: glide(a.x, z.x),
+                    y: glide(a.y, z.y),
+                    ..z
+                };
+                tile(b, rect, exp)?;
+            }
+        } else {
+            for (i, &exp) in game.cells.iter().enumerate().filter(|(_, e)| **e > 0) {
+                tile(b, spot(i), exp)?;
+            }
         }
         Ok(())
     }
@@ -799,6 +883,21 @@ impl GamesApp {
         c: &Colors,
         at: &ActiveTheme,
     ) -> Result<()> {
+        if self.active_game == ActiveGame::Snake
+            && self.snake().waiting
+            && self.state() == GameState::Playing
+        {
+            // The snake lies across the middle: in the half without the food.
+            let h = (line_h(at.font_hint) + 6).min(board.h / 3);
+            let above = self.snake().food.1 > self.snake().snake[0].1;
+            let y = if above {
+                board.h / 6
+            } else {
+                board.h * 5 / 6 - h
+            };
+            let band = Rect::new(board.x, board.y + y, board.w, h);
+            return centered(b, tr!("games.steer_to_start"), band, at.font_hint, c.text);
+        }
         let action = matches!(self.active_game, ActiveGame::Snake | ActiveGame::Brickfall);
         let Some((text, color)) = self.announcement(c) else {
             return Ok(());

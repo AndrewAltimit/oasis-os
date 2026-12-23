@@ -62,6 +62,40 @@ pub struct SystemTime {
     pub second: u8,
 }
 
+impl SystemTime {
+    /// The date and time `secs` seconds after 1970 began, in the time zone
+    /// `secs` is counted in (UTC for a Unix timestamp).
+    pub fn from_unix(secs: u64) -> Self {
+        let (year, month, day) = days_to_ymd(secs / 86400);
+        let time_of_day = secs % 86400;
+        Self {
+            year,
+            month,
+            day,
+            hour: (time_of_day / 3600) as u8,
+            minute: ((time_of_day % 3600) / 60) as u8,
+            second: (time_of_day % 60) as u8,
+        }
+    }
+
+    /// The inverse of [`Self::from_unix`]. Years before 1970 count as 1970.
+    pub fn to_unix(self) -> u64 {
+        let years = (1970..self.year).map(|y| if is_leap(y) { 366 } else { 365 });
+        let months = (1..self.month).map(|m| u64::from(days_in_month(self.year, m)));
+        let days = years.sum::<u64>() + months.sum::<u64>() + u64::from(self.day.max(1)) - 1;
+        days * 86400
+            + u64::from(self.hour) * 3600
+            + u64::from(self.minute) * 60
+            + u64::from(self.second)
+    }
+
+    /// The time `secs` seconds later (earlier when negative).
+    #[must_use]
+    pub fn shifted(self, secs: i32) -> Self {
+        Self::from_unix(self.to_unix().saturating_add_signed(secs.into()))
+    }
+}
+
 impl std::fmt::Display for SystemTime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -74,8 +108,14 @@ impl std::fmt::Display for SystemTime {
 
 /// Abstraction over platform time services.
 pub trait TimeService {
-    /// Current wall-clock time.
+    /// Current wall-clock time, in the user's time zone.
     fn now(&self) -> Result<SystemTime>;
+
+    /// What [`Self::now`] is ahead of UTC by, in seconds. 0, the default, on
+    /// a platform without time zones, or one whose clock is frozen.
+    fn utc_offset_secs(&self) -> i32 {
+        0
+    }
 
     /// Seconds since the platform booted (or the process started).
     fn uptime_secs(&self) -> Result<u64>;
@@ -300,25 +340,20 @@ impl TimeService for DesktopPlatform {
             .duration_since(StdTime::UNIX_EPOCH)
             .unwrap_or_default();
         let secs = dur.as_secs();
+        let offset = crate::local_offset_secs(secs);
+        Ok(SystemTime::from_unix(
+            secs.saturating_add_signed(offset.into()),
+        ))
+    }
 
-        // Simple UTC breakdown (no TZ handling -- good enough for an embedded OS).
-        let days = secs / 86400;
-        let time_of_day = secs % 86400;
-        let hour = (time_of_day / 3600) as u8;
-        let minute = ((time_of_day % 3600) / 60) as u8;
-        let second = (time_of_day % 60) as u8;
-
-        // Days since 1970-01-01 to Y-M-D.
-        let (year, month, day) = days_to_ymd(days);
-
-        Ok(SystemTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-        })
+    fn utc_offset_secs(&self) -> i32 {
+        if self.fixed_time.is_some() {
+            return 0;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        crate::local_offset_secs(now.as_secs())
     }
 
     fn uptime_secs(&self) -> Result<u64> {
@@ -1158,6 +1193,45 @@ mod tests {
             panic!("expected Backend error, got {result:?}");
         };
         assert!(msg.to_string().contains("not supported"));
+    }
+
+    #[test]
+    fn unix_seconds_round_trip() {
+        for (secs, text) in [
+            (0, "1970-01-01 00:00:00"),
+            (951_782_399, "2000-02-28 23:59:59"),
+            (1_709_164_800, "2024-02-29 00:00:00"),
+            (1_749_988_800, "2025-06-15 12:00:00"),
+        ] {
+            let time = SystemTime::from_unix(secs);
+            assert_eq!(time.to_string(), text);
+            assert_eq!(time.to_unix(), secs);
+        }
+        let new_year = SystemTime::from_unix(1_767_225_600);
+        assert_eq!(new_year.shifted(-3600).to_string(), "2025-12-31 23:00:00");
+        assert_eq!(new_year.shifted(19_800).to_string(), "2026-01-01 05:30:00");
+    }
+
+    #[test]
+    fn the_clock_is_local_unless_frozen() {
+        let unix = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let mut platform = DesktopPlatform::new();
+        platform.set_fixed_time(None);
+        let before = unix();
+        let utc = platform
+            .now()
+            .unwrap()
+            .shifted(-platform.utc_offset_secs())
+            .to_unix();
+        assert!((before..=unix()).contains(&utc));
+        platform.set_fixed_time(Some(SystemTime::from_unix(0)));
+        assert_eq!(platform.utc_offset_secs(), 0);
+        assert_eq!(platform.now().unwrap().to_unix(), 0);
     }
 
     // ---- parse_fixed_time tests ----

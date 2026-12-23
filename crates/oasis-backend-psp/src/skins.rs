@@ -66,13 +66,12 @@ impl PspSkinPreset {
         }
     }
 
-    /// Resolve a config key to a preset, defaulting to `Psix`.
-    pub(crate) fn from_key(key: &str) -> Self {
+    /// The preset with this config key or display name, in any case.
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
         Self::ALL
             .iter()
-            .find(|p| p.key() == key)
+            .find(|p| p.key().eq_ignore_ascii_case(key) || p.name().eq_ignore_ascii_case(key))
             .copied()
-            .unwrap_or(Self::Psix)
     }
 
     /// The 9 base colors: (background, primary, secondary, text, dim_text,
@@ -190,8 +189,7 @@ impl PspSkinPreset {
                     colors: vec![hex_to_f4(0x55, 0xFF, 0x55), hex_to_f4(0xFF, 0x55, 0xFF)],
                     floats: HashMap::from([
                         ("speed".into(), 0.5),
-                        // Size=6: ~6 cells across 11 internal pixels (RENDER_SCALE=3
-                        // at 32x32). Larger cells look better at low res and reduce
+                        // Size=6 for the 16x8 shaded cells (`frame.rs`). Larger cells look better at low res and reduce
                         // the number of unique voronoi_pt evaluations.
                         ("size".into(), 6.0),
                     ]),
@@ -297,7 +295,7 @@ impl PspSkinPreset {
                 t.icon.fold_color = Color::rgb(0, 180, 200);
                 t.icon.shadow_color = Color::rgba(0, 240, 255, 60);
                 t.icon.label_color = Color::rgb(200, 240, 255);
-                t.icon.label_shadow = None;
+                t.icon.label_shadow = Some(Color::rgba(0, 0, 0, 200));
             },
             Self::RetroCga => {
                 // Monitor look: black bezel + cyan/magenta phosphor.
@@ -306,7 +304,7 @@ impl PspSkinPreset {
                 t.icon.fold_color = Color::rgb(255, 85, 255);
                 t.icon.shadow_color = Color::rgba(255, 85, 255, 90);
                 t.icon.label_color = Color::rgb(85, 255, 255);
-                t.icon.label_shadow = None;
+                t.icon.label_shadow = Some(Color::rgba(0, 0, 0, 200));
             },
             Self::Solarized => {
                 // Solarized base02 paper, base1 outline.
@@ -314,8 +312,9 @@ impl PspSkinPreset {
                 t.icon.outline_color = Color::rgb(147, 161, 161);
                 t.icon.fold_color = Color::rgb(101, 123, 131);
                 t.icon.shadow_color = Color::rgba(0, 30, 40, 120);
-                t.icon.label_color = Color::rgb(147, 161, 161);
-                t.icon.label_shadow = None;
+                // Base3: the usual base1 disappears in the bright waves.
+                t.icon.label_color = Color::rgb(253, 246, 227);
+                t.icon.label_shadow = Some(Color::rgba(0, 0, 0, 200));
             },
             Self::HighContrast => {
                 // Pure black body with a thick yellow outline.
@@ -324,7 +323,7 @@ impl PspSkinPreset {
                 t.icon.fold_color = Color::rgb(255, 255, 0);
                 t.icon.shadow_color = Color::rgba(255, 255, 0, 80);
                 t.icon.label_color = Color::rgb(255, 255, 0);
-                t.icon.label_shadow = None;
+                t.icon.label_shadow = Some(Color::rgba(0, 0, 0, 200));
             },
             Self::Altimit => {
                 // Deep navy body with mint accents to echo the starfield.
@@ -333,7 +332,7 @@ impl PspSkinPreset {
                 t.icon.fold_color = Color::rgb(0, 150, 100);
                 t.icon.shadow_color = Color::rgba(0, 204, 136, 70);
                 t.icon.label_color = Color::rgb(180, 232, 210);
-                t.icon.label_shadow = None;
+                t.icon.label_shadow = Some(Color::rgba(0, 0, 0, 200));
             },
         }
     }
@@ -385,13 +384,13 @@ impl PspSkinPreset {
                 (42, 161, 152),
                 (133, 153, 0),
             ],
-            // Black → vivid yellow ramp for unmistakable contrast.
+            // Near black, so the yellow labels and outlines stand out.
             Self::HighContrast => [
                 (0, 0, 0),
-                (40, 30, 0),
-                (110, 90, 0),
-                (200, 170, 20),
-                (255, 230, 0),
+                (12, 10, 0),
+                (28, 23, 0),
+                (44, 36, 0),
+                (60, 50, 0),
             ],
             // Deep navy → mint, matching the Altimit accent palette.
             Self::Altimit => [

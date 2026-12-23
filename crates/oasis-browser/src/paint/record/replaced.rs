@@ -16,6 +16,35 @@ pub(super) fn record_replaced(
     let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
     let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
+    // Rounded corners cut off what a picture has in them.
+    let picture = matches!(
+        replaced,
+        ReplacedContent::Image {
+            texture: Some(_),
+            ..
+        } | ReplacedContent::Svg { .. }
+            | ReplacedContent::Canvas { .. }
+    );
+    let d = &layout_box.dimensions;
+    let shape = corners_of(layout_box).filter(|_| picture).map(|corners| {
+        let around = [
+            d.border.top + d.padding.top,
+            d.border.right + d.padding.right,
+            d.border.bottom + d.padding.bottom,
+            d.border.left + d.padding.left,
+        ];
+        let area = (x, y, content.width as u32, content.height as u32);
+        region::rounded(area, &region::inner_corners(&corners, around))
+    });
+    let shape = shape.filter(|s| s.len() > 1);
+    let rounded = shape.is_some();
+    if let Some(shape) = shape {
+        dl.push(DisplayItem::PushClipRegion {
+            rects: shape.into(),
+        });
+    }
+
+    let control = || Control::new(layout_box, x, y);
     match replaced {
         ReplacedContent::Image {
             texture: Some(tex),
@@ -35,6 +64,12 @@ pub(super) fn record_replaced(
                 x,
                 y,
             );
+            // (`cover` and `none` reach out of the box.)
+            let sticks_out = blit_w > box_w || blit_h > box_h;
+            if sticks_out {
+                let (w, h) = (box_w, box_h);
+                dl.push(DisplayItem::PushClip { x, y, w, h });
+            }
             if let Some(ar) = atlas_region {
                 dl.push(DisplayItem::BlitSub {
                     texture: *tex,
@@ -56,6 +91,9 @@ pub(super) fn record_replaced(
                     h: blit_h,
                     texture_size: (*img_w, *img_h),
                 });
+            }
+            if sticks_out {
+                dl.push(DisplayItem::PopClip);
             }
         },
         ReplacedContent::Image { alt, .. } => {
@@ -149,41 +187,17 @@ pub(super) fn record_replaced(
             is_password,
             ..
         } => {
-            let focused = layout_box.node.is_some() && layout_box.node == ctx.focused_node;
-            record_text_input(
-                layout_box,
-                dl,
-                x,
-                y,
-                value,
-                placeholder,
-                *is_password,
-                focused,
-            );
+            let editing = ctx.editing(layout_box);
+            record_text_input(&control(), dl, value, placeholder, *is_password, editing);
         },
-        ReplacedContent::Checkbox { checked } => {
-            record_checkbox(layout_box, dl, x, y, *checked);
-        },
-        ReplacedContent::RadioButton { checked } => {
-            record_radio_button(layout_box, dl, x, y, *checked);
-        },
+        ReplacedContent::Checkbox { checked } => record_checkbox(&control(), dl, *checked),
+        ReplacedContent::RadioButton { checked } => record_radio_button(&control(), dl, *checked),
         ReplacedContent::TextArea {
             value, placeholder, ..
-        } => {
-            let focused = layout_box.node.is_some() && layout_box.node == ctx.focused_node;
-            record_textarea(layout_box, dl, x, y, value, placeholder, focused);
-        },
-        ReplacedContent::SelectBox {
-            label,
-            open,
-            options,
-            selected_index,
-        } => {
-            record_select_box(layout_box, dl, x, y, label, *open, options, *selected_index);
-        },
-        ReplacedContent::SubmitButton { label } => {
-            record_submit_button(layout_box, dl, x, y, label);
-        },
+        } => record_textarea(&control(), dl, value, placeholder, ctx.editing(layout_box)),
+        ReplacedContent::SelectBox { label, .. } => record_select_box(&control(), dl, label),
+        ReplacedContent::Range { fraction } => record_range(&control(), dl, *fraction),
+        ReplacedContent::SubmitButton { label } => record_submit_button(&control(), dl, label),
         // SVG and canvas run their own drawing code at replay time, but
         // are recorded here in paint order so they stack, clip, scroll
         // and fade like everything else.
@@ -205,5 +219,8 @@ pub(super) fn record_replaced(
                 h: content.height as u32,
             });
         },
+    }
+    if rounded {
+        dl.push(DisplayItem::PopClip);
     }
 }

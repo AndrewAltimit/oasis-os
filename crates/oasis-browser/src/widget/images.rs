@@ -15,31 +15,41 @@ use crate::loader::load_resource;
 use crate::loader::{self, ResourceRequest, ResourceSource};
 use crate::{BrowserWidget, LoadingState};
 
+/// What an image without any data loads as.
+fn empty_response(url: &str) -> loader::ResourceResponse {
+    loader::ResourceResponse {
+        url: url.to_string(),
+        content_type: loader::ContentType::Unknown,
+        body: Vec::new(),
+        status: 200,
+    }
+}
+
 /// Parse an HTML `srcset` attribute into a list of `(url, descriptor)` pairs.
 ///
 /// Supports `<url> <N>x` (pixel density) and `<url> <N>w` (width) descriptors.
-/// Entries without a descriptor default to `1.0`.
+/// Entries without a descriptor default to `1.0`. (A URL ends at white
+/// space, so it may have commas in it, as `data:` URLs do.)
 fn parse_srcset(srcset: &str) -> Vec<(String, f32)> {
     let mut results = Vec::new();
-    for candidate in srcset.split(',') {
-        let candidate = candidate.trim();
-        if candidate.is_empty() {
-            continue;
-        }
-        let mut parts = candidate.split_whitespace();
-        let Some(url) = parts.next() else { continue };
-        if url.is_empty() {
-            continue;
-        }
-        let descriptor = parts.next().unwrap_or("1x");
-        let value = if let Some(w) = descriptor.strip_suffix('w') {
-            w.parse::<f32>().unwrap_or(1.0)
-        } else if let Some(x) = descriptor.strip_suffix('x') {
-            x.parse::<f32>().unwrap_or(1.0)
+    let separator = |c: char| c.is_ascii_whitespace() || c == ',';
+    let mut rest = srcset.trim_start_matches(separator);
+    while !rest.is_empty() {
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (url, after) = rest.split_at(end);
+        let bare = url.trim_end_matches(',');
+        // (A comma right after the URL: no descriptor.)
+        let (descriptor, after) = if bare.len() < url.len() {
+            ("", after)
         } else {
-            descriptor.parse::<f32>().unwrap_or(1.0)
+            after.split_once(',').unwrap_or((after, ""))
         };
-        results.push((url.to_string(), value));
+        rest = after.trim_start_matches(separator);
+        let descriptor = descriptor.split_whitespace().next().unwrap_or("1x");
+        let number = descriptor.trim_end_matches(['w', 'x']);
+        results.push((bare.to_string(), number.parse::<f32>().unwrap_or(1.0)));
     }
     results
 }
@@ -95,7 +105,7 @@ fn effective_img_src(elem: &html::dom::ElementData, viewport_w: u32) -> Option<S
     let srcset_url = elem
         .get_attribute("srcset")
         .and_then(|ss| select_best_src(ss, viewport_w))
-        .filter(|url| !url.is_empty() && !url.starts_with("data:"));
+        .filter(|url| !url.is_empty());
     srcset_url.or_else(|| elem.src().map(String::from))
 }
 
@@ -207,6 +217,9 @@ impl BrowserWidget {
                 if !loader::subresource_allowed(base_url.as_deref(), &resolved) {
                     continue;
                 }
+                let Some(url) = Self::image_url(src, &resolved) else {
+                    continue;
+                };
                 // CSP img-src enforcement is intentionally skipped.
                 // Images don't execute code, so blocking them provides
                 // little security benefit for an embedded browser, while
@@ -221,7 +234,7 @@ impl BrowserWidget {
                 let request = (
                     resolved.clone(),
                     ResourceRequest {
-                        url: resolved,
+                        url,
                         base_url: base_url.clone(),
                         source,
                         method: crate::loader::HttpMethod::Get,
@@ -252,8 +265,8 @@ impl BrowserWidget {
         let mut style_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for style_opt in &self.styles {
             let Some(style) = style_opt else { continue };
-            for img in [&style.background_image, &style.mask_image] {
-                if let css::values::BackgroundImage::Url(ref url) = *img {
+            for img in style.background_images().chain([&style.mask_image]) {
+                if let css::values::BackgroundImage::Url(url) = img {
                     let resolved = Self::resolve_src(&base_url, url);
                     if self.decoded_images.contains_key(&resolved)
                         || !loader::subresource_allowed(base_url.as_deref(), &resolved)
@@ -261,6 +274,9 @@ impl BrowserWidget {
                     {
                         continue;
                     }
+                    let Some(url) = Self::image_url(url, &resolved) else {
+                        continue;
+                    };
                     let source = if self.config.features.sandbox_only {
                         ResourceSource::Vfs
                     } else {
@@ -270,7 +286,7 @@ impl BrowserWidget {
                     eager_requests.push((
                         resolved.clone(),
                         ResourceRequest {
-                            url: resolved,
+                            url,
                             base_url: base_url.clone(),
                             source,
                             method: crate::loader::HttpMethod::Get,
@@ -416,7 +432,7 @@ impl BrowserWidget {
                 let io_images_done = self.pending_io_images.is_empty();
                 if self.image_decode_in_flight == 0
                     && io_images_done
-                    && self.pending_page_load.is_none()
+                    && self.pending_page.is_none()
                     && self.state == LoadingState::Loading
                 {
                     self.state = LoadingState::Idle;
@@ -467,7 +483,12 @@ impl BrowserWidget {
                     loader::ResourceSource::Network | loader::ResourceSource::VfsThenNetwork
                 );
                 // For VfsThenNetwork, try VFS first (fast).
-                let vfs_hit = if request.source == loader::ResourceSource::VfsThenNetwork {
+                let is_data = image::data_url_key(&request.url).is_some();
+                let vfs_hit = if is_data {
+                    // (One that is not valid is a broken image.)
+                    let bytes = loader::parse_data_uri(&request.url);
+                    Some(bytes.unwrap_or_else(|| empty_response(&resolved)))
+                } else if request.source == loader::ResourceSource::VfsThenNetwork {
                     loader::vfs::load_from_vfs(vfs, &request).ok()
                 } else {
                     None
@@ -514,17 +535,21 @@ impl BrowserWidget {
             #[cfg(not(native_net))]
             self.diag(&format!("[BR] image fetch start: {resolved}"));
             #[cfg(not(native_net))]
-            let load_result = load_resource(vfs, &request, self.tls.as_deref());
+            let load_result = if image::data_url_key(&request.url).is_some() {
+                let bytes = loader::parse_data_uri(&request.url);
+                Ok(bytes.unwrap_or_else(|| empty_response(&resolved)))
+            } else {
+                load_resource(vfs, &request, self.tls.as_deref()).map(|loaded| loaded.response)
+            };
             #[cfg(not(native_net))]
-            if let Ok(loaded) = load_result {
+            if let Ok(response) = load_result {
                 self.diag(&format!(
                     "[BR] image fetch ok: {} bytes",
-                    loaded.response.body.len()
+                    response.body.len()
                 ));
-                if let Some(decoded) = image::decode_image_with_limits(
-                    &loaded.response.body,
-                    self.config.image_limits(),
-                ) {
+                if let Some(decoded) =
+                    image::decode_image_with_limits(&response.body, self.config.image_limits())
+                {
                     let img_bytes = decoded.width as usize * decoded.height as usize * 4;
 
                     while self.decoded_image_bytes + img_bytes > Self::IMAGE_MEMORY_BUDGET {
@@ -594,6 +619,7 @@ impl BrowserWidget {
                         self.image_decode_in_flight = self.image_decode_in_flight.saturating_sub(1);
                         // Replace sentinel (failed decode) with placeholder.
                         let decoded = if decoded.width == 0 && decoded.height == 0 {
+                            self.broken_image_urls.insert(url.clone());
                             image::broken_image_placeholder(24, 24)
                         } else {
                             decoded
@@ -643,7 +669,7 @@ impl BrowserWidget {
                 let io_images_done = self.pending_io_images.is_empty();
                 if self.image_decode_in_flight == 0
                     && io_images_done
-                    && self.pending_page_load.is_none()
+                    && self.pending_page.is_none()
                     && self.state == LoadingState::Loading
                 {
                     self.state = LoadingState::Idle;
@@ -706,10 +732,14 @@ impl BrowserWidget {
     /// accessing `self.cached_image_info` directly.
     pub(crate) fn refresh_image_info(&mut self) {
         if self.image_info_dirty {
+            let zoomed = |v: u32| (v as f32 * self.config.zoom_level).round() as u32;
             self.cached_image_info = self
                 .decoded_images
                 .iter()
-                .map(|(url, img)| (url.clone(), (img.natural_width, img.natural_height)))
+                .map(|(url, img)| {
+                    let size = (zoomed(img.natural_width), zoomed(img.natural_height));
+                    (url.clone(), size)
+                })
                 .collect();
             self.image_info_dirty = false;
         }
@@ -769,7 +799,10 @@ impl BrowserWidget {
         let mut bg_set = std::collections::HashSet::new();
         for style_opt in &self.styles {
             let Some(style) = style_opt else { continue };
-            if let css::values::BackgroundImage::Url(ref url) = style.background_image {
+            for img in style.background_images() {
+                let css::values::BackgroundImage::Url(url) = img else {
+                    continue;
+                };
                 let resolved = Self::resolve_src(&base_url, url);
                 if !self.image_textures.contains_key(&resolved)
                     && self.decoded_images.contains_key(&resolved)
@@ -904,17 +937,26 @@ impl BrowserWidget {
         // broken-image placeholder tiles across the element and every
         // `background: url() repeat-x` failure (Google's button
         // sprite, say) becomes a stripe of red X's.
-        if layout_box.background_texture.is_none()
-            && let css::values::BackgroundImage::Url(ref url) = layout_box.style.background_image
-        {
-            let resolved = Self::resolve_src(base_url, url);
-            if !broken_urls.contains(&resolved)
-                && let Some(&tex) = textures.get(&resolved)
-            {
-                layout_box.background_texture = Some(tex);
-                assigned = true;
-                if let Some(&dims) = image_info.get(&resolved) {
-                    layout_box.background_texture_size = Some(dims);
+        if layout_box.style.has_background_image() {
+            let layers = layout_box.style.background_images().enumerate();
+            for (i, img) in layers {
+                let css::values::BackgroundImage::Url(url) = img else {
+                    continue;
+                };
+                let known = &mut layout_box.background_textures;
+                if known.get(i).is_some_and(Option::is_some) {
+                    continue;
+                }
+                let resolved = Self::resolve_src(base_url, url);
+                if !broken_urls.contains(&resolved)
+                    && let Some(&tex) = textures.get(&resolved)
+                    && let Some(&size) = image_info.get(&resolved)
+                {
+                    if known.len() <= i {
+                        known.resize(i + 1, None);
+                    }
+                    known[i] = Some((tex, size));
+                    assigned = true;
                 }
             }
         }
@@ -963,8 +1005,8 @@ impl BrowserWidget {
         let Some(doc) = &self.document else { return };
         let content_h = self.config.content_height(self.window_h);
         let base_url = self.nav.current_url().map(String::from);
-        let viewport_w = self.window_w as f32 / self.config.zoom_level;
-        let viewport_h = content_h as f32 / self.config.zoom_level;
+        let viewport_w = self.window_w as f32;
+        let viewport_h = content_h as f32;
 
         if let Some(layout_root) = &mut self.layout_root {
             let updated = update_image_dimensions(
@@ -988,7 +1030,7 @@ impl BrowserWidget {
         layout_measurer!(self, measurer);
         let layout_root = layout::block::build_layout_tree(
             doc,
-            &self.styles,
+            &crate::zoomed(&self.styles, self.config.zoom_level),
             measurer,
             viewport_w,
             viewport_h,
@@ -1008,18 +1050,15 @@ impl BrowserWidget {
 
     /// Resolve an img `src` attribute against a base URL.
     fn resolve_src(base_url: &Option<String>, src: &str) -> String {
-        match base_url {
-            Some(base) => {
-                if let Some(base_parsed) = loader::Url::parse(base) {
-                    base_parsed
-                        .resolve(src)
-                        .map(|u| u.to_string())
-                        .unwrap_or_else(|| src.to_string())
-                } else {
-                    src.to_string()
-                }
-            },
-            None => src.to_string(),
+        layout::block::resolve_img_src(base_url.as_deref(), src)
+    }
+
+    /// The URL to load an image from: `src` itself when it is a `data:`
+    /// URL, which `resolved` only stands for. `None` when that is too long.
+    fn image_url(src: &str, resolved: &str) -> Option<String> {
+        if image::data_url_key(src).is_none() {
+            return Some(resolved.to_string());
         }
+        (src.len() <= image::MAX_DATA_URL).then(|| src.trim().to_string())
     }
 }

@@ -1,5 +1,6 @@
 //! Music Player / Photo Viewer unit tests.
 
+use super::music::parse_position_report;
 use super::*;
 use oasis_app_core::testing::click_at;
 use oasis_vfs::MemoryVfs;
@@ -163,7 +164,7 @@ fn music_add_to_playlist() {
 }
 
 #[test]
-fn music_playlist_no_duplicates() {
+fn music_queueing_twice_takes_the_track_out_again() {
     let vfs = setup_vfs();
     let mut app = BrowsingApp::music_player("/apps/music", &vfs);
     app.content.cached_max_visible = 20;
@@ -175,8 +176,11 @@ fn music_playlist_no_duplicates() {
         .unwrap();
     app.content.cursor = idx;
     app.handle_input(&Button::Triangle, &vfs);
+    assert!(app.lines()[idx].ends_with("[1]"), "{:?}", app.lines());
+    assert_eq!(app.content.selected(), idx, "the selection stays");
     app.handle_input(&Button::Triangle, &vfs);
-    assert_eq!(app.playlist().len(), 1);
+    assert!(app.playlist().is_empty());
+    assert!(!app.lines()[idx].contains('['));
 }
 
 #[test]
@@ -230,16 +234,22 @@ fn music_open_emits_play_ipc() {
 }
 
 #[test]
-fn music_cancel_emits_stop_ipc() {
+fn music_plays_on_behind_the_listing() {
     let vfs = setup_vfs();
     let mut app = BrowsingApp::music_player("/apps/music", &vfs);
     app.open_file(&vfs, "/home/user/music/ambient_dawn.mp3");
     // Drain the play IPC.
     app.content.requests.clear();
     app.handle_input(&Button::Cancel, &vfs);
-    let req = app.content.requests.first().cloned().expect("ipc");
-    assert_eq!(req.path, MEDIA_REQUEST_PATH);
-    assert_eq!(req.data, "stop");
+    assert!(app.content.requests.is_empty(), "nothing stops the music");
+    assert!(app.viewing_file().is_none());
+    assert_eq!(
+        app.current_track(),
+        Some("/home/user/music/ambient_dawn.mp3")
+    );
+    app.handle_input(&Button::Square, &vfs);
+    assert_eq!(app.viewing_file(), app.current_track(), "and back");
+    assert!(app.content.requests.is_empty(), "without starting over");
 }
 
 #[test]
@@ -272,6 +282,7 @@ fn photo_rotate() {
     assert_eq!(app.rotation(), 0);
     // The sample file is not a real PNG: give the viewer a 2x1 image.
     app.decoded_image = Some(image::DecodedImage {
+        source_size: (2, 1),
         width: 2,
         height: 1,
         rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
@@ -664,7 +675,7 @@ fn names_containing_the_size_separator_open_the_real_file() {
         .position(|l| l.starts_with("song  (live)"))
         .expect("listed");
     app.content.select(row);
-    app.add_to_playlist(&vfs);
+    app.toggle_queued(&vfs);
     assert_eq!(app.playlist(), [path.to_string()]);
     app.enter_selected(&vfs);
     assert_eq!(app.viewing_file(), Some(path));

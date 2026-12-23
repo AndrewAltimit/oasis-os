@@ -271,11 +271,11 @@ impl EditorBuffer {
         if let Some(first) = parts.next() {
             self.lines[line].push_str(first);
         }
-        let mut cur = line;
-        for part in parts {
-            cur += 1;
-            self.lines.insert(cur, part.to_string());
-        }
+        // One splice: inserting line by line made a large paste quadratic.
+        let before = self.lines.len();
+        self.lines
+            .splice(line + 1..line + 1, parts.map(str::to_string));
+        let cur = line + self.lines.len() - before;
         let end = (cur, self.lines[cur].len());
         self.lines[cur].push_str(&tail);
         self.touch(line);

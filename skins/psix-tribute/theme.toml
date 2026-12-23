@@ -85,6 +85,7 @@ separator_color = "#00000000"
 
 # -- Window chrome: nine-patch titlebar + frame --
 [wm_theme]
+content_bg = "#1E1E1E"
 titlebar_nine_patch = { image = "assets/titlebar.png", insets = [8, 4, 8, 4] }
 frame_nine_patch = { image = "assets/frame.png", insets = [4, 4, 4, 4] }
 titlebar_text = "#F0F0E8"

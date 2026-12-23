@@ -3,6 +3,7 @@
 use super::*;
 use crate::test_helpers::assert_text;
 use crate::{CommandOutput, CommandRegistry, Environment};
+use oasis_types::error::Result;
 use oasis_vfs::{MemoryVfs, Vfs};
 
 fn setup() -> (CommandRegistry, MemoryVfs) {
@@ -161,10 +162,9 @@ fn diff_identical() {
     let (reg, mut vfs) = setup();
     vfs.write("/tmp/a.txt", b"hello\nworld").unwrap();
     vfs.write("/tmp/b.txt", b"hello\nworld").unwrap();
-    assert!(
-        assert_text!(exec(&reg, &mut vfs, "diff /tmp/a.txt /tmp/b.txt").unwrap())
-            .contains("identical")
-    );
+    let out = exec(&reg, &mut vfs, "diff /tmp/a.txt /tmp/b.txt").unwrap();
+    assert!(matches!(out, CommandOutput::None), "{out:?}");
+    assert_eq!(reg.last_exit_code(), 0);
 }
 
 #[test]

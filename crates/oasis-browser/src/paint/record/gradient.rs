@@ -1,8 +1,10 @@
 //! Gradients, recorded as strips that each blend between two colours.
 
 use super::*;
-use crate::css::values::{GradientDirection, GradientStop, LinearGradient, RadialGradient};
-use crate::paint::background::{blend_ends, lerp_color, resolve_stops, sample_gradient};
+use crate::css::values::{BackgroundImage, GradientStop, LinearGradient};
+use crate::paint::background::{
+    Sampler, blend_ends, lerp_color, linear_angle, resolve_stops, sample_gradient,
+};
 use oasis_types::backend::GradientStyle;
 
 /// Most pieces of one gradient line; a pattern that repeats more often is
@@ -131,7 +133,7 @@ fn band_count(stops: &[GradientStop], length: f32, h: u32, pieces: usize, budget
 }
 
 /// Record `grad` over a box, in about `budget` items at most.
-pub(super) fn record_linear_gradient(
+fn record_linear_gradient(
     dl: &mut DisplayList,
     area: (i32, i32, u32, u32),
     grad: &LinearGradient,
@@ -142,13 +144,7 @@ pub(super) fn record_linear_gradient(
     if grad.stops.len() < 2 || w == 0 || h == 0 {
         return;
     }
-    let angle = match grad.direction {
-        GradientDirection::ToTop => 0.0,
-        GradientDirection::ToRight => 90.0,
-        GradientDirection::ToBottom => 180.0,
-        GradientDirection::ToLeft => 270.0,
-        GradientDirection::Angle(deg) => deg.rem_euclid(360.0),
-    };
+    let angle = linear_angle(grad.direction, w as f32, h as f32);
     let axis = (angle / 90.0_f32).round() * 90.0;
     let (wf, hf) = (w as f32, h as f32);
     if (angle - axis).abs() < 0.5 {
@@ -188,83 +184,62 @@ pub(super) fn record_linear_gradient(
     }
 }
 
-/// Record `grad` over a box, in about `budget` items at most: strips of
-/// pieces short enough to look round. It reaches the farthest corner
-/// (`paint::display_list::mask` has the same geometry).
-pub(super) fn record_radial_gradient(
+/// Record a gradient of any kind over a box, in about `budget` items at
+/// most.
+pub(super) fn record_gradient(
     dl: &mut DisplayList,
-    (x, y, w, h): (i32, i32, u32, u32),
-    grad: &RadialGradient,
+    area: (i32, i32, u32, u32),
+    image: &BackgroundImage,
     opacity: f32,
     budget: usize,
 ) {
-    if grad.stops.len() < 2 || w == 0 || h == 0 {
-        return;
+    if let BackgroundImage::Gradient(grad) = image {
+        return record_linear_gradient(dl, area, grad, opacity, budget);
     }
-    let half = (w as f32 / 2.0, h as f32 / 2.0);
-    let (rx, ry) = if grad.shape_circle {
-        let r = half.0.hypot(half.1);
-        (r, r)
-    } else {
-        let sqrt2 = std::f32::consts::SQRT_2;
-        (half.0 * sqrt2, half.1 * sqrt2)
+    let (x, y, w, h) = area;
+    let (wf, hf) = (w as f32, h as f32);
+    let Some(sampler) = Sampler::new(image, wf, hf).filter(|_| w > 0 && h > 0) else {
+        return;
     };
-    let stops = resolve_stops(&grad.stops, rx);
-    let samples = (w / 8).clamp(2, 12);
-    let bands = band_count(&stops, rx, h, 2 * (samples as usize + stops.len()), budget);
-    let mut distances = Vec::new();
-    let mut half_strip: Vec<Piece> = Vec::new();
+    // Strips of pieces short enough to look round. A hard edge between two
+    // colours shows the steps, so it gets more.
+    let most = if sampler.has_hard_edge(wf.max(hf)) {
+        192
+    } else {
+        48
+    };
+    let bands = h.min(most).min(budget as u32 / 16).max(1);
+    let per_band = (budget / bands as usize).min(MAX_PIECES);
+    let mut cuts = Vec::new();
+    let mut strip: Vec<Piece> = Vec::new();
     for band in 0..bands {
         let edge = |i: u32| (u64::from(h) * u64::from(i) / u64::from(bands)) as i32;
         let (top, bottom) = (edge(band), edge(band + 1));
-        let ny = ((top + bottom) as f32 / 2.0 - half.1) / ry;
-        let position = |dx: f32| (dx / rx).hypot(ny);
+        let middle = (top + bottom) as f32 / 2.0;
+        cuts.clear();
+        cuts.extend([0.0, wf]);
+        sampler.cuts(middle, wf, per_band, &mut cuts);
+        cuts.retain(|x| (0.0..=wf).contains(x));
+        cuts.sort_by(f32::total_cmp);
 
-        // Distances from the middle: evenly spaced ones, and those where
-        // the strip crosses a stop.
-        distances.clear();
-        distances.extend((0..=samples).map(|i| half.0 * i as f32 / samples as f32));
-        for stop in &stops {
-            if stop.position > ny.abs() {
-                let dx = rx * (stop.position * stop.position - ny * ny).sqrt();
-                if dx < half.0 {
-                    distances.push(dx);
-                }
-            }
-        }
-        distances.sort_by(f32::total_cmp);
-
-        half_strip.clear();
-        for pair in distances.windows(2) {
+        strip.clear();
+        for pair in cuts.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             // (Just inside, where a stop is a hard edge.)
             let inside = (b - a) * 0.001;
-            let color = |dx: f32| sample_gradient(&stops, position(dx), 1.0);
+            let color = |x: f32| sampler.at(x, middle);
             let (from, to) = blend_ends(color(a + inside), color(b - inside));
-            match half_strip.last_mut() {
+            match strip.last_mut() {
                 Some(last) if from == to && last.from.1 == from && last.to.1 == from => {
                     last.to.0 = b;
                 },
-                _ => half_strip.push(Piece {
+                _ => strip.push(Piece {
                     from: (a, from),
                     to: (b, to),
                 }),
             }
         }
-        let strip = (x, y + top, w, (bottom - top) as u32);
-        for at in [(half.0, -half.0), (-half.0, half.0)] {
-            // A middle in one colour is not cut in two.
-            let (middle, rest) = half_strip.split_at(usize::from(
-                half_strip.first().is_some_and(|p| p.from.1 == p.to.1),
-            ));
-            if at.0 < 0.0 {
-                let whole = middle.iter().map(|p| Piece {
-                    from: (-p.to.0, p.from.1),
-                    to: p.to,
-                });
-                record_pieces(dl, strip, false, at, &whole.collect::<Vec<_>>(), opacity);
-            }
-            record_pieces(dl, strip, false, at, rest, opacity);
-        }
+        let row = (x, y + top, w, (bottom - top) as u32);
+        record_pieces(dl, row, false, (0.0, wf), &strip, opacity);
     }
 }

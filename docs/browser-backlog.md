@@ -6,7 +6,7 @@ only: what ships is catalogued in [`browser-engine.md`](browser-engine.md),
 and the history of each epic lives in `git log` (search the commit
 subjects, e.g. `git log --oneline --grep=browser`).
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Missing CSS features
 
@@ -27,53 +27,70 @@ small enough for a focused PR.
 
 - **Text under a rotation uses the bitmap font.** No backend can draw
   rotated text, so glyphs are drawn pixel by pixel from the bitmap font
-  (`paint/projected.rs`), also under a skin with a TTF font. SVG and
-  canvas under a transform ignore a translucent `opacity` layer.
+  (`paint/projected.rs`), also under a skin with a TTF font.
 - **Hit testing ignores an ancestor's `perspective`** and
   `preserve-3d`: clicks use the element's own transform chain only
   (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
-- **`clip-path` clips to the bounding box** of its shape.
-- **Absolutely positioned boxes do not escape `overflow`.** One whose
-  containing block is outside a static `overflow: hidden` / `auto`
-  ancestor is still clipped by it and scrolls with it (only boxes fixed
-  to the page escape). A fixed box held by a transformed ancestor is
-  clipped by the boxes in between too.
-- **The static position of an absolutely positioned inline element**
-  ignores `text-align`.
-- **One background layer.** Of a `background` with several layers the
-  first `url()` is painted, else the first gradient, else the first
-  layer, over the colour; `conic-gradient()` is not painted.
-  `background-attachment: fixed` is accepted and scrolls;
-  `background-clip: text` paints the border box; `round` and `space`
-  repeat without adjusting. `data:` images do not load. An image under a
-  rounded border keeps its square corners.
-- **Gradient details.** Radial gradients ignore a size and `at
-  <position>`, and `repeating-radial-gradient()` is not painted. Linear
-  ones take `to top left` for `to top`. A stop position is a percentage
-  or in px (other units count as none), and hints between two colours are
-  skipped.
+- **Out-of-flow boxes and `overflow`.** A fixed box held by a transformed
+  ancestor is clipped by the boxes in between, and so is an absolutely
+  positioned one where a box in between is a stacking context without
+  being its containing block (`opacity`). An escaping box below the end of
+  the page does not make the page longer.
+- **An absolutely positioned box in a relative inline element** is placed
+  by the piece of the element on its own line, not by the first and last
+  ones. A `position: relative` inline element with nothing else in it
+  makes no line and is no containing block.
+- **Inline boxes.** `vertical-align: top | bottom` on an inline element
+  (not an inline-block or image) stays on the baseline, percentages of
+  `vertical-align` are taken of the font size instead of the line height,
+  and `box-decoration-break: clone` is not supported. `display:
+  inline-table` is unknown.
+- **An inline element over several lines** has square, borderless cut ends,
+  but its gradient or image starts anew on every line.
+- **Zoom** does not enlarge the natural size of canvases and inline SVG.
+- **Table details.** The caption is a row inside the table's border and
+  background, `caption-side` is ignored. Cells with `vertical-align:
+  baseline` sit at the top. `<tfoot>` stays where it is in the source, and
+  the style and colour of two equally wide collapsed borders do not decide
+  between them. `<col>` widths are ignored, and `table-layout: fixed` makes
+  all columns equally wide. A percentage `height` and `min-height` do
+  nothing on a table.
+- **Background details.** `background-attachment: fixed` is accepted and
+  scrolls; `round` and `space` repeat without adjusting;
+  `background-clip: text` fills the text from the colour and gradients,
+  not from a `url()`, in steps of a few pixels.
+- **Gradient details.** Hints between two colours are skipped, and the
+  colour space of an `in <space>` is ignored: colours mix in sRGB.
+- **Corners are circles.** The vertical radii after the `/` of a
+  `border-radius` are dropped, and clipped or rounded edges are not
+  antialiased. The corners of a border are square under a rotation.
+- **One `text-shadow`**, drawn without its blur.
+- **SVG images** (`<img>`, CSS images) are drawn once, at their own size
+  (small ones at twice that), and scaled from there. `<style>` in them is
+  ignored.
 - **Generated content** knows strings, `attr()`, `counter()` and
   `counters()`: not `url()` or the quote keywords, nor the implicit
   `list-item` counter. A name defined by `@counter-style` counts in
   decimal there.
-- **`backdrop-filter` is not sampled.** It only isolates the element into
-  a compositing layer; the backdrop is never read or filtered.
-- **Formatting contexts beside floats look at one line only.** The band
-  a table or `overflow: hidden` box gets is measured at its top edge
-  (`slot_beside_floats`), so a box taller than the float it starts beside
-  can overlap a wider float further down.
-- **Some block margins are lost.** A first child's top margin that
-  collapses through its parent does not move the parent, and text
-  directly after a paragraph ignores the paragraph's bottom margin
-  (`layout_block_children`).
-- **Multi-line flex columns do not size their lines.** Items are laid out
-  as wide as the container, whatever the other columns need.
+- **`backdrop-filter` needs a surface it can read** (`read_pixels`): on
+  the PSP the element is painted without it. Nor is it applied inside a
+  rotation, and inside an isolated layer it sees that layer only.
+- **`<body>` contains its floats** when nothing else makes it as tall,
+  so its background reaches around them.
+- **Layouts that need a second try are given up when nested.** Below three
+  nested blocks beside floats or multi-line flex columns (`RetryGuard`),
+  the first guess stays: a block may overlap a float further down, and
+  column items are as wide as their container.
+- **Baselines** are not aligned in grids, nor `last baseline`.
 - **Oversized compositing layers are clipped.** A layer longer than
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in
   `paint/display_list/replay.rs`); a `mask-image` on such a layer is
-  positioned against the clipped rect. Layers without a filter or mask
-  cover only the part in view.
+  positioned against the clipped rect. Layers without a mask cover only
+  the part in view, and what a blur brings into it.
+- **Filters are limited** to 16 times the pixels of the surface in a frame
+  (`MAX_FILTER_SURFACES`); the layers past that get the per-colour
+  approximation.
 
 ### Parsers
 
@@ -84,16 +101,31 @@ small enough for a focused PR.
   (its wrapper has no DOCTYPE), so `<p><table>` there keeps the table
   inside the paragraph even in a standards-mode page.
 - **Template contents are children, not a DocumentFragment.** They
-  parse with the "in template" mode, but there is no `template.content`:
-  JS and CSS see them as the element's children.
+  parse with the "in template" mode, and scripts get them from
+  `template.content`, but CSS sees them as the element's children.
 - **The DOM stores no namespaces.** The tree builder tracks them while
   parsing, but CSS (`svg|rect`) and JS (`namespaceURI`) cannot see them,
   and an SVG `<title>` is indistinguishable from the HTML one.
 - **`innerHTML` uses the pre-tokenized path** (`js_dom/node_api.rs`), not
   fragment parsing: states are chosen by tag name and there is no
   context element.
-- **Named character references** come from a ~300-entry table (HTML 4
-  plus common HTML5 names), not the full 2 231-name HTML list.
+
+### Forms and chrome
+
+- `pattern` is not enforced; date, time and colour fields have no picker;
+  file inputs open nothing.
+- Nothing is downloaded or saved: a file the browser cannot show only gets a
+  page that says so.
+- Bookmarks and history last as long as the browser window.
+
+### Scripts
+
+- External scripts (`<script src>`) are not loaded.
+- No Shadow DOM, custom elements, workers, `WebSocket`, `Range`, `Blob` or
+  pointer events. `confirm()` answers `false` and `prompt()` `null`, with the
+  question in the status bar.
+- `Intl` and `toLocaleString` format as in American English only.
+- `getBoundingClientRect()` is zero until the page has been laid out.
 
 ### Network and security
 

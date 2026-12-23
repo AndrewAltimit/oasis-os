@@ -2,13 +2,16 @@ use std::collections::HashMap;
 
 use crate::colors::EditorColors;
 use crate::{EditorMode, FileType, TextEditorApp};
+use oasis_app_core::render::ellipsize;
+use oasis_app_core::unsaved_prompt::{UnsavedColors, draw_unsaved_prompt};
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{SdiBackend, bitmap_measure_text};
 
 /// Gap between the top of the text area and the first text row.
-const NP_PAD_TOP: i32 = 6;
+pub(crate) const NP_PAD_TOP: i32 = 6;
 /// Menu bar and status strip heights of the windowed Notepad layout.
-const NP_MENU_H: u32 = 18;
+pub(crate) const NP_MENU_H: u32 = 18;
 const NP_STATUS_H: u32 = 18;
 
 /// Left inset of the text from the text area's edge.
@@ -17,6 +20,9 @@ pub(crate) const NP_PAD_LEFT: i32 = 8;
 pub(crate) const NP_FONT_SIZE: u16 = 12;
 /// Room the caret keeps from the text area's right edge.
 const H_SCROLL_MARGIN: u32 = 16;
+
+/// Space between the line numbers and the text.
+const GUTTER_GAP: u32 = 8;
 
 /// Text whose backend width identifies the text-area font: when it
 /// changes (a skin swap to or from a TTF), [`Advances`] starts over.
@@ -121,17 +127,45 @@ impl TextEditorApp {
         }
     }
 
+    /// Width of the line-number column (0 when hidden) for digits
+    /// `digit_w` wide.
+    pub(crate) fn gutter_width(&self, digit_w: u32) -> u32 {
+        if !self.line_numbers {
+            return 0;
+        }
+        let digits = self.buffer.line_count().to_string().len().max(2) as u32;
+        digits * digit_w + GUTTER_GAP
+    }
+
     /// Short mode label for the status bar.
     fn mode_label(&self) -> &'static str {
         match self.mode {
-            EditorMode::Normal => "Normal",
-            EditorMode::Insert => "Insert",
-            EditorMode::Find => "Find",
-            EditorMode::Replace => "Replace",
-            EditorMode::GoToLine => "Go to",
-            EditorMode::SaveAs => "Save as",
-            EditorMode::Saving => "Save?",
-            EditorMode::ConfirmDiscard => "Unsaved",
+            EditorMode::Normal => tr!("editor.normal"),
+            EditorMode::Insert => tr!("editor.insert"),
+            EditorMode::Find => tr!("ui.find"),
+            EditorMode::Replace | EditorMode::ConfirmReplace => tr!("ui.replace"),
+            EditorMode::GoToLine => tr!("editor.goto"),
+            EditorMode::SaveAs => tr!("ui.save_as"),
+            EditorMode::Saving | EditorMode::ConfirmDiscard => tr!("ui.save"),
+        }
+    }
+
+    /// The Save-as path as its prompt shows it: a suggested name (about to
+    /// be replaced) is bracketed like a selection.
+    fn name_field(&self) -> String {
+        if !self.name_primed {
+            return format!("{}_", self.prompt_input);
+        }
+        let folder = self.prompt_input.rfind('/').map_or(0, |i| i + 1);
+        let (folder, name) = self.prompt_input.split_at(folder);
+        format!("{folder}[{name}]")
+    }
+
+    /// Name of the document, for the status bar and the prompts.
+    fn document_name(&self) -> &str {
+        match &self.file_path {
+            Some(path) => path.rsplit('/').next().unwrap_or(path),
+            None => tr!("ui.untitled"),
         }
     }
 
@@ -152,7 +186,8 @@ impl TextEditorApp {
         match self.mode {
             EditorMode::Find => {
                 let caret = if self.query_primed { "" } else { "_" };
-                return format!("{mode}  |  Find: {}{caret}", self.query_field());
+                let query = format!("{}{caret}", self.query_field());
+                return format!("{mode}  |  {}", tr!("editor.find_prompt", text = query));
             },
             EditorMode::Replace => {
                 let (f, r) = match (self.replace_focus, self.query_primed) {
@@ -160,48 +195,56 @@ impl TextEditorApp {
                     (false, true) => ("", ""),
                     (false, false) => ("_", ""),
                 };
-                return format!(
-                    "{mode}  |  Find: {}{f}  Replace: {}{r}  (Enter / Ctrl+Enter all)",
-                    self.query_field(),
-                    self.replace_text
+                return tr!(
+                    "editor.replace_prompt",
+                    find = format!("{}{f}", self.query_field()),
+                    replace = format!("{}{r}", self.replace_text),
                 );
             },
-            EditorMode::GoToLine => return format!("Go to line: {}_", self.prompt_input),
-            EditorMode::SaveAs => return format!("Save as: {}_", self.prompt_input),
-            EditorMode::ConfirmDiscard => {
-                return "Unsaved changes: [S]ave / [D]iscard / [Esc] Cancel".to_string();
+            EditorMode::GoToLine => {
+                return tr!(
+                    "editor.goto_prompt",
+                    text = format!("{}_", self.prompt_input)
+                );
+            },
+            EditorMode::SaveAs => {
+                // An empty / folder-only path was refused: say why.
+                let prompt = tr!("editor.save_as_prompt", text = self.name_field());
+                return match &self.status_message {
+                    Some(msg) => format!("{prompt}  |  {msg}"),
+                    None => prompt,
+                };
+            },
+            EditorMode::ConfirmReplace => {
+                let path = self.replace_save.as_ref().map_or("", |s| &s.path);
+                let name = path.rsplit('/').next().unwrap_or(path);
+                return tr!("editor.replace_file", name = name);
             },
             _ => {},
         }
         if let Some(ref msg) = self.status_message {
             return format!("{mode}  |  {msg}");
         }
-        let lines = self.buffer.line_count();
+        let lines = tr!("editor.lines", n = self.buffer.line_count());
         if file_summary {
-            let file_label = match &self.file_path {
-                Some(fp) => fp.rsplit('/').next().unwrap_or(fp),
-                None => "(untitled)",
-            };
+            let file_label = self.document_name();
             let mod_marker = if self.modified { "*" } else { "" };
-            format!("{mode}  |  {file_label}{mod_marker}  |  {lines} lines")
+            format!("{mode}  |  {file_label}{mod_marker}  |  {lines}")
         } else {
-            format!("{mode}  |  {lines} lines")
+            format!("{mode}  |  {lines}")
         }
     }
 
     /// Right status-bar text: 1-based line and character column.
     pub(crate) fn status_position(&self) -> String {
-        let col = self.cursor_char_col();
+        let (line, col) = (self.cursor_line + 1, self.cursor_char_col() + 1);
+        let position = tr!("editor.position", line = line, col = col);
         match self.selection() {
             Some((s, e)) => {
                 let n = self.buffer.text_range(s, e).chars().count();
-                format!(
-                    "Ln {}, Col {}  ({n} selected)",
-                    self.cursor_line + 1,
-                    col + 1
-                )
+                format!("{position}  {}", tr!("editor.selected", n = n))
             },
-            None => format!("Ln {}, Col {}", self.cursor_line + 1, col + 1),
+            None => position,
         }
     }
 
@@ -283,6 +326,7 @@ impl TextEditorApp {
         at: &ActiveTheme,
     ) -> oasis_types::error::Result<()> {
         let colors = EditorColors::from_theme(at);
+        let full_w = cw;
         let body_bg = colors.bg;
         let body_fg = colors.text;
         let selection_bg = colors.selection_bg;
@@ -310,6 +354,7 @@ impl TextEditorApp {
         {
             let mut advances = self.advances.borrow_mut();
             advances.learn(caret_line, &*backend);
+            advances.learn("0", &*backend);
             let (rows, _) = notepad_viewport(ch, at);
             let end = (self.content.scroll + rows).min(self.buffer.line_count());
             for line in self.content.scroll..end {
@@ -320,11 +365,26 @@ impl TextEditorApp {
             &caret_line[..caret_line.floor_char_boundary(self.cursor_col)],
             font_size,
         );
-        let pad_left = NP_PAD_LEFT - h_scroll(caret_px, cw) as i32;
-        backend.push_clip_rect(cx, area_y, cw, area_h)?;
+        let gutter = self.gutter_width(backend.measure_text("0", font_size));
+        let pad_left = NP_PAD_LEFT - h_scroll(caret_px, cw.saturating_sub(gutter)) as i32;
         // Same viewport `App::layout` recorded for scrolling and clicks.
         let (max_lines, line_h) = notepad_viewport(ch, at);
         let first = self.content.scroll;
+        if gutter > 0 {
+            backend.push_clip_rect(cx, area_y, cw, area_h)?;
+            let end = (first + max_lines).min(self.buffer.line_count());
+            let right = cx + NP_PAD_LEFT + (gutter - GUTTER_GAP) as i32;
+            for (row, line) in (first..end).enumerate() {
+                let number = (line + 1).to_string();
+                let x = right - backend.measure_text(&number, font_size) as i32;
+                let y = area_y + pad_top + row as i32 * line_h;
+                backend.draw_text(&number, x, y, font_size, colors.line_number)?;
+            }
+            backend.pop_clip_rect()?;
+        }
+        // The text (and its bands) start right of the line numbers.
+        let (cx, cw) = (cx + gutter as i32, cw.saturating_sub(gutter));
+        backend.push_clip_rect(cx, area_y, cw, area_h)?;
         let visible = self
             .buffer
             .line_count()
@@ -416,7 +476,8 @@ impl TextEditorApp {
         backend.pop_clip_rect()?;
         drawn?;
 
-        // Status bar.
+        // Status bar, over the full width again.
+        let (cx, cw) = (cx - gutter as i32, full_w);
         let status_y = cy + ch as i32 - status_h as i32;
         let status_fg = colors.status_text;
         backend.fill_rect(cx, status_y, cw, status_h, colors.status_bg)?;
@@ -425,20 +486,34 @@ impl TextEditorApp {
         // The file name lives here now that there's no inner title bar.
         let position = self.status_position();
         let status_left = self.status_left(true);
-        backend.draw_text_ellipsis(
-            &status_left,
-            cx + 6,
-            status_y + 4,
-            11,
-            status_fg,
-            cw.saturating_sub(12),
-        )?;
+        let room = cw.saturating_sub(12);
+        let shown = if matches!(self.mode, EditorMode::SaveAs | EditorMode::GoToLine) {
+            // What is being typed is at the end.
+            keep_tail(backend, &status_left, 11, room)
+        } else {
+            ellipsize(backend, &status_left, 11, room)
+        };
+        backend.draw_text(&shown, cx + 6, status_y + 4, 11, status_fg)?;
 
         let left_w = backend.measure_text(&status_left, 11);
         let pos_w = backend.measure_text(&position, 11);
         let pos_x = cx + cw as i32 - pos_w as i32 - 8;
         if status_position_fits(cx + 6, left_w, pos_x) {
             backend.draw_text(&position, pos_x, status_y + 4, 11, status_fg)?;
+        }
+
+        if self.mode == EditorMode::ConfirmDiscard {
+            let menu = &menu_style;
+            let prompt = UnsavedColors {
+                bg: menu.dropdown_bg,
+                text: menu.item_text,
+                dim_text: menu.item_text,
+                frame: menu.separator,
+                default_bg: menu.item_hot_bg,
+                default_text: menu.item_hot_text,
+            };
+            let area = prompt_area(cx, cy, cw, ch);
+            draw_unsaved_prompt(backend, area, self.document_name(), at.font_hint, &prompt)?;
         }
 
         // Drop-down must render ABOVE the text area and status bar.
@@ -453,13 +528,38 @@ impl TextEditorApp {
     }
 }
 
+/// What the unsaved-changes prompt is centred over in a content area at
+/// `(cx, cy)`: the text area.
+pub(crate) fn prompt_area(cx: i32, cy: i32, cw: u32, ch: u32) -> (i32, i32, u32, u32) {
+    let h = ch.saturating_sub(NP_MENU_H + NP_STATUS_H);
+    (cx, cy + NP_MENU_H as i32, cw, h)
+}
+
+/// `text` cut at its start to fit `max_w` pixels, the end being what
+/// matters.
+fn keep_tail<'a>(
+    backend: &dyn SdiBackend,
+    text: &'a str,
+    font: u16,
+    max_w: u32,
+) -> std::borrow::Cow<'a, str> {
+    if backend.measure_text(text, font) <= max_w {
+        return text.into();
+    }
+    text.char_indices()
+        .skip(1)
+        .map(|(i, _)| format!("...{}", &text[i..]))
+        .find(|t| backend.measure_text(t, font) <= max_w)
+        .unwrap_or_default()
+        .into()
+}
+
 /// Gap kept between the left status text and the right-aligned
 /// "Ln / Col" readout.
 const STATUS_GAP: i32 = 8;
 
 /// Whether the "Ln / Col" readout at `pos_x` clears the left status text
-/// (`left_w` px wide from `left_x`). A long prompt ("Unsaved changes:
-/// [S]ave / [D]iscard / [Esc] Cancel", a Save-as path) wins: the readout
+/// (`left_w` px wide from `left_x`). A long prompt (a Save-as path) wins: the readout
 /// is dropped instead of being drawn on top of it.
 fn status_position_fits(left_x: i32, left_w: u32, pos_x: i32) -> bool {
     left_x
@@ -530,39 +630,67 @@ mod tests {
             .collect()
     }
 
-    /// The unsaved-changes prompt used to be drawn under the right-aligned
-    /// "Ln / Col" readout in a narrow window. The prompt wins: the readout
-    /// is dropped while it would overlap, and comes back with room.
+    /// The Save-as prompt and the right-aligned "Ln / Col" readout do not
+    /// overlap: a prompt too long for both wins, and shows its end.
     #[test]
-    fn unsaved_prompt_does_not_overlap_the_position_readout() {
+    fn save_as_prompt_does_not_overlap_the_position_readout() {
         let at = ActiveTheme::default();
         let mut app = TextEditorApp::open_file("/a.txt", "words");
-        app.mode = crate::EditorMode::ConfirmDiscard;
-        let (w, h) = (300, 200);
+        app.enter_mode(crate::EditorMode::SaveAs);
+        app.name_primed = false;
+        app.prompt_input = "/home/user/some/long/folder/of/notes/todo.txt".into();
+        let h = 200;
         let status_y = h as i32 - 18 + 4;
 
-        let mut rec = RecordingBackend::new(w, h);
-        app.draw_windowed(0, 0, w, h, &mut rec, &at).expect("draw");
+        let mut rec = RecordingBackend::new(240, h);
+        app.draw_windowed(0, 0, 240, h, &mut rec, &at)
+            .expect("draw");
         let row = status_texts(&rec, status_y);
-        assert!(
-            row.iter().any(|(t, _)| t.starts_with("Unsaved changes")),
-            "{row:?}"
-        );
-        assert!(
-            row.iter().all(|(t, _)| !t.starts_with("Ln ")),
-            "the readout overlapped the prompt: {row:?}"
-        );
+        assert_eq!(row.len(), 1, "the readout overlapped the prompt: {row:?}");
+        assert!(row[0].0.ends_with("todo.txt_"), "{row:?}");
+        let width = oasis_types::backend::SdiCore::measure_text(&rec, &row[0].0, 11);
+        assert!(row[0].1 + width as i32 <= 240, "{row:?}");
 
         // A wide window has room for both, side by side.
         let mut rec = RecordingBackend::new(900, h);
         app.draw_windowed(0, 0, 900, h, &mut rec, &at)
             .expect("draw");
         let row = status_texts(&rec, status_y);
-        let prompt = row.iter().find(|(t, _)| t.starts_with("Unsaved")).unwrap();
+        let prompt = row.iter().find(|(t, _)| t.starts_with("Save as")).unwrap();
         let pos = row.iter().find(|(t, _)| t.starts_with("Ln ")).unwrap();
         let prompt_end =
             prompt.1 + oasis_types::backend::SdiCore::measure_text(&rec, &prompt.0, 11) as i32;
         assert!(prompt_end < pos.1, "{row:?}");
+    }
+
+    /// The unsaved-changes prompt is a panel with buttons to click.
+    #[test]
+    fn unsaved_prompt_answers_clicks() {
+        use oasis_app_core::AppAction;
+        use oasis_app_core::unsaved_prompt::UnsavedChoice;
+
+        let vfs = oasis_vfs::MemoryVfs::new();
+        let at = ActiveTheme::default();
+        let mut app = TextEditorApp::open_file("/a.txt", "words");
+        let (w, h) = (300, 160);
+        app.layout(w, h, &at);
+        app.insert_char('x');
+        assert_eq!(app.on_close_requested(&vfs), AppAction::None);
+        let mut rec = RecordingBackend::new(w, h);
+        app.draw_windowed(0, 0, w, h, &mut rec, &at).expect("draw");
+        for text in ["Save changes to a.txt?", "Save", "Discard", "Cancel"] {
+            assert!(rec.has_text(text), "{text}");
+        }
+        let at = |choice: UnsavedChoice| {
+            let (x, y, ..) = choice.button_rect(super::prompt_area(0, 0, w, h));
+            (x + 2, y + 2)
+        };
+        let (x, y) = at(UnsavedChoice::Cancel);
+        assert_eq!(app.handle_click(x, y, &vfs), AppAction::None);
+        assert_eq!(app.mode(), crate::EditorMode::Normal);
+        app.on_close_requested(&vfs);
+        let (x, y) = at(UnsavedChoice::Discard);
+        assert_eq!(app.handle_click(x, y, &vfs), AppAction::Exit);
     }
 
     #[test]

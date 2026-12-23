@@ -92,6 +92,47 @@ fn bar_top_is_overlay() {
     assert!(sdi.get("bar_top").unwrap().overlay);
 }
 
+/// A skin without a top bar keeps its indicators: they move into the bottom
+/// bar, left of the clock, and the taskbar ends before them.
+#[test]
+fn without_a_top_bar_the_indicators_sit_by_the_clock() {
+    let mut bar = StatusBar::new();
+    let power = PowerInfo {
+        battery_percent: Some(75),
+        battery_minutes: None,
+        state: BatteryState::Discharging,
+        cpu: crate::platform::CpuClock {
+            current_mhz: 0,
+            max_mhz: 0,
+        },
+    };
+    bar.update_info(None, Some(&power));
+    let mut at = crate::active_theme::ActiveTheme::default();
+    let feat = crate::skin::SkinFeatures::default();
+    let mut sdi = SdiRegistry::new();
+    // As after switching from a skin that has a bar.
+    bar.update_sdi(&mut sdi, &at, &feat);
+    assert!(sdi.get("bar_top").unwrap().visible);
+    at.statusbar_height = 0;
+    let bottom = crate::bottombar::BottomBar::new();
+    // Right from the first frame, before there was a clock to sit by.
+    bar.update_sdi(&mut sdi, &at, &feat);
+    bottom.update_sdi(&mut sdi, &at, &feat);
+    for name in ["bar_top", "bar_top_line", "bar_clock", "bar_version"] {
+        assert!(!sdi.get(name).is_ok_and(|o| o.visible), "{name}");
+    }
+    let top = (at.screen_h - at.bottombar_height) as i32;
+    let clock_x = sdi.get("bar_bottom_clock").unwrap().x;
+    let glyph = sdi.get("bar_glyph_power").unwrap();
+    let label = sdi.get("bar_battery").unwrap();
+    assert!(glyph.visible && glyph.y >= top && glyph.y + (glyph.h as i32) <= at.screen_h as i32);
+    assert!(label.visible && label.y >= top);
+    assert_eq!(label.text.as_deref(), Some("75%"));
+    assert!(glyph.x + (glyph.w as i32) < label.x);
+    assert!(label.x + text_px("75%", label.font_size) < clock_x);
+    assert!(bottom.taskbar_span().1 < glyph.x);
+}
+
 #[test]
 fn toptab_labels() {
     assert_eq!(TopTab::Apps.label(), "APPS");

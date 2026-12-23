@@ -78,7 +78,9 @@ pub const MAX_WHEEL_STEPS: u32 = 16;
 /// | Keyboard key | [`Self::handle_key`]; if that returns `None`, the key's gamepad twin ([`Self::handle_input`] / [`Self::handle_backspace`]), skipped for typing keys while [`Self::accepts_text`]; then [`Self::handle_text_input`] for printable keys |
 /// | Gamepad button (PSP, OSK) | [`Self::handle_input`] |
 /// | Typed text (IME, OSK) | [`Self::handle_text_input`] / [`Self::handle_backspace`] |
-/// | Pointer click | [`Self::layout`], then [`Self::handle_click`] |
+/// | Pointer press | [`Self::layout`], then [`Self::handle_click`] |
+/// | Pointer moved with the button held | [`Self::layout`], then [`Self::handle_drag`] |
+/// | Pointer released | [`Self::handle_drag_end`] |
 /// | Mouse wheel | [`Self::handle_scroll`] |
 ///
 /// # Per-frame order
@@ -137,6 +139,14 @@ pub trait App: AsAny + std::fmt::Debug + Send {
         false
     }
 
+    /// Whether the next click or button may paste (an open Edit menu), so
+    /// the host must bring `/var/clipboard` up to date first. It asks the
+    /// system for its clipboard only then and for the paste keys: what the
+    /// user copies elsewhere is not the shell's business until pasted.
+    fn may_paste(&self) -> bool {
+        false
+    }
+
     /// Mouse wheel over the app's window: `delta` notches, negative =
     /// toward the top (earlier content), positive = toward the bottom.
     /// Return `true` when anything the app draws changed.
@@ -178,6 +188,25 @@ pub trait App: AsAny + std::fmt::Debug + Send {
     /// default.
     fn handle_click(&mut self, _lx: i32, _ly: i32, _vfs: &dyn Vfs) -> AppAction {
         AppAction::None
+    }
+
+    /// The pointer moved to content-local `(lx, ly)` with the button held
+    /// since the last [`Self::handle_click`] (paint a stroke, extend a
+    /// selection, move a slider).
+    ///
+    /// The app keeps the pointer until the button is released, so `lx` /
+    /// `ly` may lie outside the content area. [`Self::layout`] has just
+    /// been called. Return `true` when anything the app draws changed.
+    /// Default: ignored. Gamepad hosts never call this.
+    fn handle_drag(&mut self, _lx: i32, _ly: i32, _vfs: &dyn Vfs) -> bool {
+        false
+    }
+
+    /// The button held since the last [`Self::handle_click`] was released,
+    /// or the host ended the drag (mode switch). Called after every press,
+    /// moved or not. Return `true` when anything the app draws changed.
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        false
     }
 
     /// Draw the app into its `cw` x `ch` content area at `(cx, cy)`, inside
@@ -256,6 +285,13 @@ pub trait App: AsAny + std::fmt::Debug + Send {
     /// input or [`Self::take_close_request`]. Default: close immediately.
     fn on_close_requested(&mut self, _vfs: &dyn Vfs) -> AppAction {
         AppAction::Exit
+    }
+
+    /// Whether the app holds work that is lost if it goes away right now.
+    /// Hosts ask before they quit then (the browser build before the page is
+    /// unloaded). Default: `false`.
+    fn has_unsaved_changes(&self) -> bool {
+        false
     }
 
     /// Whether this app needs every frame drawn (continuous animation,

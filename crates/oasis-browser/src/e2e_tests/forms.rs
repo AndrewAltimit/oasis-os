@@ -88,6 +88,9 @@ fn get_form_label_focus_typing_checkbox_select_submit() {
         scroll_before,
         "arrow went to the select"
     );
+    // The list is open, and closes with the choice.
+    s.assert_shows("Green");
+    s.press(Button::Confirm);
     s.assert_shows("Blue");
     assert!(!s.shows("Green"));
 

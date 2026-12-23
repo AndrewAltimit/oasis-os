@@ -180,7 +180,8 @@ pub struct IconTheme {
     /// Dashboard icon shadow level (default 1).
     pub shadow_level: u8,
     /// Vector icon preset name (used when `style = "vector"`).
-    /// Available presets: "altimit" (default).
+    /// Available presets: "altimit" (default), "outline", "solid", "color",
+    /// "pixel", "geometric", "hud".
     pub vector_preset: String,
     /// Enable idle float animation for vector icons.
     pub idle_float: bool,
@@ -200,7 +201,8 @@ pub struct IconTheme {
     pub blink_enabled: bool,
     /// LED blink interval in frames.
     pub blink_interval: u32,
-    /// Container shape drawn behind vector glyphs: "none", "chip", "circle".
+    /// Container shape drawn behind vector glyphs: "none", "chip", "plate",
+    /// "tile", "circle".
     /// When non-"none", the glyph sits inside a filled backdrop for legibility
     /// over shader wallpapers.
     pub container_style: String,

@@ -2,11 +2,14 @@
 //! find/replace, go-to-line and the save / close flows.
 
 use oasis_app_core::AppAction;
+use oasis_app_core::vfs_util::write_creating_dirs;
+use oasis_i18n::tr;
 use oasis_types::backend::ClipboardBackend;
+use oasis_types::ipc::CLIPBOARD_PATH;
 
 use crate::buffer::{EditOperation, EditorBuffer, Pos, end_pos};
 use crate::highlight::detect_file_type;
-use crate::{EditorMode, PendingClose, TextEditorApp};
+use crate::{EditorMode, PendingClose, PendingSave, TextEditorApp};
 
 /// Maximum number of undo groups kept.
 const UNDO_LIMIT: usize = 1000;
@@ -96,6 +99,36 @@ impl UndoGroup {
             _ => false,
         }
     }
+}
+
+/// Bytes of `text` the non-empty `query` matches at its very start, if it
+/// does. Ignoring case, the matched text can differ in length.
+fn match_len(text: &str, query: &str, match_case: bool) -> Option<usize> {
+    if match_case {
+        return text.starts_with(query).then_some(query.len());
+    }
+    let mut rest = text.chars();
+    for q in query.chars() {
+        let c = rest.next()?;
+        if c != q && !c.to_lowercase().eq(q.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(text.len() - rest.as_str().len())
+}
+
+/// First match of `query` in `line` at or after byte `start` (a character
+/// boundary): its column and length.
+fn find_match(line: &str, start: usize, query: &str, match_case: bool) -> Option<(usize, usize)> {
+    if query.is_empty() {
+        return None;
+    }
+    let tail = &line[start..];
+    if match_case {
+        return tail.find(query).map(|at| (start + at, query.len()));
+    }
+    tail.char_indices()
+        .find_map(|(at, _)| Some((start + at, match_len(&tail[at..], query, false)?)))
 }
 
 /// Whether `c` belongs to a word for Ctrl+Left/Right jumps.
@@ -576,7 +609,8 @@ impl TextEditorApp {
         match self.selected_text() {
             Some(text) => {
                 self.clipboard.copy(&text);
-                self.status_message = Some("Copied.".into());
+                self.clipboard_dirty = true;
+                self.status_message = Some(tr!("editor.copied").into());
                 self.rebuild_display_lines();
                 true
             },
@@ -588,10 +622,32 @@ impl TextEditorApp {
     pub fn cut(&mut self) -> bool {
         if self.copy() {
             self.delete_selection();
-            self.status_message = Some("Cut.".into());
+            self.status_message = Some(tr!("editor.cut").into());
             true
         } else {
             false
+        }
+    }
+
+    /// Take over what another app or an earlier editor window copied to
+    /// the shared clipboard file. Called where a paste may follow.
+    pub(crate) fn read_shared_clipboard(&mut self, vfs: &dyn oasis_vfs::Vfs) {
+        // Our own copy is newer while it has not been written yet.
+        if !self.clipboard_dirty
+            && let Ok(data) = vfs.read(CLIPBOARD_PATH)
+            && !data.is_empty()
+        {
+            self.clipboard.copy(&String::from_utf8_lossy(&data));
+        }
+    }
+
+    /// Write our last copy to the shared clipboard file.
+    pub(crate) fn publish_clipboard(&mut self, vfs: &mut dyn oasis_vfs::Vfs) {
+        if std::mem::take(&mut self.clipboard_dirty)
+            && let Some(text) = self.clipboard.paste()
+            && let Err(e) = write_creating_dirs(vfs, CLIPBOARD_PATH, text.as_bytes())
+        {
+            self.status_message = Some(tr!("editor.clipboard_not_shared", reason = e));
         }
     }
 
@@ -643,47 +699,51 @@ impl TextEditorApp {
         self.select_match_from(from)
     }
 
-    /// Locate the first match at or after `from` (wrapping once).
-    fn locate(&self, from: Pos) -> Option<Pos> {
-        let query = self.find_query.as_str();
-        let count = self.buffer.line_count();
+    /// Whether `text` is a match of the find query (as a whole).
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        match_len(text, &self.find_query, self.match_case) == Some(text.len())
+    }
+
+    /// Locate the first match at or after `from` (wrapping once): where it
+    /// starts and its length in bytes.
+    fn locate(&self, from: Pos) -> Option<(Pos, usize)> {
+        let find = |line_idx: usize, start: usize| {
+            let line = self.buffer.get_line(line_idx).unwrap_or("");
+            find_match(line, start, &self.find_query, self.match_case)
+                .map(|(col, len)| ((line_idx, col), len))
+        };
         let from = self.buffer.clamp_pos(from);
-        for line_idx in from.0..count {
-            let line = self.buffer.get_line(line_idx).unwrap_or("");
-            let start = if line_idx == from.0 { from.1 } else { 0 };
-            if let Some(pos) = line[start..].find(query) {
-                return Some((line_idx, start + pos));
-            }
-        }
-        for line_idx in 0..=from.0 {
-            let line = self.buffer.get_line(line_idx).unwrap_or("");
-            let end = if line_idx == from.0 {
-                (from.1 + query.len()).min(line.len())
-            } else {
-                line.len()
-            };
-            let end = line.floor_char_boundary(end);
-            if let Some(pos) = line[..end].find(query) {
-                return Some((line_idx, pos));
-            }
-        }
-        None
+        find(from.0, from.1)
+            .or_else(|| (from.0 + 1..self.buffer.line_count()).find_map(|i| find(i, 0)))
+            .or_else(|| (0..=from.0).find_map(|i| find(i, 0)))
     }
 
     /// Select the match found from `from`: the cursor sits at the match
     /// start and the anchor at its end.
     fn select_match_from(&mut self, from: Pos) -> bool {
-        let Some(start) = self.locate(from) else {
+        let Some((start, len)) = self.locate(from) else {
             return false;
         };
         self.cursor_line = start.0;
         self.cursor_col = start.1;
         self.goal_col = None;
-        self.anchor = Some((start.0, start.1 + self.find_query.len()));
+        self.anchor = Some((start.0, start.1 + len));
         self.group_open = false;
         self.ensure_cursor_visible();
         self.rebuild_display_lines();
         true
+    }
+
+    /// Switch between matching letter case exactly and ignoring it.
+    pub(crate) fn toggle_match_case(&mut self) {
+        self.match_case = !self.match_case;
+        let state = if self.match_case {
+            tr!("editor.match_case_on")
+        } else {
+            tr!("editor.match_case_off")
+        };
+        self.status_message = Some(state.into());
+        self.rebuild_display_lines();
     }
 
     /// Replace the current match (if the selection is one) and move to the
@@ -693,7 +753,7 @@ impl TextEditorApp {
             return false;
         }
         let replaced = match self.selection() {
-            Some((start, end)) if self.buffer.text_range(start, end) == self.find_query => {
+            Some((start, end)) if self.is_match(&self.buffer.text_range(start, end)) => {
                 let replacement = self.replace_text.clone();
                 self.replace_range(start, end, &replacement, EditKind::Other);
                 true
@@ -716,12 +776,19 @@ impl TextEditorApp {
         let mut total = 0;
         for idx in 0..self.buffer.line_count() {
             let line = self.buffer.get_line(idx).unwrap_or("");
-            let hits = line.matches(self.find_query.as_str()).count();
+            let mut new_line = String::new();
+            let (mut hits, mut done) = (0, 0);
+            while let Some((at, len)) = find_match(line, done, &self.find_query, self.match_case) {
+                new_line.push_str(&line[done..at]);
+                new_line.push_str(&self.replace_text);
+                done = at + len;
+                hits += 1;
+            }
             if hits == 0 {
                 continue;
             }
+            new_line.push_str(&line[done..]);
             total += hits;
-            let new_line = line.replace(self.find_query.as_str(), &self.replace_text);
             let old_line = line.to_string();
             self.buffer.set_line(idx, new_line.clone());
             ops.push(EditOperation::Delete {
@@ -791,6 +858,7 @@ impl TextEditorApp {
                     .file_path
                     .clone()
                     .unwrap_or_else(|| format!("{UNTITLED_DIR}/untitled.txt"));
+                self.name_primed = true;
             },
             _ => {},
         }
@@ -805,6 +873,7 @@ impl TextEditorApp {
         self.mode = EditorMode::Normal;
         self.find_active = false;
         self.query_primed = false;
+        self.name_primed = false;
         self.status_message = None;
         self.rebuild_display_lines();
     }
@@ -817,7 +886,7 @@ impl TextEditorApp {
                 self.go_to_line(n);
                 self.status_message = None;
             },
-            _ => self.status_message = Some("Enter a line number.".into()),
+            _ => self.status_message = Some(tr!("editor.enter_line").into()),
         }
         self.rebuild_display_lines();
     }
@@ -847,8 +916,7 @@ impl TextEditorApp {
     fn refuse_read_only_save(&mut self) {
         self.mode = EditorMode::Normal;
         self.pending_close = None;
-        self.status_message =
-            Some("Read-only: file is not UTF-8. Use Save As to write a copy.".into());
+        self.status_message = Some(tr!("editor.read_only").into());
     }
 
     /// Save under `path` (made absolute relative to the current file's
@@ -857,7 +925,7 @@ impl TextEditorApp {
     pub fn save_as(&mut self, path: &str) -> bool {
         let path = path.trim();
         if path.is_empty() || path.ends_with('/') {
-            self.status_message = Some("Enter a file name.".into());
+            self.status_message = Some(tr!("editor.enter_name").into());
             self.rebuild_display_lines();
             return false;
         }
@@ -883,20 +951,39 @@ impl TextEditorApp {
     }
 
     fn queue_save(&mut self, path: String) {
-        self.status_message = Some(format!("Saving {path}..."));
-        self.pending_save = Some((
+        self.status_message = Some(tr!("editor.saving", path = path));
+        self.pending_save = Some(PendingSave {
             path,
-            self.save_content(),
-            self.buffer.generation(),
-            self.buffer.content_hash(),
-        ));
+            data: self.save_content(),
+            generation: self.buffer.generation(),
+            hash: self.buffer.content_hash(),
+            replace: false,
+        });
     }
 
     /// Write a queued save. Called from `App::apply_vfs_ops`.
     pub(crate) fn flush_save(&mut self, vfs: &mut dyn oasis_vfs::Vfs) -> bool {
-        let Some((path, data, generation, hash)) = self.pending_save.take() else {
+        let Some(save) = self.pending_save.take() else {
             return false;
         };
+        // Save As onto another existing file: ask before replacing it.
+        if !save.replace
+            && self.file_path.as_deref() != Some(save.path.as_str())
+            && vfs.exists(&save.path)
+        {
+            self.replace_save = Some(save);
+            self.mode = EditorMode::ConfirmReplace;
+            self.status_message = None;
+            self.rebuild_display_lines();
+            return true;
+        }
+        let PendingSave {
+            path,
+            data,
+            generation,
+            hash,
+            ..
+        } = save;
         match vfs.write(&path, data.as_bytes()) {
             Ok(()) => {
                 // Save As: the document moves to the new path only now
@@ -912,23 +999,41 @@ impl TextEditorApp {
                 if self.buffer.generation() == generation {
                     self.modified = false;
                 }
-                self.status_message = Some(format!("Saved {path}"));
+                self.status_message = Some(tr!("editor.saved", path = path));
                 match self.pending_close.take() {
-                    Some(PendingClose::Exit) => {
-                        self.close_requested = true;
-                        self.status_message = Some("Saved. Closing...".into());
-                    },
+                    Some(PendingClose::Exit) => self.close_requested = true,
                     Some(PendingClose::New) => self.reset_document(),
                     None => {},
                 }
             },
             Err(e) => {
                 self.pending_close = None;
-                self.status_message = Some(format!("Save failed: {e}"));
+                self.status_message = Some(tr!("editor.save_failed", reason = e));
             },
         }
         self.rebuild_display_lines();
         true
+    }
+
+    /// "Replace the existing file?" answered yes: write it after all.
+    pub(crate) fn confirm_replace(&mut self) {
+        self.mode = EditorMode::Normal;
+        if let Some(mut save) = self.replace_save.take() {
+            save.replace = true;
+            self.status_message = Some(tr!("editor.saving", path = save.path));
+            self.pending_save = Some(save);
+        }
+        self.rebuild_display_lines();
+    }
+
+    /// Answered no: back to the Save As prompt to pick another name.
+    pub(crate) fn decline_replace(&mut self) {
+        let path = self.replace_save.take().map(|s| s.path);
+        self.enter_mode(EditorMode::SaveAs);
+        if let Some(path) = path {
+            self.prompt_input = path;
+        }
+        self.rebuild_display_lines();
     }
 
     /// Ask to close (or start a new document). With unsaved changes this
@@ -989,7 +1094,7 @@ impl TextEditorApp {
         self.file_type = crate::FileType::Plain;
         self.content.title = self.build_title();
         self.mode = EditorMode::Normal;
-        self.status_message = Some("New document".into());
+        self.status_message = Some(tr!("editor.new_document").into());
         self.rebuild_display_lines();
     }
 

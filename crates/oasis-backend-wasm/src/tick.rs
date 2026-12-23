@@ -8,6 +8,24 @@ use oasis_core::cursor::CursorState;
 use super::*;
 
 impl OasisWasm {
+    /// Everything that goes on whether or not the page is visible.
+    pub(crate) fn tick_services(&mut self, delta_seconds: f32) {
+        // Run the next queued background terminal job (`cmd &`), if any.
+        self.poll_terminal_jobs();
+
+        // Carry out every request the apps queued (radio tune, settings,
+        // ...), then advance the open apps.
+        self.tick_app_requests(delta_seconds);
+        self.poll_settings_ipc();
+
+        // Internet radio, the Music Player, then the TV Guide.
+        self.tick_radio();
+        self.tick_music();
+        self.tick_tv_catalog();
+        self.start_pending_tv_tune();
+        self.tick_video();
+    }
+
     /// App requests, `wm` IPC, queued VFS operations and app ticks.
     pub(crate) fn tick_app_requests(&mut self, delta_seconds: f32) {
         // Carry out every request the apps queued (radio tune, settings,
@@ -32,8 +50,9 @@ impl OasisWasm {
                 log::warn!("app VFS request write failed ({}): {e}", req.path);
             }
         }
-        // `wm` / `open` commands (terminal, scripts).
+        // `wm` / `open` / `browse` commands (terminal, scripts).
         self.poll_wm_ipc();
+        self.poll_browse_ipc();
 
         // Let open apps apply queued VFS mutations (file manager
         // deletes / renames / copies, paint's binary BMP saves).
@@ -369,6 +388,8 @@ impl OasisWasm {
     /// Draw the frame: wallpaper, windows or the SDI scene, overlays and
     /// the cursor, then present.
     pub(crate) fn render_frame(&mut self) {
+        self.apply_display_scale();
+
         // Hide cursor from SDI so window content doesn't draw under it;
         // we blit the cursor manually after all rendering.
         CursorState::hide_sdi(&mut self.sdi);
@@ -378,15 +399,13 @@ impl OasisWasm {
         }
 
         // Render shader wallpaper FIRST (replaces bg_color clear).
-        // Runs every frame so the animation stays live in all modes.
-        if let Some(ref mut bridge) = self.shader_bridge
-            && let Some(info) = oasis_core::vector_overlay::get_shader_layer(&self.active_theme)
-        {
-            bridge.render_frame(
+        // Drawn on every frame, so the animation stays live in all modes.
+        if let Some(info) = oasis_core::vector_overlay::get_shader_layer(&self.active_theme) {
+            self.shader_bridge.render_frame(
                 &info.name,
-                self.frame_counter as f32 / 60.0,
+                self.anim_secs,
                 &info.params,
-                self.backend.ctx(),
+                &mut self.backend,
             );
         }
 
@@ -410,6 +429,13 @@ impl OasisWasm {
             }
         }
 
+        // The corrupted skin's glitches: distort the scene for this frame.
+        let corruption = self.glitches().then(|| {
+            let mut rng = oasis_core::skin::SimpleRng::new(self.frame_counter as u32);
+            let modifiers = self.skin.corrupted_modifiers.as_ref();
+            modifiers.map(|m| m.apply(&mut self.sdi, &mut rng))
+        });
+
         if self.mode == Mode::Desktop && self.wm.window_count() > 0 {
             let browser = &mut self.browser;
             let iframe_ref = &mut self.iframe;
@@ -425,6 +451,20 @@ impl OasisWasm {
             // otherwise soft-hide so its document state survives until
             // it returns to the front.
             let active_window_id: Option<String> = self.wm.active_window().map(|s| s.to_string());
+            // Nor under an open menu or list.
+            let menus: Vec<(i32, i32, u32, u32)> = ["popup_bg", "sm_bg"]
+                .iter()
+                .filter_map(|name| self.sdi.get(name).ok().filter(|o| o.visible))
+                .map(|o| (o.x, o.y, o.w, o.h))
+                .collect();
+            let under_menu = |x: i32, y: i32, w: u32, h: u32| {
+                menus.iter().any(|&(mx, my, mw, mh)| {
+                    x < mx + mw as i32
+                        && mx < x + w as i32
+                        && y < my + mh as i32
+                        && my < y + h as i32
+                })
+            };
             #[cfg(feature = "wasm-youtube")]
             let youtube_active_url = self.youtube_active_url.clone();
             let wants_vector_icons =
@@ -456,7 +496,7 @@ impl OasisWasm {
                                 let status_bar_h = bw.config.status_bar_height * ui_scale;
                                 let content_y = cy + url_bar_h as i32;
                                 let content_h = ch.saturating_sub(url_bar_h + status_bar_h);
-                                if is_topmost {
+                                if is_topmost && !under_menu(cx, content_y, cw, content_h) {
                                     iframe_ref.show(u, cx, content_y, cw, content_h);
                                 } else {
                                     iframe_ref.soft_hide();
@@ -489,7 +529,7 @@ impl OasisWasm {
                             let title_h = active_theme.app.title_bar_height * ui_scale;
                             let inner_y = cy + title_h as i32;
                             let inner_h = ch.saturating_sub(title_h);
-                            if is_topmost {
+                            if is_topmost && !under_menu(cx, inner_y, cw, inner_h) {
                                 iframe_ref.show(url, cx, inner_y, cw, inner_h);
                             } else {
                                 iframe_ref.soft_hide();
@@ -509,9 +549,17 @@ impl OasisWasm {
             ) {
                 console_log!("draw_with_clips error: {e}");
             }
+            // Where the dragged window lands if let go now.
+            if let Err(e) = shell_chrome::draw_snap_preview(&self.wm, &mut self.backend) {
+                console_log!("snap preview error: {e}");
+            }
         } else {
-            // Not in desktop mode or no windows — hide iframe.
-            self.iframe.hide();
+            // No window on screen; a minimized one keeps its page.
+            if self.wm.window_count() == 0 {
+                self.iframe.hide();
+            } else {
+                self.iframe.soft_hide();
+            }
             if self.mode == Mode::Dashboard
                 && (self.active_theme.icon.style == "vector"
                     || !self.active_theme.background_layers.is_empty())
@@ -521,10 +569,11 @@ impl OasisWasm {
                     console_log!("sdi draw_base error: {e}");
                 }
 
-                let _ = oasis_core::vector_overlay::render_vector_background(
+                let _ = oasis_core::vector_overlay::render_vector_background_cached(
                     &mut self.backend,
                     &self.active_theme,
                     self.frame_counter as u32,
+                    &mut self.frame.background_cache,
                 );
                 let _ = self.dashboard.render_vector_icons(
                     &mut self.backend,
@@ -537,6 +586,30 @@ impl OasisWasm {
             } else if let Err(e) = self.sdi.draw(&mut self.backend) {
                 console_log!("sdi draw error: {e}");
             }
+        }
+
+        if let Some(undo) = corruption.flatten() {
+            undo.restore(&mut self.sdi);
+        }
+
+        // Vector chrome accents and the status bar's indicator glyphs go on
+        // top of the scene in every mode, as on the desktop shell.
+        if !self.active_theme.chrome_layers.is_empty()
+            && let Err(e) = oasis_core::vector_overlay::render_vector_chrome(
+                &mut self.backend,
+                &self.active_theme,
+                self.frame_counter as u32,
+                &mut self.frame.chrome_cache,
+            )
+        {
+            console_log!("vector chrome error: {e}");
+        }
+        if let Err(e) = oasis_core::statusbar::render_status_glyphs(&mut self.backend, &self.sdi) {
+            console_log!("status glyphs error: {e}");
+        }
+        let (menu, at) = (&self.start_menu, &self.active_theme);
+        if let Err(e) = menu.render_icons(&mut self.backend, &self.sdi, at) {
+            console_log!("start menu icons error: {e}");
         }
 
         // Paint terminal scrollbar when in terminal mode.
@@ -583,6 +656,10 @@ impl OasisWasm {
 
         if let Err(e) = self.backend.swap_buffers() {
             console_log!("swap_buffers error: {e}");
+        }
+        self.frame.mark_drawn();
+        for (_, runner) in &mut self.open_runners {
+            runner.mark_drawn();
         }
     }
 }

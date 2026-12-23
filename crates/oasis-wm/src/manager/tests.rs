@@ -1,7 +1,9 @@
 use super::*;
+use crate::WmShortcut;
 use crate::window::{WindowConfig, WindowState, WindowType};
 use oasis_test_backend::NullBackend;
 use oasis_types::backend::{Color, TextureId};
+use oasis_types::input::{Key, Modifiers};
 
 fn app_config(id: &str) -> WindowConfig {
     WindowConfig {
@@ -803,6 +805,37 @@ fn close_all_removes_modal_overlay() {
 }
 
 // ---- Additional cascading / tiling tests ----
+
+#[test]
+fn a_moved_window_reopens_where_it_was_and_an_untouched_one_cascades() {
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::new(800, 600);
+    let config = |id: &str| WindowConfig {
+        id: id.to_string(),
+        title: id.to_string(),
+        x: None,
+        y: None,
+        width: 100,
+        height: 80,
+        window_type: WindowType::AppWindow,
+        always_on_top: false,
+        modal: false,
+    };
+    let at = |wm: &WindowManager, id: &str| wm.get_window(id).map(|w| (w.x, w.y)).unwrap();
+    wm.create_window(&config("moved"), &mut sdi).unwrap();
+    wm.create_window(&config("still"), &mut sdi).unwrap();
+    let still = at(&wm, "still");
+    wm.move_window("moved", 150, 90, &mut sdi).unwrap();
+    let left = at(&wm, "moved");
+    // Closed while maximized: the floating place counts.
+    wm.maximize_window("moved", &mut sdi).unwrap();
+    wm.close_window("moved", &mut sdi).unwrap();
+    wm.close_window("still", &mut sdi).unwrap();
+    wm.create_window(&config("moved"), &mut sdi).unwrap();
+    wm.create_window(&config("still"), &mut sdi).unwrap();
+    assert_eq!(at(&wm, "moved"), left);
+    assert_ne!(at(&wm, "still"), still, "the cascade goes on");
+}
 
 #[test]
 fn cascade_wraps_when_near_edge() {
@@ -1693,4 +1726,54 @@ fn changing_the_theme_scale_keeps_the_logical_content_size() {
     assert_eq!(content(&wm, "max").0, 1600 - 2 * wm.theme().border_width);
     wm.restore_window("max", &mut sdi).unwrap();
     assert_eq!(content(&wm, "max"), (w * 2, h * 2));
+}
+
+/// The close button counts only where a click reaches it.
+#[test]
+fn close_button_at_respects_stacking_and_modals() {
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::new(800, 600);
+    wm.create_window(&app_config("a"), &mut sdi).unwrap();
+    let center = |wm: &WindowManager, id: &str| {
+        let (x, y, w, h) = wm
+            .get_window(id)
+            .unwrap()
+            .close_btn_rect(wm.theme())
+            .unwrap();
+        (x + w as i32 / 2, y + h as i32 / 2)
+    };
+    let (x, y) = center(&wm, "a");
+    assert_eq!(wm.close_button_at(x, y), Some("a"));
+    assert_eq!(wm.close_button_at(x - 40, y), None);
+    // Another window over it.
+    let mut over = app_config("over");
+    (over.x, over.y) = (Some(x - 60), Some(y - 40));
+    wm.create_window(&over, &mut sdi).unwrap();
+    assert_ne!(wm.close_button_at(x, y), Some("a"));
+    wm.close_window("over", &mut sdi).unwrap();
+    // A dialog elsewhere takes all clicks.
+    let mut dialog = app_config("dialog");
+    dialog.modal = true;
+    (dialog.x, dialog.y) = (Some(x + 40), Some(y + 60));
+    wm.create_window(&dialog, &mut sdi).unwrap();
+    assert_eq!(wm.close_button_at(x, y), None);
+    let (x, y) = center(&wm, "dialog");
+    assert_eq!(wm.close_button_at(x, y), Some("dialog"));
+}
+
+#[test]
+fn shortcuts_need_a_modifier() {
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::new(800, 600);
+    wm.create_window(&app_config("a"), &mut sdi).unwrap();
+    wm.create_window(&app_config("b"), &mut sdi).unwrap();
+    for key in [Key::Tab, Key::Left, Key::Char('t')] {
+        let r = wm.handle_shortcut(key, Modifiers::NONE, &mut sdi);
+        assert_eq!(r, WmShortcut::NotOurs, "{key:?}");
+    }
+    let r = wm.handle_shortcut(Key::Tab, Modifiers::ALT, &mut sdi);
+    assert_eq!(r, WmShortcut::Handled);
+    assert_eq!(wm.active_window(), Some("a"));
+    let r = wm.handle_shortcut(Key::Char('t'), Modifiers::SUPER, &mut sdi);
+    assert!(matches!(r, WmShortcut::Tiled(Some(_))));
 }

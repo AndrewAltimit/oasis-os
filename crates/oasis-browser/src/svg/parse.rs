@@ -2,7 +2,7 @@
 //! attributes, inheritance from `<g>`, and colour / length parsing.
 
 use super::*;
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 use crate::html::dom::ElementData;
 
 /// Parse SVG `transform` attribute into an affine matrix.
@@ -82,7 +82,7 @@ pub fn parse_svg(doc: &Document, svg_node: NodeId) -> Option<SvgElement> {
 pub fn parse_svg_with_styles(
     doc: &Document,
     svg_node: NodeId,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) -> Option<SvgElement> {
     let elem = doc.element(svg_node)?;
     if elem.tag.as_str() != "svg" {
@@ -139,7 +139,7 @@ pub(super) fn parse_children(
     parent_xf: &AffineTransform,
     inherited: &InheritedAttrs,
     shapes: &mut Vec<SvgShape>,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) {
     let children = doc.get(parent_id).children.clone();
     for &child_id in &children {
@@ -209,7 +209,7 @@ pub(super) fn merge_inherited_with_styles(
     elem: &ElementData,
     parent: &InheritedAttrs,
     node_id: NodeId,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) -> InheritedAttrs {
     let mut merged = merge_inherited(elem, parent, current_color(styles, node_id));
     // Override opacity from ComputedStyle when available. The computed
@@ -280,7 +280,7 @@ pub(super) fn parse_defs(
     doc: &Document,
     svg_node: NodeId,
     defs: &mut SvgDefs,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) {
     let children = doc.get(svg_node).children.clone();
     for &child_id in &children {
@@ -297,7 +297,7 @@ pub(super) fn parse_defs_children(
     doc: &Document,
     defs_node: NodeId,
     defs: &mut SvgDefs,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) {
     let children = doc.get(defs_node).children.clone();
     for &child_id in &children {
@@ -376,7 +376,7 @@ pub(super) fn parse_defs_children(
 pub(super) fn parse_gradient_stops(
     doc: &Document,
     grad_node: NodeId,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
 ) -> Vec<SvgGradientStop> {
     let mut stops = Vec::new();
     let children = doc.get(grad_node).children.clone();
@@ -660,12 +660,13 @@ pub(super) fn parse_shape_inner(
         }),
         "path" => {
             let d = elem.get_attribute("d").unwrap_or("");
-            let points = flatten_path_data(d);
+            let (points, subpaths) = flatten_path_data(d);
             if points.len() < 2 {
                 return None;
             }
             Some(SvgShape::Path {
                 points,
+                subpaths,
                 fill: fill_paint(elem),
                 stroke: stroke_paint(elem),
                 stroke_width: sw(elem),
@@ -885,7 +886,7 @@ pub(super) fn parse_linejoin(elem: &ElementData) -> LineJoin {
 
 /// The CSS `color` of an element: black, the initial value, when there
 /// are no styles.
-fn current_color(styles: &[Option<ComputedStyle>], node: NodeId) -> Color {
+fn current_color(styles: &[Option<SharedStyle>], node: NodeId) -> Color {
     styles
         .get(node)
         .and_then(Option::as_ref)

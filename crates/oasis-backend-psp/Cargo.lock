@@ -838,8 +838,22 @@ dependencies = [
 
 [[package]]
 name = "oasis-app-core"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
+ "oasis-i18n",
+ "oasis-skin",
+ "oasis-types",
+ "oasis-vfs",
+]
+
+[[package]]
+name = "oasis-app-games"
+version = "1.7.0"
+dependencies = [
+ "log",
+ "oasis-app-core",
+ "oasis-i18n",
+ "oasis-platform",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -847,12 +861,14 @@ dependencies = [
 
 [[package]]
 name = "oasis-app-tv-guide"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "js-sys",
  "log",
  "oasis-app-core",
  "oasis-audio",
+ "oasis-i18n",
+ "oasis-platform",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -863,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-audio"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-types",
@@ -877,11 +893,12 @@ dependencies = [
 
 [[package]]
 name = "oasis-backend-psp"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "embedded-io",
  "embedded-tls",
  "libm",
+ "oasis-app-games",
  "oasis-app-tv-guide",
  "oasis-browser",
  "oasis-core",
@@ -895,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-browser"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "fontdue",
  "gif",
@@ -906,6 +923,7 @@ dependencies = [
  "oasis-http",
  "oasis-js",
  "oasis-net",
+ "oasis-rasterize",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -916,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-core"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-app-core",
@@ -940,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-css"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-html",
@@ -950,14 +968,14 @@ dependencies = [
 
 [[package]]
 name = "oasis-html"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "oasis-http"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "brotli",
  "flate2",
@@ -970,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-i18n"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-types",
@@ -980,7 +998,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-js"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "rquickjs",
  "thiserror",
@@ -988,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-net"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-types",
@@ -999,14 +1017,22 @@ dependencies = [
 
 [[package]]
 name = "oasis-platform"
-version = "1.6.1"
+version = "1.7.0"
+dependencies = [
+ "js-sys",
+ "oasis-types",
+]
+
+[[package]]
+name = "oasis-rasterize"
+version = "1.7.0"
 dependencies = [
  "oasis-types",
 ]
 
 [[package]]
 name = "oasis-sdi"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "oasis-types",
  "serde",
@@ -1015,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-shader"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-types",
@@ -1023,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "oasis-skin"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "oasis-sdi",
@@ -1040,17 +1066,18 @@ dependencies = [
 
 [[package]]
 name = "oasis-terminal"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "oasis-net",
  "oasis-platform",
  "oasis-types",
  "oasis-vfs",
+ "web-time",
 ]
 
 [[package]]
 name = "oasis-types"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "serde",
@@ -1061,28 +1088,28 @@ dependencies = [
 
 [[package]]
 name = "oasis-ui"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "oasis-types",
 ]
 
 [[package]]
 name = "oasis-vector"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "oasis-types",
 ]
 
 [[package]]
 name = "oasis-vfs"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "oasis-types",
 ]
 
 [[package]]
 name = "oasis-video"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
  "thiserror",
@@ -1090,9 +1117,10 @@ dependencies = [
 
 [[package]]
 name = "oasis-wm"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "log",
+ "oasis-i18n",
  "oasis-sdi",
  "oasis-types",
  "web-time",
@@ -1343,8 +1371,6 @@ dependencies = [
 [[package]]
 name = "rquickjs-sys"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "bindgen",
  "cc",

@@ -1,98 +1,97 @@
-//! Font shorthand expansion.
+//! Font shorthand expansion (CSS Fonts 4 §2.7).
+//!
+//! `font: [ <style> || <variant> || <weight> || <stretch> ]? <size>
+//! [ / <line-height> ]? <family>`. The value parser drops the `/`, which
+//! loses nothing: a length, percentage or number right after the size can
+//! only be the line height. Longhands left out are reset.
 
 use crate::parser::{CssValue, Declaration, PropertyId};
 
+fn is_size(v: &CssValue) -> bool {
+    match v {
+        CssValue::Length(..) | CssValue::Percentage(_) | CssValue::Calc(_) => true,
+        CssValue::Keyword(kw) => matches!(
+            kw.to_ascii_lowercase().as_str(),
+            "xx-small"
+                | "x-small"
+                | "small"
+                | "medium"
+                | "large"
+                | "x-large"
+                | "xx-large"
+                | "xxx-large"
+                | "smaller"
+                | "larger"
+        ),
+        _ => false,
+    }
+}
+
 pub(super) fn expand_font(value: &CssValue, important: bool) -> Vec<Declaration> {
     let values = match value {
-        CssValue::Multiple(vs) => vs.clone(),
-        other => vec![other.clone()],
+        CssValue::Multiple(vs) => vs.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let decl = |property: &str, value: CssValue| Declaration {
+        property: property.into(),
+        value,
+        important,
+        property_id: PropertyId::from_name(property),
+    };
+    let keyword = |kw: &str| CssValue::Keyword(kw.into());
+
+    let Some(size) = values.iter().position(is_size) else {
+        // No size: a system font (`caption`), taken for a family name, or
+        // nothing we know.
+        return match value {
+            CssValue::Keyword(kw) => vec![decl("font-family", keyword(&kw.to_ascii_lowercase()))],
+            _ => vec![decl("font", value.clone())],
+        };
     };
 
-    let mut result = Vec::new();
-
-    for v in &values {
+    let mut style = keyword("normal");
+    let mut variant = keyword("normal");
+    let mut weight = keyword("normal");
+    for v in &values[..size] {
         match v {
-            CssValue::Length(_, _) | CssValue::Percentage(_) => {
-                // This is likely the font-size.
-                result.push(Declaration {
-                    property: "font-size".into(),
-                    value: v.clone(),
-                    important,
-                    property_id: PropertyId::from_name("font-size"),
-                });
-            },
-            CssValue::Number(n) if *n > 0.0 => {
-                // Could be line-height if we already have font-size, or font-weight.
-                if result.iter().any(|d| d.property == "font-size") {
-                    result.push(Declaration {
-                        property: "line-height".into(),
-                        value: v.clone(),
-                        important,
-                        property_id: PropertyId::from_name("line-height"),
-                    });
-                } else if *n >= 100.0 {
-                    result.push(Declaration {
-                        property: "font-weight".into(),
-                        value: v.clone(),
-                        important,
-                        property_id: PropertyId::from_name("font-weight"),
-                    });
-                }
-            },
-            CssValue::Keyword(kw) => {
-                let kw_lower = kw.to_ascii_lowercase();
-                match kw_lower.as_str() {
-                    "bold" => {
-                        result.push(Declaration {
-                            property: "font-weight".into(),
-                            value: CssValue::Keyword("bold".into()),
-                            important,
-                            property_id: PropertyId::from_name("font-weight"),
-                        });
-                    },
-                    "normal" => {
-                        // Could be font-weight or font-style -- skip ambiguous.
-                    },
-                    "italic" | "oblique" => {
-                        result.push(Declaration {
-                            property: "font-style".into(),
-                            value: CssValue::Keyword(kw_lower),
-                            important,
-                            property_id: PropertyId::from_name("font-style"),
-                        });
-                    },
-                    "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui" => {
-                        result.push(Declaration {
-                            property: "font-family".into(),
-                            value: CssValue::Keyword(kw_lower),
-                            important,
-                            property_id: PropertyId::from_name("font-family"),
-                        });
-                    },
-                    _ => {
-                        // Treat unrecognized keywords as a named font family.
-                        result.push(Declaration {
-                            property: "font-family".into(),
-                            value: CssValue::Keyword(kw_lower),
-                            important,
-                            property_id: PropertyId::from_name("font-family"),
-                        });
-                    },
-                }
+            CssValue::Number(n) if *n >= 1.0 => weight = v.clone(),
+            CssValue::Keyword(kw) => match kw.to_ascii_lowercase().as_str() {
+                kw @ ("bold" | "bolder" | "lighter") => weight = keyword(kw),
+                kw @ ("italic" | "oblique") => style = keyword(kw),
+                "small-caps" => variant = keyword("small-caps"),
+                _ => {},
             },
             _ => {},
         }
     }
 
-    if result.is_empty() {
-        // Pass through as-is if we couldn't extract anything.
-        result.push(Declaration {
-            property: "font".into(),
-            value: value.clone(),
-            important,
-            property_id: PropertyId::from_name("font"),
-        });
+    let mut family = &values[size + 1..];
+    let mut line_height = keyword("normal");
+    if let Some((first, rest)) = family.split_first()
+        && match first {
+            CssValue::Length(..)
+            | CssValue::Percentage(_)
+            | CssValue::Number(_)
+            | CssValue::Calc(_) => true,
+            CssValue::Keyword(kw) => kw.eq_ignore_ascii_case("normal"),
+            _ => false,
+        }
+    {
+        line_height = first.clone();
+        family = rest;
     }
 
-    result
+    let mut out = vec![
+        decl("font-style", style),
+        decl("font-variant", variant),
+        decl("font-weight", weight),
+        decl("font-size", values[size].clone()),
+        decl("line-height", line_height),
+    ];
+    match family {
+        [] => {},
+        [one] => out.push(decl("font-family", one.clone())),
+        many => out.push(decl("font-family", CssValue::Multiple(many.to_vec()))),
+    }
+    out
 }

@@ -13,13 +13,16 @@ use web_sys::{HtmlCanvasElement, HtmlIFrameElement};
 pub struct IframeOverlay {
     iframe: HtmlIFrameElement,
     canvas: HtmlCanvasElement,
+    /// Screen size in virtual pixels (the canvas buffer may be denser).
+    screen: (u32, u32),
     current_src: Option<String>,
     visible: bool,
 }
 
 impl IframeOverlay {
     /// Create a hidden iframe and append it to the canvas's parent container.
-    pub fn new(canvas: &HtmlCanvasElement) -> Result<Self, JsValue> {
+    /// `screen` is the canvas's size in virtual pixels.
+    pub fn new(canvas: &HtmlCanvasElement, screen: (u32, u32)) -> Result<Self, JsValue> {
         let document = web_sys::window()
             .ok_or_else(|| JsValue::from_str("no window"))?
             .document()
@@ -61,14 +64,15 @@ impl IframeOverlay {
         Ok(Self {
             iframe,
             canvas: canvas.clone(),
+            screen,
             current_src: None,
             visible: false,
         })
     }
 
-    /// Show the iframe at the given canvas-pixel content area, loading `url`.
+    /// Show the iframe at the given virtual-pixel content area, loading `url`.
     ///
-    /// `(cx, cy, cw, ch)` are in canvas pixel coordinates (the browser
+    /// `(cx, cy, cw, ch)` are in virtual pixels (the browser
     /// widget's content area, below the URL bar and above the status bar).
     pub fn show(&mut self, url: &str, cx: i32, cy: i32, cw: u32, ch: u32) {
         // Only update src if the URL actually changed.
@@ -87,9 +91,22 @@ impl IframeOverlay {
         }
     }
 
+    /// Give the keyboard back to the shell when the page in the iframe had
+    /// it: a hidden iframe would swallow every key.
+    fn return_focus(&self) {
+        let active = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.active_element());
+        let iframe: &web_sys::Element = self.iframe.as_ref();
+        if active.as_ref() == Some(iframe) {
+            let _ = self.canvas.focus();
+        }
+    }
+
     /// Hide the iframe and stop loading.
     pub fn hide(&mut self) {
         if self.visible {
+            self.return_focus();
             let _ = self.iframe.style().set_property("display", "none");
             self.iframe.set_src("about:blank");
             self.current_src = None;
@@ -103,6 +120,7 @@ impl IframeOverlay {
     /// next [`Self::show`] resumes instead of restarting.
     pub fn soft_hide(&mut self) {
         if self.visible {
+            self.return_focus();
             let _ = self.iframe.style().set_property("display", "none");
             self.visible = false;
         }
@@ -148,7 +166,7 @@ impl IframeOverlay {
         self.visible
     }
 
-    /// Map canvas-pixel coordinates to CSS viewport coordinates and apply.
+    /// Map virtual-pixel coordinates to CSS viewport coordinates and apply.
     ///
     /// The canvas uses `object-fit: contain`, so the rendered content is
     /// letterboxed inside the element. We must compute the actual content
@@ -157,8 +175,8 @@ impl IframeOverlay {
         let rect = self.canvas.get_bounding_client_rect();
         let elem_w = rect.width();
         let elem_h = rect.height();
-        let canvas_w = self.canvas.width() as f64;
-        let canvas_h = self.canvas.height() as f64;
+        let canvas_w = f64::from(self.screen.0);
+        let canvas_h = f64::from(self.screen.1);
 
         // Compute the rendered content rect inside the element, accounting
         // for object-fit: contain letterboxing.

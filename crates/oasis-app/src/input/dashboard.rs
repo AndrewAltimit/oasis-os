@@ -3,8 +3,6 @@
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::StartMenuAction;
-use oasis_core::transition;
 use oasis_core::vfs::MemoryVfs;
 
 use crate::app_state::{AppState, Mode};
@@ -14,23 +12,8 @@ use oasis_core::terminal_sdi;
 
 use crate::{icon_drag, launch, terminal_input};
 
-use super::{
-    InputResult, handle_start_menu_action, home_mode, launch_dashboard_icon, start_menu_button,
-    update_dashboard_hover,
-};
-
-/// Overlay a fade on dashboard page changes for skins with
-/// `[transition] page_style = "fade"` (the icon slide is suppressed by
-/// `DashboardConfig::page_style`). Default "slide" skins are untouched.
-fn apply_page_change_fade(state: &mut AppState) {
-    if state.active_theme.transition_page_style == "fade" {
-        state.active_transition = Some(transition::fade_in_custom(
-            state.config.screen_width,
-            state.config.screen_height,
-            state.active_theme.page_slide_duration.max(1),
-        ));
-    }
-}
+use super::overlay::{chrome_click, dashboard_cancel};
+use super::{InputResult, home_mode, launch_dashboard_icon, update_dashboard_hover};
 
 /// Handle input in OSK mode.
 pub fn handle_osk_input(
@@ -85,6 +68,18 @@ const DEFAULT_OSK_TITLE: &str = "On-Screen Keyboard";
 /// OSK title when it edits the terminal prompt (result returns to it).
 const TERMINAL_OSK_TITLE: &str = "Terminal Input";
 
+/// Leave the fullscreen terminal. A terminal-only skin (no dashboard, no
+/// window manager) has nowhere to go back to: hiding the terminal would
+/// blank the screen until its next change rebuilt it.
+fn leave_terminal(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let home = home_mode(state);
+    if home != Mode::Terminal {
+        terminal_sdi::set_terminal_visible(sdi, false);
+        state.mode = home;
+        state.ui_sounds.push(UiSound::Close);
+    }
+}
+
 /// Handle input in Dashboard/Terminal modes and global keys.
 pub fn handle_default_input(
     event: &InputEvent,
@@ -94,16 +89,8 @@ pub fn handle_default_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
-        // An open start menu owns the d-pad, Confirm and Cancel (Cancel
-        // closes it): checked before the dashboard's own Confirm (launch
-        // the selected icon) and Cancel (quit) bindings.
-        InputEvent::ButtonPress(btn)
-            if state.mode == Mode::Dashboard && state.ui.start_menu.open =>
-        {
-            return start_menu_button(*btn, state, sdi, vfs);
-        },
         InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Dashboard => {
-            return InputResult::Quit;
+            return dashboard_cancel(state);
         },
 
         // Launch app from dashboard as floating window.
@@ -116,58 +103,27 @@ pub fn handle_default_input(
             }
         },
 
-        // Pointer click on dashboard: start menu takes priority.
+        // Pointer click on dashboard: the shell chrome takes priority.
         InputEvent::PointerClick { x, y } if state.mode == Mode::Dashboard => {
-            // A skin without a start menu never draws it: its button's hit
-            // box must not open an invisible menu that takes the d-pad.
-            if state.skin.features.start_menu && state.ui.start_menu.hit_test_button(*x, *y) {
-                state.ui.start_menu.toggle();
-                state.ui_sounds.push(UiSound::Click);
-                return InputResult::Continue;
-            }
-            if state.ui.start_menu.open {
-                if let Some(action) = state.ui.start_menu.hit_test_item(*x, *y) {
-                    state.ui.start_menu.close();
-                    if action == StartMenuAction::Exit {
-                        return InputResult::Quit;
-                    }
-                    handle_start_menu_action(&action, state, sdi, vfs);
-                } else {
-                    state.ui.start_menu.close();
-                }
-                return InputResult::Continue;
+            if let Some(result) = chrome_click(*x, *y, state, sdi, vfs) {
+                return result;
             }
             if crate::render::dashboard_icons_visible(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(*x, *y)
+                && let Some(idx) = state.ui.dashboard.press_icon(*x, *y)
             {
-                if state.ui.dashboard.config.free_layout {
-                    // Free layout: arm a drag; the release decides between
-                    // drop-commit, select, and launch.
-                    icon_drag::begin(state, idx, *x, *y);
-                } else {
-                    launch_dashboard_icon(state, sdi, vfs, idx, true);
-                }
+                launch_dashboard_icon(state, sdi, vfs, idx, true);
             }
         },
 
         // Free-layout icon drag tracking (no-ops when nothing is armed).
         InputEvent::CursorMove { x, y } if state.mode == Mode::Dashboard => {
-            icon_drag::on_move(state, *x, *y);
+            state.ui.taskbar.set_hover(*x, *y);
+            state.ui.start_menu.set_hover(*x, *y);
+            state.ui.dashboard.drag_icon_to(*x, *y);
             update_dashboard_hover(state, *x, *y, true);
-            // Hover focus (B6): in free layout the selection follows the
-            // pointer, driving the existing focus_scale / focus_glow /
-            // selection-highlight micro-motion. Grid skins keep their
-            // click/d-pad selection unchanged.
-            if state.ui.dashboard.config.free_layout
-                && !icon_drag::active(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(*x, *y)
-            {
-                state.ui.dashboard.selected = idx;
-            }
         },
         InputEvent::PointerRelease { x, y } if state.mode == Mode::Dashboard => {
-            if let icon_drag::ReleaseAction::Launch(idx) = icon_drag::on_release(state, vfs, *x, *y)
-            {
+            if let Some(idx) = icon_drag::release(state, vfs, *x, *y) {
                 launch_dashboard_icon(state, sdi, vfs, idx, true);
             }
         },
@@ -214,14 +170,21 @@ pub fn handle_default_input(
         InputEvent::TriggerPress(Trigger::Right) if state.mode == Mode::Dashboard => {
             state.ui.bottom_bar.next_tab();
             state.ui.bottom_bar.r_pressed = true;
-            state.active_transition = Some(transition::fade_in_custom(
-                state.config.screen_width,
-                state.config.screen_height,
-                state.skin.features.transition_fade_frames.unwrap_or(15),
-            ));
+            state.active_transition = Some(launch::fade_transition(state));
         },
         InputEvent::TriggerRelease(Trigger::Right) => {
             state.ui.bottom_bar.r_pressed = false;
+        },
+
+        // The wheel turns the dashboard's pages.
+        InputEvent::MouseWheel { delta }
+            if state.mode == Mode::Dashboard
+                && !state.ui.start_menu.is_open()
+                && crate::render::dashboard_icons_visible(state) =>
+        {
+            if state.ui.dashboard.wheel_page(*delta) {
+                icon_drag::page_changed(state);
+            }
         },
 
         // Dashboard input: D-pad navigation.
@@ -234,15 +197,11 @@ pub fn handle_default_input(
             },
             Button::Triangle if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.next_page();
-                state.ui.bottom_bar.current_page = state.ui.dashboard.page;
-                state.ui_sounds.push_nav(state.frame_counter);
-                apply_page_change_fade(state);
+                icon_drag::page_changed(state);
             },
             Button::Square if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.prev_page();
-                state.ui.bottom_bar.current_page = state.ui.dashboard.page;
-                state.ui_sounds.push_nav(state.frame_counter);
-                apply_page_change_fade(state);
+                icon_drag::page_changed(state);
             },
             _ => {},
         },
@@ -255,18 +214,14 @@ pub fn handle_default_input(
         | InputEvent::ButtonPress(_)
             if state.mode == Mode::Terminal
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
-            // A terminal-only skin (no dashboard, no window manager) has
-            // nowhere to go back to: hiding the terminal would blank the
-            // screen until its next change rebuilt it.
-            let home = home_mode(state);
-            if home != Mode::Terminal {
-                terminal_sdi::set_terminal_visible(sdi, false);
-                state.mode = home;
-                state.ui_sounds.push(UiSound::Close);
+        InputEvent::PointerClick { x, y } if state.mode == Mode::Terminal => {
+            if terminal_sdi::close_button_at(sdi, *x, *y) {
+                leave_terminal(state, sdi);
             }
         },
-
+        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
+            leave_terminal(state, sdi);
+        },
         InputEvent::MouseWheel { delta } if state.mode == Mode::Terminal => {
             terminal_input::scroll(state, *delta);
         },

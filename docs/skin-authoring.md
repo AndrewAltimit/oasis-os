@@ -39,6 +39,13 @@ OASIS_SKIN=my_skin cargo run -p oasis-app
 cargo run -p oasis-app -- my_skin
 ```
 
+Change `name` in `skin.toml` too: it is the name saved with the user's settings.
+
+A directory in `skins/` that has all five TOML files is also compiled into the
+next build as a built-in skin, and the built-in skin tests then cover it. To
+keep a skin out of the build, put it anywhere else and pass its path:
+`cargo run -p oasis-app -- path/to/my_skin`.
+
 ## File Reference
 
 ### skin.toml (Manifest)
@@ -140,8 +147,8 @@ software_cursor = false   # Draw a themed software cursor (hides host pointer)
 
 `icon_layout = "free"` turns the dashboard into a desktop: fixed-size icon
 cells (2x the theme's icon dimensions) auto-flow **top-to-bottom in
-columns** from the top-left (`xp`, `win95`, `psix-tribute`), instead of stretching to fill a
-centered grid. Pointer users can drag icons anywhere in the content area;
+columns** from the top-left (`desktop`, `xp`, `win95`, `psix-tribute`),
+instead of stretching to fill a centered grid. Pointer users can drag icons anywhere in the content area;
 drops snap to a virtual grid (unless `snap_to_grid = false`), are clamped
 away from the bars, and persist per skin (settings key
 `icon_positions.<skin>.<app path>`). The selected icon gets a themed
@@ -192,7 +199,7 @@ The 9 base colors automatically derive ~30 UI element colors:
 | Cursor highlight | `primary` | alpha 80 |
 | Browser chrome BG | `background` | lighten 10% |
 | Browser chrome text | `text` | direct |
-| Browser URL bar BG | `background` | darken 80% |
+| Browser URL bar BG | `background` | darken to 80% |
 | Browser link color | `primary` | direct |
 | WM titlebar active | via `[wm_theme]` overrides | |
 
@@ -256,8 +263,8 @@ frame_shadow_level = 1
 frame_border_radius = 2
 button_radius = 8
 # Button side: "right" (default) or "left" (macOS convention).
-# Regardless of side, physical L-to-R order is always
-# minimize → maximize → close.
+# Left to right the order is minimize, maximize, close on the right side
+# and close, minimize, maximize on the left.
 button_side = "right"
 # Glyphs drawn inside the buttons. Defaults: "-" / "\u25A1" / "x".
 glyph_minimize = "-"
@@ -335,7 +342,35 @@ fallback_colors = ["#4682B4", "#3CB371", "#DAA520"]
 # bottom-right corner, PSIX-style).
 gfx_anchor = "badge"
 # Also: outline_color, shadow_color
+
+# How app icons are drawn: "document" (default), "card", "circle", or
+# "vector", a picture per kind of app, sharp at any size:
+icon_style = "vector"
+vector_preset = "color"
+icon_container = "plate"
 ```
+
+`vector_preset` picks the pictures:
+
+| Preset | Look | Colours |
+|--------|------|---------|
+| `altimit` (default) | Altimit glyphs, some animated | the app's |
+| `outline`, `solid` | line art / filled silhouettes | the app's |
+| `color` | shaded objects (`xp`, `macos`, `classic`) | their own |
+| `pixel` | Windows 95 pixel art (`win95`); crispest when an icon is a multiple of 32 px | their own |
+| `geometric`, `hud` | abstract shapes by position | the app's |
+
+`icon_container` draws something behind them (never behind `pixel`):
+
+| Container | Look |
+|-----------|------|
+| `none` (default) | the bare picture |
+| `chip` | `body_color` square with a band in the app's colour |
+| `plate` | plain `body_color` square with an `outline_color` edge |
+| `tile` | square filled with the app's colour, the picture in white (pair with `solid` or `outline`) |
+| `circle` | `body_color` disc with an `outline_color` edge |
+
+The corners follow `icon_border_radius`.
 
 #### Browser Overrides
 
@@ -446,7 +481,7 @@ default_layer_color = "#FFFFFF12"
 
 ```toml
 boot_text = [
-    "OASIS_OS v2.2",
+    "MY OS v1.0",
     "Loading...",
     "Ready.",
 ]
@@ -484,7 +519,8 @@ decoded to RGBA at load time and referenced by its skin-relative path
 (`"assets/<file>.png"`). Skins under `skins/` that are compiled in as
 built-ins embed their assets in the binary automatically.
 
-Six things consume assets:
+Six things use images (fonts and sounds go in `assets/` too, see
+[Custom Fonts](#custom-fonts) and [sounds](#sounds--ui-sound-themes)):
 
 ### 1. Textured layout objects (shaped chrome)
 
@@ -709,7 +745,8 @@ layout chrome and below the overlay pass (bars, start menu, toasts).
 
 ```toml
 [geometry]
-statusbar_height = 28      # default 24
+statusbar_height = 28      # default 24; 0 = no top bar (power / Wi-Fi
+                           # glyphs then sit left of the bottom-bar clock)
 bottombar_height = 28      # default 24
 tab_row_height = 18        # 0 hides the top tab row
 icon_width = 26            # dashboard icon size
@@ -747,9 +784,7 @@ crispest at multiples of 8.
 `[geometry]`'s `font_*` keys size the *shell* (bars, icons, terminal).
 `[typography]` sizes the *widget toolkit* — the font-size ladder and spacing
 tokens every `oasis-ui` widget (buttons, lists, tables, modals, the apps built
-on them) reads off the derived theme. Before this existed they were hardcoded,
-so a skin could restyle every color in the shell but not make its text one
-pixel larger.
+on them) reads off the derived theme.
 
 ```toml
 [typography]
@@ -767,22 +802,14 @@ spacing_lg = 12            # default 12
 spacing_xl = 16            # default 16
 ```
 
-Every key is optional and unset keys keep the defaults above, so a skin written
-before this table renders identically. `skin lint` warns on a zero font size
-(renders nothing) and on values past the bitmap font's usable range.
-
-**Per-skin TTF fonts are not supported.** Glyph advances come from
-`oasis_types::bitmap_font::glyph_advance()`, which every layout pass in the
-shell, the browser, and the terminal calls directly — a skin-supplied face
-would need a font-metrics provider threaded through all of them before the
-first glyph could be rasterized. The `@font-face` pipeline in `oasis-browser`
-(fontdue) already does this for *page* content, and is the model to follow if
-the shell ever grows the same capability.
+Every key is optional and unset keys keep the defaults above. `skin lint` warns
+on a zero font size (renders nothing) and on values past the bitmap font's
+usable range. To replace the font itself, see [Custom Fonts](#custom-fonts).
 
 ## Accessibility & Density
 
-Three top-level `theme.toml` keys tune size and spacing globally. Each defaults
-to a pixel-identity no-op, so an existing skin is unchanged.
+Two top-level `theme.toml` keys tune size and spacing globally. Their defaults
+change nothing.
 
 ```toml
 text_scale = 1.0        # accessibility text multiplier (default 1.0)
@@ -885,10 +912,10 @@ readable buttons this way without editing their palette; set `text`
 explicitly to pick the label colour yourself (it is used as given, and
 `skin lint` reports it if it falls below 4.5:1).
 
-The `menu` slots feed `MenuStyle::from_theme` in `oasis-ui`; their
-defaults are the classic Win95 grays the menu bar widget has always
-used, so skins that never touch `[widget_states.menu]` render exactly
-as before.
+The `menu` slots feed `MenuStyle::from_theme` in `oasis-ui`. Skins with
+light windows (`[wm_theme] content_bg`) default to the classic Win95 grays
+above; on dark windows the bar and its panels are shades of the window
+colour, with the skin's text colour and accent.
 
 ### Widget interaction states
 
@@ -958,7 +985,7 @@ Recognized slots per app:
   `live_badge`, and the rest of the grid palette (see
   `TvGuideColors` in `oasis-app-tv-guide`)
 - **`text_editor`** — `bg`, `text`, `current_line_bg`, `selection_bg`,
-  `caret`, `caret_normal`, `status_bg`, `status_text`, `border`,
+  `caret`, `caret_normal`, `line_number`, `status_bg`, `status_text`, `border`,
   `menu_bg`, `menu_text`, and syntax colors `syntax_keyword`,
   `syntax_type`, `syntax_string`, `syntax_number`, `syntax_comment`,
   `syntax_attribute`, `syntax_operator`, `syntax_tag`,
@@ -1073,7 +1100,8 @@ silently do nothing:
   `glass_shard` layers with fewer than 3 `points`, shader-param
   `color_1..3`, `[wallpaper] style`, `[transition] entrance` /
   `page_style` / `easing`, `[animations.*] easing`,
-  `[icon_overrides] entrance_style` and `density`.
+  `[icon_overrides]` `entrance_style` / `icon_style` / `vector_preset` /
+  `icon_container`, and `density`.
 - Values that are clamped or ignored at runtime are reported: a
   `text_scale` outside 0.5–3.0 (or `nan` / `inf`), a lone
   `desktop_width` / `desktop_height` (only the pair is honoured) or a
@@ -1111,7 +1139,9 @@ silently do nothing:
 
 Lint your skin whenever a field appears to have no effect — a
 misspelled key is the most common cause. All shipped skins are kept
-free of schema warnings by a CI test (`all_shipped_skins_lint_clean`).
+free of schema warnings by a CI test (`all_shipped_skins_lint_clean`), and
+the TOML blocks in this guide are loaded by another
+(`crates/oasis-skin/tests/authoring_guide.rs`).
 
 ## Transitions & Motion
 
@@ -1154,21 +1184,23 @@ easing = "ease_out_cubic"       # entrance easing (see below)
 # Run with your skin
 OASIS_SKIN=my_skin cargo run -p oasis-app
 
-# Take screenshots for comparison
-OASIS_SKIN=my_skin cargo run -p oasis-app --bin oasis-screenshot
+# Report unknown keys, bad colors, missing assets and low contrast
+# (or type `skin lint my_skin` in the shell's terminal)
+cargo run -p oasis-skin --example custom_skin -- skins/my_skin
 
-# Compare against reference
-ls screenshots/
+# Save pictures of it to screenshots/my_skin/
+cargo run -p oasis-app --bin oasis-screenshot -- my_skin
 ```
 
 ## Built-In Skins
 
 Every built-in skin is a directory under `skins/`. `oasis-skin`'s build
-script embeds each complete directory (the five TOML files, an optional
+script embeds each complete directory (`skin.toml`, `layout.toml`,
+`features.toml`, `theme.toml` and `strings.toml`, an optional
 `corrupted.toml`, and `assets/*.png|ttf|otf|wav`) into the binary and
 generates the loader and the name list (`builtin_names()`: `classic`
 first, then alphabetical). There is no hand-written Rust copy, so
-`--skin xp` and `--skin skins/xp` load the same skin (a CI test,
+`oasis-app xp` and `oasis-app skins/xp` load the same skin (a CI test,
 `builtin_and_directory_forms_are_identical`, checks this), and editing a
 file under `skins/<name>/` changes the built-in on the next build. Adding
 a complete directory adds a built-in; a snapshot test
@@ -1180,7 +1212,7 @@ a complete directory adds a built-in; a snapshot test
 | altimit | 480x272 | .hack//SIGN vector icons | Dashboard + WM |
 | balatro | 800x600 | Dark neon, shader wallpaper | Dashboard + WM |
 | corrupted | 480x272 | Glitched terminal | Terminal + corruption effects |
-| desktop | 800x600 | Windowed desktop with taskbar | WM + terminal (no dashboard) |
+| desktop | 800x600 | Windowed desktop with taskbar | Dashboard + WM + terminal |
 | gnome | 800x600 | Adwaita dark, blue folds, top bar | Dashboard + WM |
 | highcontrast | 480x272 | Black/white/yellow accessibility | Dashboard |
 | macos | 800x600 | Light, sunset ribbons, traffic-light buttons, dock | Dashboard + WM |
@@ -1281,6 +1313,9 @@ page_dot_active = "#FF00FFC8"
 
 [browser_overrides]
 link_color = "#FF44FF"
+
+[wm_theme]
+content_bg = "#14001F"      # background of app windows
 ```
 
 Run it:
@@ -1353,7 +1388,7 @@ Behavior and constraints:
 - **Rate limiting**: the `nav` sound is throttled (~12 Hz) so holding
   a d-pad direction doesn't machine-gun the sample.
 - **Volume**: the `[sounds] volume` master scales all UI sounds, and
-  the system audio volume (the same one the `audio vol` command sets,
+  the system audio volume (the same one the `music vol` command sets,
   0-100) applies on top — a muted system plays no UI sounds.
 - **Lifecycle**: sounds load on skin swap-in and are freed on
   swap-out, exactly like image assets. Sound bytes count toward the

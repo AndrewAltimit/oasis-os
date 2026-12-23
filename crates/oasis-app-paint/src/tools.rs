@@ -1,3 +1,4 @@
+use oasis_i18n::tr;
 use oasis_types::backend::Color;
 
 /// Drawing tool selection.
@@ -11,11 +12,14 @@ pub enum Tool {
     FilledCircle,
     Eraser,
     Fill,
+    /// Take the colour of the clicked pixel, then return to the previous
+    /// tool.
+    PickColor,
 }
 
 impl Tool {
     /// All tool variants in cycle order.
-    pub(crate) const ALL: [Tool; 8] = [
+    pub(crate) const ALL: [Tool; 9] = [
         Tool::Pencil,
         Tool::Line,
         Tool::Rectangle,
@@ -24,6 +28,7 @@ impl Tool {
         Tool::FilledCircle,
         Tool::Eraser,
         Tool::Fill,
+        Tool::PickColor,
     ];
 
     /// Advance to the next tool in cycle order.
@@ -35,15 +40,21 @@ impl Tool {
     /// Display name for the tool.
     pub fn name(self) -> &'static str {
         match self {
-            Tool::Pencil => "Pencil",
-            Tool::Line => "Line",
-            Tool::Rectangle => "Rect",
-            Tool::FilledRectangle => "FillRect",
-            Tool::Circle => "Circle",
-            Tool::FilledCircle => "FillCircle",
-            Tool::Eraser => "Eraser",
-            Tool::Fill => "Fill",
+            Tool::Pencil => tr!("paint.pencil"),
+            Tool::Line => tr!("paint.line"),
+            Tool::Rectangle => tr!("paint.rectangle"),
+            Tool::FilledRectangle => tr!("paint.filled_rectangle"),
+            Tool::Circle => tr!("paint.circle"),
+            Tool::FilledCircle => tr!("paint.filled_circle"),
+            Tool::Eraser => tr!("paint.eraser"),
+            Tool::Fill => tr!("paint.fill"),
+            Tool::PickColor => tr!("paint.pick_colour"),
         }
+    }
+
+    /// Freehand tools: they paint where the pointer moves.
+    pub(crate) fn is_freehand(self) -> bool {
+        matches!(self, Tool::Pencil | Tool::Eraser)
     }
 }
 

@@ -9,6 +9,7 @@ grid_cols = 4
 grid_rows = 3
 start_menu = true
 show_version = false
+clock_in_bottombar = false
 show_tabs = false
 transition_fade_frames = 10
 transition_slide_frames = 14

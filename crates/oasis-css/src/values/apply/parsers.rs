@@ -4,12 +4,14 @@
 //!
 //! Pure value-to-typed-enum converters; no `ComputedStyle` access.
 
-use super::super::resolve::{as_keyword, resolve_length};
+use super::super::resolve::{as_keyword, resolve_color_or_current_with_scheme, resolve_length};
 use super::super::types::{
-    AnimationDirection, AnimationFillMode, AnimationPlayState, BackgroundBox, BlendMode,
-    FontFamily, FontFamilyName, JustifySelf, OverscrollBehavior, TimingFunction,
+    AnimationDirection, AnimationFillMode, AnimationPlayState, BackgroundBox, BackgroundImage,
+    BackgroundRepeat, BackgroundSize, BlendMode, BoxShadow, FontFamily, FontFamilyName,
+    JustifySelf, OverscrollBehavior, TimingFunction,
 };
 use crate::parser::CssValue;
+use oasis_types::backend::Color;
 
 /// Parse a CSS time value (e.g. `0.3s`, `200ms`) into milliseconds.
 pub(super) fn parse_time(s: &str) -> Option<f32> {
@@ -82,6 +84,135 @@ pub(super) fn parse_blend_mode(s: &str) -> Option<BlendMode> {
         "luminosity" => BlendMode::Luminosity,
         _ => return None,
     })
+}
+
+/// The first value of a `background-*` list, and the others. `None` when
+/// `parse` does not know one of them: the declaration is invalid.
+pub(super) fn background_list<T>(
+    value: &CssValue,
+    parse: impl Fn(&CssValue) -> Option<T>,
+) -> Option<(T, Vec<T>)> {
+    let CssValue::Layers(values) = value else {
+        return Some((parse(value)?, Vec::new()));
+    };
+    let (first, more) = values.split_first()?;
+    let more = more.iter().map(&parse).collect::<Option<Vec<_>>>()?;
+    Some((parse(first)?, more))
+}
+
+/// Most shadows of a box that are kept.
+pub(super) const MAX_BOX_SHADOWS: usize = 16;
+
+/// One `box-shadow`: two to four lengths next to each other, with a colour
+/// and `inset` before or after them.
+pub(super) fn box_shadow(
+    value: &CssValue,
+    font_size: f32,
+    current: Color,
+    is_dark: bool,
+) -> Option<BoxShadow> {
+    let CssValue::Multiple(parts) = value else {
+        return None;
+    };
+    let is_length = |v: &CssValue| match v {
+        CssValue::Length(..) | CssValue::Calc(_) => true,
+        CssValue::Number(n) => *n == 0.0,
+        _ => false,
+    };
+    let start = parts.iter().position(is_length)?;
+    let lengths: Vec<f32> = parts[start..]
+        .iter()
+        .take_while(|v| is_length(v))
+        .map(|v| resolve_length(v, font_size))
+        .collect();
+    let (mut color, mut inset) = (None, false);
+    for part in parts[..start].iter().chain(&parts[start + lengths.len()..]) {
+        if as_keyword(part) == Some("inset") && !inset {
+            inset = true;
+        } else if color.is_none() {
+            let named = resolve_color_or_current_with_scheme(part, current, is_dark);
+            color = Some(named?);
+        } else {
+            return None;
+        }
+    }
+    let (&[offset_x, offset_y], rest) = lengths.split_first_chunk::<2>()?;
+    let (blur, spread) = match rest {
+        [] => (0.0, 0.0),
+        [blur] => (*blur, 0.0),
+        [blur, spread] => (*blur, *spread),
+        _ => return None,
+    };
+    (blur >= 0.0).then(|| BoxShadow {
+        offset_x,
+        offset_y,
+        blur,
+        spread,
+        color: color.unwrap_or(current),
+        inset,
+    })
+}
+
+/// The image of one background (or mask) layer.
+pub(super) fn background_image(value: &CssValue) -> Option<BackgroundImage> {
+    Some(match value {
+        CssValue::Url(url) => BackgroundImage::Url(url.clone()),
+        CssValue::Gradient(g) => BackgroundImage::Gradient(g.clone()),
+        CssValue::RadialGradient(g) => BackgroundImage::RadialGradient(Box::new(g.clone())),
+        CssValue::ConicGradient(g) => BackgroundImage::ConicGradient(Box::new(g.clone())),
+        _ if as_keyword(value) == Some("none") => BackgroundImage::None,
+        _ => return None,
+    })
+}
+
+/// The `background-size` of one layer.
+pub(super) fn background_size(value: &CssValue, font_size: f32) -> Option<BackgroundSize> {
+    let side = |v| super::super::ComputedStyle::resolve_bg_size_component(v, font_size);
+    Some(match value {
+        CssValue::Keyword(kw) => match kw.as_str() {
+            "cover" => BackgroundSize::Cover,
+            "contain" => BackgroundSize::Contain,
+            "auto" => BackgroundSize::Auto,
+            _ => return None,
+        },
+        CssValue::Multiple(sides) => {
+            BackgroundSize::Explicit(side(sides.first()?), sides.get(1).and_then(side))
+        },
+        one => BackgroundSize::Explicit(side(one), None),
+    })
+}
+
+/// The `background-repeat` of one layer.
+pub(super) fn background_repeat(value: &CssValue) -> Option<BackgroundRepeat> {
+    let axis = |v: &CssValue| match as_keyword(v)? {
+        // (`round` and `space` repeat as they are.)
+        "repeat" | "round" | "space" => Some((true, true)),
+        "no-repeat" => Some((false, false)),
+        "repeat-x" => Some((true, false)),
+        "repeat-y" => Some((false, true)),
+        _ => None,
+    };
+    let both = match value {
+        CssValue::Multiple(vs) => match &vs[..] {
+            [x, y] => (axis(x)?.0, axis(y)?.1),
+            _ => return None,
+        },
+        one => axis(one)?,
+    };
+    Some(match both {
+        (true, true) => BackgroundRepeat::Repeat,
+        (true, false) => BackgroundRepeat::RepeatX,
+        (false, true) => BackgroundRepeat::RepeatY,
+        (false, false) => BackgroundRepeat::NoRepeat,
+    })
+}
+
+/// The radius of a corner: px, or a percentage as a negative number.
+pub(super) fn corner_radius(value: &CssValue, font_size: f32) -> f32 {
+    match value {
+        CssValue::Percentage(p) => -p.max(0.0),
+        _ => resolve_length(value, font_size).max(0.0),
+    }
 }
 
 pub(super) fn parse_background_box(s: &str) -> Option<BackgroundBox> {
@@ -465,145 +596,153 @@ pub(super) fn parse_perspective_origin(
 
 /// Parse a CSS `clip-path` value into a structured [`ClipPath`].
 ///
-/// Accepts: `inset(top [right [bottom [left]]])`, `rect(t, r, b, l)`,
-/// `circle(r [at cx cy])`, `ellipse(rx ry [at cx cy])`. Length units are
-/// resolved against `parent_font_size` for em values; percentages become
-/// fractions (0..=1) resolved against the border box at paint time.
+/// Accepts: `inset(top [right [bottom [left]]] [round radius])`,
+/// `rect(t, r, b, l)`, `circle(r [at position])`,
+/// `ellipse(rx ry [at position])` and
+/// `polygon([evenodd,] x y, ...)`. Font-relative lengths are resolved
+/// against `parent_font_size`; percentages become fractions (0..=1)
+/// resolved against the border box at paint time.
 ///
-/// Unsupported forms (e.g. `polygon()`, SVG `url(#id)`) return `None`.
+/// Unsupported forms (`path()`, SVG `url(#id)`) return `None`.
+///
+/// [`ClipPath`]: super::super::types::ClipPath
 pub(super) fn parse_clip_path(
     value: &CssValue,
     parent_font_size: f32,
 ) -> Option<super::super::types::ClipPath> {
-    use super::super::types::{ClipLength, ClipPath};
+    use super::super::types::{BorderRadius, ClipLength, ClipPath, ClipRadius, MAX_CLIP_POINTS};
 
     let raw = match value {
-        CssValue::Keyword(s) if s == "none" => return None,
         CssValue::Keyword(s) | CssValue::String(s) => s.trim(),
         _ => return None,
     };
+    let (func, args, _) = split_function(raw)?;
 
-    let paren = raw.find('(')?;
-    let func = raw[..paren].trim();
-    let close = raw.rfind(')')?;
-    if close <= paren {
-        return None;
-    }
-    let args_str = raw[paren + 1..close].trim();
-
-    // Split on `at` to separate shape args from position args.
-    let (shape_args, pos_args) = match args_str.split_once(" at ") {
-        Some((a, b)) => (a.trim(), Some(b.trim())),
-        None => (args_str, None),
+    let length = |v: &CssValue| -> Option<ClipLength> {
+        let known = matches!(
+            v,
+            CssValue::Length(..)
+                | CssValue::Percentage(_)
+                | CssValue::Calc(_)
+                | CssValue::Number(_)
+        );
+        known.then(|| match px_and_fraction(v, parent_font_size) {
+            (px, 0.0) => ClipLength::Px(px),
+            (0.0, fraction) => ClipLength::Frac(fraction),
+            (px, fraction) => ClipLength::Sum(fraction, px),
+        })
+    };
+    let radius = |v: &CssValue| match as_keyword(v) {
+        Some("closest-side") => Some(ClipRadius::ClosestSide),
+        Some("farthest-side") => Some(ClipRadius::FarthestSide),
+        // (A negative radius is invalid.)
+        _ => match length(v)? {
+            ClipLength::Px(r) | ClipLength::Frac(r) if r < 0.0 => None,
+            r => Some(ClipRadius::Length(r)),
+        },
     };
 
-    // Tokenize shape args on whitespace (commas treated as whitespace).
-    let shape_tokens: Vec<&str> = shape_args
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let parse_len = |tok: &str| -> Option<ClipLength> {
-        if let Some(pct) = tok.strip_suffix('%') {
-            pct.trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|v| *v >= 0.0)
-                .map(|v| ClipLength::Frac(v / 100.0))
-        } else if let Some(px) = tok.strip_suffix("px") {
-            px.trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|v| *v >= 0.0)
-                .map(ClipLength::Px)
-        } else if let Some(rem) = tok.strip_suffix("rem") {
-            // `rem` must be checked before `em` (suffix shadowing).
-            rem.trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|v| *v >= 0.0)
-                .map(|v| ClipLength::Px(v * super::super::types::current_root_font_size()))
-        } else if let Some(em) = tok.strip_suffix("em") {
-            em.trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|v| *v >= 0.0)
-                .map(|v| ClipLength::Px(v * parent_font_size))
-        } else if tok == "0" {
-            Some(ClipLength::Px(0.0))
-        } else {
-            tok.parse::<f32>()
-                .ok()
-                .filter(|v| *v >= 0.0)
-                .map(ClipLength::Px)
-        }
-    };
-
-    // `at <x> <y>` → (cx, cy). Defaults to 50% 50% (center).
-    let parse_at = |s: Option<&str>| -> (ClipLength, ClipLength) {
-        let default = (ClipLength::Frac(0.5), ClipLength::Frac(0.5));
-        let Some(s) = s else {
-            return default;
-        };
-        let toks: Vec<&str> = s.split_whitespace().collect();
-        let cx = toks.first().and_then(|t| parse_len(t)).unwrap_or(default.0);
-        let cy = toks.get(1).and_then(|t| parse_len(t)).unwrap_or(default.1);
-        (cx, cy)
+    // What comes after `at` is the middle of the shape.
+    let mut shape = parse_values(args);
+    let middle = shape.iter().position(|v| as_keyword(v) == Some("at"));
+    let middle = middle.map(|i| shape.split_off(i));
+    let middle = match middle.as_deref() {
+        None => (ClipLength::Frac(0.5), ClipLength::Frac(0.5)),
+        Some(at) => {
+            let position = CssValue::Multiple(at[1..].to_vec());
+            let p = super::super::ComputedStyle::resolve_bg_position(&position, parent_font_size);
+            let axis = |value: f32, is_px: bool, offset: f32| match (is_px, offset) {
+                (true, _) => ClipLength::Px(value),
+                (false, 0.0) => ClipLength::Frac(value),
+                (false, px) => ClipLength::Sum(value, px),
+            };
+            (
+                axis(p.x, p.x_is_px, p.offset.0),
+                axis(p.y, p.y_is_px, p.offset.1),
+            )
+        },
     };
 
     match func {
         "inset" => {
+            let round = shape.iter().position(|v| as_keyword(v) == Some("round"));
+            let corners = round.map(|i| shape.split_off(i)).unwrap_or_default();
             // CSS shorthand: 1-4 values like margin/padding.
-            let t = parse_len(shape_tokens.first()?)?;
-            let r = shape_tokens.get(1).and_then(|s| parse_len(s)).unwrap_or(t);
-            let b = shape_tokens.get(2).and_then(|s| parse_len(s)).unwrap_or(t);
-            let l = shape_tokens.get(3).and_then(|s| parse_len(s)).unwrap_or(r);
+            let t = length(shape.first()?)?;
+            let r = shape.get(1).map_or(Some(t), length)?;
+            let b = shape.get(2).map_or(Some(t), length)?;
+            let l = shape.get(3).map_or(Some(r), length)?;
+            let corner = |i: usize| corners.get(i).map(|v| corner_radius(v, parent_font_size));
+            let top_left = corner(1).unwrap_or(0.0);
+            let top_right = corner(2).unwrap_or(top_left);
             Some(ClipPath::Inset {
                 top: t,
                 right: r,
                 bottom: b,
                 left: l,
+                radius: BorderRadius {
+                    top_left,
+                    top_right,
+                    bottom_right: corner(3).unwrap_or(top_left),
+                    bottom_left: corner(4).unwrap_or(top_right),
+                },
             })
         },
         "rect" => {
             // Legacy `rect(top, right, bottom, left)`. All values must be px
             // lengths or `auto`. Fractions not allowed here per CSS 2.1.
-            let to_px = |tok: &str| -> Option<Option<f32>> {
-                if tok == "auto" {
+            let to_px = |v: Option<&CssValue>| -> Option<Option<f32>> {
+                let v = v?;
+                if as_keyword(v) == Some("auto") {
                     return Some(None);
                 }
-                match parse_len(tok)? {
+                match length(v)? {
                     ClipLength::Px(v) => Some(Some(v)),
-                    ClipLength::Frac(_) => None,
+                    _ => None,
                 }
             };
-            let t = to_px(shape_tokens.first()?)?;
-            let r = to_px(shape_tokens.get(1)?)?;
-            let b = to_px(shape_tokens.get(2)?)?;
-            let l = to_px(shape_tokens.get(3)?)?;
             Some(ClipPath::Rect {
-                top: t,
-                right: r,
-                bottom: b,
-                left: l,
+                top: to_px(shape.first())?,
+                right: to_px(shape.get(1))?,
+                bottom: to_px(shape.get(2))?,
+                left: to_px(shape.get(3))?,
             })
         },
-        "circle" => {
-            let r = shape_tokens
+        "circle" => Some(ClipPath::Circle {
+            cx: middle.0,
+            cy: middle.1,
+            r: shape
                 .first()
-                .and_then(|s| parse_len(s))
-                .unwrap_or(ClipLength::Frac(0.5));
-            let (cx, cy) = parse_at(pos_args);
-            Some(ClipPath::Circle { cx, cy, r })
-        },
+                .map_or(Some(ClipRadius::ClosestSide), radius)?,
+        }),
         "ellipse" => {
-            let rx = shape_tokens
+            let rx = shape
                 .first()
-                .and_then(|s| parse_len(s))
-                .unwrap_or(ClipLength::Frac(0.5));
-            let ry = shape_tokens.get(1).and_then(|s| parse_len(s)).unwrap_or(rx);
-            let (cx, cy) = parse_at(pos_args);
-            Some(ClipPath::Ellipse { cx, cy, rx, ry })
+                .map_or(Some(ClipRadius::ClosestSide), radius)?;
+            Some(ClipPath::Ellipse {
+                cx: middle.0,
+                cy: middle.1,
+                rx,
+                ry: shape.get(1).map_or(Some(rx), radius)?,
+            })
+        },
+        "polygon" => {
+            let mut even_odd = false;
+            if let Some(kw) = shape.first().and_then(as_keyword) {
+                even_odd = kw == "evenodd";
+                shape.remove(0);
+            }
+            let (pairs, []) = shape.as_chunks::<2>() else {
+                return None;
+            };
+            if pairs.is_empty() || pairs.len() > MAX_CLIP_POINTS {
+                return None;
+            }
+            let point = |p: &[CssValue; 2]| Some((length(&p[0])?, length(&p[1])?));
+            Some(ClipPath::Polygon {
+                points: pairs.iter().map(point).collect::<Option<_>>()?,
+                even_odd,
+            })
         },
         _ => None,
     }

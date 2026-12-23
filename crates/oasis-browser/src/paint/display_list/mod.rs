@@ -27,6 +27,7 @@
 mod mask;
 mod optimize;
 mod replay;
+pub(crate) use replay::darken_color;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,11 +35,13 @@ use std::rc::Rc;
 use oasis_types::backend::{Color, GradientStyle, SdiBackend, TextureId};
 use oasis_types::error::Result;
 
-use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
+use crate::css::values::{BorderStyle, BoxShadow};
 use crate::layout::box_model::Rect;
 use crate::layout::sticky::StickyBox;
 use crate::paint::projected::Projection;
+use crate::paint::region::{self, ClipBox, Region};
+use crate::paint::shadow::{ShadowCache, ShadowParts};
 
 pub use mask::MaskParams;
 
@@ -105,6 +108,27 @@ pub enum DisplayItem {
         #[cfg(feature = "web-fonts")]
         web_font_id: Option<u32>,
     },
+    /// A flat fill of several rectangles of one colour: a shape cut into
+    /// rows.
+    FillRegion { rects: Region, color: Color },
+    /// Text painted with a background (`background-clip: text`): the
+    /// [`DrawText`](Self::DrawText) in `text`, in the colour of each cell
+    /// where it is inside that.
+    PaintedText {
+        text: Box<DisplayItem>,
+        cells: Rc<[(ClipBox, Color)]>,
+    },
+    /// What is on the surface inside a rectangle, with the filters of
+    /// `backdrop-filter` applied to it. Nothing where the backend cannot
+    /// read its surface.
+    Backdrop {
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        filters: Vec<FilterFunction>,
+        opacity: f32,
+    },
     /// Texture blit.
     Blit {
         texture: TextureId,
@@ -145,22 +169,22 @@ pub enum DisplayItem {
         style: BorderStyle,
         horizontal: bool,
     },
-    /// Box shadow (outer).
+    /// A shadow of the border box, or an `inset` one in the padding box.
     Shadow {
         x: i32,
         y: i32,
         w: u32,
         h: u32,
-        blur: f32,
-        spread: f32,
-        offset_x: f32,
-        offset_y: f32,
-        color: Color,
-        radius: f32,
+        shadow: BoxShadow,
+        /// Its pixels, relative to `(x, y)`.
+        parts: ShadowParts,
     },
     /// Push a clip rectangle (intersects with parent clip).
     PushClip { x: i32, y: i32, w: u32, h: u32 },
-    /// Pop the most recent clip rectangle.
+    /// Push a clip that is not one rectangle (intersects with the parent
+    /// clip).
+    PushClipRegion { rects: Region },
+    /// Pop the most recent clip.
     PopClip,
     /// Begin a compositing layer. All subsequent items until `PopLayer`
     /// should ideally be rendered to an offscreen buffer and composited
@@ -176,11 +200,9 @@ pub enum DisplayItem {
     /// opacity, filter chain and mask.
     ///
     /// This is the slow path used for `mix-blend-mode`, `isolation:
-    /// isolate`, box-level `filter`, `mask-*`, `will-change`, and
-    /// `backdrop-filter` (which only isolates the layer: sampling and
-    /// filtering the backdrop is not implemented). Backends that haven't
-    /// opted into `SdiRenderTarget` fall back to plain opacity stacking:
-    /// items are drawn without the effect.
+    /// isolate`, box-level `filter`, `mask-*` and `will-change`. Backends
+    /// that haven't opted into `SdiRenderTarget` fall back to plain opacity
+    /// stacking: items are drawn without the effect.
     ///
     /// The simple opacity-only case stays on the `PushLayer` /
     /// `PopLayer` fast path so backends without render-target support
@@ -209,7 +231,7 @@ pub enum DisplayItem {
         /// in `apply_mask` for the spec rationale. Multi-layer
         /// composition (where `Add` = source-over between mask
         /// layers) is a follow-up.
-        mask: Option<MaskParams>,
+        mask: Option<Box<MaskParams>>,
     },
     /// End a [`PushCompositingLayer`](Self::PushCompositingLayer).
     PopCompositingLayer,
@@ -263,27 +285,31 @@ impl DisplayItem {
             | DisplayItem::Gradient { x, y, w, h, .. }
             | DisplayItem::BorderEdge { x, y, w, h, .. }
             | DisplayItem::Canvas { x, y, w, h, .. }
+            | DisplayItem::Backdrop { x, y, w, h, .. }
             | DisplayItem::PushClip { x, y, w, h } => Some(Rect {
                 x: *x as f32,
                 y: *y as f32,
                 width: *w as f32,
                 height: *h as f32,
             }),
+            DisplayItem::FillRegion { rects, .. } | DisplayItem::PushClipRegion { rects } => {
+                let (x, y, w, h) = region::bounds(rects);
+                Some(Rect::new(x as f32, y as f32, w as f32, h as f32))
+            },
+            DisplayItem::PaintedText { text, .. } => text.bounds(),
             DisplayItem::Shadow {
-                x,
-                y,
-                w,
-                h,
-                blur,
-                spread,
-                offset_x,
-                offset_y,
-                ..
+                x, y, w, h, shadow, ..
             } => {
-                let expand = *spread + *blur;
+                let (expand, offset) = if shadow.inset {
+                    (0.0, (0.0, 0.0))
+                } else {
+                    // (Pixels are whole.)
+                    let expand = shadow.spread + shadow.blur + 1.0;
+                    (expand, (shadow.offset_x, shadow.offset_y))
+                };
                 Some(Rect {
-                    x: *x as f32 + *offset_x - expand,
-                    y: *y as f32 + *offset_y - expand,
+                    x: *x as f32 + offset.0 - expand,
+                    y: *y as f32 + offset.1 - expand,
                     width: *w as f32 + expand * 2.0,
                     height: *h as f32 + expand * 2.0,
                 })
@@ -359,6 +385,9 @@ pub struct DisplayList {
     recording_scroll: (f32, f32),
     /// The sticky boxes `PushSticky` items refer to.
     stickies: Vec<StickyBox>,
+    /// The shadows cut into rectangles so far. Kept from one recording to
+    /// the next.
+    shadows: ShadowCache,
 }
 
 impl DisplayList {
@@ -368,6 +397,7 @@ impl DisplayList {
             items: Vec::with_capacity(256),
             recording_scroll: (0.0, 0.0),
             stickies: Vec::new(),
+            shadows: ShadowCache::default(),
         }
     }
 
@@ -387,6 +417,20 @@ impl DisplayList {
     pub(crate) fn move_to(&mut self, from: usize, to: usize) {
         let moved = self.items.len() - from;
         self.items[to..].rotate_right(moved);
+    }
+
+    /// Record a shadow of the box `area` with corners of `radius`.
+    pub(crate) fn push_shadow(&mut self, area: ClipBox, radius: f32, shadow: BoxShadow) {
+        let (x, y, w, h) = area;
+        let parts = self.shadows.parts((w, h), radius, &shadow);
+        self.push(DisplayItem::Shadow {
+            x,
+            y,
+            w,
+            h,
+            shadow,
+            parts,
+        });
     }
 
     /// Open the group of a sticky box and return its index.

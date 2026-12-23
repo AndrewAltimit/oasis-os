@@ -58,6 +58,7 @@ impl App for FileManagerApp {
 
     fn handle_input(&mut self, button: &Button, vfs: &dyn Vfs) -> AppAction {
         self.last_click_tile = None;
+        self.mark_anchor = None;
         if self.content.viewing_file.is_some() {
             return self.handle_file_viewer_input(button, vfs);
         }
@@ -133,11 +134,13 @@ impl App for FileManagerApp {
         self.explorer_visible_rows = g.rows;
         self.dual_visible_rows = view::dual_geom(0, 0, cw, ch).rows;
         self.update_menu();
+        self.menu.set_room(ch.saturating_sub(FM_MENU_H));
         self.cached_font_hint = at.font_hint;
     }
 
     fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
         let (cw, ch) = self.content_size;
+        self.mark_anchor = None;
         let action = self.click(lx, ly, cw, ch);
         self.apply_relist(vfs);
         self.apply_pending_navigation(vfs);

@@ -1,66 +1,69 @@
 # viewport 480x272
 fill_rect 0, 0, 480, 272, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 480, 55, Color { r: 19, g: 25, b: 33, a: 255 }
-draw_text "RetroConsoles", 16, 14, 18, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "RetroConsoles", 17, 14, 18, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "All", 118, 17, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Handhelds", 152, 17, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Home", 222, 8, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Consoles", 222, 27, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Accessories", 286, 17, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Deals", 368, 17, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Your", 414, 8, 13, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Account", 414, 27, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "RetroConsoles", 16, 18, 18, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "RetroConsoles", 17, 18, 18, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "All", 118, 21, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Handhelds", 152, 21, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Home", 222, 11, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Consoles", 222, 30, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Accessories", 286, 21, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Deals", 368, 21, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Your", 414, 11, 13, Color { r: 255, g: 255, b: 255, a: 255 }
+draw_text "Account", 414, 30, 13, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 55, 480, 30, Color { r: 243, g: 243, b: 243, a: 255 }
-draw_text "Handhelds", 16, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text " › ", 70, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "Sony", 100, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text " › ", 124, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "PSP", 154, 61, 12, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text " › ", 172, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
-draw_text "PSP-3000", 202, 61, 12, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "Handhelds", 16, 64, 12, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text " › ", 70, 64, 12, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "Sony", 100, 64, 12, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text " › ", 124, 64, 12, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "PSP", 154, 64, 12, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text " › ", 172, 64, 12, Color { r: 85, g: 85, b: 85, a: 255 }
+draw_text "PSP-3000", 202, 64, 12, Color { r: 85, g: 85, b: 85, a: 255 }
 fill_rect 25, 110, 272, 320, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 24, 109, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 297, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 24, 430, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 24, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "[product ", 116, 264, 8, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "photo]", 170, 264, 8, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "Visit ", 320, 109, 13, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text "the ", 356, 109, 13, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text "Sony", 380, 109, 13, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text "Store", 320, 128, 13, Color { r: 0, g: 102, b: 192, a: 255 }
-draw_text "Sony ", 320, 148, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Sony ", 321, 148, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "PSP-3000", 350, 148, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "PSP-3000", 351, 148, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "PlayStation", 320, 181, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "PlayStation", 321, 181, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Portable ", 320, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Portable ", 321, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "(Piano", 374, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "(Piano", 375, 214, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Black)", 320, 247, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Black)", 321, 247, 22, Color { r: 17, g: 17, b: 17, a: 255 }
-fill_rect 455, 114, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 113, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 363, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 458, 110, 110, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 458, 366, 110, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 112, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 364, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 111, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 456, 365, 114, 1, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 455, 115, 116, 248, Color { r: 250, g: 250, b: 250, a: 255 }
-fill_rect 454, 109, 118, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 571, 109, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 454, 367, 118, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 454, 109, 1, 259, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "$139.99", 471, 126, 28, Color { r: 177, g: 39, b: 4, a: 255 }
-draw_text "FREE ", 471, 168, 14, Color { r: 0, g: 118, b: 0, a: 255 }
-draw_text "Tuesday, ", 471, 189, 14, Color { r: 0, g: 118, b: 0, a: 255 }
-draw_text "21", 471, 210, 14, Color { r: 0, g: 118, b: 0, a: 255 }
-draw_text "In ", 471, 239, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "Ships ", 471, 259, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-draw_text "sold ", 471, 271, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-# totals fill_rect=22 draw_text=42 other=0
+draw_text "[product ", 116, 266, 8, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "photo]", 170, 266, 8, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "Visit ", 320, 112, 13, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text "the ", 356, 112, 13, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text "Sony", 380, 112, 13, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text "Store", 320, 131, 13, Color { r: 0, g: 102, b: 192, a: 255 }
+draw_text "Sony ", 320, 153, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Sony ", 321, 153, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "PSP-3000", 350, 153, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "PSP-3000", 351, 153, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "PlayStation", 320, 186, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "PlayStation", 321, 186, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Portable ", 320, 219, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Portable ", 321, 219, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "(Piano", 374, 219, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "(Piano", 375, 219, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Black)", 320, 252, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Black)", 321, 252, 22, Color { r: 17, g: 17, b: 17, a: 255 }
+fill_rect 454, 113, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 112, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 404, 118, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 109, 112, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 407, 112, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 111, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 405, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 110, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 455, 406, 116, 1, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 454, 114, 118, 290, Color { r: 250, g: 250, b: 250, a: 255 }
+fill_rect 457, 109, 112, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 456, 110, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 569, 110, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 570, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 571, 112, 1, 293, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 570, 405, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 455, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 454, 112, 1, 293, Color { r: 204, g: 204, b: 204, a: 255 }
+fill_rect 455, 405, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
+draw_text "$139.99", 471, 133, 28, Color { r: 177, g: 39, b: 4, a: 255 }
+draw_text "FREE ", 471, 171, 14, Color { r: 0, g: 118, b: 0, a: 255 }
+draw_text "Tuesday, ", 471, 192, 14, Color { r: 0, g: 118, b: 0, a: 255 }
+draw_text "21", 471, 213, 14, Color { r: 0, g: 118, b: 0, a: 255 }
+draw_text "In ", 471, 241, 8, Color { r: 17, g: 17, b: 17, a: 255 }
+draw_text "Ships ", 471, 261, 8, Color { r: 17, g: 17, b: 17, a: 255 }
+# totals fill_rect=26 draw_text=41 other=0

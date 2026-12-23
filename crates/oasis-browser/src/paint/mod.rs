@@ -19,7 +19,6 @@
 //! hit-test mouse clicks and PSP button presses.
 
 mod background;
-mod clip_path;
 pub(crate) mod display_list;
 pub(crate) mod filter_chain;
 pub(crate) mod filters;
@@ -28,17 +27,19 @@ mod markers;
 pub(crate) mod projected;
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
 pub(crate) mod record;
+pub(crate) mod region;
 mod replaced;
+pub(crate) mod shadow;
 mod stacking;
 #[cfg(test)]
 mod tests;
 mod transforms;
 
-pub(crate) use clip_path::{intersect_rects, resolve_clip_path_rect};
+pub(crate) use region::intersect_rects;
 #[cfg(test)]
 pub(crate) use stacking::creates_stacking_context;
 pub(crate) use stacking::{
-    contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
+    Level, Step, contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
 };
 pub(crate) use transforms::{element_matrix, resolve_perspective_origin};
 
@@ -46,7 +47,7 @@ use std::collections::HashMap;
 
 use crate::html::dom::NodeId;
 use crate::layout::box_model::{LayoutBox, Rect};
-use oasis_types::backend::{Color, SdiBackend};
+use oasis_types::backend::SdiBackend;
 use oasis_types::error::Result;
 
 // -------------------------------------------------------------------
@@ -71,13 +72,23 @@ pub struct PaintViewport {
     /// True visible viewport height (excludes buffer zone).
     /// Used for sticky positioning. Defaults to `height` if not set.
     pub visible_height: f32,
-    /// DOM node id that currently has keyboard focus, if any. Used by
-    /// the recorder to draw a caret in focused text inputs and pick
-    /// the `caret-color` from that element's computed style.
-    pub focused_node: Option<NodeId>,
+    /// The text control being edited, if any: it shows a caret.
+    pub editing: Option<Editing>,
     /// `@counter-style` rules collected from stylesheets, used for
     /// custom list-marker formatting. Empty by default.
     pub counter_styles: Vec<crate::css::parser::CounterStyleRule>,
+}
+
+/// The editing state of a text control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editing {
+    pub node: NodeId,
+    /// Byte offset of the caret in the value.
+    pub caret: usize,
+    /// The other end of the selection.
+    pub anchor: usize,
+    /// How far the text is scrolled: to the left in one line, up in many.
+    pub scroll: i32,
 }
 
 /// A clickable link region recorded during painting.
@@ -159,31 +170,4 @@ pub fn paint(
         links,
         content_height: layout.scrollable_height(),
     })
-}
-
-/// Paint a highlight rectangle around a link region.
-///
-/// Used for PSP-style tab navigation where the currently focused link
-/// is outlined with a visible border.
-pub fn paint_link_highlight(
-    link: &LinkRegion,
-    backend: &mut dyn SdiBackend,
-    highlight_color: Color,
-) -> Result<()> {
-    let r = &link.rect;
-    let x = r.x as i32 - 2;
-    let y = r.y as i32 - 1;
-    let w = r.width as u32 + 4;
-    let h = r.height as u32 + 2;
-
-    // Top edge
-    backend.fill_rect(x, y, w, 1, highlight_color)?;
-    // Bottom edge
-    backend.fill_rect(x, y + h as i32, w, 1, highlight_color)?;
-    // Left edge
-    backend.fill_rect(x, y, 1, h, highlight_color)?;
-    // Right edge
-    backend.fill_rect(x + w as i32, y, 1, h, highlight_color)?;
-
-    Ok(())
 }

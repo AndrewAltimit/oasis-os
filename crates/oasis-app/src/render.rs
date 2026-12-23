@@ -1,8 +1,8 @@
 use oasis_backend_sdl::shader_bridge::Visibility;
 use oasis_core::apps::AppRunner;
-use oasis_core::backend::{Color, SdiBackend};
-use oasis_core::bottombar::{BottomBar, MediaTab};
+use oasis_core::bottombar::{BottomBar, DockMedia, MediaTab};
 use oasis_core::browser::BrowserWidget;
+use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::statusbar::StatusBar;
 use oasis_core::toast::ToastManager;
@@ -32,6 +32,50 @@ fn sync_dashboard_icons(state: &mut AppState, sdi: &mut SdiRegistry) {
     }
 }
 
+/// Status bar, bottom bar with the taskbar, and start menu. The taskbar is
+/// there whenever a window is open, minimized ones on the dashboard included:
+/// it is the way back to them.
+fn sync_bars(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let at = &state.active_theme;
+    let features = &state.skin.features;
+    let windows = state.wm.windows();
+    let ui = &mut state.ui;
+    ui.bottom_bar.media = DockMedia::of(&state.media, state.audio_backend.as_ref());
+    ui.status_bar.update_sdi(sdi, at, features);
+    // The bar lays out first and leaves the taskbar its span (clear of the
+    // URL plate, USB label and media dock).
+    ui.bottom_bar.reserve_taskbar = !windows.is_empty();
+    ui.bottom_bar.update_sdi(sdi, at, features);
+    ui.taskbar.update_sdi_in(
+        sdi,
+        at,
+        windows,
+        state.wm.active_window(),
+        ui.bottom_bar.taskbar_span(),
+    );
+    if state.mode == Mode::Desktop {
+        let (active, count) = (ui.desktops.active_desktop(), ui.desktops.desktop_count());
+        ui.taskbar.update_desktop_indicator(sdi, at, active, count);
+    }
+    if features.start_menu {
+        ui.start_menu.update_sdi(sdi, at);
+    }
+}
+
+/// The open pop-up list, or the window switcher's.
+fn sync_popup(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let shown = matches!(state.mode, Mode::Dashboard | Mode::Desktop)
+        && state.content.fullscreen_app.is_none();
+    if !shown {
+        state.ui.popup = None;
+        state.ui.switcher.finish();
+    }
+    match state.ui.popup.as_ref().or(state.ui.switcher.list()) {
+        Some(list) => list.update_sdi(sdi, &state.active_theme),
+        None => PopupList::hide_sdi(sdi),
+    }
+}
+
 /// Update the SDI scene graph based on the current mode.
 ///
 /// This controls which UI elements are visible and positioned correctly
@@ -43,6 +87,8 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
     state.ui.start_menu.tick_animation();
     state.ui.bottom_bar.tick_animation(&state.active_theme);
     state.toasts.tick();
+    state.ui.switcher.tick();
+    state.ui.bottom_bar.current_page = state.ui.dashboard.page;
 
     // Any frame spent outside Terminal mode may hide the terminal objects
     // or change the theme, so force a full rebuild on re-entry.
@@ -53,9 +99,6 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
     match state.mode {
         Mode::Dashboard => {
             terminal_sdi::set_terminal_visible(sdi, false);
-            state.ui.taskbar.hide_sdi(sdi);
-            state.ui.bottom_bar.reserve_taskbar = false;
-
             sync_dashboard_icons(state, sdi);
             if state.ui.bottom_bar.active_tab == MediaTab::None {
                 media_page::hide_media_page(sdi);
@@ -68,17 +111,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 );
             }
 
-            state
-                .ui
-                .status_bar
-                .update_sdi(sdi, &state.active_theme, &state.skin.features);
-            state
-                .ui
-                .bottom_bar
-                .update_sdi(sdi, &state.active_theme, &state.skin.features);
-            if state.skin.features.start_menu {
-                state.ui.start_menu.update_sdi(sdi, &state.active_theme);
-            }
+            sync_bars(state, sdi);
         },
         Mode::Terminal => {
             state.ui.dashboard.hide_sdi(sdi);
@@ -108,6 +141,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 0 => state.terminal.cwd.as_str(),
                 _ => "...",
             };
+            let has_exit = Mode::home(&state.wm, &state.skin.features) != Mode::Terminal;
             let sig = {
                 use std::hash::{Hash, Hasher};
                 let at = &state.active_theme;
@@ -124,6 +158,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 cursor_col.hash(&mut h);
                 term.scroll_offset.hash(&mut h);
                 cursor_visible.hash(&mut h);
+                has_exit.hash(&mut h);
                 (
                     at.screen_w,
                     at.screen_h,
@@ -153,6 +188,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                     &state.active_theme,
                     cursor_visible,
                 );
+                terminal_sdi::sync_close_button(sdi, &state.active_theme, has_exit);
                 state.terminal.sdi_signature = Some(sig);
             }
         },
@@ -226,33 +262,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                     obj.visible = false;
                 }
             } else {
-                state
-                    .ui
-                    .status_bar
-                    .update_sdi(sdi, &state.active_theme, &state.skin.features);
-                // The bar lays out first and leaves the taskbar its span
-                // (clear of the URL plate, USB label and media dock).
-                state.ui.bottom_bar.reserve_taskbar = !state.wm.windows().is_empty();
-                state
-                    .ui
-                    .bottom_bar
-                    .update_sdi(sdi, &state.active_theme, &state.skin.features);
-                state.ui.taskbar.update_sdi_in(
-                    sdi,
-                    &state.active_theme,
-                    state.wm.windows(),
-                    state.wm.active_window(),
-                    state.ui.bottom_bar.taskbar_span(),
-                );
-                state.ui.taskbar.update_desktop_indicator(
-                    sdi,
-                    &state.active_theme,
-                    state.ui.desktops.active_desktop(),
-                    state.ui.desktops.desktop_count(),
-                );
-                if state.skin.features.start_menu {
-                    state.ui.start_menu.update_sdi(sdi, &state.active_theme);
-                }
+                sync_bars(state, sdi);
             }
         },
         Mode::Osk => {
@@ -272,6 +282,8 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
             ToastManager::hide_sdi(sdi);
         },
     }
+
+    sync_popup(state, sdi);
 
     // Software cursor: skins opt in via `features.software_cursor` (the
     // host pointer is hidden by `refresh_skin_assets`). Everyone else
@@ -296,40 +308,6 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
     if shader_active && let Ok(obj) = sdi.get_mut("content_bg") {
         obj.visible = false;
     }
-}
-
-/// Draw the window manager's drag-to-snap preview: a translucent, outlined
-/// rectangle (tinted with the skin's active titlebar color) showing where
-/// the dragged window will land if released now. No-op when no window is
-/// being dragged into a snap zone.
-pub fn draw_snap_preview(
-    state: &AppState,
-    backend: &mut dyn SdiBackend,
-) -> oasis_core::error::Result<()> {
-    let Some(p) = state.wm.snap_preview() else {
-        return Ok(());
-    };
-    let theme = state.wm.theme();
-    let (fill, edge) = snap_preview_colors(theme.titlebar_active_color);
-    // Inset slightly so the outline stays visible at screen edges.
-    let inset = 4;
-    let (x, y) = (p.x + inset, p.y + inset);
-    let w = p.width.saturating_sub(inset as u32 * 2);
-    let h = p.height.saturating_sub(inset as u32 * 2);
-    if w == 0 || h == 0 {
-        return Ok(());
-    }
-    let radius = theme.frame_border_radius.max(4);
-    backend.fill_rounded_rect(x, y, w, h, radius, fill)?;
-    backend.stroke_rounded_rect(x, y, w, h, radius, 2, edge)
-}
-
-/// Fill and outline colors for the snap preview, derived from `base`.
-fn snap_preview_colors(base: Color) -> (Color, Color) {
-    (
-        Color::rgba(base.r, base.g, base.b, 70),
-        Color::rgba(base.r, base.g, base.b, 200),
-    )
 }
 
 /// Compute how much of the shader wallpaper can actually be seen this
@@ -459,6 +437,7 @@ mod tests {
     // `update_sdi` per mode is covered end to end by the harness suites
     // (`tests/e2e_*.rs`).
 
+    use oasis_core::backend::Color;
     use oasis_core::wm::window::{WindowConfig, WindowType};
 
     fn test_window(window_type: WindowType, x: i32, y: i32, w: u32, h: u32) -> Window {
@@ -598,6 +577,9 @@ mod tests {
         runners[0]
             .1
             .handle_input(&oasis_core::input::Button::Confirm, &vfs); // Snake.
+        runners[0]
+            .1
+            .handle_input(&oasis_core::input::Button::Right, &vfs);
         draw_frame(&mut runners);
 
         // 1 s at 60 fps with no input: the snake steps ~10 times, each
@@ -616,13 +598,6 @@ mod tests {
             (8..=11).contains(&drawn),
             "snake drew {drawn} frames in 1 s"
         );
-    }
-
-    #[test]
-    fn snap_preview_colors_are_translucent_tint_of_base() {
-        let (fill, edge) = snap_preview_colors(Color::rgb(10, 20, 30));
-        assert_eq!((fill.r, fill.g, fill.b), (10, 20, 30));
-        assert!(fill.a < edge.a && edge.a < 255);
     }
 
     #[test]

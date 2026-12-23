@@ -5,23 +5,25 @@
 import init, { OasisWasm } from "../pkg/oasis_backend_wasm.js";
 
 let oasis = null;
-let lastTime = 0;
+// Set once a call into the shell panicked: see `stop`.
+let crashed = false;
 
 // -----------------------------------------------------------------------
-// Canvas sizing — replaces CSS object-fit: contain which Firefox does not
-// reliably apply to <canvas> elements on desktop.
+// Canvas sizing
 //
-// The canvas keeps its buffer aspect ratio and is letterboxed inside
-// #container (which centers it). Scaling is a whole number when the
-// container allows 2x or more (crisp pixel art for the 480x272 skins);
-// below that it is fractional, rounded *down* to whole device pixels so
-// the canvas never overflows the container (overflow: hidden would clip
-// its right / bottom edge — the status-bar clock lives there).
+// The canvas keeps the skin's aspect ratio and is letterboxed inside
+// #container (which centers it). Its buffer has one pixel per *device*
+// pixel: the shell draws at that density (set_display_scale), so nothing is
+// enlarged by the browser. Its box is a whole number of device pixels and is
+// moved onto whole ones, or every pixel would be smeared across two.
 // -----------------------------------------------------------------------
 
-function fitScale(bufW, bufH, availW, availH) {
-  const fit = Math.min(availW / bufW, availH / bufH);
-  return fit >= 2 ? Math.floor(fit) : fit;
+// Device pixels per screen pixel, given what would exactly fit. A whole
+// number keeps pixel art perfectly even, so take it when that costs at most
+// a tenth of the size.
+function pickScale(fit) {
+  const whole = Math.floor(fit);
+  return fit - whole <= fit * 0.1 ? whole : fit;
 }
 
 function fitCanvas() {
@@ -29,20 +31,28 @@ function fitCanvas() {
   const container = document.getElementById("container");
   if (!canvas || !container) return;
 
-  const bufW = canvas.width;
-  const bufH = canvas.height;
-  if (bufW === 0 || bufH === 0) return;
-
-  const availW = container.clientWidth;
-  const availH = container.clientHeight;
-  if (availW === 0 || availH === 0) return;
-
+  // The skin's resolution; before the boot, the placeholder in the page.
+  const w = oasis && !crashed ? oasis.screen_width() : canvas.width;
+  const h = oasis && !crashed ? oasis.screen_height() : canvas.height;
   const dpr = window.devicePixelRatio || 1;
-  const scale = fitScale(bufW, bufH, availW, availH);
-  const cssW = Math.floor(bufW * scale * dpr) / dpr;
-  const cssH = Math.floor(bufH * scale * dpr) / dpr;
-  canvas.style.width = cssW + "px";
-  canvas.style.height = cssH + "px";
+  const availW = Math.floor(container.clientWidth * dpr);
+  const availH = Math.floor(container.clientHeight * dpr);
+  if (!w || !h || !availW || !availH) return;
+
+  const scale = pickScale(Math.min(availW / w, availH / h));
+  canvas.style.width = Math.round(w * scale) / dpr + "px";
+  canvas.style.height = Math.round(h * scale) / dpr + "px";
+  // Smaller than the skin's resolution the browser has to shrink it, which
+  // needs smoothing: dropping pixels would eat strokes of the text.
+  canvas.style.imageRendering = scale < 1 ? "auto" : "";
+
+  canvas.style.left = canvas.style.top = "0px";
+  const box = canvas.getBoundingClientRect();
+  const nudge = (v) => Math.round(v * dpr) / dpr - v + "px";
+  canvas.style.left = nudge(box.left);
+  canvas.style.top = nudge(box.top);
+
+  if (oasis && !crashed) oasis.set_display_scale(scale);
 }
 
 // Re-fit whenever the stage changes size: window resizes, but also the
@@ -50,6 +60,13 @@ function fitCanvas() {
 // toggling — none of which fire a window "resize".
 function watchCanvasFit() {
   window.addEventListener("resize", fitCanvas);
+  // A window dragged to a screen of another density may keep its size.
+  const watchDensity = () => {
+    fitCanvas();
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      .addEventListener("change", watchDensity, { once: true });
+  };
+  watchDensity();
   const container = document.getElementById("container");
   if (container && typeof ResizeObserver === "function") {
     new ResizeObserver(fitCanvas).observe(container);
@@ -61,9 +78,8 @@ function watchCanvasFit() {
 // -----------------------------------------------------------------------
 
 async function boot() {
-  // Size canvas immediately so it fills the viewport during WASM download
-  // instead of appearing at its small intrinsic resolution.
-  fitCanvas();
+  // Sizes the canvas immediately, so it fills the viewport during the WASM
+  // download instead of appearing at its small intrinsic resolution.
   watchCanvasFit();
 
   await init();
@@ -77,7 +93,7 @@ async function boot() {
   window.__oasis = oasis;
   window.__oasisReady = true;
 
-  // Re-fit in case the skin changed the canvas buffer dimensions.
+  // Fit the skin's resolution, and draw at the density that gives.
   fitCanvas();
 
   // Auto-launch an app if ?app= is specified (e.g. ?app=TV+Guide).
@@ -89,19 +105,80 @@ async function boot() {
   const canvas = document.getElementById("oasis");
   if (canvas) canvas.focus();
 
-  requestAnimationFrame(tick);
+  // The shell saves files and settings every couple of seconds; these are
+  // the last chances before the page goes away (a phone may never send
+  // pagehide for a tab it drops in the background).
+  const save = () => { if (!crashed) oasis.save_state(); };
+  window.addEventListener("pagehide", save);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") save();
+  });
+
+  // An unsaved drawing or text is gone with the page, also when the skin
+  // picker loads it again.
+  window.addEventListener("beforeunload", (e) => {
+    if (!crashed && oasis.has_unsaved_changes()) e.preventDefault();
+  });
+
+  requestAnimationFrame(frame);
+  document.addEventListener("visibilitychange", watchVisibility);
+  watchVisibility();
 }
 
 // -----------------------------------------------------------------------
 // Main loop
 // -----------------------------------------------------------------------
 
-function tick(now) {
-  const dt = lastTime ? (now - lastTime) / 1000 : 0;
-  lastTime = now;
+// The shell's animations advance one step per tick and are timed for 60 a
+// second, so a 144 Hz screen must not tick 144 times.
+const TICK_MS = 1000 / 60;
+let lastTick = 0;
+let nextTick = 0;
 
-  oasis.tick(dt);
-  requestAnimationFrame(tick);
+// A Rust panic leaves the shell's memory half changed. Running on would only
+// fail again every frame, and saving could replace good files with bad ones:
+// stop for good and let the page offer to reload (site/js/demo.js).
+function stop(err) {
+  crashed = true;
+  clearInterval(hiddenTimer);
+  console.error("OASIS_OS stopped:", err);
+  window.__oasisCrash = err;
+  window.dispatchEvent(new CustomEvent("oasis:crash", { detail: err }));
+}
+
+function guarded(run) {
+  if (crashed) return;
+  try {
+    run();
+  } catch (err) {
+    stop(err);
+  }
+}
+
+function frame(now) {
+  if (crashed) return;
+  requestAnimationFrame(frame);
+  // Half a millisecond of slack: 60 Hz frames arrive slightly early or late.
+  if (now < nextTick - 0.5) return;
+  // Keep the average at 60, but do not catch up after a pause.
+  nextTick = Math.max(nextTick + TICK_MS, now);
+  const dt = lastTick ? (now - lastTick) / 1000 : 0;
+  lastTick = now;
+  guarded(() => oasis.tick(dt));
+}
+
+// A hidden page gets no animation frames. Drawing for nobody can stop, but
+// the radio must still move on to its next track.
+let hiddenTimer = 0;
+
+function watchVisibility() {
+  clearInterval(hiddenTimer);
+  if (document.hidden && !crashed) {
+    hiddenTimer = setInterval(() => guarded(() => oasis.tick_hidden()), 1000);
+  } else {
+    // The time away does not count: games would run it all at once.
+    lastTick = 0;
+  }
 }
 
 // -----------------------------------------------------------------------

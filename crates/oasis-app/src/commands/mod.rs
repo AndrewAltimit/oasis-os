@@ -35,39 +35,11 @@ pub use skin::{
 use oasis_core::browser::BrowserWidget;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::{Skin, resolve_skin_request};
-use oasis_core::terminal::{CommandOutput, CommandSignal};
+use oasis_core::terminal::{CommandOutput, CommandSignal, error_text};
 use oasis_core::terminal_sdi;
-use oasis_core::vfs::{MemoryVfs, Vfs};
+use oasis_core::vfs::MemoryVfs;
 
 use crate::app_state::AppState;
-
-/// Read and clear the IPC request file `path`, returning its trimmed
-/// payload. `None` when the file is missing, empty or only whitespace (an
-/// empty file is not rewritten, so idle frames do no VFS writes). The file
-/// is always cleared once read, so a malformed request cannot loop.
-pub(crate) fn take_request(vfs: &mut dyn Vfs, path: &str) -> Option<String> {
-    // Every frame polls ~15 request files that are almost always missing
-    // or empty: settle that with a cheap existence + size check instead of
-    // a permission-checked read (whose missing-file error formats a
-    // message). A file that has content is read exactly as before.
-    if !vfs.exists(path) || vfs.stat(path).is_ok_and(|m| m.size == 0) {
-        return None;
-    }
-    let data = vfs.read(path).ok().filter(|d| !d.is_empty())?;
-    let _ = vfs.write(path, b"");
-    let text = String::from_utf8_lossy(&data).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-/// Write the status file `path` only when its contents differ from `text`
-/// (status files are republished every frame). A size mismatch settles it
-/// from a stat, without copying the file out of the VFS.
-pub(crate) fn publish_if_changed(vfs: &mut dyn Vfs, path: &str, text: &str) {
-    let same_size = vfs.stat(path).is_ok_and(|m| m.size == text.len() as u64);
-    if !same_size || vfs.read(path).ok().as_deref() != Some(text.as_bytes()) {
-        let _ = vfs.write(path, text.as_bytes());
-    }
-}
 
 /// Line printed in place of a server toggle a background job asked for.
 pub(crate) const JOB_TOGGLE_REFUSED: &str = "Not available from a background job.";
@@ -140,7 +112,7 @@ fn resolve_pending_skin(
             *pending = Some(new_skin);
             Ok(msg)
         },
-        Err(e) => Err(format!("Skin error: {e}")),
+        Err(e) => Err(format!("skin: {}", error_text(&e))),
     }
 }
 
@@ -180,7 +152,7 @@ fn process_into(
         Err(e) => {
             // Red via the skin's ANSI palette (SGR 31); the terminal
             // renderer resolves the escape into a themed colored run.
-            let line = oasis_core::ansi::colorize(&format!("error: {e}"), 31);
+            let line = oasis_core::ansi::colorize(&format!("error: {}", error_text(&e)), 31);
             state.terminal.print(line);
             return;
         },
@@ -290,7 +262,7 @@ pub(crate) fn format_remote_response(
         Ok(CommandOutput::Status { output, .. }) => {
             format_remote_response(Ok(*output), browser, skin, sdi, pending_skin)
         },
-        Err(e) => format!("error: {e}"),
+        Err(e) => format!("error: {}", error_text(&e)),
     }
 }
 

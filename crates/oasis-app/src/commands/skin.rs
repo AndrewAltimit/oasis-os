@@ -5,6 +5,7 @@
 use oasis_backend_sdl::shader_bridge::SdlShaderBridge;
 use oasis_core::active_theme::ActiveTheme;
 use oasis_core::apps::AppRegistry;
+use oasis_core::bottombar::MediaTab;
 use oasis_core::browser::BrowserConfig;
 use oasis_core::cursor::CursorState;
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps_themed};
@@ -44,13 +45,16 @@ pub(super) fn rebuild_dashboard(state: &mut AppState, vfs: &MemoryVfs) {
         Vec::new()
     });
     state.ui.dashboard = DashboardState::new(dash_config, apps);
-    crate::icon_drag::load_icon_positions(
+    crate::settings::load_icon_positions(
         &state.settings,
         &state.skin.manifest.name,
         &mut state.ui.dashboard,
     );
     state.ui.bottom_bar.total_pages = state.ui.dashboard.page_count();
     state.ui.bottom_bar.current_page = 0;
+    // Laid out for the old theme and screen size.
+    state.ui.popup = None;
+    state.ui.switcher.finish();
     state.ui.start_menu = StartMenuState::new_with_theme(
         StartMenuState::default_items(&state.active_theme),
         &state.active_theme,
@@ -65,7 +69,9 @@ pub fn apply_skin_swap(name: &str, state: &mut AppState, sdi: &mut SdiRegistry, 
     match resolve_skin_request(name, &state.skin) {
         Ok(new_skin) => apply_skin_object(new_skin, state, sdi, vfs),
         Err(e) => {
-            state.terminal.print(format!("Skin error: {e}"));
+            state
+                .terminal
+                .print(format!("skin: {}", oasis_core::terminal::error_text(&e)));
         },
     }
 }
@@ -118,7 +124,7 @@ pub fn apply_skin_object(
     // gradient fill on the label object from a prior skin). Drop
     // those objects here so every component rebuilds them cleanly
     // on the next frame.
-    clear_component_sdi_objects(sdi);
+    oasis_core::mode::clear_component_objects(sdi);
 
     state
         .terminal
@@ -129,6 +135,8 @@ pub fn apply_skin_object(
         state.mode = Mode::idle_for(&state.skin.features);
     }
     rebuild_dashboard(state, vfs);
+    // The new skin may draw no tab to leave a media page by.
+    state.ui.bottom_bar.active_tab = MediaTab::None;
     // The status bar and taskbar keep their instances: their state (clock,
     // battery and Wi-Fi text, the selected top tab, taskbar order) is not
     // skin-specific, and their SDI objects rebuild from the new theme on
@@ -158,36 +166,6 @@ pub fn apply_skin_object(
         sw,
         sh,
     );
-}
-
-/// Destroy every SDI object owned by a UI component (dashboard icons,
-/// status/bottom bar, taskbar, start menu, toasts) so the next frame
-/// recreates them with fresh default attributes. This avoids decorative
-/// attribute bleed-through across skin swaps — the classic symptom is
-/// an icon label object keeping a gradient/shadow from the previous
-/// skin, which can render the label invisible under the new skin.
-///
-/// Layout objects owned by `skin.layout` are left alone; `Skin::swap_scaled`
-/// already destroyed them.
-fn clear_component_sdi_objects(sdi: &mut SdiRegistry) {
-    const COMPONENT_PREFIXES: &[&str] = &[
-        "icon_",            // dashboard icons (icon_label_*, icon_shadow_*, …)
-        "cursor_highlight", // dashboard selection highlight
-        "hover_highlight",  // dashboard pointer-hover highlight
-        "bar_",             // status bar + bottom bar
-        "taskbar_",         // taskbar buttons + desktop indicator
-        "start_btn_",       // start menu button on the taskbar
-        "sm_",              // start menu panel, items, footer
-        "toast_",           // toast notifications
-    ];
-    let to_destroy: Vec<String> = sdi
-        .names()
-        .filter(|n| COMPONENT_PREFIXES.iter().any(|p| n.starts_with(p)))
-        .map(|n| n.to_string())
-        .collect();
-    for name in to_destroy {
-        let _ = sdi.destroy(&name);
-    }
 }
 
 /// If `state.skin_assets.pending_refresh` is set, regenerate the wallpaper

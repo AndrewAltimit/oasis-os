@@ -10,10 +10,12 @@
 //!
 //! [`scroll`] is the one mouse-wheel path for both terminal views.
 
+use oasis_core::clipboard;
 use oasis_core::input::{InputEvent, Key, Modifiers};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::terminal::{CONTINUATION_PROMPT, Environment, PROMPT, SessionEvent};
+use oasis_core::terminal::{CONTINUATION_PROMPT, Environment, PROMPT, SessionEvent, echo_lines};
 use oasis_core::terminal_sdi;
+use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::MemoryVfs;
 
 use crate::app_state::{AppState, Mode};
@@ -71,7 +73,26 @@ pub fn handle_key(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) -> bool {
+    if clipboard::is_paste_key(key, mods) {
+        let term = &mut state.terminal;
+        term.session
+            .paste(&clipboard::paste_lines(vfs).join("\n"), &term.cmd_reg);
+        return true;
+    }
     let term = &mut state.terminal;
+    if clipboard::is_terminal_copy_key(key, mods) {
+        let text = clipboard::terminal_copy(term.session.buffer(), &term.output_lines);
+        let message = match text {
+            Some(text) => {
+                clipboard::copy(&text, vfs);
+                clipboard::copied_message(&text)
+            },
+            None => "Nothing to copy".to_string(),
+        };
+        let ttl = state.active_theme.toast.ttl;
+        state.toasts.show(message, ToastLevel::Info, ttl);
+        return true;
+    }
     let Some(event) = term
         .session
         .handle_key(key, mods, &term.cmd_reg, &term.cwd, vfs)
@@ -113,7 +134,7 @@ fn apply_session_event(
         SessionEvent::SubmitBlock { text, last_line } => {
             state
                 .terminal
-                .print(format!("{CONTINUATION_PROMPT}{last_line}"));
+                .print_lines(echo_lines(CONTINUATION_PROMPT, &last_line));
             execute_line(&text, state, sdi, vfs);
         },
         SessionEvent::Continue(line) => {
@@ -125,12 +146,14 @@ fn apply_session_event(
             } else {
                 CONTINUATION_PROMPT
             };
-            term.print(format!("{prompt}{line}"));
+            term.print_lines(echo_lines(prompt, &line));
             term.scroll_offset = 0;
             commands::trim_output(&mut term.output_lines);
         },
         SessionEvent::Interrupted(line) => {
-            state.terminal.print(format!("> {line}^C"));
+            state
+                .terminal
+                .print_lines(echo_lines(PROMPT, &format!("{line}^C")));
             state.terminal.scroll_offset = 0;
             commands::trim_output(&mut state.terminal.output_lines);
         },
@@ -140,8 +163,7 @@ fn apply_session_event(
         },
         SessionEvent::Candidates(candidates) => {
             let term = &mut state.terminal;
-            term.output_lines
-                .push(format!("> {}", term.session.buffer()));
+            term.print_lines(echo_lines(PROMPT, term.session.buffer()));
             term.output_lines
                 .extend(candidate_rows(&candidates, CANDIDATE_ROW_WIDTH));
             term.scroll_offset = 0;
@@ -228,10 +250,7 @@ pub fn poll_cron(
 /// Echo and execute one submitted terminal line, then persist history.
 pub fn run_line(line: &str, state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryVfs) {
     if !line.trim().is_empty() {
-        for (i, part) in line.lines().enumerate() {
-            let prompt = if i == 0 { PROMPT } else { CONTINUATION_PROMPT };
-            state.terminal.print(format!("{prompt}{part}"));
-        }
+        state.terminal.print_lines(echo_lines(PROMPT, line));
     }
     execute_line(line, state, sdi, vfs);
 }

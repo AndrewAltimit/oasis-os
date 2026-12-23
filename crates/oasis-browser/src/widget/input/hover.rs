@@ -2,15 +2,52 @@
 //! script DOM mutations.
 
 use super::*;
+use crate::css::values::Display;
+use crate::layout::box_model::BorderEdge;
+
+/// Whether layout has to decide again who draws what: an inline element
+/// starts or stops having a box of its own on its lines (`a:hover {
+/// background: ... }`), or a border that may be collapsed changes.
+fn boxes_change(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+    use crate::layout::{block::leaves_no_box, inline::has_inline_box};
+    let part_of_table = matches!(
+        new.display,
+        Display::Table | Display::TableRowGroup | Display::TableRow | Display::TableCell
+    );
+    leaves_no_box(new) && has_inline_box(old) != has_inline_box(new)
+        || part_of_table && BorderEdge::of(old) != BorderEdge::of(new)
+}
 
 impl BrowserWidget {
-    /// Handle a cursor move at window-relative coordinates.
-    ///
-    /// Hit-tests links to determine the hover target. If the
-    /// hovered node changes, re-runs the CSS cascade so `:hover` rules
-    /// take effect.
+    /// Handle a cursor move at window-relative coordinates: tell the
+    /// page, and restyle for `:hover` if another element is under it.
     pub(super) fn handle_cursor_move(&mut self, x: i32, y: i32) {
-        let new_hover = self.link_at(x, y).map(|(node, _)| node);
+        if self.popup.is_some() {
+            self.hover_popup(x, y);
+            return;
+        }
+        let top = self.window_y + self.config.url_bar_height as i32;
+        let inside = y >= top && y < top + self.config.content_height(self.window_h) as i32;
+        let under = if inside { self.node_at(x, y) } else { None };
+        #[cfg(feature = "javascript")]
+        if under.is_some() || self.pointer_inside {
+            self.pointer_inside = under.is_some();
+            self.fire_pointer(under, x, y);
+        }
+        let link = self.link_at(x, y).filter(|_| inside);
+        let href = link.map(|(_, href)| href.to_string());
+        let link = link.map(|(node, _)| node);
+        if href != self.hovered_href {
+            self.hovered_href = href;
+            self.full_repaint_needed = true;
+        }
+        // (Most pages style only links when hovered.)
+        let any = self
+            .cached_selector_index
+            .as_ref()
+            .is_some_and(|i| i.uses_hover());
+        let new_hover = if any { under } else { link };
+        let new_hover = new_hover.filter(|&n| self.document.as_ref().is_some_and(|d| d.is_live(n)));
 
         if new_hover != self.hover_node {
             // Throttle hover restyles to at most 20/sec.
@@ -21,28 +58,7 @@ impl BrowserWidget {
                 return;
             }
             self.last_hover_time = Some(now);
-
-            let old_hover = self.hover_node;
-            self.hover_node = new_hover;
-
-            // Dispatch mouseover/mouseout/mousemove events to JS.
-            #[cfg(feature = "javascript")]
-            if let Some(engine) = &self.js_engine {
-                if let Some(old_nid) = old_hover {
-                    Self::dispatch_js_event(engine, old_nid, "mouseout");
-                }
-                if let Some(new_nid) = new_hover {
-                    Self::dispatch_js_event(engine, new_nid, "mouseover");
-                    Self::dispatch_js_mouse_event_to(engine, new_nid, x, y, "mousemove");
-                }
-            }
-            // If a hover handler mutated the DOM (e.g. a tooltip
-            // shim toggling `aria-expanded`), flush the dirty flag
-            // so the next frame reflects the change — symmetric with
-            // the click and text-input dispatch paths.
-            #[cfg(feature = "javascript")]
-            self.apply_js_dom_mutations();
-
+            let old_hover = std::mem::replace(&mut self.hover_node, new_hover);
             self.restyle_hover_affected(old_hover);
         }
     }
@@ -58,7 +74,7 @@ impl BrowserWidget {
     pub(crate) fn restyle_hover_affected(&mut self, old_hover: Option<NodeId>) {
         let Some(doc) = &self.document else { return };
 
-        let affected = state_change_affected(doc, old_hover, self.hover_node);
+        let affected = state_change_affected(doc, old_hover, self.hover_node, false);
         if affected.is_empty() {
             return;
         }
@@ -103,7 +119,7 @@ impl BrowserWidget {
             if !matches!(node.kind, html::dom::NodeKind::Element(_)) {
                 continue;
             }
-            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_ref());
+            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_deref());
             let mut new_style = css::cascade::compute_style(
                 doc,
                 nid,
@@ -117,7 +133,7 @@ impl BrowserWidget {
             if let Some(old) = &self.styles[nid] {
                 counters_changed |= !css::content::keep_counters(&mut new_style, old);
             }
-            if self.styles[nid].as_ref() != Some(&new_style) {
+            if self.styles[nid].as_deref() != Some(&new_style) {
                 // Check if geometry-affecting properties changed.
                 if let Some(old_style) = &self.styles[nid] {
                     // (The shapes of an `<svg>` are built with its color.)
@@ -126,6 +142,7 @@ impl BrowserWidget {
                     if !styles_geometry_equal(old_style, &new_style)
                         || !only_paint_style_differs(old_style, &new_style)
                         || (svg && old_style.color != new_style.color)
+                        || boxes_change(old_style, &new_style)
                     {
                         geometry_changed = true;
                     }
@@ -140,7 +157,7 @@ impl BrowserWidget {
                 } else {
                     geometry_changed = true;
                 }
-                self.styles[nid] = Some(new_style);
+                self.styles[nid] = Some(new_style.into());
                 any_changed = true;
             }
         }
@@ -164,7 +181,8 @@ impl BrowserWidget {
         fn refresh(
             b: &mut LayoutBox,
             doc: &html::dom::Document,
-            styles: &[Option<ComputedStyle>],
+            styles: &[Option<SharedStyle>],
+            repaint: &mut Repaint,
         ) -> bool {
             let held_fixed = crate::paint::contains_fixed_boxes(b);
             if let Some(node) = b.style_node.and_then(|id| doc.nodes.get(id)) {
@@ -172,13 +190,15 @@ impl BrowserWidget {
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
                 let id = if element { b.style_node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
-                    if element || crate::layout::block::leaves_no_box(new) {
-                        copy_paint_style(&mut b.style, new);
+                    let part = if element {
+                        Part::Box
+                    } else if crate::layout::block::leaves_no_box(new) {
+                        Part::InlineText
                     } else {
                         // (The element's own box draws the rest.)
-                        b.style.color = new.color;
-                        b.style.text_decoration = new.text_decoration;
-                    }
+                        Part::Text
+                    };
+                    repaint.update(&mut b.style, new, part);
                 }
             }
             let mut moved = held_fixed != crate::paint::contains_fixed_boxes(b)
@@ -187,13 +207,19 @@ impl BrowserWidget {
             let source = b.inline_source.iter_mut().flat_map(|s| s.iter_mut());
             let html = b.html.as_deref_mut();
             for child in b.children.iter_mut().chain(html).chain(source) {
-                moved |= refresh(child, doc, styles);
+                moved |= refresh(child, doc, styles, repaint);
             }
             moved
         }
         if let (Some(doc), Some(root)) = (&self.document, &mut self.layout_root) {
-            self.layout_dirty |= refresh(root, doc, &self.styles);
+            self.layout_dirty |= refresh(
+                root,
+                doc,
+                &crate::zoomed(&self.styles, self.config.zoom_level),
+                &mut Repaint::default(),
+            );
             crate::layout::positioning::assign_layering(root);
+            root.measure_rows();
         }
         self.full_repaint_needed = true;
     }
@@ -226,11 +252,12 @@ impl BrowserWidget {
             self.nav.update_title(&title);
         }
         self.document = Some(new_doc);
-        // A script that wrote `input.value` now owns that value: it is
-        // what gets submitted and what the next keystroke edits.
-        self.adopt_form_values_from_dom();
+        self.restyle_all();
+    }
 
-        // Rebuild inline-style cache from the mutated DOM. JS may have
+    /// Run the cascade again for the whole document and lay it out.
+    pub(crate) fn restyle_all(&mut self) {
+        // Rebuild inline-style cache from the DOM. JS may have
         // overwritten `style=""` attributes via `element.style.prop = ...`
         // (`__oasis_style_set` in js_dom/bindings.rs) or inserted new nodes with
         // inline styles via `innerHTML`; the cached list was captured at
@@ -258,7 +285,10 @@ impl BrowserWidget {
         if let Some(doc) = &self.document {
             self.styles =
                 css::cascade::style_tree(doc, &all_sheets, &self.cached_inline_styles, &ctx);
-            *self.js_styles.borrow_mut() = self.styles.clone();
+            #[cfg(feature = "javascript")]
+            {
+                *self.js_styles.borrow_mut() = self.styles.clone();
+            }
             // Rebuild href_map (NodeId -> href) from the mutated DOM so
             // anchor fragment lookups see newly-inserted <a> elements.
             // Note: link_map (the Vec<LinkRegion> used by click hit-testing)
@@ -280,39 +310,43 @@ const MAX_STATE_RESTYLE_DESCENDANTS: usize = 4096;
 
 /// The nodes a `:hover` / `:focus` change between `old` and `new` can
 /// restyle, in an order where every parent precedes its children, so each
-/// node cascades against its parent's *updated* style: both ancestor
-/// chains root-first, then both subtrees in pre-order (`a:hover span`
-/// and inherited properties such as `color` reach descendants). Shared by
-/// the hover and focus restyles.
+/// node cascades against its parent's *updated* style: the ancestors that
+/// are not common to both, root-first, then what is in them (`a:hover
+/// span`, `li:hover > ul`, and inherited properties such as `color`).
+/// `exact`: only the nodes themselves have the state, not their ancestors.
 pub(super) fn state_change_affected(
     doc: &html::dom::Document,
     old: Option<NodeId>,
     new: Option<NodeId>,
+    exact: bool,
 ) -> Vec<NodeId> {
+    let chain = |n: Option<NodeId>| {
+        let n = n.filter(|&n| n < doc.nodes.len());
+        let up = |&n: &NodeId| doc.nodes.get(n)?.parent;
+        let mut chain: Vec<NodeId> = std::iter::successors(n, up).collect();
+        chain.reverse();
+        chain
+    };
+    let (old, new) = (chain(old), chain(new));
+    let shared = if exact {
+        0
+    } else {
+        old.iter().zip(&new).take_while(|(a, b)| a == b).count()
+    };
     let mut seen = rustc_hash::FxHashSet::default();
     let mut out = Vec::new();
-    let starts: Vec<NodeId> = [old, new]
-        .into_iter()
-        .flatten()
-        .filter(|&n| n < doc.nodes.len())
-        .collect();
-    for &start in &starts {
-        let mut chain = Vec::new();
-        let mut cur = Some(start);
-        while let Some(nid) = cur {
-            let Some(node) = doc.nodes.get(nid) else {
-                break;
-            };
-            chain.push(nid);
-            cur = node.parent;
-        }
-        for &nid in chain.iter().rev() {
-            if seen.insert(nid) {
-                out.push(nid);
-            }
+    for &nid in old[shared..].iter().chain(&new[shared..]) {
+        if seen.insert(nid) {
+            out.push(nid);
         }
     }
-    for &start in &starts {
+    for changed in [&old[shared..], &new[shared..]] {
+        let start = if exact {
+            changed.last()
+        } else {
+            changed.iter().find(|&&n| n != doc.root)
+        };
+        let Some(&start) = start else { continue };
         let mut budget = MAX_STATE_RESTYLE_DESCENDANTS;
         let mut stack: Vec<NodeId> = doc.nodes[start].children.iter().rev().copied().collect();
         while let Some(nid) = stack.pop() {
@@ -384,7 +418,10 @@ pub(super) fn get_style_numeric_value(style: &ComputedStyle, property: &str) -> 
         "border-right-width" => Some(style.border_right_width),
         "border-bottom-width" => Some(style.border_bottom_width),
         "border-left-width" => Some(style.border_left_width),
-        "border-radius" => Some(style.border_radius.max_radius()),
+        // (A percentage is stored as a negative number.)
+        "border-radius" if !style.border_radius.has_percentage() => {
+            Some(style.border_radius.max_radius())
+        },
         "border-spacing" => Some(style.border_spacing),
         "outline-width" => Some(style.outline_width),
         "outline-offset" => Some(style.outline_offset),
@@ -481,6 +518,68 @@ pub(super) fn start_transitions_for_change(
         } else {
             try_start_property_transition(engine, nid, prop_name, old_style, new_style, trans);
         }
+    }
+}
+
+/// Which of its element's paint-only properties a box shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// All: the box of the element.
+    Box,
+    /// Those that are not decorations: text of an inline element.
+    InlineText,
+    /// Those of text: text of any other element.
+    Text,
+}
+
+/// Brings the paint-only properties of the boxes' styles up to date, one
+/// box after the other. The boxes of one element (each word of its text is
+/// one) go on sharing a style.
+#[derive(Default)]
+struct Repaint {
+    /// The last update: the style a box had, the one of its element, what
+    /// it shows of that, and what the box got.
+    last: Option<(SharedStyle, SharedStyle, Part, SharedStyle)>,
+}
+
+impl Repaint {
+    fn update(&mut self, style: &mut SharedStyle, new: &SharedStyle, part: Part) {
+        if SharedStyle::ptr_eq(style, new)
+            || part == Part::Text
+                && style.color == new.color
+                && style.text_decoration == new.text_decoration
+        {
+            return;
+        }
+        if let Some((old, from, of, result)) = &self.last
+            && *of == part
+            && SharedStyle::ptr_eq(old, style)
+            && SharedStyle::ptr_eq(from, new)
+        {
+            *style = result.clone();
+            return;
+        }
+        let mut updated = ComputedStyle::clone(style);
+        match part {
+            Part::Box => copy_paint_style(&mut updated, new),
+            Part::InlineText => {
+                copy_paint_style(&mut updated, new);
+                crate::layout::block::strip_decorations(&mut updated);
+            },
+            Part::Text => {
+                updated.color = new.color;
+                updated.text_decoration = new.text_decoration;
+            },
+        }
+        let result = if updated == **style {
+            style.clone()
+        } else if updated == **new {
+            new.clone()
+        } else {
+            updated.into()
+        };
+        let old = std::mem::replace(style, result.clone());
+        self.last = Some((old, new.clone(), part, result));
     }
 }
 

@@ -53,10 +53,7 @@ fn loaded(html: &str, w: u32, h: u32) -> BrowserWidget {
 /// The layout viewport of `b`'s window.
 fn viewport(b: &BrowserWidget) -> (f32, f32) {
     let content_h = b.config.content_height(b.window_h);
-    (
-        b.window_w as f32 / b.config.zoom_level,
-        content_h as f32 / b.config.zoom_level,
-    )
+    (b.window_w as f32, content_h as f32)
 }
 
 /// One line per box (pre-order): type, node, geometry, text.

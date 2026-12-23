@@ -79,7 +79,7 @@ fn open_with_file_asks_a_modified_text_editor_first() {
     let prompt = |h: &Harness| {
         h.frame_text()
             .iter()
-            .any(|t| t.starts_with("Unsaved changes"))
+            .any(|t| t.starts_with("Save changes to"))
     };
     assert!(prompt(&h), "prompt shown: {:?}", h.frame_text());
 
@@ -150,7 +150,7 @@ fn unsaved_changes_prompt_does_not_overlap_line_column_readout() {
     let texts = h.frame_text_calls().to_vec();
     let prompt = texts
         .iter()
-        .find(|t| t.text.starts_with("Unsaved changes"))
+        .find(|t| t.text.starts_with("Save changes to"))
         .unwrap_or_else(|| panic!("prompt drawn: {:?}", h.frame_text()));
     let width = |t: &oasis_app::headless::DrawnText| {
         oasis_core::backend::bitmap_measure_text(&t.text, t.font_size) as i32
@@ -350,6 +350,19 @@ fn custom_skin_save_stays_out_of_the_working_directory() {
     assert!(root.starts_with(std::env::temp_dir()), "{root:?}");
     assert!(root.join(name).join("skin.toml").is_file());
     assert!(!std::path::Path::new("skins").join(name).exists());
+    // Settings lists it, and choosing it again works.
+    use oasis_core::ipc::{CUSTOM_SKINS_STATE_PATH, SKIN_CHANGE_REQUEST_PATH};
+    assert_eq!(
+        h.vfs().read(CUSTOM_SKINS_STATE_PATH).unwrap(),
+        name.as_bytes()
+    );
+    for skin in ["xp", name] {
+        h.vfs_mut()
+            .write(SKIN_CHANGE_REQUEST_PATH, skin.as_bytes())
+            .unwrap();
+        h.settle();
+        assert_eq!(h.state().skin.manifest.name, skin);
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1047,4 +1060,21 @@ fn terminal_multi_line_commands() {
         h.state().terminal.output_lines.last().map(String::as_str),
         Some("free")
     );
+}
+
+/// A mistyped window id used to be reported only in the log, and the
+/// station list never reached the terminal.
+#[test]
+fn the_terminal_hears_back_from_the_host() {
+    let mut h = Harness::new("classic");
+    h.key(Key::F(1));
+    h.settle();
+    h.terminal("wm focus nosuch");
+    h.terminal("radio stations");
+    let out = &h.state().terminal.output_lines;
+    assert!(
+        out.iter().any(|l| l.contains("no window 'nosuch'")),
+        "{out:?}"
+    );
+    assert!(out.iter().any(|l| l.starts_with("  0  ")), "{out:?}");
 }

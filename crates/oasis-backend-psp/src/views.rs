@@ -18,6 +18,7 @@ use crate::theme::*;
 pub(crate) fn draw_music_player_threaded(
     backend: &mut PspBackend,
     file_name: &str,
+    queue_label: &str,
     audio: &AudioHandle,
     viz_frame: u32,
 ) {
@@ -53,7 +54,7 @@ pub(crate) fn draw_music_player_threaded(
     } else {
         file_name.to_string()
     };
-    let name_x = cx - (display_name.len() as i32 * 8) / 2;
+    let name_x = cx - text_width(&display_name) / 2;
     backend.draw_text_inner(
         &display_name,
         name_x,
@@ -64,12 +65,12 @@ pub(crate) fn draw_music_player_threaded(
 
     // Format info from atomic state.
     let info = format!(
-        "{}Hz  {}kbps  {}ch",
+        "{queue_label}    {}Hz  {}kbps  {}ch",
         audio.sample_rate(),
         audio.bitrate(),
         audio.channels(),
     );
-    let info_x = cx - (info.len() as i32 * 8) / 2;
+    let info_x = cx - text_width(&info) / 2;
     backend.draw_text_inner(&info, info_x, art_y + art_size as i32 + 20, 8, info_color);
 
     // Progress bar.
@@ -98,7 +99,7 @@ pub(crate) fn draw_music_player_threaded(
         dur_s / 60,
         dur_s % 60,
     );
-    let time_x = cx - (time_str.len() as i32 * 8) / 2;
+    let time_x = cx - text_width(&time_str) / 2;
     backend.draw_text_inner(&time_str, time_x, bar_y + 6, 8, info_color);
 
     let status = if audio.is_paused() {
@@ -111,7 +112,7 @@ pub(crate) fn draw_music_player_threaded(
     } else {
         Color::rgb(120, 255, 120)
     };
-    let status_x = cx - (status.len() as i32 * 8) / 2;
+    let status_x = cx - text_width(&status) / 2;
     backend.draw_text_inner(status, status_x, bar_y + 20, 8, status_clr);
 }
 
@@ -158,134 +159,10 @@ pub(crate) fn draw_now_playing_visualizer(
 }
 
 // ---------------------------------------------------------------------------
-// Browser helpers (HTML stripping and text wrapping)
+// Text wrapping
 // ---------------------------------------------------------------------------
 
-/// Strip HTML tags and decode common entities.
-#[allow(dead_code)]
-pub(crate) fn strip_html(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    let mut in_script = false;
-    let mut in_style = false;
-    let mut i = 0;
-    let bytes = html.as_bytes();
-
-    while i < bytes.len() {
-        if in_script {
-            // Look for </script>.
-            if i + 8 < bytes.len() {
-                let window: &[u8] = &bytes[i..i + 9];
-                let lower: Vec<u8> = window.iter().map(|b| b.to_ascii_lowercase()).collect();
-                if lower == b"</script>" {
-                    in_script = false;
-                    i += 9;
-                    continue;
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if in_style {
-            if i + 7 < bytes.len() {
-                let window: &[u8] = &bytes[i..i + 8];
-                let lower: Vec<u8> = window.iter().map(|b| b.to_ascii_lowercase()).collect();
-                if lower == b"</style>" {
-                    in_style = false;
-                    i += 8;
-                    continue;
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'<' {
-            // Check for <script or <style.
-            if i + 7 < bytes.len() {
-                let peek: Vec<u8> = bytes[i + 1..i + 7]
-                    .iter()
-                    .map(|b| b.to_ascii_lowercase())
-                    .collect();
-                if peek == b"script" {
-                    in_script = true;
-                    in_tag = true;
-                    i += 1;
-                    continue;
-                }
-                if peek.starts_with(b"style") {
-                    in_style = true;
-                    in_tag = true;
-                    i += 1;
-                    continue;
-                }
-            }
-            in_tag = true;
-            // Insert newline for block elements.
-            if i + 2 < bytes.len() {
-                let next = bytes[i + 1].to_ascii_lowercase();
-                if next == b'p'
-                    || next == b'h'
-                    || (next == b'b'
-                        && i + 3 < bytes.len()
-                        && bytes[i + 2].to_ascii_lowercase() == b'r')
-                    || (next == b'd'
-                        && i + 3 < bytes.len()
-                        && bytes[i + 2].to_ascii_lowercase() == b'i')
-                    || (next == b'l'
-                        && i + 3 < bytes.len()
-                        && bytes[i + 2].to_ascii_lowercase() == b'i')
-                {
-                    out.push('\n');
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'>' {
-            in_tag = false;
-            i += 1;
-            continue;
-        }
-        if in_tag {
-            i += 1;
-            continue;
-        }
-        // Decode entities.
-        if bytes[i] == b'&' {
-            if i + 4 < bytes.len() && &bytes[i..i + 4] == b"&lt;" {
-                out.push('<');
-                i += 4;
-                continue;
-            }
-            if i + 4 < bytes.len() && &bytes[i..i + 4] == b"&gt;" {
-                out.push('>');
-                i += 4;
-                continue;
-            }
-            if i + 5 < bytes.len() && &bytes[i..i + 5] == b"&amp;" {
-                out.push('&');
-                i += 5;
-                continue;
-            }
-            if i + 6 < bytes.len() && &bytes[i..i + 6] == b"&nbsp;" {
-                out.push(' ');
-                i += 6;
-                continue;
-            }
-            if i + 6 < bytes.len() && &bytes[i..i + 6] == b"&quot;" {
-                out.push('"');
-                i += 6;
-                continue;
-            }
-        }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
 /// Word-wrap text to `max_chars` columns.
-#[allow(dead_code)]
 pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -358,7 +235,7 @@ pub(crate) fn draw_radio_playing(
     } else {
         station_name.to_string()
     };
-    let name_x = cx - (display_name.len() as i32 * 8) / 2;
+    let name_x = cx - text_width(&display_name) / 2;
     backend.draw_text_inner(
         &display_name,
         name_x,
@@ -375,7 +252,7 @@ pub(crate) fn draw_radio_playing(
         } else {
             now_playing.to_string()
         };
-        let np_x = cx - (np_display.len() as i32 * 8) / 2;
+        let np_x = cx - text_width(&np_display) / 2;
         backend.draw_text_inner(
             &np_display,
             np_x,
@@ -396,7 +273,7 @@ pub(crate) fn draw_radio_playing(
     } else {
         Color::rgb(120, 255, 120)
     };
-    let status_x = cx - (status.len() as i32 * 8) / 2;
+    let status_x = cx - text_width(&status) / 2;
     backend.draw_text_inner(
         status,
         status_x,
@@ -417,7 +294,7 @@ pub(crate) fn draw_radio_error(backend: &mut PspBackend, error_msg: &str) {
 
     backend.draw_text_inner(
         "Connection Error",
-        cx - 8 * 8,
+        cx - text_width("Connection Error") / 2,
         cy - 12,
         8,
         Color::rgb(255, 80, 80),
@@ -430,12 +307,12 @@ pub(crate) fn draw_radio_error(backend: &mut PspBackend, error_msg: &str) {
     } else {
         error_msg.to_string()
     };
-    let msg_x = cx - (display_msg.len() as i32 * 8) / 2;
+    let msg_x = cx - text_width(&display_msg) / 2;
     backend.draw_text_inner(&display_msg, msg_x, cy + 4, 8, Color::rgb(200, 200, 200));
 
     backend.draw_text_inner(
         "Press X to retry or O to go back",
-        cx - 16 * 8,
+        cx - text_width("Press X to retry or O to go back") / 2,
         cy + 20,
         8,
         Color::rgb(140, 140, 140),

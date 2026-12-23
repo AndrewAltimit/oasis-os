@@ -463,7 +463,8 @@ fn media_tabs_follow_bottom_clock_width() {
 
 #[test]
 fn media_dock_draws_transport_and_tracks() {
-    let bar = BottomBar::new();
+    let mut bar = BottomBar::new();
+    bar.media.progress = 500;
     let mut sdi = SdiRegistry::new();
     let at = crate::active_theme::ActiveTheme::default();
     bar.update_sdi(&mut sdi, &at, &dock_features());
@@ -547,6 +548,70 @@ fn taskbar_span_clears_left_content() {
 }
 
 #[test]
+fn the_dock_shows_and_drives_the_music() {
+    use oasis_audio::{AudioManager, PlaybackState};
+    use oasis_types::ipc::MediaRequest;
+
+    let mut bar = BottomBar::new();
+    let mut sdi = SdiRegistry::new();
+    let at = crate::active_theme::ActiveTheme::default();
+    bar.media = DockMedia {
+        playing: false,
+        progress: 0,
+        volume: 50,
+    };
+    bar.update_sdi(&mut sdi, &at, &dock_features());
+    assert!(hidden(&sdi, "bar_dock_progress_fill"), "nothing played yet");
+    assert!(hidden(&sdi, "bar_dock_pause_0"));
+    let width = |sdi: &SdiRegistry, name: &str| sdi.get(name).unwrap().w;
+    let volume = width(&sdi, "bar_dock_vol_track");
+    assert_eq!(width(&sdi, "bar_dock_vol_fill"), volume / 2);
+
+    bar.media.playing = true;
+    bar.media.progress = 250;
+    bar.update_sdi(&mut sdi, &at, &dock_features());
+    let track = width(&sdi, "bar_dock_progress_track");
+    assert_eq!(width(&sdi, "bar_dock_progress_fill"), track / 4);
+    assert!(sdi.get("bar_dock_pause_0").unwrap().visible);
+    assert!(hidden(&sdi, "bar_dock_play_g_0"));
+
+    let y = sdi.get("bar_bottom").unwrap().y + 1;
+    let hit = |x: i32| bar.hit_test(&sdi, x, y);
+    let edges = |name: &str| {
+        let o = sdi.get(name).unwrap();
+        (o.x, o.x + o.w as i32 - 1)
+    };
+    let (left, right) = edges("bar_dock_progress_track");
+    assert_eq!(hit(left), Some(BarHit::Dock(DockHit::Seek(0))));
+    assert_eq!(hit(right), Some(BarHit::Dock(DockHit::Seek(1000))));
+    let (left, right) = edges("bar_dock_vol_track");
+    assert_eq!(hit(left - 3), Some(BarHit::Dock(DockHit::Volume(0))));
+    assert_eq!(hit(right + 3), Some(BarHit::Dock(DockHit::Volume(100))));
+    for (name, want) in [
+        ("bar_dock_prev", DockHit::Prev),
+        ("bar_dock_play", DockHit::PlayPause),
+        ("bar_dock_next", DockHit::Next),
+    ] {
+        assert_eq!(hit(edges(name).0), Some(BarHit::Dock(want)));
+    }
+
+    // Without music only the volume means anything.
+    let audio = oasis_audio::NullAudioBackend::new();
+    let mut music = AudioManager::new();
+    assert_eq!(DockHit::PlayPause.request(&music, &audio), None);
+    assert_eq!(DockHit::Seek(500).request(&music, &audio), None);
+    let quiet = DockHit::Volume(10).request(&music, &audio);
+    assert_eq!(quiet, Some(MediaRequest::Volume(10)));
+    music.apply(&MediaRequest::PlayFile("/a.mp3".to_string()));
+    assert_eq!(music.state(), PlaybackState::Playing);
+    let press = || DockHit::PlayPause.request(&music, &audio);
+    assert_eq!(press(), Some(MediaRequest::Pause));
+    music.apply(&MediaRequest::Pause);
+    let press = DockHit::PlayPause.request(&music, &audio);
+    assert_eq!(press, Some(MediaRequest::Play));
+}
+
+#[test]
 fn switching_dock_to_classic_hides_dock_objects() {
     let bar = BottomBar::new();
     let mut sdi = SdiRegistry::new();
@@ -585,4 +650,48 @@ fn dock_glyph_rows_shrink_with_the_bar() {
     bar.update_sdi(&mut sdi, &at, &dock_features());
     let short_rows = visible_rows(&sdi);
     assert!(short_rows < tall_rows, "{short_rows} rows vs {tall_rows}");
+}
+
+/// Every drawn dot and tab is a click target, in both bar styles.
+#[test]
+fn dots_and_tabs_hit_where_they_are_drawn() {
+    let at = crate::active_theme::ActiveTheme::default();
+    let classic = SkinFeatures {
+        show_media_tabs: true,
+        ..Default::default()
+    };
+    for feat in [classic, dock_features()] {
+        let mut bar = BottomBar::new();
+        bar.total_pages = 5;
+        let mut sdi = SdiRegistry::new();
+        assert_eq!(bar.hit_test(&sdi, 100, 260), None, "nothing drawn yet");
+        bar.update_sdi(&mut sdi, &at, &feat);
+        for i in 0..5 {
+            let dot = sdi.get(&format!("bar_page_{i}")).unwrap();
+            assert!(dot.visible, "{}: dot {i}", feat.bottombar_style);
+            let hit = bar.hit_test(&sdi, dot.x + 3, dot.y + 3);
+            assert_eq!(hit, Some(BarHit::Page(i)));
+        }
+        for (i, tab) in MediaTab::TABS.iter().enumerate() {
+            let label = sdi.get(BTAB_NAMES[i]).unwrap();
+            let hit = bar.hit_test(&sdi, label.x + 2, label.y + 2);
+            assert_eq!(hit, Some(BarHit::Tab(*tab)));
+        }
+        let above = sdi.get("bar_bottom").unwrap().y - 1;
+        let x = sdi.get("bar_page_0").unwrap().x;
+        assert_eq!(bar.hit_test(&sdi, x, above), None);
+        BottomBar::hide_sdi(&mut sdi);
+        assert_eq!(bar.hit_test(&sdi, x, above + 4), None, "hidden bar");
+    }
+}
+
+#[test]
+fn clicking_the_shown_tab_returns_to_the_icons() {
+    let mut bar = BottomBar::new();
+    bar.click_tab(MediaTab::Image);
+    assert_eq!(bar.active_tab, MediaTab::Image);
+    bar.click_tab(MediaTab::File);
+    assert_eq!(bar.active_tab, MediaTab::File);
+    bar.click_tab(MediaTab::File);
+    assert_eq!(bar.active_tab, MediaTab::None);
 }

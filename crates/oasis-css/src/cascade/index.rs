@@ -6,7 +6,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::super::parser::{Rule, SimpleSelector, Stylesheet};
+use super::super::parser::{Rule, Selector, SimpleSelector, Stylesheet};
 use super::ancestor_filter::{AncestorMask, selector_mask};
 
 /// An indexed reference to a specific rule in a specific stylesheet.
@@ -39,6 +39,23 @@ pub struct SelectorIndex {
     /// `[sheet][rule]`: each selector's [`selector_mask`], or an empty
     /// slice when no selector of the rule has one.
     selector_masks: Vec<Vec<Box<[Option<AncestorMask>]>>>,
+    uses_hover: bool,
+}
+
+/// Whether `:hover` of something other than a link matters to `selector`.
+fn uses_hover(selector: &Selector) -> bool {
+    let is_link = |p: &SimpleSelector| matches!(p, SimpleSelector::Type(t) if t == "a");
+    selector.parts.iter().any(|(compound, _)| {
+        compound.parts.iter().any(|part| match part {
+            SimpleSelector::PseudoClass(name) => {
+                name == "hover" && !compound.parts.iter().any(is_link)
+            },
+            SimpleSelector::Not(list) | SimpleSelector::Is(list) | SimpleSelector::Where(list) => {
+                list.iter().any(uses_hover)
+            },
+            _ => false,
+        })
+    })
 }
 
 /// Push `entry` unless it is already the bucket's last entry (a rule
@@ -61,7 +78,13 @@ impl SelectorIndex {
             pseudo_element: None,
             declaration_count: 0,
             selector_masks: Vec::new(),
+            uses_hover: false,
         }
+    }
+
+    /// Whether hovering an element other than a link can change styles.
+    pub fn uses_hover(&self) -> bool {
+        self.uses_hover
     }
 
     /// Build a selector index from a list of stylesheets.
@@ -100,6 +123,7 @@ impl SelectorIndex {
                 source_order += rule.declarations.len();
 
                 index.file(entry, rule);
+                index.uses_hover |= rule.selectors.selectors.iter().any(uses_hover);
                 if rule
                     .selectors
                     .selectors

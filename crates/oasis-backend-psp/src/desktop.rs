@@ -5,8 +5,52 @@ use oasis_backend_psp::{
     StatusBarInfo, SystemInfo, TextureId, WindowConfig, WindowManager, WindowType, WmEvent,
 };
 
+use oasis_core::wm::window::WindowState;
+
 use crate::theme::*;
-use crate::types::APPS;
+use crate::types::{APPS, KioskApp};
+
+/// Bring the open app `id` to the front. `fullscreen` shows it over the whole
+/// screen; so does a minimized app that has a fullscreen view, since Select
+/// minimized it from there. Returns the kiosk view to show.
+pub(crate) fn show_app(
+    wm: &mut WindowManager,
+    sdi: &mut SdiRegistry,
+    id: &str,
+    fullscreen: bool,
+) -> KioskApp {
+    let view = KioskApp::from_window_id(id);
+    let minimized = wm
+        .get_window(id)
+        .is_some_and(|w| w.state == WindowState::Minimized);
+    if view != KioskApp::None && (fullscreen || minimized || view == KioskApp::Games) {
+        open_app_window(wm, sdi, id, "", true);
+        return view;
+    }
+    open_app_window(wm, sdi, id, "", false);
+    if fullscreen {
+        let _ = wm.enter_fullscreen(id, sdi);
+    }
+    KioskApp::None
+}
+
+/// The window the user is in: the active one, unless it is minimized.
+pub(crate) fn front_window(wm: &WindowManager) -> Option<String> {
+    let id = wm.active_window()?;
+    let window = wm.get_window(id)?;
+    (window.state != WindowState::Minimized).then(|| id.to_string())
+}
+
+/// Whether window `id` covers the whole screen.
+pub(crate) fn is_fullscreen(wm: &WindowManager, id: &str) -> bool {
+    wm.get_window(id).is_some_and(|w| w.fullscreen_kiosk)
+}
+
+/// Take window `id` off the screen, keeping the app open.
+pub(crate) fn put_away(wm: &mut WindowManager, sdi: &mut SdiRegistry, id: &str) {
+    let _ = wm.exit_fullscreen(id, sdi);
+    let _ = wm.minimize_window(id, sdi);
+}
 
 /// Inverse of `hit_test_dashboard_icon`: return the cursor coordinates that
 /// land squarely on icon `app_idx`. Used by the autorun script runner to
@@ -59,7 +103,10 @@ pub(crate) fn open_app_window(
     title: &str,
     kiosk: bool,
 ) {
-    if wm.get_window(app_id).is_some() {
+    if let Some(window) = wm.get_window(app_id) {
+        if window.state == WindowState::Minimized {
+            let _ = wm.restore_window(app_id, sdi);
+        }
         let _ = wm.focus_window(app_id, sdi);
         if kiosk {
             let _ = wm.enter_fullscreen(app_id, sdi);
@@ -325,7 +372,7 @@ pub(crate) fn draw_music_windowed(
                 audio.channels()
             ),
         );
-        let info_x = center_x - (info.len() as i32 * 8) / 2;
+        let info_x = center_x - text_width(&info) / 2;
         be.draw_text(info, info_x, cy + 18, 8, Color::rgb(180, 180, 180))?;
         let status = if audio.is_paused() {
             "PAUSED"
@@ -337,7 +384,7 @@ pub(crate) fn draw_music_windowed(
         } else {
             Color::rgb(120, 255, 120)
         };
-        let status_x = center_x - (status.len() as i32 * 8) / 2;
+        let status_x = center_x - text_width(&status) / 2;
         be.draw_text(status, status_x, cy + ch as i32 / 2, 8, status_clr)?;
     } else {
         be.draw_text(
@@ -681,7 +728,8 @@ pub(crate) fn draw_radio_windowed(
         Color::rgb(255, 200, 80),
     )?;
     y += 14;
-    be.draw_text("Stations: SomaFM (8 presets)", cx + 4, y, 8, lbl)?;
+    let stations = format!("Stations: {}", crate::types::RADIO_STATIONS.len());
+    be.draw_text(&stations, cx + 4, y, 8, lbl)?;
     y += 14;
     be.draw_text("In-game: L+R+Start to open", cx + 4, y, 8, hi)?;
     y += 12;
@@ -893,6 +941,6 @@ pub(crate) fn draw_loading_indicator(backend: &mut PspBackend, msg: &str) {
     backend.fill_rect_inner(0, CONTENT_TOP as i32, SCREEN_WIDTH, CONTENT_H, bg);
     let cx = SCREEN_WIDTH as i32 / 2;
     let cy = CONTENT_TOP as i32 + CONTENT_H as i32 / 2;
-    let text_x = cx - (msg.len() as i32 * 8) / 2;
+    let text_x = cx - text_width(&msg) / 2;
     backend.draw_text_inner(msg, text_x, cy, 8, Color::rgb(200, 200, 200));
 }

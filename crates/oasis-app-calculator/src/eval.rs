@@ -1,6 +1,8 @@
 //! The expression evaluator: tokenizer + recursive-descent parser with
 //! operator precedence, a recursion bound and finite-result checks.
 
+use oasis_i18n::tr;
+
 /// Errors that can occur during expression evaluation.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum CalcError {
@@ -22,6 +24,21 @@ pub enum CalcError {
     /// The result is infinite or not a number (`0^-1`, `9^999`, ...).
     #[error("Result is undefined or out of range")]
     NotFinite,
+}
+
+impl CalcError {
+    /// The message for the display, in the UI's language.
+    #[must_use]
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::DivisionByZero => tr!("calculator.div_zero"),
+            Self::InvalidExpression(_) => tr!("calculator.invalid"),
+            Self::UnmatchedParen => tr!("calculator.parens"),
+            Self::EmptyExpression => tr!("calculator.empty_expr"),
+            Self::TooDeep => tr!("calculator.too_deep"),
+            Self::NotFinite => tr!("calculator.undefined"),
+        }
+    }
 }
 
 /// Maximum recursion depth for the expression parser.
@@ -177,93 +194,110 @@ impl Parser {
         }
     }
 
-    /// Top-level: parse additive expression.
+    /// Top-level: parse additive expression. A bare percentage added to or
+    /// taken from something is a share of it (`200+10%` is 220).
     fn parse_expr(&mut self) -> Result<f64, CalcError> {
-        let mut left = self.parse_term()?;
+        let (mut left, _) = self.parse_term()?;
 
         while let Some(tok) = self.peek() {
-            match tok {
-                Token::Plus => {
-                    self.advance();
-                    let right = self.parse_term()?;
-                    left += right;
-                },
-                Token::Minus => {
-                    self.advance();
-                    let right = self.parse_term()?;
-                    left -= right;
-                },
+            let sign = match tok {
+                Token::Plus => 1.0,
+                Token::Minus => -1.0,
                 _ => break,
-            }
+            };
+            self.advance();
+            let (right, percent) = self.parse_term()?;
+            left += sign * if percent { left * right } else { right };
         }
 
         Ok(left)
     }
 
-    /// Multiplicative: *, /, %
-    fn parse_term(&mut self) -> Result<f64, CalcError> {
-        let mut left = self.parse_power()?;
+    /// Multiplicative: *, /, % and a parenthesis standing next to a value
+    /// (`2(3+4)`, `(1+2)(3+4)`). The flag tells a lone percentage.
+    fn parse_term(&mut self) -> Result<(f64, bool), CalcError> {
+        let (mut left, mut percent) = self.parse_factor()?;
 
         while let Some(tok) = self.peek() {
+            let tok = tok.clone();
             match tok {
-                Token::Star => {
+                Token::Star | Token::Slash | Token::Percent => {
                     self.advance();
-                    let right = self.parse_power()?;
-                    left *= right;
                 },
-                Token::Slash => {
-                    self.advance();
-                    let right = self.parse_power()?;
-                    if right == 0.0 {
-                        return Err(CalcError::DivisionByZero);
-                    }
-                    left /= right;
-                },
-                Token::Percent => {
-                    self.advance();
-                    let right = self.parse_power()?;
-                    if right == 0.0 {
-                        return Err(CalcError::DivisionByZero);
-                    }
-                    left %= right;
-                },
+                Token::LeftParen => {},
+                Token::Number(_) if self.follows_paren() => {},
                 _ => break,
+            }
+            percent = false;
+            let (right, _) = self.parse_factor()?;
+            match tok {
+                Token::Slash | Token::Percent if right == 0.0 => {
+                    return Err(CalcError::DivisionByZero);
+                },
+                Token::Slash => left /= right,
+                Token::Percent => left %= right,
+                _ => left *= right,
             }
         }
 
-        Ok(left)
+        Ok((left, percent))
     }
 
-    /// Power: ^ (right-associative)
+    /// Whether the token before the current one closes a parenthesis.
+    fn follows_paren(&self) -> bool {
+        self.pos > 0 && self.tokens[self.pos - 1] == Token::RightParen
+    }
+
+    /// A signed value, and whether it was a percentage: a `%` with nothing
+    /// to divide by after it (`50%`, `50%*3`) means hundredths, otherwise
+    /// it is left to [`Self::parse_term`] as modulo (`50%7`).
+    fn parse_factor(&mut self) -> Result<(f64, bool), CalcError> {
+        let mut value = self.parse_unary()?;
+        let mut percent = false;
+        while self.peek() == Some(&Token::Percent)
+            && !matches!(
+                self.tokens.get(self.pos + 1),
+                Some(Token::Number(_) | Token::LeftParen)
+            )
+        {
+            self.advance();
+            value /= 100.0;
+            percent = true;
+        }
+        Ok((value, percent))
+    }
+
+    /// Unary minus / plus. Binds looser than `^`, as written: `-2^2` is
+    /// -4.
+    fn parse_unary(&mut self) -> Result<f64, CalcError> {
+        let sign = match self.peek() {
+            Some(Token::Minus) => -1.0,
+            Some(Token::Plus) => 1.0,
+            _ => return self.parse_power(),
+        };
+        self.advance();
+        // Counted like a paren level so `-----...5` can't overflow the
+        // stack.
+        self.enter()?;
+        let val = self.parse_unary()?;
+        self.leave();
+        Ok(sign * val)
+    }
+
+    /// Power: ^ (right-associative; the exponent may be signed).
     fn parse_power(&mut self) -> Result<f64, CalcError> {
-        let base = self.parse_unary()?;
+        let base = self.parse_primary()?;
 
         if let Some(Token::Power) = self.peek() {
             self.advance();
-            // Right-associative: recurse into parse_power. Each level
-            // counts toward MAX_DEPTH so `2^2^2^...` can't overflow the
-            // stack.
+            // Each level counts toward MAX_DEPTH so `2^2^2^...` can't
+            // overflow the stack.
             self.enter()?;
-            let exp = self.parse_power()?;
+            let exp = self.parse_unary()?;
             self.leave();
             Ok(base.powf(exp))
         } else {
             Ok(base)
-        }
-    }
-
-    /// Unary minus.
-    fn parse_unary(&mut self) -> Result<f64, CalcError> {
-        if let Some(Token::Minus) = self.peek() {
-            self.advance();
-            // Counted like a paren level so `-----...5` can't overflow
-            // the stack.
-            self.enter()?;
-            let val = self.parse_unary()?;
-            self.leave();
-            Ok(-val)
-        } else {
-            self.parse_primary()
         }
     }
 
@@ -292,16 +326,18 @@ impl Parser {
 
 /// Evaluate a mathematical expression string and return the result.
 ///
-/// Supports: `+`, `-`, `*`, `/`, `%` (modulo), `^` (power), numbers with
-/// an optional exponent (`1.5e-12`),
-/// parentheses, unary minus, integers, and decimals.
+/// Supports: `+`, `-`, `*`, `/`, `^` (power), `%` (modulo before a number
+/// or parenthesis, otherwise percent: `200+10%` is 220), numbers with an
+/// optional exponent (`1.5e-12`), parentheses (with `*` implied next to
+/// them) and signs.
 ///
 /// Operator precedence (lowest to highest):
 /// 1. Addition / subtraction
 /// 2. Multiplication / division / modulo
-/// 3. Exponentiation (right-associative)
-/// 4. Unary minus
-/// 5. Parentheses
+/// 3. Percent
+/// 4. Signs (`-2^2` is -4)
+/// 5. Exponentiation (right-associative)
+/// 6. Parentheses
 pub fn evaluate(expr: &str) -> Result<f64, CalcError> {
     let trimmed = expr.trim();
     if trimmed.is_empty() {

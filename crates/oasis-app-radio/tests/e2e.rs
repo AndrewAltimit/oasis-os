@@ -154,6 +154,45 @@ fn volume_controls_clamp_and_survive_until_confirmed() {
     assert!(pct >= 85, "click near the bar's right end gave {v}");
 }
 
+/// The mouse had no way to mark a favorite, and the volume bar only took
+/// single clicks.
+#[test]
+fn star_click_marks_a_favorite_and_the_volume_bar_drags() {
+    let mut h = radio();
+    let names = defaults();
+    let b = h.draw();
+    let row = b.find_text(&names[3]).unwrap().center().1 - 20;
+    let bar = b.find_text("Vol 80%").unwrap().center().1 - 20;
+    let bar_end = b.find_text("Vol-").unwrap().x - 8 - 20;
+    let fav = |h: &AppHarness| {
+        let lines = h.app().lines().to_vec();
+        lines
+            .iter()
+            .any(|l| l.contains("[*]") && l.contains(&names[3]))
+    };
+    assert!(!fav(&h));
+    h.click(12, row);
+    assert!(fav(&h));
+    assert_eq!(request(&mut h).as_deref(), Some("fav 3"), "not tuned");
+
+    h.click(bar_end, bar);
+    h.drag_to(0, 0);
+    h.release();
+    assert_eq!(request(&mut h).as_deref(), Some("vol 0"));
+    h.drag_to(bar_end, bar);
+    assert_eq!(request(&mut h), None, "released");
+}
+
+/// A broken stations file showed the default stations without a word.
+#[test]
+fn broken_stations_file_is_said_in_the_window() {
+    let mut vfs = station_vfs();
+    vfs.write(STATIONS, b"this is [not toml").unwrap();
+    let app = open(&vfs);
+    let mut h = AppHarness::with_vfs(app, vfs);
+    assert!(h.screen_text().contains("stations.toml"));
+}
+
 #[test]
 fn favorite_toggle_is_requested_and_survives_reopening_the_app() {
     let mut h = radio();

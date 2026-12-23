@@ -18,7 +18,7 @@ All in `crates/oasis-audio/src/`.
   machine behind the `/var/audio/*` VFS IPC. It never touches an
   `AudioBackend`: `apply(&MediaRequest)` updates the playlist/state and
   returns a `MediaAction` (`PlayPath`, `Cue`, `Pause`, `Resume`, `Stop`,
-  `SetVolume`, `None`) for the host to carry out. `track_finished()` is the
+  `SetVolume`, `Seek`, `None`) for the host to carry out. `track_finished()` is the
   end-of-track transition (advance like `next`).
 - `Playlist` (`playlist.rs`) — ordered tracks plus shuffle/repeat state.
 - `TrackInfo` (`types.rs`) — title, artist, duration, VFS path, builder
@@ -38,13 +38,14 @@ and the consumer cannot drift apart:
 
 | Path | Direction | Contents |
 | --- | --- | --- |
-| `AUDIO_REQUEST_PATH` = `/var/audio/request` | in | One `MediaRequest` per line: `play_file <path>`, `play`, `pause`, `resume`, `stop`, `next`, `prev`, `vol <0-100>`, `repeat <off\|all\|one>`, `shuffle`. |
+| `AUDIO_REQUEST_PATH` = `/var/audio/request` | in | One `MediaRequest` per line: `play_file <path>`, `play`, `pause`, `resume`, `stop`, `next`, `prev`, `vol <0-100>`, `repeat <off\|all\|one>`, `shuffle`, `queue <path>[<TAB><path>...]` (replaces the playlist, what plays goes on), `seek <ms>`. |
 | `AUDIO_STATUS_PATH` = `/var/audio/status` | out | `State`, `Volume`, `Track`, `Path`, `Position` (while not stopped), `Repeat`, `Shuffle`, `Playlist: N tracks` lines. |
 | `AUDIO_POSITION_PATH` = `/var/audio/position` | out | `<position_ms> <duration_ms> <path>` for the Music Player's progress bar. |
 
 Producers: the `music` terminal command (`oasis-terminal/src/audio_commands.rs`,
 which appends so several requests in one frame all arrive), the Music
-Player app (`play_file` / `stop`), and the MCP `play_media` tool.
+Player app (see below), the media dock of the psix-hifi skin
+(`bottombar::DockHit::request`), and the MCP `play_media` tool.
 
 The consumer is `oasis_audio::MusicController` (`controller.rs`), driven by
 each host that runs the Music Player: the **desktop shell**
@@ -57,7 +58,8 @@ host-specific rules come in as arguments: `stream_shared` (desktop: TV Guide
 audio streams through the same process-global SDL stream, so `stop` /
 `pause` / `resume` are skipped while it is live) and a `before_play` hook
 (both hosts stop internet radio before a track starts). The playlist is
-every file played through `play_file`, in first-play order; `next` / `prev`
+what the last `queue` request set plus every other file played through
+`play_file`, in first-play order; `next` / `prev`
 honour repeat and shuffle; `next` / `prev` while stopped only move the
 selection.
 
@@ -72,12 +74,43 @@ controller checks for a loaded music track that the model says is playing
 while `AudioBackend::is_playing()` is false, and applies
 `AudioManager::track_finished()` (the `next` rules: repeat one replays,
 repeat all wraps, shuffle follows the shuffle order, and the end of a
-non-repeating playlist stops and releases the track). The check is skipped
+non-repeating playlist stops and releases the track). Files that do not
+load are passed over. The check is skipped
 while the stream is shared (`is_playing` then reports the other consumer).
 Backends report the end through `is_playing()`: WASM once the `<audio>`
 element has `ended`, SDL once a static track's queued PCM has drained.
 Tuning internet radio releases the music track on both hosts first, so the
 radio's takeover is never mistaken for the end of the track.
+
+`seek` goes to `AudioBackend::seek(position_ms)` (default: `Unsupported`).
+SDL decodes the track again and queues it from there on; WASM sets the
+`<audio>` element's `currentTime`.
+
+### The Music Player
+
+The app (`oasis-app-media/src/music.rs`) sends `play_file` for the track the
+user picks and, when it changed, `queue` with the play order: its playlist,
+or the other audio files of the folder while that is empty. It then follows
+`/var/audio/status`: when the host goes on to another track, or the `music`
+command starts one, the app shows that one, and volume, repeat and shuffle
+changed elsewhere are taken over. Leaving "Now Playing" keeps the music
+playing behind the file list (a strip below it shows the track); closing the
+window stops it.
+
+| Control | In the list | In "Now Playing" |
+| --- | --- | --- |
+| Confirm | Open the folder / play the file | Play / pause |
+| Triangle (Space) | Queue the file, or take it out again | Play / pause |
+| Square | Back to "Now Playing" | Repeat: off, all, one |
+| Left / Right | | Previous / next track |
+| Up / Down, wheel | Move the selection | Volume |
+| `+` / `-` | Volume | Volume |
+| `[` / `]` | Back / on 10 seconds | Back / on 10 seconds |
+| Select | Shuffle | Shuffle |
+| Cancel | Close (stops the music) | Back to the list |
+
+With the mouse, the seek bar and the volume bar can be clicked or dragged.
+The cover is the picture in the file's ID3v2 tag (PNG or JPEG).
 
 The UE5 FFI host does not service this IPC (it has no media controller),
 so `music status` there prints "(audio subsystem not initialized)".
@@ -306,9 +339,9 @@ drains its audio stream on SDL's own audio thread) handle that internally and ex
 `feed_pcm_f32` still queues PCM pushed past its high-water mark (producers such as
 the A/V-synced TV player ignore `can_accept`), up to a hard cap of twice that mark;
 only the excess past the cap is dropped. The UE5 backend buffers streamed bytes
-(1 MiB, `MAX_STREAM_BUFFER`) for the host, announced by the `STREAM_OPENED` /
-`STREAM_DATA` / `STREAM_END` audio events and drained with
-`Ue5AudioBackend::drain_stream`.
+(1 MiB, `MAX_STREAM_BUFFER`) for the host, announced by the
+`OASIS_AUDIO_STREAM_OPENED` / `_DATA` / `_END` audio callback events and
+drained with `Ue5AudioBackend::drain_stream` (`oasis_audio_drain_stream` in C).
 
 ## Cargo features
 

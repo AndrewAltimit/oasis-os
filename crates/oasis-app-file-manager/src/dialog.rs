@@ -105,23 +105,21 @@ fn dialog_text(dialog: &Dialog, status: Option<&str>) -> DialogText {
                     _ => tr!("files.type_name"),
                 })
                 .to_string(),
-            field: Some(format!("{text}_")),
+            field: Some(text.clone()),
             ok: tr!("ui.ok"),
             cancel: tr!("ui.cancel"),
         },
     }
 }
 
-/// `s` cut from the front to fit `max_w` pixels (`...tail`): a name being
-/// typed keeps its end, where the `_` cursor is, in view.
-fn fit_tail(backend: &dyn SdiBackend, s: &str, font: u16, max_w: u32) -> String {
-    if backend.measure_text(s, font) <= max_w {
-        return s.to_string();
-    }
-    s.char_indices()
-        .map(|(i, _)| format!("...{}", &s[i..]))
-        .find(|t| backend.measure_text(t, font) <= max_w)
-        .unwrap_or_default()
+/// First byte of `s` to show in `max_w` pixels: a name being typed is cut
+/// at the front so that its caret (at `caret`) stays in view.
+fn fit_start(backend: &dyn SdiBackend, s: &str, caret: usize, font: u16, max_w: u32) -> usize {
+    s[..caret]
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|&i| backend.measure_text(&s[i..caret], font) <= max_w)
+        .unwrap_or(caret)
 }
 
 /// Result of clicking while a dialog is open.
@@ -186,13 +184,21 @@ impl FileManagerApp {
             let fb = g.field;
             backend.fill_rect(fb.x, fb.y, fb.w, fb.h, colors.pane_bg)?;
             draw_outline(backend, fb.x, fb.y, fb.w, fb.h, colors.divider)?;
-            backend.draw_text(
-                &fit_tail(backend, field, at.font_hint, fb.w.saturating_sub(8)),
-                fb.x + 4,
-                fb.y + 3,
-                at.font_hint,
-                colors.pane_text,
-            )?;
+            let font = at.font_hint;
+            let room = fb.w.saturating_sub(10);
+            let caret = field.floor_char_boundary(self.name_caret);
+            let start = fit_start(backend, field, caret, font, room);
+            let caret_x = fb.x + 4 + backend.measure_text(&field[start..caret], font) as i32;
+            if self.name_selected {
+                let w = (caret_x - fb.x - 4) as u32;
+                backend.fill_rect(fb.x + 4, fb.y + 2, w, fb.h - 4, colors.selected_bg)?;
+            }
+            backend.push_clip_rect(fb.x + 1, fb.y + 1, fb.w - 2, fb.h - 2)?;
+            let drawn =
+                backend.draw_text(&field[start..], fb.x + 4, fb.y + 3, font, colors.pane_text);
+            backend.pop_clip_rect()?;
+            drawn?;
+            backend.fill_rect(caret_x, fb.y + 2, 1, fb.h - 4, colors.pane_text)?;
         }
         for (b, label, primary) in [(g.ok, t.ok, true), (g.cancel, t.cancel, false)] {
             let (bg, fg) = if primary {

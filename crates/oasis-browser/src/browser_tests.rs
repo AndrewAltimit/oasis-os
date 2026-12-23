@@ -161,49 +161,6 @@ fn scroll_input_changes_offset() {
 // Test 5: link navigation
 // ---------------------------------------------------------------
 
-#[test]
-fn link_navigation_cycles() {
-    let mut browser = make_browser();
-
-    // Manually set up some link regions.
-    browser.link_map = vec![
-        LinkRegion {
-            rect: layout::box_model::Rect::new(10.0, 100.0, 80.0, 16.0),
-            href: "page1.html".to_string(),
-            node: 1,
-            sticky: None,
-        },
-        LinkRegion {
-            rect: layout::box_model::Rect::new(10.0, 130.0, 80.0, 16.0),
-            href: "page2.html".to_string(),
-            node: 2,
-            sticky: None,
-        },
-    ];
-
-    assert_eq!(browser.selected_link, -1);
-
-    // Select next -> index 0.
-    browser.select_next_link();
-    assert_eq!(browser.selected_link, 0);
-
-    // Select next -> index 1.
-    browser.select_next_link();
-    assert_eq!(browser.selected_link, 1);
-
-    // Select next wraps -> index 0.
-    browser.select_next_link();
-    assert_eq!(browser.selected_link, 0);
-
-    // Select prev wraps -> index 1.
-    browser.select_prev_link();
-    assert_eq!(browser.selected_link, 1);
-
-    // Select prev -> index 0.
-    browser.select_prev_link();
-    assert_eq!(browser.selected_link, 0);
-}
-
 // ---------------------------------------------------------------
 // Test 6: chrome click detection
 // ---------------------------------------------------------------
@@ -494,8 +451,8 @@ fn url_bar_click_sets_focus() {
     browser.handle_click(click_x, click_y, &vfs);
 
     assert_eq!(browser.focus, Focus::UrlBar);
-    assert_eq!(browser.url_input, "vfs://sites/home/index.html");
-    assert_eq!(browser.url_cursor, browser.url_input.len());
+    assert_eq!(browser.url_edit.text(), "vfs://sites/home/index.html");
+    assert_eq!(browser.url_edit.caret(), browser.url_edit.text().len());
 }
 
 // ---------------------------------------------------------------
@@ -521,9 +478,9 @@ fn url_bar_typing_inserts_chars() {
     browser.handle_input(&InputEvent::TextInput('b'), &vfs);
     browser.handle_input(&InputEvent::TextInput('c'), &vfs);
 
-    assert_eq!(browser.url_input, "abc");
-    assert_eq!(browser.url_cursor, browser.url_input.len());
-    assert!(browser.url_selection_anchor.is_none());
+    assert_eq!(browser.url_edit.text(), "abc");
+    assert_eq!(browser.url_edit.caret(), browser.url_edit.text().len());
+    assert!(browser.url_edit.selection().is_none());
 }
 
 // ---------------------------------------------------------------
@@ -542,11 +499,11 @@ fn url_bar_backspace_deletes() {
     browser.handle_click((bw * 2 + 10) as i32, 5, &vfs);
     browser.handle_input(&InputEvent::TextInput('x'), &vfs);
     browser.handle_input(&InputEvent::TextInput('y'), &vfs);
-    let before_bs = browser.url_input.len();
+    let before_bs = browser.url_edit.text().len();
 
     browser.handle_input(&InputEvent::Backspace, &vfs);
-    assert_eq!(browser.url_input.len(), before_bs - 1);
-    assert!(browser.url_input.ends_with('x'));
+    assert_eq!(browser.url_edit.text().len(), before_bs - 1);
+    assert!(browser.url_edit.text().ends_with('x'));
 }
 
 // ---------------------------------------------------------------
@@ -565,8 +522,7 @@ fn url_bar_confirm_navigates() {
     browser.handle_click((bw * 2 + 10) as i32, 5, &vfs);
 
     // Clear the input and type a new URL.
-    browser.url_input.clear();
-    browser.url_cursor = 0;
+    browser.url_edit = Default::default();
     let target = "vfs://sites/home/page2.html";
     for ch in target.chars() {
         browser.handle_input(&InputEvent::TextInput(ch), &vfs);
@@ -601,7 +557,7 @@ fn url_bar_cancel_discards() {
     browser.handle_input(&InputEvent::ButtonPress(Button::Cancel), &vfs);
 
     assert_eq!(browser.focus, Focus::Content);
-    assert!(browser.url_input.is_empty());
+    assert!(browser.url_edit.text().is_empty());
     assert_eq!(browser.current_url(), Some(original_url.as_str()));
 }
 
@@ -619,18 +575,18 @@ fn url_bar_left_right_moves_cursor() {
     // Enter URL bar.
     let bw = browser.config.button_width;
     browser.handle_click((bw * 2 + 10) as i32, 5, &vfs);
-    let end_pos = browser.url_cursor;
+    let end_pos = browser.url_edit.caret();
     assert!(end_pos > 0);
 
     // Move left.
     browser.handle_input(&InputEvent::ButtonPress(Button::Left), &vfs);
-    assert!(browser.url_cursor < end_pos);
+    assert!(browser.url_edit.caret() < end_pos);
 
-    let after_left = browser.url_cursor;
+    let after_left = browser.url_edit.caret();
 
     // Move right.
     browser.handle_input(&InputEvent::ButtonPress(Button::Right), &vfs);
-    assert!(browser.url_cursor > after_left);
+    assert!(browser.url_edit.caret() > after_left);
 }
 
 // ---------------------------------------------------------------
@@ -705,6 +661,22 @@ fn paint_chrome_normal_mode_shows_url() {
         backend.has_text("vfs://sites/home/index.html"),
         "chrome should display the current URL"
     );
+}
+
+#[test]
+fn chrome_labels_fit_a_low_url_bar() {
+    let vfs = test_vfs();
+    let mut browser = make_browser();
+    browser.set_window(0, 0, 480, 272);
+    browser.navigate_vfs("vfs://sites/home/index.html", &vfs);
+    for (bar, font) in [(28, 14), (14, 8)] {
+        browser.config.url_bar_height = bar;
+        let mut backend = oasis_test_backend::RecordingBackend::new(480, 272);
+        browser.paint_chrome(&mut backend).unwrap();
+        let sizes: Vec<u16> = backend.text_positions().iter().map(|t| t.3).collect();
+        // Back, forward, URL, bookmark, home.
+        assert_eq!(sizes, [font; 5], "{bar} px bar");
+    }
 }
 
 // ===============================================================
@@ -2485,15 +2457,12 @@ fn form_click_focuses_input() {
     browser.set_window(0, 0, 800, 600);
     browser.navigate_vfs("vfs://sites/f/page.html", &vfs);
 
-    // Form manager should be populated from the DOM.
-    assert_eq!(browser.form_manager.forms.len(), 1);
-
     let (cx, cy) = input_center(&browser);
     browser.handle_click(cx, cy, &vfs);
 
     assert_eq!(
-        browser.form_manager.focused_element.as_deref(),
-        Some("q"),
+        browser.edit.as_ref().map(|e| e.node),
+        browser.focused_node.filter(|_| browser.accepts_text()),
         "clicking a text input should focus it (click=({cx},{cy}))"
     );
 }
@@ -2521,14 +2490,8 @@ fn form_typing_updates_value_and_reflects_in_dom() {
     browser.handle_input(&InputEvent::TextInput('h'), &vfs);
     browser.handle_input(&InputEvent::TextInput('i'), &vfs);
 
-    assert_eq!(
-        browser.form_manager.get_value(0, "q"),
-        Some("hi"),
-        "form manager should hold the typed characters"
-    );
-
-    // The DOM `value` attribute should mirror the form-manager state
-    // so the next relayout paints the typed text.
+    // The element has the text as its value; the attribute stays the
+    // default a reset goes back to.
     let doc = browser.document.as_ref().expect("doc present");
     let input_nid = doc
         .nodes
@@ -2543,7 +2506,8 @@ fn form_typing_updates_value_and_reflects_in_dom() {
         })
         .expect("input in DOM");
     if let crate::html::dom::NodeKind::Element(e) = &doc.nodes[input_nid].kind {
-        assert_eq!(e.get_attribute("value"), Some("hi"));
+        assert_eq!(e.entered_value(), Some("hi"));
+        assert_eq!(e.get_attribute("value"), None);
     }
 }
 
@@ -3459,6 +3423,29 @@ fn js_budget_comes_from_browser_config() {
     assert!(start.elapsed() < std::time::Duration::from_millis(2_000));
     let engine = browser.js_engine.as_ref().expect("javascript engine");
     assert_eq!(engine.max_exec_ms(), 80);
+}
+
+/// Only a page with something to run gets a script engine; the one of the
+/// page before goes with it.
+#[cfg(feature = "javascript")]
+#[test]
+fn a_page_without_scripts_starts_no_engine() {
+    let mut browser = make_browser();
+    for (body, runs) in [
+        ("<script>var a = 1;</script>", true),
+        ("<p>plain</p>", false),
+        ("<p onclick='go()'>handler</p>", true),
+        ("<script src='app.js'></script>", false),
+        ("<script defer>var a = 1;</script>", true),
+        ("<script type='application/ld+json'>{}</script>", false),
+        ("<template><p onclick='go()'>inert</p></template>", false),
+        ("<body onload='go()'>", true),
+        ("<ul class='flat tabmenu'><li><a>new</a></ul>", true),
+    ] {
+        browser.load_html(body, "test://engine");
+        assert_eq!(browser.js_engine.is_some(), runs, "{body}");
+        assert_eq!(browser.js_doc.is_some(), runs, "{body}");
+    }
 }
 
 #[cfg(feature = "javascript")]

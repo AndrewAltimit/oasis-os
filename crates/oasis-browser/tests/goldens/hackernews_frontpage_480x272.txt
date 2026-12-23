@@ -1,137 +1,135 @@
 # viewport 480x272
 fill_rect 0, 0, 480, 272, Color { r: 246, g: 246, b: 239, a: 255 }
 fill_rect 0, 0, 480, 23, Color { r: 255, g: 102, b: 0, a: 255 }
-draw_text " ", 4, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Hacker ", 10, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Hacker ", 11, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "News", 52, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "News", 53, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " ", 76, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "new", 82, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "new", 83, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 100, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "past", 118, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "past", 119, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 142, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "comments", 160, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "comments", 161, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 208, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "ask", 226, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "ask", 227, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 244, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "show", 262, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "show", 263, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 286, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "jobs", 304, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "jobs", 305, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " | ", 328, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "submit", 346, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "submit", 347, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " ", 382, 2, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "1.", 21, 30, 13, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "^", 43, 30, 13, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 43, 41, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "Rust ", 64, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "2026 ", 94, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "edition ", 124, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "preview: ", 172, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "pattern ", 226, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "types ", 274, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "and ", 310, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "variadic ", 334, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "generics", 388, 30, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "(rust-lang.org)", 64, 50, 10, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "412 ", 45, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "points", 69, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " by ", 105, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "steveklabnik", 129, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " ", 201, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "3 ", 207, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hours ", 219, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "ago", 255, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 273, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hide", 291, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 315, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "187 ", 333, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "comments", 357, 72, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "2.", 21, 92, 13, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "^", 43, 92, 13, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 43, 103, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "Show ", 64, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "HN: ", 94, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "I ", 118, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "built ", 130, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "a ", 166, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "from-scratch ", 178, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "browser ", 256, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "engine ", 304, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in ", 346, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Rust ", 364, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "for ", 394, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "PSP", 418, 92, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "homebrew", 64, 112, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " ", 112, 112, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "(github.com/altimit)", 118, 112, 10, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "298 ", 45, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "points", 69, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " by ", 105, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "altimit", 129, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " ", 171, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "5 ", 177, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hours ", 189, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "ago", 225, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 243, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hide", 261, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 285, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "94 ", 303, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "comments", 321, 138, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "3.", 21, 158, 13, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "^", 43, 158, 13, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 43, 169, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "Anthropic ", 64, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "releases ", 124, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Claude ", 178, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Opus ", 220, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "5 ", 250, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "with ", 262, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "10M ", 292, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "token ", 316, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "context", 352, 158, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "(anthropic.com)", 64, 178, 10, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "241 ", 45, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "points", 69, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " by ", 105, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "dhh", 129, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " ", 147, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "2 ", 153, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hours ", 165, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "ago", 201, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 219, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hide", 237, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 261, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "302 ", 279, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "comments", 303, 200, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "4.", 21, 220, 13, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "^", 43, 220, 13, Color { r: 0, g: 102, b: 204, a: 255 }
-fill_rect 43, 231, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
-draw_text "The ", 64, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "WebAssembly ", 88, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Component ", 160, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Model ", 220, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "finally ", 256, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "stabilizes", 304, 220, 13, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "(bytecodealliance.org)", 64, 240, 10, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "187 ", 45, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "points", 69, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " by ", 105, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "kentonv", 129, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " ", 171, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "6 ", 177, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hours ", 189, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "ago", 225, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 243, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "hide", 261, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text " | ", 285, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "63 ", 303, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-draw_text "comments", 321, 262, 9, Color { r: 130, g: 130, b: 130, a: 255 }
-# totals fill_rect=6 draw_text=129 other=0
+draw_text "Hacker ", 4, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Hacker ", 5, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "News", 46, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "News", 47, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " ", 70, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "new", 76, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "new", 77, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 94, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "past", 112, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "past", 113, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 136, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "comments", 154, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "comments", 155, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 202, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "ask", 220, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "ask", 221, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 238, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "show", 256, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "show", 257, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 280, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "jobs", 298, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "jobs", 299, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " | ", 322, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "submit", 340, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "submit", 341, 5, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "1.", 16, 29, 13, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "^", 36, 29, 13, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 36, 40, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "Rust ", 55, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "2026 ", 85, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "edition ", 115, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "preview: ", 163, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "pattern ", 217, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "types ", 265, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "and ", 301, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "variadic ", 325, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "generics", 379, 29, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "(rust-lang.org)", 55, 51, 10, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "412 ", 40, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "points", 64, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " by ", 100, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "steveklabnik", 124, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " ", 196, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "3 ", 202, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hours ", 214, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "ago", 250, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 268, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hide", 286, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 310, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "187 ", 328, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "comments", 352, 71, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "2.", 16, 94, 13, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "^", 36, 94, 13, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 36, 105, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "Show ", 55, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "HN: ", 85, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "I ", 109, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "built ", 121, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "a ", 157, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "from-scratch ", 169, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "browser ", 247, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "engine ", 295, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in ", 337, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Rust ", 355, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "for ", 385, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "PSP", 409, 94, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "homebrew", 55, 114, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " ", 103, 114, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "(github.com/altimit)", 109, 116, 10, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "298 ", 40, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "points", 64, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " by ", 100, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "altimit", 124, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " ", 166, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "5 ", 172, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hours ", 184, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "ago", 220, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 238, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hide", 256, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 280, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "94 ", 298, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "comments", 316, 136, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "3.", 16, 159, 13, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "^", 36, 159, 13, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 36, 170, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "Anthropic ", 55, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "releases ", 115, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Claude ", 169, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Opus ", 211, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "5 ", 241, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "with ", 253, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "10M ", 283, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "token ", 307, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "context", 343, 159, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "(anthropic.com)", 55, 181, 10, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "241 ", 40, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "points", 64, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " by ", 100, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "dhh", 124, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " ", 142, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "2 ", 148, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hours ", 160, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "ago", 196, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 214, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hide", 232, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 256, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "302 ", 274, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "comments", 298, 201, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "4.", 16, 224, 13, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "^", 36, 224, 13, Color { r: 0, g: 102, b: 204, a: 255 }
+fill_rect 36, 235, 13, 1, Color { r: 0, g: 102, b: 204, a: 255 }
+draw_text "The ", 55, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "WebAssembly ", 79, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Component ", 151, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Model ", 211, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "finally ", 247, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "stabilizes", 295, 224, 13, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "(bytecodealliance.org)", 55, 246, 10, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "187 ", 40, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "points", 64, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " by ", 100, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "kentonv", 124, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " ", 166, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "6 ", 172, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hours ", 184, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "ago", 220, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 238, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "hide", 256, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text " | ", 280, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "63 ", 298, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+draw_text "comments", 316, 266, 9, Color { r: 130, g: 130, b: 130, a: 255 }
+# totals fill_rect=6 draw_text=127 other=0

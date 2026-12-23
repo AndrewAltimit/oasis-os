@@ -200,6 +200,7 @@ define_command!(
     "ui",
     |args, env| {
         let path = args.first().copied().unwrap_or("/tmp/screenshot.bmp");
+        let path = crate::interpreter::resolve_path(&env.cwd, path);
         let req_path = SCREENSHOT_REQUEST_PATH;
         env.vfs.write(req_path, path.as_bytes())?;
         Ok(CommandOutput::Text(format!(
@@ -237,7 +238,12 @@ define_command!(
         // relative to the working directory (the host has no cwd).
         let (title_args, file) = match args.split_last() {
             Some((last, rest)) if !rest.is_empty() && is_file_arg(last, &env.cwd, env.vfs) => {
-                (rest, Some(crate::interpreter::resolve_path(&env.cwd, last)))
+                let file = if last.contains("://") {
+                    last.to_string()
+                } else {
+                    crate::interpreter::resolve_path(&env.cwd, last)
+                };
+                (rest, Some(file))
             },
             _ => (args, None),
         };
@@ -293,6 +299,30 @@ mod tests {
         vfs.mkdir("/var/notify").unwrap();
         vfs.mkdir("/var/screenshot").unwrap();
         (reg, vfs)
+    }
+
+    /// The host has no working directory: it saved `shot.png` in `/`.
+    #[test]
+    fn screenshot_paths_are_relative_to_the_shell() {
+        let (reg, mut vfs) = setup();
+        vfs.mkdir("/home").unwrap();
+        let mut env = Environment {
+            cwd: "/home".to_string(),
+            vfs: &mut vfs,
+            power: None,
+            time: None,
+            usb: None,
+            network: None,
+            tls: None,
+            stdin: None,
+            stderr: String::new(),
+        };
+        reg.execute("screenshot shot.png", &mut env).unwrap();
+        reg.execute("open Browser vfs://sites/x", &mut env).unwrap();
+        let request = vfs.read(SCREENSHOT_REQUEST_PATH).unwrap();
+        assert_eq!(request, b"/home/shot.png");
+        let request = vfs.read(WM_REQUEST_PATH).unwrap();
+        assert_eq!(request, b"open Browser\tvfs://sites/x");
     }
 
     #[test]

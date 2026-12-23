@@ -214,6 +214,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # -- Browser build -----------------------------------------------------
+      # Boots every skin in headless Chromium and runs the user flows (mouse,
+      # touch, keyboard, reload) against the release build.
+      - name: Build CI Docker image (WASM)
+        timeout-minutes: 15
+        run: docker compose --profile ci build wasm-ci
+
+      - name: Build WASM
+        timeout-minutes: 20
+        run: docker compose --profile ci run --rm wasm-ci scripts/build-wasm.sh --release
+
+      - name: WASM browser smoke test
+        timeout-minutes: 5
+        run: >-
+          docker compose --profile ci run --rm wasm-ci
+          node scripts/wasm-smoke.mjs --shots outputs/wasm-smoke
+
+      - name: Upload WASM smoke test screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-smoke
+          path: outputs/wasm-smoke/
+          if-no-files-found: ignore
+          retention-days: 14
+
       # -- cargo-deny --------------------------------------------------------
       - name: cargo-deny
         timeout-minutes: 10
@@ -692,16 +718,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install wasm-pack
-        timeout-minutes: 5
+      - name: Set UID/GID
         run: |
-          if ! command -v wasm-pack &>/dev/null; then
-            curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-          fi
+          echo "USER_ID=$(id -u)" >> "$GITHUB_ENV"
+          echo "GROUP_ID=$(id -g)" >> "$GITHUB_ENV"
 
+      # The image whose build the "ci" job smoke-tested. What gets published
+      # takes nothing (crates, wasm-bindgen, wasm-opt) from the cache volume
+      # that pull request jobs write to.
       - name: Build WASM
-        timeout-minutes: 20
-        run: ./scripts/build-wasm.sh --release
+        timeout-minutes: 30
+        run: |
+          docker compose --profile ci build wasm-ci
+          docker compose --profile ci run --rm \
+            -e CARGO_HOME=/tmp/fresh -e WASM_PACK_CACHE=/tmp/fresh/wasm-pack \
+            wasm-ci scripts/build-wasm.sh --release
 
       - name: Assemble site
         run: |

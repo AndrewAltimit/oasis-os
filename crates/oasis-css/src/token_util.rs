@@ -55,6 +55,7 @@ pub(crate) fn is_color_property(prop: &str) -> bool {
             | "border-bottom-color"
             | "border-left-color"
             | "outline-color"
+            | "-webkit-text-fill-color"
     )
 }
 
@@ -70,6 +71,18 @@ pub(crate) fn parse_unit(unit: &str) -> Option<LengthUnit> {
         "pt" => Some(LengthUnit::Pt),
         "ex" => Some(LengthUnit::Ex),
         "ch" => Some(LengthUnit::Ch),
+        _ => None,
+    }
+}
+
+/// How many px one of an absolute unit that has no [`LengthUnit`] is.
+pub(crate) fn absolute_unit(unit: &str) -> Option<f32> {
+    match unit.to_ascii_lowercase().as_str() {
+        "in" => Some(96.0),
+        "pc" => Some(16.0),
+        "cm" => Some(96.0 / 2.54),
+        "mm" => Some(96.0 / 25.4),
+        "q" => Some(96.0 / 101.6),
         _ => None,
     }
 }

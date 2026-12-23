@@ -1,19 +1,23 @@
 //! `SdiGradients` implementation for the WASM backend.
 
-use oasis_types::backend::{Color, GradientStyle, SdiGradients};
+use web_sys::CanvasGradient;
+
+use oasis_types::backend::{Color, GradientStyle, SdiCore, SdiGradients};
+use oasis_types::color::lerp_color_ratio;
 use oasis_types::error::Result;
 
-use crate::renderer::{WasmBackend, cached_css_color, js_err};
+use crate::renderer::{WasmBackend, js_err};
 
 // ---------------------------------------------------------------------------
 // Gradient cache key
 // ---------------------------------------------------------------------------
 
+/// A two-stop gradient along one axis, in device pixels.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct GradientCacheKey {
-    pub(crate) kind: u8,
-    pub(crate) x: i32,
-    pub(crate) y: i32,
+    pub(crate) horizontal: bool,
+    /// Where it starts along its axis, and how long it is.
+    pub(crate) start: i32,
     pub(crate) extent: u32,
     pub(crate) color_a: u32,
     pub(crate) color_b: u32,
@@ -27,6 +31,109 @@ impl GradientCacheKey {
 
 /// Maximum number of cached canvas gradients before the cache is cleared.
 const MAX_GRADIENT_CACHE_SIZE: usize = 256;
+
+impl WasmBackend {
+    /// The gradient from `a` to `b` across the device rectangle `rect`.
+    /// Kept from frame to frame: most of them never move.
+    fn gradient(
+        &mut self,
+        rect: (f64, f64, f64, f64),
+        horizontal: bool,
+        a: Color,
+        b: Color,
+    ) -> Result<CanvasGradient> {
+        let (start, extent) = if horizontal {
+            (rect.0, rect.2)
+        } else {
+            (rect.1, rect.3)
+        };
+        let key = GradientCacheKey {
+            horizontal,
+            start: start as i32,
+            extent: extent as u32,
+            color_a: GradientCacheKey::pack_color(a),
+            color_b: GradientCacheKey::pack_color(b),
+        };
+        if let Some(g) = self.gradient_cache.get(&key) {
+            return Ok(g.clone());
+        }
+        let g = if horizontal {
+            self.ctx
+                .create_linear_gradient(start, 0.0, start + extent, 0.0)
+        } else {
+            self.ctx
+                .create_linear_gradient(0.0, start, 0.0, start + extent)
+        };
+        g.add_color_stop(0.0, self.css(a)).map_err(js_err)?;
+        g.add_color_stop(1.0, self.css(b)).map_err(js_err)?;
+        if self.gradient_cache.len() >= MAX_GRADIENT_CACHE_SIZE {
+            self.gradient_cache.clear();
+        }
+        self.gradient_cache.insert(key, g.clone());
+        Ok(g)
+    }
+
+    /// Fill the device rectangle `rect` with a four-corner gradient, which
+    /// the canvas does not have: bands of horizontal ones.
+    fn fill_corner_bands(
+        &mut self,
+        rect: (f64, f64, f64, f64),
+        gradient: &GradientStyle,
+    ) -> Result<()> {
+        for (y, h, left, right) in corner_bands(gradient, rect.3 as u32) {
+            // Not from the cache, which every frame would fill with them.
+            let g = self
+                .ctx
+                .create_linear_gradient(rect.0, 0.0, rect.0 + rect.2, 0.0);
+            g.add_color_stop(0.0, self.css(left)).map_err(js_err)?;
+            g.add_color_stop(1.0, self.css(right)).map_err(js_err)?;
+            self.set_gradient_fill(&g);
+            self.ctx
+                .fill_rect(rect.0, rect.1 + f64::from(y), rect.2, f64::from(h));
+        }
+        Ok(())
+    }
+
+    fn set_gradient_fill(&mut self, gradient: &CanvasGradient) {
+        self.ctx.set_fill_style_canvas_gradient(gradient);
+        self.forget_fill();
+    }
+}
+
+/// Most bands a four-corner gradient is drawn in.
+const MAX_BANDS: u32 = 64;
+
+/// A four-corner gradient `height` pixels high as bands from the top down:
+/// `(y, height, left color, right color)`.
+fn corner_bands(gradient: &GradientStyle, height: u32) -> Vec<(u32, u32, Color, Color)> {
+    let GradientStyle::FourCorner {
+        top_left,
+        top_right,
+        bottom_left,
+        bottom_right,
+    } = *gradient
+    else {
+        return Vec::new();
+    };
+    let bands = height.min(MAX_BANDS);
+    let edge = |i: u32| (u64::from(height) * u64::from(i) / u64::from(bands.max(1))) as u32;
+    (0..bands)
+        .map(|i| {
+            let left = lerp_color_ratio(top_left, bottom_left, i, bands - 1);
+            let right = lerp_color_ratio(top_right, bottom_right, i, bands - 1);
+            (edge(i), edge(i + 1) - edge(i), left, right)
+        })
+        .collect()
+}
+
+/// The axis and colors of a two-color gradient (`None`: four corners).
+fn two_stops(gradient: &GradientStyle) -> Option<(bool, Color, Color)> {
+    match *gradient {
+        GradientStyle::Vertical { top, bottom } => Some((false, top, bottom)),
+        GradientStyle::Horizontal { left, right } => Some((true, left, right)),
+        GradientStyle::FourCorner { .. } => None,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // SdiGradients
@@ -44,95 +151,16 @@ impl SdiGradients for WasmBackend {
         if w == 0 || h == 0 {
             return Ok(());
         }
-        let (tx, ty) = self.translate(x, y);
-        let fw = w as f64;
-        let fh = h as f64;
-
-        match gradient {
-            GradientStyle::Vertical { top, bottom } => {
-                let cache_key = GradientCacheKey {
-                    kind: 0,
-                    x: tx as i32,
-                    y: ty as i32,
-                    extent: h,
-                    color_a: GradientCacheKey::pack_color(*top),
-                    color_b: GradientCacheKey::pack_color(*bottom),
-                };
-                if !self.gradient_cache.contains_key(&cache_key) {
-                    let grad = self.ctx.create_linear_gradient(tx, ty, tx, ty + fh);
-                    let css_top = cached_css_color(&mut self.color_cache, *top).to_owned();
-                    let css_bot = cached_css_color(&mut self.color_cache, *bottom).to_owned();
-                    grad.add_color_stop(0.0, &css_top).map_err(js_err)?;
-                    grad.add_color_stop(1.0, &css_bot).map_err(js_err)?;
-                    if self.gradient_cache.len() >= MAX_GRADIENT_CACHE_SIZE {
-                        self.gradient_cache.clear();
-                    }
-                    self.gradient_cache.insert(cache_key, grad);
-                }
-                let grad = &self.gradient_cache[&cache_key];
-                self.ctx.set_fill_style_canvas_gradient(grad);
-                self.ctx.fill_rect(tx, ty, fw, fh);
-            },
-            GradientStyle::Horizontal { left, right } => {
-                let cache_key = GradientCacheKey {
-                    kind: 1,
-                    x: tx as i32,
-                    y: ty as i32,
-                    extent: w,
-                    color_a: GradientCacheKey::pack_color(*left),
-                    color_b: GradientCacheKey::pack_color(*right),
-                };
-                if !self.gradient_cache.contains_key(&cache_key) {
-                    let grad = self.ctx.create_linear_gradient(tx, ty, tx + fw, ty);
-                    let css_left = cached_css_color(&mut self.color_cache, *left).to_owned();
-                    let css_right = cached_css_color(&mut self.color_cache, *right).to_owned();
-                    grad.add_color_stop(0.0, &css_left).map_err(js_err)?;
-                    grad.add_color_stop(1.0, &css_right).map_err(js_err)?;
-                    if self.gradient_cache.len() >= MAX_GRADIENT_CACHE_SIZE {
-                        self.gradient_cache.clear();
-                    }
-                    self.gradient_cache.insert(cache_key, grad);
-                }
-                let grad = &self.gradient_cache[&cache_key];
-                self.ctx.set_fill_style_canvas_gradient(grad);
-                self.ctx.fill_rect(tx, ty, fw, fh);
-            },
-            GradientStyle::FourCorner {
-                top_left,
-                top_right,
-                bottom_left,
-                bottom_right,
-            } => {
-                // Approximate 4-corner gradient with two overlapping linear
-                // gradients using globalAlpha blending.
-                let prev_alpha = self.ctx.global_alpha();
-
-                // First pass: vertical gradient (top_left -> bottom_left).
-                let css_tl = cached_css_color(&mut self.color_cache, *top_left).to_owned();
-                let css_bl = cached_css_color(&mut self.color_cache, *bottom_left).to_owned();
-                let grad_v = self.ctx.create_linear_gradient(tx, ty, tx, ty + fh);
-                grad_v.add_color_stop(0.0, &css_tl).map_err(js_err)?;
-                grad_v.add_color_stop(1.0, &css_bl).map_err(js_err)?;
-                self.ctx.set_fill_style_canvas_gradient(&grad_v);
-                self.ctx.fill_rect(tx, ty, fw, fh);
-
-                // Second pass: horizontal gradient with half alpha for blending.
-                self.ctx.set_global_alpha(0.5);
-                let css_tl2 = cached_css_color(&mut self.color_cache, *top_left).to_owned();
-                let css_tr = cached_css_color(&mut self.color_cache, *top_right).to_owned();
-                let grad_h = self.ctx.create_linear_gradient(tx, ty, tx + fw, ty);
-                grad_h.add_color_stop(0.0, &css_tl2).map_err(js_err)?;
-                grad_h.add_color_stop(1.0, &css_tr).map_err(js_err)?;
-                self.ctx.set_fill_style_canvas_gradient(&grad_h);
-                self.ctx.fill_rect(tx, ty, fw, fh);
-
-                self.ctx.set_global_alpha(prev_alpha);
-
-                // Note: This is an approximation. True bilinear interpolation
-                // would require per-pixel blending, but this is visually
-                // close enough for the 480x272 resolution.
-                let _ = bottom_right;
-            },
+        let rect = self.device_rect(x, y, w, h);
+        if let Some((horizontal, a, b)) = two_stops(gradient) {
+            if a == b {
+                return self.fill_rect(x, y, w, h, a);
+            }
+            let g = self.gradient(rect, horizontal, a, b)?;
+            self.set_gradient_fill(&g);
+            self.ctx.fill_rect(rect.0, rect.1, rect.2, rect.3);
+        } else {
+            self.fill_corner_bands(rect, gradient)?;
         }
         Ok(())
     }
@@ -149,59 +177,52 @@ impl SdiGradients for WasmBackend {
         if w == 0 || h == 0 {
             return Ok(());
         }
-        let (tx, ty) = self.translate(x, y);
-        let fw = w as f64;
-        let fh = h as f64;
-        let r = f64::from(radius).min(fw / 2.0).min(fh / 2.0);
-
-        // Build rounded rect path.
-        self.ctx.begin_path();
-        self.ctx.move_to(tx + r, ty);
-        self.ctx.line_to(tx + fw - r, ty);
-        self.ctx
-            .arc_to(tx + fw, ty, tx + fw, ty + r, r)
-            .map_err(js_err)?;
-        self.ctx.line_to(tx + fw, ty + fh - r);
-        self.ctx
-            .arc_to(tx + fw, ty + fh, tx + fw - r, ty + fh, r)
-            .map_err(js_err)?;
-        self.ctx.line_to(tx + r, ty + fh);
-        self.ctx
-            .arc_to(tx, ty + fh, tx, ty + fh - r, r)
-            .map_err(js_err)?;
-        self.ctx.line_to(tx, ty + r);
-        self.ctx.arc_to(tx, ty, tx + r, ty, r).map_err(js_err)?;
-        self.ctx.close_path();
-
-        // Create gradient fill.
-        let grad = match gradient {
-            GradientStyle::Vertical { top, bottom } => {
-                let g = self.ctx.create_linear_gradient(tx, ty, tx, ty + fh);
-                let css_top = cached_css_color(&mut self.color_cache, *top).to_owned();
-                let css_bot = cached_css_color(&mut self.color_cache, *bottom).to_owned();
-                g.add_color_stop(0.0, &css_top).map_err(js_err)?;
-                g.add_color_stop(1.0, &css_bot).map_err(js_err)?;
-                g
-            },
-            GradientStyle::Horizontal { left, right } => {
-                let g = self.ctx.create_linear_gradient(tx, ty, tx + fw, ty);
-                let css_left = cached_css_color(&mut self.color_cache, *left).to_owned();
-                let css_right = cached_css_color(&mut self.color_cache, *right).to_owned();
-                g.add_color_stop(0.0, &css_left).map_err(js_err)?;
-                g.add_color_stop(1.0, &css_right).map_err(js_err)?;
-                g
-            },
-            _ => {
-                // Four-corner: fallback to primary color.
-                let c = gradient.primary_color();
-                let css = cached_css_color(&mut self.color_cache, c);
-                self.ctx.set_fill_style_str(css);
-                self.ctx.fill();
-                return Ok(());
-            },
+        let rect = self.device_rect(x, y, w, h);
+        let radius = self.scale.len(f64::from(radius));
+        let Some((horizontal, a, b)) = two_stops(gradient) else {
+            self.ctx.save();
+            let filled = self.trace_rounded_rect(rect, radius).and_then(|()| {
+                self.ctx.clip();
+                self.fill_corner_bands(rect, gradient)
+            });
+            self.ctx.restore();
+            self.forget_fill();
+            return filled;
         };
-        self.ctx.set_fill_style_canvas_gradient(&grad);
+        let g = self.gradient(rect, horizontal, a, b)?;
+        self.trace_rounded_rect(rect, radius)?;
+        self.set_gradient_fill(&g);
         self.ctx.fill();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_corner_bands_reach_every_corner_without_gaps() {
+        let [a, b, c, d] = [10, 60, 110, 160].map(|v| Color::rgb(v, v, v));
+        let gradient = GradientStyle::FourCorner {
+            top_left: a,
+            top_right: b,
+            bottom_left: c,
+            bottom_right: d,
+        };
+        for height in [2, 7, 64, 100, 271] {
+            let bands = corner_bands(&gradient, height);
+            assert_eq!((bands[0].2, bands[0].3), (a, b));
+            let last = bands[bands.len() - 1];
+            assert_eq!((last.2, last.3), (c, d), "the bottom corners");
+            let mut y = 0;
+            for band in &bands {
+                assert_eq!(band.0, y);
+                assert!(band.1 > 0);
+                y += band.1;
+            }
+            assert_eq!(y, height);
+        }
+        assert!(corner_bands(&gradient, 0).is_empty());
     }
 }

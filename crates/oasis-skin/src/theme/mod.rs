@@ -12,8 +12,8 @@ use serde::Deserialize;
 
 use oasis_types::backend::Color;
 
-pub use contrast::{ContrastWarning, composite_over, contrast_ratio};
-pub(crate) use contrast::{bar_backdrop, readable_on};
+pub(crate) use contrast::bar_backdrop;
+pub use contrast::{ContrastWarning, composite_over, contrast_ratio, readable_on};
 pub use overrides::{
     AnimationPreset, AppOverrides, BackgroundLayerConfig, BackgroundPerformanceConfig,
     BarOverrides, BootOverrides, BrowserOverrides, CursorConfig, Density, ElevationLayerConfig,
@@ -423,8 +423,9 @@ impl Default for SkinTheme {
 impl SkinTheme {
     /// Parse a theme from a TOML string (the body of a `theme.toml`).
     pub fn from_toml_str(toml_str: &str) -> oasis_types::error::Result<Self> {
-        toml::from_str(toml_str)
-            .map_err(|e| oasis_types::error::OasisError::Config(format!("theme: {e}").into()))
+        // The loader's parser, not a second one: `toml::from_str` here is
+        // another 450 KB of generated code in the browser build.
+        crate::loader::parse_toml_lint(toml_str, "theme", &mut Vec::new())
     }
 
     /// Parse the background color string to a `Color`.

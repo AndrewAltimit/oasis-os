@@ -13,7 +13,8 @@
 //! F10 opens the first menu (Alt belongs to the window manager), Left /
 //! Right switch menus, Up / Down / Home / End pick an item (the highlight
 //! is [`MenuBar::hovered_item`]), Enter or Space runs it, Esc or F10
-//! closes.
+//! closes. Gamepad hosts open the bar with [`MenuBar::open_first`] and send
+//! buttons to [`MenuBar::handle_button`] while it is open.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -21,7 +22,7 @@ use std::collections::HashMap;
 
 use oasis_types::backend::{Color, SdiBackend, bitmap_measure_text};
 use oasis_types::error::Result;
-use oasis_types::input::Key;
+use oasis_types::input::{Button, Key};
 
 /// An entry inside a drop-down. Either a clickable action with an
 /// `id` the host recognises, or a horizontal separator.
@@ -116,6 +117,8 @@ pub struct MenuBar {
     pub menus: Vec<Menu>,
     pub open: Option<usize>,
     pub hovered_item: Option<usize>,
+    /// Height available to a drop-down below the bar, if the app told.
+    room: Option<u32>,
     /// Text widths measured by the last draw.
     metrics: RefCell<TextMetrics>,
 }
@@ -230,6 +233,10 @@ const LABEL_PAD_X: i32 = 8;
 const MIN_LABEL_PAD_X: i32 = 3;
 const MIN_BAR_PAD_X: i32 = 2;
 const ITEM_H: i32 = 20;
+/// Lowest item row in a drop-down short of room: the text still fits.
+const MIN_ITEM_H: i32 = 12;
+/// Space above the first and below the last item of a drop-down.
+const DROPDOWN_PAD_Y: i32 = 4;
 const ITEM_PAD_X: i32 = 22;
 /// Item padding of a drop-down squeezed below its natural width.
 const MIN_ITEM_PAD_X: i32 = 6;
@@ -237,6 +244,7 @@ const MIN_ITEM_PAD_X: i32 = 6;
 const SHORTCUT_GAP: i32 = 16;
 const DROPDOWN_MIN_W: u32 = 120;
 const SEPARATOR_H: i32 = 6;
+const MIN_SEPARATOR_H: i32 = 3;
 /// Label of the overflow menu holding the menus that do not fit.
 const OVERFLOW_LABEL: &str = "\u{bb}";
 /// Truncation marker `SdiText::draw_text_ellipsis` appends.
@@ -290,8 +298,16 @@ impl MenuBar {
             menus,
             open: None,
             hovered_item: None,
+            room: None,
             metrics: RefCell::new(TextMetrics::default()),
         }
+    }
+
+    /// Tell the bar how many pixels there are below it (call it from
+    /// `App::layout`): the rows of a drop-down taller than that move
+    /// closer together, so the last ones are not cut off.
+    pub fn set_room(&mut self, room: u32) {
+        self.room = Some(room);
     }
 
     pub fn close(&mut self) {
@@ -512,6 +528,29 @@ impl MenuBar {
         MenuKey::Handled
     }
 
+    /// Open the first menu from a gamepad (F10's twin).
+    pub fn open_first(&mut self, bar_w: u32) {
+        self.close();
+        self.handle_key(Key::F(10), bar_w);
+    }
+
+    /// Route a gamepad button to the open menu: d-pad moves, Confirm runs
+    /// the highlighted item, anything else closes. Ignored while closed.
+    pub fn handle_button(&mut self, button: &Button, bar_w: u32) -> MenuKey {
+        if !self.is_open() {
+            return MenuKey::Ignored;
+        }
+        let key = match button {
+            Button::Up => Key::Up,
+            Button::Down => Key::Down,
+            Button::Left => Key::Left,
+            Button::Right => Key::Right,
+            Button::Confirm => Key::Enter,
+            _ => Key::Escape,
+        };
+        self.handle_key(key, bar_w)
+    }
+
     /// Natural width of a drop-down listing `menu`.
     fn dropdown_width(&self, menu: &Menu) -> u32 {
         let mut max_label = 0i32;
@@ -538,15 +577,43 @@ impl MenuBar {
         (total as u32).max(DROPDOWN_MIN_W)
     }
 
-    fn dropdown_height(menu: &Menu) -> u32 {
-        let mut h = 4; // top + bottom padding
-        for e in &menu.entries {
-            h += match e {
-                MenuEntry::Action { .. } => ITEM_H,
-                MenuEntry::Separator => SEPARATOR_H,
-            };
+    /// `(item, separator)` row heights of the drop-down listing `menu`.
+    fn row_heights(&self, menu: &Menu) -> (i32, i32) {
+        let separators = menu
+            .entries
+            .iter()
+            .filter(|e| matches!(e, MenuEntry::Separator))
+            .count() as i32;
+        let items = menu.entries.len() as i32 - separators;
+        let room = self
+            .room
+            .map_or(i32::MAX, |r| r.min(i32::MAX as u32) as i32);
+        if items * ITEM_H + separators * SEPARATOR_H + 2 * DROPDOWN_PAD_Y <= room {
+            return (ITEM_H, SEPARATOR_H);
         }
-        (h + 4) as u32
+        let left = room - separators * MIN_SEPARATOR_H - 2 * DROPDOWN_PAD_Y;
+        let item_h = (left / items.max(1)).clamp(MIN_ITEM_H, ITEM_H);
+        (item_h, MIN_SEPARATOR_H)
+    }
+
+    /// The entries of `menu` with their row `(top, height)`, below the top
+    /// edge of the drop-down.
+    fn rows<'m>(&self, menu: &'m Menu) -> impl Iterator<Item = (&'m MenuEntry, i32, i32)> {
+        let (item_h, separator_h) = self.row_heights(menu);
+        let mut y = DROPDOWN_PAD_Y;
+        menu.entries.iter().map(move |entry| {
+            let h = match entry {
+                MenuEntry::Action { .. } => item_h,
+                MenuEntry::Separator => separator_h,
+            };
+            y += h;
+            (entry, y - h, h)
+        })
+    }
+
+    fn dropdown_height(&self, menu: &Menu) -> u32 {
+        let rows: i32 = self.rows(menu).map(|(_, _, h)| h).sum();
+        (rows + 2 * DROPDOWN_PAD_Y) as u32
     }
 
     /// The open menu and its drop-down rect `(x, y, w, h)` for the bar
@@ -569,25 +636,15 @@ impl MenuBar {
         let x = (bar_x + label_x)
             .min(bar_x + bar_w as i32 - w as i32)
             .max(bar_x);
-        let h = Self::dropdown_height(&menu);
+        let h = self.dropdown_height(&menu);
         Some((menu, (x, bar_y + bar_h as i32, w, h)))
     }
 
     /// Index of the drop-down entry whose row contains `y`, for a
     /// drop-down whose top edge is `dd_y`.
-    fn entry_at(menu: &Menu, dd_y: i32, y: i32) -> Option<usize> {
-        let mut item_y = dd_y + 4;
-        for (i, entry) in menu.entries.iter().enumerate() {
-            let h = match entry {
-                MenuEntry::Action { .. } => ITEM_H,
-                MenuEntry::Separator => SEPARATOR_H,
-            };
-            if y >= item_y && y < item_y + h {
-                return Some(i);
-            }
-            item_y += h;
-        }
-        None
+    fn entry_at(&self, menu: &Menu, dd_y: i32, y: i32) -> Option<usize> {
+        self.rows(menu)
+            .position(|(_, top, h)| y >= dd_y + top && y < dd_y + top + h)
     }
 
     /// Test a click at `(x, y)` against the bar at `(bar_x, bar_y)`
@@ -616,7 +673,7 @@ impl MenuBar {
         if let Some((menu, dd)) = self.open_dropdown((bar_x, bar_y, bar_w, bar_h))
             && contains(dd, x, y)
         {
-            return match Self::entry_at(&menu, dd.1, y).map(|i| &menu.entries[i]) {
+            return match self.entry_at(&menu, dd.1, y).map(|i| &menu.entries[i]) {
                 Some(MenuEntry::Action {
                     id, enabled: true, ..
                 }) => MenuHit::Item { id: id.clone() },
@@ -643,7 +700,7 @@ impl MenuBar {
             .open_dropdown(bar)
             .filter(|(_, dd)| contains(*dd, x, y))
             .and_then(|(menu, dd)| {
-                Self::entry_at(&menu, dd.1, y)
+                self.entry_at(&menu, dd.1, y)
                     .filter(|&i| matches!(menu.entries[i], MenuEntry::Action { .. }))
             });
     }
@@ -753,8 +810,8 @@ impl MenuBar {
             style.dropdown_border_dark,
         )?;
 
-        let mut item_y = dd_y + 4;
-        for (i, entry) in menu.entries.iter().enumerate() {
+        for (i, (entry, top, row_h)) in self.rows(&menu).enumerate() {
+            let item_y = dd_y + top;
             match entry {
                 MenuEntry::Action {
                     label,
@@ -768,7 +825,7 @@ impl MenuBar {
                             dd_x + 2,
                             item_y,
                             dd_w.saturating_sub(4),
-                            ITEM_H as u32,
+                            row_h as u32,
                             style.item_hot_bg,
                         )?;
                     }
@@ -779,7 +836,7 @@ impl MenuBar {
                     } else {
                         style.item_text
                     };
-                    let text_y = item_y + (ITEM_H - style.font_size as i32) / 2;
+                    let text_y = item_y + (row_h - style.font_size as i32) / 2;
                     let label_w = self.text_w(label);
                     if label_w <= inner_w {
                         let label_x = dd_x + pad_x;
@@ -806,17 +863,15 @@ impl MenuBar {
                             text_color,
                         )?;
                     }
-                    item_y += ITEM_H;
                 },
                 MenuEntry::Separator => {
                     backend.fill_rect(
                         dd_x + 4,
-                        item_y + SEPARATOR_H / 2,
+                        item_y + row_h / 2,
                         dd_w.saturating_sub(8),
                         1,
                         style.separator,
                     )?;
-                    item_y += SEPARATOR_H;
                 },
             }
         }
@@ -827,6 +882,37 @@ impl MenuBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_down_short_of_room_moves_its_rows_together() {
+        let mut entries: Vec<_> = (0..11)
+            .map(|i| MenuEntry::action(format!("Item {i}"), format!("i{i}")))
+            .collect();
+        entries.insert(4, MenuEntry::Separator);
+        entries.insert(8, MenuEntry::Separator);
+        let mut bar = MenuBar::new(vec![Menu::new("Edit", entries)]);
+        bar.open = Some(0);
+        let rect = (0, 0, 300, 18);
+        let bottom = |bar: &MenuBar| {
+            let (_, (_, y, _, h)) = bar.open_dropdown(rect).unwrap();
+            y + h as i32
+        };
+        assert_eq!(bottom(&bar), 18 + 11 * ITEM_H + 2 * SEPARATOR_H + 8);
+        bar.set_room(180);
+        assert!(bottom(&bar) <= 18 + 180, "{}", bottom(&bar));
+        // Every item is still there to click, in order.
+        let mut hits: Vec<String> = Vec::new();
+        for y in 18..18 + 180 {
+            if let MenuHit::Item { id } = bar.hit_test(20, y, 0, 0, 300, 18)
+                && hits.last() != Some(&id)
+            {
+                hits.push(id);
+            }
+        }
+        assert_eq!(hits, (0..11).map(|i| format!("i{i}")).collect::<Vec<_>>());
+        bar.set_room(1000);
+        assert_eq!(bottom(&bar), 18 + 11 * ITEM_H + 2 * SEPARATOR_H + 8);
+    }
 
     fn demo_bar() -> MenuBar {
         MenuBar::new(vec![

@@ -1,115 +1,108 @@
 # viewport 480x272
-draw_text "Unclosed ", 8, 8, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "title ", 62, 8, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "above. ", 98, 8, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Missing ", 140, 8, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text ".", 188, 8, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Stray ", 8, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "<tr> ", 44, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "outside ", 74, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "any ", 122, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "table: ", 146, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "should ", 188, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "be ", 230, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "foster-parented", 248, 28, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Paragraph ", 8, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "without ", 68, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 116, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tag ", 164, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "before ", 188, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "a ", 230, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "block", 242, 48, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "block ", 8, 68, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "child ", 44, 68, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "under ", 80, 68, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "bare ", 116, 68, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "text", 146, 68, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "another ", 8, 88, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para ", 56, 88, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 86, 88, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "div", 128, 88, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "and ", 8, 108, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "another ", 32, 108, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "one", 80, 108, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "bold ", 8, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "bold ", 9, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "without ", 38, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "without ", 39, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 86, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 87, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "italic ", 134, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "italic ", 135, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "underline", 176, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "underline", 177, 128, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 176, 134, 59, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para ", 8, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para ", 9, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 154, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 38, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 39, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 38, 154, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "formatting", 80, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "formatting", 81, 148, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 80, 154, 69, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "more ", 8, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "more ", 9, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 166, 33, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "bold", 38, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "bold", 39, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 38, 166, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text " stray ", 62, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 62, 166, 43, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "text ", 104, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 104, 166, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 134, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 134, 166, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "table ", 176, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 176, 166, 37, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "row", 212, 160, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 212, 166, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell ", 13, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 13, 181, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "one", 43, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 43, 181, 21, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell ", 144, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 144, 181, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "two ", 174, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 174, 181, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "with", 198, 175, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 198, 181, 27, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "•", 175, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "list ", 184, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 184, 201, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "inside ", 214, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 214, 201, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "cell", 256, 195, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 256, 201, 24, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "row ", 13, 221, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 13, 227, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "two", 37, 221, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 37, 227, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "Unmatched ", 8, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 250, 68, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 68, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 68, 250, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "tags ", 116, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 116, 250, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "in ", 146, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 146, 250, 16, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "middle", 164, 244, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 164, 250, 39, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "final ", 8, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 8, 270, 35, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "para, ", 44, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 44, 270, 36, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "no ", 80, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 80, 270, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "closing ", 98, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 98, 270, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "html ", 146, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 146, 270, 31, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "or ", 176, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 176, 270, 18, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "body", 194, 264, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 194, 270, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
-# totals fill_rect=33 draw_text=80 other=0
+draw_text "Unclosed ", 8, 10, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "title ", 62, 10, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "above. ", 98, 10, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Missing ", 140, 10, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text ".", 188, 10, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Stray ", 8, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "<tr> ", 44, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "outside ", 74, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "any ", 122, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "table: ", 146, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "should ", 188, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "be ", 230, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "foster-parented", 248, 30, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Paragraph ", 8, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "without ", 68, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 116, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tag ", 164, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "before ", 188, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "a ", 230, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "block", 242, 50, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "block ", 8, 70, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "child ", 44, 70, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "under ", 80, 70, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "bare ", 116, 70, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "text", 146, 70, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "another ", 8, 90, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para ", 56, 90, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 86, 90, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "div", 128, 90, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "and ", 8, 110, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "another ", 32, 110, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "one", 80, 110, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "bold ", 8, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "bold ", 9, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "without ", 38, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "without ", 39, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 86, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 87, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "italic ", 134, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "italic ", 135, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "underline", 176, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "underline", 177, 130, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 176, 136, 59, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para ", 8, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para ", 9, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 156, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 38, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 39, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 38, 156, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "formatting", 80, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "formatting", 81, 150, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 80, 156, 69, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "more ", 8, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "more ", 9, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 176, 33, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "bold", 38, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "bold", 39, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 38, 176, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " stray ", 62, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 62, 176, 43, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "text ", 104, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 104, 176, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 134, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 134, 176, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "table ", 176, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 176, 176, 37, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "row", 212, 170, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 212, 176, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell ", 11, 199, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 11, 205, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "one", 41, 199, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 41, 205, 21, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell ", 63, 185, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 63, 191, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "two ", 93, 185, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 93, 191, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "with", 117, 185, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 117, 191, 27, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "•", 94, 205, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "list ", 103, 205, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 103, 211, 28, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "inside ", 133, 205, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 133, 211, 42, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "cell", 175, 205, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 175, 211, 24, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "row ", 11, 229, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 11, 235, 26, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "two", 35, 229, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 35, 235, 22, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "Unmatched ", 8, 252, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 8, 258, 68, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 68, 252, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 68, 258, 49, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "tags ", 116, 252, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 116, 258, 32, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "in ", 146, 252, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 146, 258, 16, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "middle", 164, 252, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+fill_rect 164, 258, 39, 1, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "final ", 8, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "para, ", 44, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "no ", 80, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "closing ", 98, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "html ", 146, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "or ", 176, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "body", 194, 272, 8, Color { r: 0, g: 0, b: 0, a: 255 }
+# totals fill_rect=26 draw_text=80 other=0

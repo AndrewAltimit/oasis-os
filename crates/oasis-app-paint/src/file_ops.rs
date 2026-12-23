@@ -47,11 +47,21 @@ impl PaintApp {
         Ok(())
     }
 
+    /// [`Self::open_from_vfs`], telling the outcome in the status line.
+    pub(super) fn load(&mut self, vfs: &dyn Vfs, path: &str) {
+        let result = self.open_from_vfs(vfs, path).map(|()| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            tr!("paint.opened", name = name)
+        });
+        self.report(result);
+        self.rebuild_display_lines();
+    }
+
     /// Record the outcome of a file operation in the status line.
     pub(super) fn report(&mut self, result: Result<String, String>) {
         self.status = Some(match result {
             Ok(msg) => msg,
-            Err(e) => format!("Error: {e}"),
+            Err(e) => tr!("files.error", msg = e),
         });
     }
 
@@ -75,11 +85,7 @@ impl PaintApp {
         }
         if let Some(path) = picker.load.take() {
             self.picker = None;
-            let result = self.open_from_vfs(vfs, &path).map(|()| {
-                let name = path.rsplit('/').next().unwrap_or(&path);
-                format!("Opened {name}")
-            });
-            self.report(result);
+            self.load(vfs, &path);
             changed = true;
         }
         if changed {

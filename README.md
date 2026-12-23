@@ -2,7 +2,9 @@
 
 An embeddable operating system framework in Rust. One codebase renders a full desktop environment -- window manager, browser engine, terminal, 15 apps, 17 skins -- to a 333 MHz PSP handheld, a desktop window, a web page, and an Unreal Engine 5 viewport. Give it a pixel buffer and an input stream and it runs anywhere.
 
-**[Try it in your browser](https://andrewaltimit.github.io/oasis-os/demo/)** -- no install required. | **[Project site](https://andrewaltimit.github.io/oasis-os/)** | **[Developer's Journal](https://andrewaltimit.github.io/oasis-os/journal/)** | **[All 17 skins](SCREENSHOTS.md)**
+**[Try it in your browser](https://andrewaltimit.github.io/oasis-os/demo/)** -- no install required; files and settings stay in your browser. | **[Project site](https://andrewaltimit.github.io/oasis-os/)** | **[Developer's Journal](https://andrewaltimit.github.io/oasis-os/journal/)** | **[All 17 skins](SCREENSHOTS.md)**
+
+Straight into the web demo: [a game](https://andrewaltimit.github.io/oasis-os/demo/?skin=xp&app=Games) (six, from Snake to 2048), [the terminal](https://andrewaltimit.github.io/oasis-os/demo/?skin=gnome&app=Terminal), [Paint](https://andrewaltimit.github.io/oasis-os/demo/?skin=win95&app=Paint), [the TV Guide](https://andrewaltimit.github.io/oasis-os/demo/?skin=classic&app=TV+Guide), [the Music Player](https://andrewaltimit.github.io/oasis-os/demo/?skin=altimit&app=Music+Player).
 
 https://github.com/user-attachments/assets/8e12988e-fb1a-4a4e-a0e5-e1f04d8cd433
 
@@ -46,11 +48,11 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 
 **Shell and apps**
 - 15 apps: File Manager, Browser, TV Guide, Internet Radio, Music Player, Photo Viewer, Paint, Games, Calculator, Text Editor, Terminal, Settings, Network, Package Manager, System Monitor
-- Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks) and Minefield, with keyboard, gamepad and mouse control and saved best results
+- Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks), Minefield and 2048, played with the keyboard, the mouse or the PSP's buttons, with saved best results
 - File Manager with two panes, sorting, filtering and multi-select; System Monitor with CPU, memory and frame-time graphs
-- Terminal with ~95 commands plus 21 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
-- Window manager with drag/resize, edge snapping with previews, Alt+Tab, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
-- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags, shuffles, repeats and auto-advances
+- Terminal with ~100 commands plus 33 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
+- Window manager with drag/resize, edge snapping with previews, a window switcher (Alt+Tab), right-click menus, a start menu that finds apps as you type, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
+- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags and cover pictures, seeks, shuffles, repeats and plays on through a folder
 
 **Browser engine** ([feature catalogue](docs/browser-engine.md))
 - HTML/CSS with the full cascade, flex, table and Grid layout, 2D + 3D transforms, `@media` / `@container` / `@layer` / `@supports`, `var()`, transitions, Canvas 2D, SVG, forms, web fonts, reader mode, Gemini
@@ -65,7 +67,7 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 - 8 animated shader wallpapers, each with a GPU and a CPU implementation ([shaders](docs/shaders.md)); resolution-independent vector icons and animations
 
 **Platform and integration**
-- Remote terminal with PSK authentication over TLS (loopback-only unless a PSK is set) ([networking](docs/networking.md))
+- Remote terminal over TCP with pre-shared-key login (loopback only unless a key is set; the session itself is not encrypted) ([networking](docs/networking.md))
 - Optional MCP control server so a local agent can drive the shell ([MCP server](docs/mcp-server.md))
 - Plugins, VFS-based IPC, and a virtual file system with in-memory, jailed host-directory and UE5 game-asset implementations ([plugins](docs/plugin-development.md))
 
@@ -77,7 +79,7 @@ The PSP is the original muse and the most demanding target: a 2004 handheld with
 - **Hardware H.264 decode** on the Media Engine, a second MIPS CPU with no public homebrew documentation. We [reverse engineered the ME's RPC protocol](https://andrewaltimit.github.io/oasis-os/journal/07-psp-media-engine.html) and drive it from Rust; a kernel PRX watchdog recovers a firmware deadlock for indefinite stable streaming.
 - **In-memory streaming**: MP4 over TLS, demuxed on the fly, H.264 NAL units to the ME and AAC frames to `sceAudiocodec`, with no disk I/O during playback.
 - **A kernel-mode overlay PRX** that draws UI over any running game and plays background MP3s.
-- **Closed-loop remote development**: a [TCP command server](https://andrewaltimit.github.io/oasis-os/journal/08-remote-dev-automation.html) inside the EBOOT for WiFi build-deploy-test cycles, input injection and framebuffer capture, plus a ~190 KB PSK-authenticated network recovery EBOOT (hold R on boot) that makes the device unbrickable. An AI agent used it to debug the whole H.264 pipeline -- 30+ deploy-test iterations in one session without touching the device.
+- **Closed-loop remote development**: a [TCP command server](https://andrewaltimit.github.io/oasis-os/journal/08-remote-dev-automation.html) inside the EBOOT for WiFi build-deploy-test cycles, input injection and framebuffer capture, plus a ~190 KB PSK-authenticated network recovery EBOOT (hold R on boot) that lets a broken shell be replaced over WiFi. An AI agent used it to debug the whole H.264 pipeline -- 30+ deploy-test iterations in one session without touching the device.
 
 https://github.com/user-attachments/assets/3d84aea5-969c-4f38-af67-c088a7c37764
 
@@ -97,7 +99,7 @@ Core code never calls platform APIs. Rendering, input, networking and audio go t
 
 ```mermaid
 graph TD
-    APP["<b>OASIS_OS</b><br/>oasis-core + oasis-apps (10 app crates)<br/>27 widgets, browser, terminal<br/>17 skins, ~95 commands"]
+    APP["<b>OASIS_OS</b><br/>oasis-core + oasis-apps (10 app crates)<br/>27 widgets, browser, terminal<br/>17 skins, ~100 commands"]
     TRAITS["<b>Backend Traits</b><br/>SdiCore (12 required) + 8 extension traits (45 defaults)<br/>InputBackend / NetworkBackend / AudioBackend"]
 
     SDL["<b>SDL3</b><br/>Desktop + Pi"]
@@ -147,6 +149,7 @@ graph TD
 
 The full index is [docs/README.md](docs/README.md). Start with:
 
+- [Controls](docs/controls.md) -- keyboard, mouse, touch and PSP buttons
 - [Getting Started](docs/getting-started.md) -- per-target setup, feature flags, environment variables, tests
 - [Technical Design](docs/design.md) -- architecture, backend contract, platforms, security overview
 - [Writing Apps](docs/writing-apps.md) and [Testing](docs/testing.md) -- the `App` trait and the headless shell harness
@@ -154,7 +157,7 @@ The full index is [docs/README.md](docs/README.md). Start with:
 - [ADRs](docs/adr/README.md), [Security](docs/security.md), [Troubleshooting](docs/troubleshooting.md), [Examples](examples/README.md)
 - [CHANGELOG](CHANGELOG.md), [CONTRIBUTING](CONTRIBUTING.md) (AI-authored contributions only), [AGENTS.md](AGENTS.md) (agent workflow and CI)
 
-CI runs on self-hosted runners, the Rust steps inside the pinned `rust-ci` Docker image: format, clippy (workspace plus non-default feature sets, on PRs too), docs, markdown links, tests, release build, screenshot regression, cargo-deny, coverage, warning-free PSP builds and a PPSSPP smoke test, then the WASM deploy to GitHub Pages ([pipeline order](CLAUDE.md#ci-pipeline-order)).
+CI runs on self-hosted runners, the Rust steps inside the pinned `rust-ci` and `wasm-ci` Docker images: format, clippy (workspace plus non-default feature sets, on PRs too), docs, markdown links, tests, release build, screenshot regression, the WASM build and a browser smoke test of it, cargo-deny, coverage, warning-free PSP builds and a PPSSPP smoke test, then the WASM deploy to GitHub Pages ([pipeline order](CLAUDE.md#ci-pipeline-order)).
 
 ## Security notice
 

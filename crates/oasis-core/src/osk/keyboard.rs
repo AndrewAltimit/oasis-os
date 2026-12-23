@@ -361,7 +361,7 @@ impl OskState {
             sdi.create(mode_name);
         }
         if let Ok(obj) = sdi.get_mut(mode_name) {
-            obj.text = Some("Triangle=mode Start=OK Cancel=back".to_string());
+            obj.text = Some(oasis_i18n::hint!("shell.osk_hint").to_string());
             obj.x = self.config.x;
             obj.y = self.config.y + (rows as i32) * self.config.cell_h as i32 + 20;
             obj.font_size = ((self.config.cell_h / 4) as u16).clamp(8, 12);

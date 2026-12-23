@@ -284,21 +284,6 @@ fn text_shadow_none() {
 }
 
 #[test]
-fn multi_layer_background_image_takes_first_layer() {
-    // `background-image: url(a), url(b)` parses as
-    // `CssValue::Multiple([Url(a), Url(b)])`. The engine only
-    // supports single-layer semantics, so the first layer should
-    // win instead of the whole declaration being dropped.
-    let mut s = ComputedStyle::default();
-    let value = CssValue::Multiple(vec![
-        CssValue::Url("a.png".into()),
-        CssValue::Url("b.png".into()),
-    ]);
-    s.apply_declaration("background-image", &value, 16.0);
-    assert_eq!(s.background_image, BackgroundImage::Url("a.png".into()));
-}
-
-#[test]
 fn multi_layer_mask_image_takes_first_layer() {
     // Same behaviour for mask-image: without the `Multiple` arm
     // the fallthrough left `mask_image = None`, silently
@@ -318,16 +303,8 @@ fn gradient_background_image_applied() {
     let grad = LinearGradient {
         direction: GradientDirection::ToRight,
         stops: vec![
-            GradientStop {
-                color: Color::rgb(255, 0, 0),
-                position: 0.0,
-                px: 0.0,
-            },
-            GradientStop {
-                color: Color::rgb(0, 0, 255),
-                position: 1.0,
-                px: 0.0,
-            },
+            GradientStop::new(Color::rgb(255, 0, 0), 0.0),
+            GradientStop::new(Color::rgb(0, 0, 255), 1.0),
         ],
         repeating: false,
     };
@@ -480,6 +457,7 @@ fn parse_clip_path_inset_four_values() {
             right,
             bottom,
             left,
+            ..
         }) => {
             assert_eq!(top, ClipLength::Px(10.0));
             assert_eq!(right, ClipLength::Px(20.0));
@@ -501,6 +479,7 @@ fn parse_clip_path_inset_shorthand_one_value() {
             right,
             bottom,
             left,
+            ..
         }) => {
             assert_eq!(top, ClipLength::Frac(0.05));
             assert_eq!(right, ClipLength::Frac(0.05));
@@ -522,7 +501,10 @@ fn parse_clip_path_circle_with_at() {
     );
     match s.clip_path {
         Some(ClipPath::Circle { cx, cy, r }) => {
-            assert_eq!(r, ClipLength::Frac(0.5));
+            assert_eq!(
+                r,
+                super::super::types::ClipRadius::Length(ClipLength::Frac(0.5))
+            );
             assert_eq!(cx, ClipLength::Frac(0.25));
             assert_eq!(cy, ClipLength::Frac(0.75));
         },
@@ -541,7 +523,10 @@ fn parse_clip_path_circle_single_coordinate_at() {
     );
     match s.clip_path {
         Some(ClipPath::Circle { cx, cy, r }) => {
-            assert_eq!(r, ClipLength::Frac(0.5));
+            assert_eq!(
+                r,
+                super::super::types::ClipRadius::Length(ClipLength::Frac(0.5))
+            );
             assert_eq!(cx, ClipLength::Frac(0.25));
             assert_eq!(cy, ClipLength::Frac(0.5));
         },
@@ -560,8 +545,14 @@ fn parse_clip_path_ellipse_default_center() {
     );
     match s.clip_path {
         Some(ClipPath::Ellipse { cx, cy, rx, ry }) => {
-            assert_eq!(rx, ClipLength::Px(40.0));
-            assert_eq!(ry, ClipLength::Px(20.0));
+            assert_eq!(
+                rx,
+                super::super::types::ClipRadius::Length(ClipLength::Px(40.0))
+            );
+            assert_eq!(
+                ry,
+                super::super::types::ClipRadius::Length(ClipLength::Px(20.0))
+            );
             assert_eq!(cx, ClipLength::Frac(0.5));
             assert_eq!(cy, ClipLength::Frac(0.5));
         },
@@ -1449,4 +1440,160 @@ fn parse_origin_forms() {
     assert_eq!(origin("right"), (pct(1.0), pct(0.5), 0.0));
     assert_eq!(origin("0 0"), ((0.0, None), (0.0, None), 0.0));
     assert_eq!(origin("2em 25% 7px"), ((20.0, None), pct(0.25), 7.0));
+}
+
+#[test]
+fn background_lists_have_a_value_for_every_layer() {
+    use super::super::types::{BackgroundImage, BackgroundRepeat, BackgroundSize};
+    let s = styled(
+        "background-image: url(a), linear-gradient(red, blue), url(c); \
+         background-size: 10px, cover; background-repeat: no-repeat",
+    );
+    let layers: Vec<_> = s.background_layers().collect();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[0].image, &BackgroundImage::Url("a".into()));
+    assert!(layers[1].image.is_gradient());
+    assert_eq!(layers[2].image, &BackgroundImage::Url("c".into()));
+    // Lists that are too short start again.
+    let ten = BackgroundSize::Explicit(Some(10.0), None);
+    assert_eq!(
+        layers.iter().map(|l| l.size).collect::<Vec<_>>(),
+        [ten, BackgroundSize::Cover, ten]
+    );
+    assert!(
+        layers
+            .iter()
+            .all(|l| l.repeat == BackgroundRepeat::NoRepeat)
+    );
+
+    // One more value than images: not used. An invalid one: no effect.
+    let s = styled("background-image: url(a); background-image: url(b), nonsense");
+    let layers: Vec<_> = s.background_layers().map(|l| l.image.clone()).collect();
+    assert_eq!(layers, [BackgroundImage::Url("a".into())]);
+}
+
+#[test]
+fn the_background_shorthand_resets_all_layers() {
+    let s = styled("background: url(a), url(b); background: url(c)");
+    assert_eq!(s.background_layers().len(), 1);
+    assert_eq!(s.more_backgrounds, None);
+}
+
+#[test]
+fn gradient_lengths_are_computed_for_the_element() {
+    use super::super::types::{BackgroundImage, GradientLength, RadialSize};
+    let s = styled(
+        "background-image: \
+         radial-gradient(2em 50% at left 1em top 25%, red 1em, blue calc(50% + 2em))",
+    );
+    // (`styled` applies one declaration at a time, as if to a child of an
+    // element with 16px text.)
+    let em = 16.0;
+    let BackgroundImage::RadialGradient(g) = &s.background_image else {
+        panic!("{:?}", s.background_image);
+    };
+    let px = |px| GradientLength {
+        px,
+        ..Default::default()
+    };
+    assert_eq!(
+        g.size,
+        RadialSize::Explicit(px(2.0 * em), GradientLength::fraction(0.5))
+    );
+    assert_eq!(g.center, (px(em), GradientLength::fraction(0.25)));
+    assert_eq!((g.stops[0].position, g.stops[0].px), (0.0, em));
+    assert_eq!((g.stops[1].position, g.stops[1].px), (0.5, 2.0 * em));
+}
+
+#[test]
+fn clip_path_polygon_and_radii() {
+    use super::super::types::{ClipLength, ClipPath, ClipRadius};
+    let s = styled("clip-path: polygon(evenodd, 50% 0, 100% 100%, calc(0% + 5px) 100%)");
+    let Some(ClipPath::Polygon { points, even_odd }) = &s.clip_path else {
+        panic!("{:?}", s.clip_path);
+    };
+    assert!(even_odd);
+    assert_eq!(points[0], (ClipLength::Frac(0.5), ClipLength::Px(0.0)));
+    assert_eq!(points[2], (ClipLength::Px(5.0), ClipLength::Frac(1.0)));
+
+    let s = styled("clip-path: circle(farthest-side at right 10px bottom)");
+    let Some(ClipPath::Circle { cx, cy, r }) = s.clip_path else {
+        panic!();
+    };
+    assert_eq!(r, ClipRadius::FarthestSide);
+    assert_eq!((cx.resolve(100.0), cy.resolve(100.0)), (90.0, 100.0));
+
+    let s = styled("clip-path: inset(1px round 10% 4px)");
+    let Some(ClipPath::Inset { radius, .. }) = s.clip_path else {
+        panic!();
+    };
+    let corners = radius.corners(100.0, 50.0);
+    assert_eq!(corners, [(10.0, 5.0), (4.0, 4.0), (10.0, 5.0), (4.0, 4.0)]);
+
+    // An odd number of coordinates is invalid.
+    assert!(styled("clip-path: polygon(0 0, 1px)").clip_path.is_none());
+}
+
+/// CSS Backgrounds 3, 4.5: corners that would overlap shrink together.
+#[test]
+fn radii_that_overlap_shrink_by_one_factor() {
+    let r = styled("border-radius: 100px 0 0 100px").border_radius;
+    let corners = r.corners(200.0, 100.0);
+    assert_eq!(
+        corners,
+        [(50.0, 50.0), (0.0, 0.0), (0.0, 0.0), (50.0, 50.0)]
+    );
+    let r = styled("border-radius: 50%").border_radius;
+    assert_eq!(r.corners(200.0, 100.0), [(100.0, 50.0); 4]);
+}
+
+#[test]
+fn box_shadows() {
+    let shadows = |css: &str| {
+        let sheet = crate::parser::Stylesheet::parse(&format!("a {{ box-shadow: {css} }}"));
+        let mut s = ComputedStyle {
+            color: Color::rgb(1, 2, 3),
+            ..Default::default()
+        };
+        for d in &sheet.rules[0].declarations {
+            s.apply_declaration(&d.property, &d.value, 10.0);
+        }
+        s.box_shadow
+    };
+    let card = shadows("0 1px 3px rgba(0,0,0,.2), inset 0 0 0 1px #f00");
+    assert_eq!(card.len(), 2);
+    assert_eq!(
+        (card[0].offset_y, card[0].blur, card[0].spread),
+        (1.0, 3.0, 0.0)
+    );
+    assert_eq!(
+        (card[0].color, card[0].inset),
+        (Color::rgba(0, 0, 0, 51), false)
+    );
+    assert_eq!(
+        (card[1].spread, card[1].color),
+        (1.0, Color::rgb(255, 0, 0))
+    );
+    assert!(card[1].inset);
+
+    let own = shadows("1em -2px");
+    assert_eq!((own[0].offset_x, own[0].offset_y), (10.0, -2.0));
+    assert_eq!(own[0].color, Color::rgb(1, 2, 3));
+    assert_eq!(shadows("red 1px 2px 3px 4px inset")[0].spread, 4.0);
+    for bad in [
+        "1px",
+        "1px 1px -1px",
+        "1px 1px red blue",
+        "1px red 1px",
+        "1px 1px, foo",
+    ] {
+        assert!(shadows(bad).is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn huge_font_sizes_are_cut_down() {
+    let mut s = ComputedStyle::default();
+    s.apply_declaration("font-size", &CssValue::Length(1e9, LengthUnit::Px), 16.0);
+    assert_eq!(s.font_size, 2000.0);
 }

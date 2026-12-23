@@ -49,7 +49,7 @@ pub(crate) fn setup_kiosk(sdi: &mut SdiRegistry, app: KioskApp) {
         },
         KioskApp::FileManager => setup_file_manager(sdi),
         KioskApp::Settings => setup_settings(sdi),
-        // Terminal has its own SDI setup; None = dashboard.
-        KioskApp::Terminal | KioskApp::None => {},
+        // Terminal has its own SDI setup, Games draws itself; None = dashboard.
+        KioskApp::Terminal | KioskApp::Games | KioskApp::None => {},
     }
 }

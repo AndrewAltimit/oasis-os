@@ -840,7 +840,7 @@ fn location_assign_queues_navigate() {
     assert_eq!(actions.len(), 1);
     assert_eq!(
         actions[0],
-        JsNavAction::Navigate("https://other.com".into())
+        JsNavAction::Navigate("https://other.com/".into())
     );
 }
 
@@ -850,7 +850,7 @@ fn location_href_setter_queues_navigate() {
     engine.eval("location.href = 'https://new.com'").unwrap();
     let actions = drain_nav_actions(&nav);
     assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0], JsNavAction::Navigate("https://new.com".into()));
+    assert_eq!(actions[0], JsNavAction::Navigate("https://new.com/".into()));
 }
 
 #[test]
@@ -863,7 +863,7 @@ fn location_replace_queues_navigate() {
     assert_eq!(actions.len(), 1);
     assert_eq!(
         actions[0],
-        JsNavAction::Navigate("https://replaced.com".into())
+        JsNavAction::Navigate("https://replaced.com/".into())
     );
 }
 
@@ -963,7 +963,7 @@ fn nav_queue_is_bounded() {
         .unwrap();
     assert_eq!(
         drain_nav_actions(&nav).len(),
-        super::bindings::MAX_PENDING_TRAVERSALS
+        super::bindings::MAX_PENDING_ACTIONS
     );
 }
 
@@ -977,7 +977,7 @@ fn window_location_assign_works() {
     assert_eq!(actions.len(), 1);
     assert_eq!(
         actions[0],
-        JsNavAction::Navigate("https://via-window.com".into())
+        JsNavAction::Navigate("https://via-window.com/".into())
     );
 }
 
@@ -1059,7 +1059,18 @@ fn setup_page(
     let nav: SharedNavActions = Rc::new(RefCell::new(Vec::new()));
     engine
         .with_context(|ctx| {
-            install_document_global_full(&ctx, &shared, url, &nav, None, None, None, store, None)?;
+            install_document_global_full(
+                &ctx,
+                &shared,
+                url,
+                &nav,
+                None,
+                None,
+                None,
+                store,
+                None,
+                &Default::default(),
+            )?;
             if let Some(t) = transport {
                 let handler =
                     fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
@@ -1233,7 +1244,18 @@ fn page_with_a_private_dns_record_cannot_reach_the_private_network() {
     let url = "http://evil.test/";
     engine
         .with_context(|ctx| {
-            install_document_global_full(&ctx, &shared, url, &nav, None, None, None, None, None)?;
+            install_document_global_full(
+                &ctx,
+                &shared,
+                url,
+                &nav,
+                None,
+                None,
+                None,
+                None,
+                None,
+                &Default::default(),
+            )?;
             let handler =
                 fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
             oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))?;
@@ -1291,7 +1313,18 @@ fn rebinding_the_page_host_does_not_promote_the_page() {
     let url = "http://rebind.test/";
     engine
         .with_context(|ctx| {
-            install_document_global_full(&ctx, &shared, url, &nav, None, None, None, None, None)?;
+            install_document_global_full(
+                &ctx,
+                &shared,
+                url,
+                &nav,
+                None,
+                None,
+                None,
+                None,
+                None,
+                &Default::default(),
+            )?;
             let handler =
                 fetch::BrowserFetchHandler::new(url, SharedCsp::default(), Box::new(t.clone()));
             oasis_js::fetch::bind_fetch_handler(&ctx, Box::new(handler))?;
@@ -1992,9 +2025,13 @@ fn form_control_value_and_checked() {
     );
     let doc = shared.borrow();
     let i = doc.element(doc.get_element_by_id("i").unwrap()).unwrap();
-    assert_eq!(i.get_attribute("value"), Some("v1"));
+    // The attributes stay the defaults a reset goes back to.
+    assert_eq!(
+        (i.entered_value(), i.get_attribute("value")),
+        (Some("v1"), Some("v0"))
+    );
     let cb = doc.element(doc.get_element_by_id("cb").unwrap()).unwrap();
-    assert_eq!(cb.get_attribute("checked"), Some(""));
+    assert_eq!((cb.is_on(), cb.get_attribute("checked")), (true, None));
 }
 
 #[test]

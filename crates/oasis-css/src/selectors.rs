@@ -330,28 +330,45 @@ pub fn matches_root(nodes: &[Node], node: usize) -> bool {
     }
 }
 
-/// Matches `:enabled` -- a form element without the `disabled`
-/// attribute.
+/// Matches `:enabled` -- a form element that is not disabled.
 pub fn matches_enabled(nodes: &[Node], node: usize) -> bool {
-    is_form_element(nodes, node) && !has_attribute(nodes, node, "disabled")
+    is_form_element(nodes, node) && !is_disabled(nodes, node)
 }
 
-/// Matches `:disabled` -- a form element with the `disabled`
-/// attribute.
+/// Matches `:disabled` -- a form element that is disabled.
 pub fn matches_disabled(nodes: &[Node], node: usize) -> bool {
-    is_form_element(nodes, node) && has_attribute(nodes, node, "disabled")
+    is_form_element(nodes, node) && is_disabled(nodes, node)
 }
 
-/// Matches `:checked` -- an input or option element with the
-/// `checked` or `selected` attribute.
+/// Whether an element has the `disabled` attribute or is in a
+/// `<fieldset>` that has, other than in its first `<legend>`.
+pub fn is_disabled(nodes: &[Node], node: usize) -> bool {
+    if has_attribute(nodes, node, "disabled") {
+        return true;
+    }
+    let is_legend = |c: &usize| element_tag(nodes, *c) == Some("legend");
+    let mut inside = node;
+    while let Some(parent) = nodes[inside].parent {
+        if element_tag(nodes, parent) == Some("fieldset")
+            && has_attribute(nodes, parent, "disabled")
+            && nodes[parent].children.iter().copied().find(is_legend) != Some(inside)
+        {
+            return true;
+        }
+        inside = parent;
+    }
+    false
+}
+
+/// Matches `:checked` -- an input or option element that is checked or
+/// selected, by its attribute or since.
 pub fn matches_checked(nodes: &[Node], node: usize) -> bool {
     let tag = match element_tag(nodes, node) {
         Some(t) => t,
         None => return false,
     };
     match tag {
-        "input" => has_attribute(nodes, node, "checked"),
-        "option" => has_attribute(nodes, node, "selected"),
+        "input" | "option" => matches!(&nodes[node].kind, NodeKind::Element(e) if e.is_on()),
         _ => false,
     }
 }
@@ -430,6 +447,7 @@ mod tests {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::from_str(tag),
                 attributes: Vec::new(),
+                entered: None,
             }),
             parent: None,
             children: Vec::new(),
@@ -448,6 +466,7 @@ mod tests {
                         value: v.to_string(),
                     })
                     .collect(),
+                entered: None,
             }),
             parent: None,
             children: Vec::new(),
@@ -1023,6 +1042,23 @@ mod tests {
         link(&mut nodes, 0, 1);
         assert!(!matches_enabled(&nodes, 1));
         assert!(matches_disabled(&nodes, 1));
+    }
+
+    #[test]
+    fn a_fieldset_disables_what_is_in_it_but_its_legend() {
+        let mut nodes = vec![
+            doc_node(),
+            elem_with_attrs("fieldset", &[("disabled", "")]),
+            elem("legend"),
+            elem("input"),
+            elem("div"),
+            elem("input"),
+        ];
+        for (parent, child) in [(0, 1), (1, 2), (2, 3), (1, 4), (4, 5)] {
+            link(&mut nodes, parent, child);
+        }
+        assert!(matches_enabled(&nodes, 3));
+        assert!(matches_disabled(&nodes, 5));
     }
 
     #[test]

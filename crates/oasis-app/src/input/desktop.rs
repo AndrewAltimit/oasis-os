@@ -3,35 +3,17 @@
 use oasis_core::apps::content_scale::content_point;
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::StartMenuAction;
 use oasis_core::vfs::MemoryVfs;
 use oasis_core::wm::manager::WmEvent;
 
 use crate::app_state::{AppState, Mode};
 use crate::launch::{BROWSER_WIN, TERMINAL_WIN};
-use crate::ui_sound::UiSound;
-use crate::windows::{CloseHow, close_app_window};
+use crate::windows::{CloseHow, close_app_window, exit_kiosk};
 
 use crate::{icon_drag, terminal_input};
 
-use super::{
-    InputResult, apply_window_action, handle_start_menu_action, launch_dashboard_icon,
-    start_menu_button, update_dashboard_hover,
-};
-
-/// Id of the window whose titlebar close button is under `(x, y)` (only
-/// the topmost window at that point counts, and only while no other
-/// window is modal: the WM ignores clicks outside a modal).
-fn close_button_under(state: &AppState, x: i32, y: i32) -> Option<String> {
-    let id = state.wm.window_at(x, y)?;
-    if state.wm.topmost_modal().is_some_and(|m| m != id) {
-        return None;
-    }
-    let win = state.wm.get_window(id).filter(|w| !w.fullscreen_kiosk)?;
-    let (bx, by, bw, bh) = win.close_btn_rect(state.wm.theme())?;
-    let hit = x >= bx && y >= by && x < bx + bw as i32 && y < by + bh as i32;
-    hit.then(|| id.to_string())
-}
+use super::overlay::{chrome_click, switch_window};
+use super::{InputResult, apply_window_action, launch_dashboard_icon, update_dashboard_hover};
 
 /// Handle input in Desktop (windowed WM) mode: one handler per event kind.
 pub fn handle_desktop_input(
@@ -42,19 +24,19 @@ pub fn handle_desktop_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
+        // The window system took the pointer: no release will follow.
+        InputEvent::FocusLost => end_app_drag(state, vfs),
         InputEvent::PointerClick { x, y } => return desktop_click(*x, *y, state, sdi, vfs),
         InputEvent::CursorMove { x, y } => desktop_cursor_move(*x, *y, state, sdi, vfs),
         InputEvent::PointerRelease { x, y } => desktop_release(*x, *y, state, sdi, vfs),
         InputEvent::ToggleFullscreen => toggle_fullscreen(state, sdi),
-        // An open start menu owns the d-pad, Confirm and Cancel, ahead of
-        // the focused window.
-        InputEvent::ButtonPress(btn) if state.ui.start_menu.open => {
-            return start_menu_button(*btn, state, sdi, vfs);
-        },
-        // Text typed while the menu is open is not meant for the window.
-        InputEvent::TextInput(_) | InputEvent::Backspace if state.ui.start_menu.open => {},
         InputEvent::ButtonPress(Button::Cancel) => desktop_cancel(state, sdi, vfs),
         InputEvent::ButtonPress(Button::Start) if !state.skin.features.window_manager => {
+            // Its window keeps covering the terminal while an app is in kiosk
+            // fullscreen: the screen went blank.
+            if let Some(id) = state.content.fullscreen_app.clone() {
+                exit_kiosk(state, sdi, &id);
+            }
             state.mode = Mode::Terminal;
         },
         // Windowed terminal: line editing (text, Backspace, Tab, d-pad,
@@ -65,10 +47,19 @@ pub fn handle_desktop_input(
         | InputEvent::ButtonPress(_)
             if state.wm.active_window() == Some(TERMINAL_WIN)
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::TextInput(_) | InputEvent::Backspace => desktop_text(event, state, vfs),
+        InputEvent::TextInput(_)
+        | InputEvent::Backspace
+        | InputEvent::Tab
+        | InputEvent::ShiftTab => desktop_text(event, state, vfs),
         InputEvent::MouseWheel { delta } => desktop_wheel(*delta, state, vfs),
         InputEvent::ButtonPress(btn) => desktop_button(*btn, state, sdi, vfs),
-        // L/R triggers switch virtual desktops.
+        // L/R triggers switch virtual desktops, or windows while there is
+        // only one desktop (as the gamepad's Alt+Tab).
+        InputEvent::TriggerPress(trigger) if state.ui.desktops.desktop_count() == 1 => {
+            if state.content.fullscreen_app.is_none() {
+                switch_window(*trigger == Trigger::Right, state, sdi);
+            }
+        },
         InputEvent::TriggerPress(Trigger::Left) => {
             state.ui.desktops.switch_prev();
         },
@@ -80,8 +71,8 @@ pub fn handle_desktop_input(
     InputResult::Continue
 }
 
-/// Desktop-mode click: start menu, desktop indicator, taskbar, titlebar
-/// close button, then the window manager (window content / bare desktop).
+/// Desktop-mode click: the shell chrome ([`chrome_click`]), titlebar close
+/// button, then the window manager (window content / bare desktop).
 fn desktop_click(
     x: i32,
     y: i32,
@@ -89,49 +80,13 @@ fn desktop_click(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) -> InputResult {
-    // Start menu takes priority over everything else so it stays
-    // reachable while app windows are open. Skipping this block in
-    // desktop mode used to silently drop start-button clicks any
-    // time `state.wm.window_count() > 0`.
-    if state.skin.features.start_menu && state.ui.start_menu.hit_test_button(x, y) {
-        state.ui.start_menu.toggle();
-        state.ui_sounds.push(UiSound::Click);
-        return InputResult::Continue;
-    }
-    if state.ui.start_menu.open {
-        if let Some(action) = state.ui.start_menu.hit_test_item(x, y) {
-            state.ui.start_menu.close();
-            if action == StartMenuAction::Exit {
-                return InputResult::Quit;
-            }
-            handle_start_menu_action(&action, state, sdi, vfs);
-        } else {
-            state.ui.start_menu.close();
-        }
-        return InputResult::Continue;
-    }
-    // Check desktop indicator hit (prev/next arrows).
-    if let Some(hit) = state.ui.taskbar.desktop_hit_test(x, y) {
-        match hit {
-            oasis_core::taskbar::DesktopHit::Prev => {
-                state.ui.desktops.switch_prev();
-            },
-            oasis_core::taskbar::DesktopHit::Next => {
-                state.ui.desktops.switch_next();
-            },
-        }
-        return InputResult::Continue;
-    }
-    // Check taskbar hit before WM (taskbar sits above bottom bar).
-    if let Some(win_id) = state.ui.taskbar.hit_test(x, y) {
-        let win_id = win_id.to_string();
-        taskbar_click(&win_id, state, sdi);
-        return InputResult::Continue;
+    if let Some(result) = chrome_click(x, y, state, sdi, vfs) {
+        return result;
     }
     // A titlebar close button asks the app first: an editor with unsaved
     // changes answers with its prompt instead of closing (the WM would
     // otherwise drop the window, and the edits, on the spot).
-    if let Some(id) = close_button_under(state, x, y) {
+    if let Some(id) = state.wm.close_button_at(x, y).map(str::to_string) {
         close_app_window(state, sdi, vfs, &id, CloseHow::UserChrome);
         return InputResult::Continue;
     }
@@ -148,43 +103,20 @@ fn desktop_click(
         WmEvent::ContentClick(id, lx, ly) => window_content_click(&id, lx, ly, state, sdi, vfs),
         WmEvent::DesktopClick(dx, dy) => {
             if state.wm.window_count() == 0 {
-                state.mode = Mode::Dashboard;
+                state.mode = Mode::idle_for(&state.skin.features);
             } else if crate::render::dashboard_icons_visible(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(dx, dy)
+                && let Some(idx) = state.ui.dashboard.press_icon(dx, dy)
             {
-                // Forward desktop clicks to dashboard icons.
-                if state.ui.dashboard.config.free_layout {
-                    icon_drag::begin(state, idx, dx, dy);
-                } else {
-                    // No fullscreen fade here: in desktop mode other windows
-                    // are already on screen, and a fade overlay would
-                    // briefly cover them. Dashboard-mode launches keep the
-                    // transition because the screen is otherwise idle.
-                    launch_dashboard_icon(state, sdi, vfs, idx, false);
-                }
+                // No fullscreen fade here: in desktop mode other windows
+                // are already on screen, and a fade overlay would briefly
+                // cover them. Dashboard-mode launches keep the transition
+                // because the screen is otherwise idle.
+                launch_dashboard_icon(state, sdi, vfs, idx, false);
             }
         },
         _ => {},
     }
     InputResult::Continue
-}
-
-/// A click on the taskbar button of window `win_id`: minimize the active
-/// window, restore a minimized one, raise any other.
-fn taskbar_click(win_id: &str, state: &mut AppState, sdi: &mut SdiRegistry) {
-    state.ui_sounds.push(UiSound::Click);
-    if state.wm.active_window() == Some(win_id) {
-        let _ = state.wm.minimize_window(win_id, sdi);
-    } else if state
-        .wm
-        .get_window(win_id)
-        .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
-    {
-        let _ = state.wm.restore_window(win_id, sdi);
-        let _ = state.wm.focus_window(win_id, sdi);
-    } else {
-        let _ = state.wm.focus_window(win_id, sdi);
-    }
 }
 
 /// A click inside window `id`'s content area at window-local `(lx, ly)`.
@@ -212,6 +144,7 @@ fn window_content_click(
     {
         let (_, _, cw, ch) = win.content_rect(state.wm.theme());
         let action = runner.handle_click(lx, ly, cw, ch, &state.active_theme, vfs);
+        state.content.pointer_app = Some(id.to_string());
         // Clicks answer with the same actions as buttons: a double-clicked
         // file opens in its app, a File > Close menu item closes the window.
         apply_window_action(action, id.to_string(), state, sdi, vfs);
@@ -234,13 +167,27 @@ fn desktop_cursor_move(
     let on_desktop = oasis_core::wm::hit_test::hit_test(state.wm.windows(), x, y, state.wm.theme())
         == oasis_core::wm::HitRegion::Desktop;
     update_dashboard_hover(state, x, y, on_desktop);
-    if icon_drag::active(state) {
+    if state.ui.dashboard.icon_drag_active() {
         // Desktop-icon drag in progress: the press already missed every
         // window, so the WM has nothing to track.
-        icon_drag::on_move(state, x, y);
+        state.ui.dashboard.drag_icon_to(x, y);
         return;
     }
     state.wm.handle_input(&InputEvent::CursorMove { x, y }, sdi);
+    if let Some(id) = state.content.pointer_app.as_deref() {
+        // The app pressed in keeps the pointer until the release.
+        if let Some((_, runner)) = state
+            .content
+            .open_runners
+            .iter_mut()
+            .find(|(rid, _)| rid == id)
+            && let Some(win) = state.wm.get_window(id)
+        {
+            let (cx, cy, cw, ch) = win.content_rect(state.wm.theme());
+            runner.handle_drag(x - cx, y - cy, cw, ch, &state.active_theme, vfs);
+        }
+        return;
+    }
     // Hover (links, status-bar URL, JS mouseover) and wheel routing to
     // nested scroll containers need the pointer.
     if !state.wm.is_dragging()
@@ -263,15 +210,31 @@ fn desktop_release(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) {
-    if icon_drag::active(state) {
-        if let icon_drag::ReleaseAction::Launch(idx) = icon_drag::on_release(state, vfs, x, y) {
+    if state.ui.dashboard.pointer_down() {
+        if let Some(idx) = icon_drag::release(state, vfs, x, y) {
             launch_dashboard_icon(state, sdi, vfs, idx, false);
         }
         return;
     }
+    end_app_drag(state, vfs);
     state
         .wm
         .handle_input(&InputEvent::PointerRelease { x, y }, sdi);
+}
+
+/// Tell the app holding the pointer (if any) that the button is up.
+pub(super) fn end_app_drag(state: &mut AppState, vfs: &MemoryVfs) {
+    let Some(id) = state.content.pointer_app.take() else {
+        return;
+    };
+    if let Some((_, runner)) = state
+        .content
+        .open_runners
+        .iter_mut()
+        .find(|(rid, _)| *rid == id)
+    {
+        runner.handle_drag_end(vfs);
+    }
 }
 
 /// Toggle kiosk fullscreen for the active window (or leave it).
@@ -295,7 +258,7 @@ fn desktop_cancel(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryV
             // leave the windows painted but dead to input.
             let _ = state.wm.focus_window(&top, sdi);
         } else {
-            state.mode = Mode::Dashboard;
+            state.mode = Mode::idle_for(&state.skin.features);
         }
         return;
     };
@@ -328,7 +291,7 @@ fn desktop_cancel(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryV
     close_app_window(state, sdi, vfs, &active_id, CloseHow::UserChrome);
 }
 
-/// Typed text / Backspace for the focused browser or app window (the
+/// Typed text / Backspace (and for the browser Tab) for the focused browser or app window (the
 /// windowed terminal is handled before this).
 fn desktop_text(event: &InputEvent, state: &mut AppState, vfs: &mut MemoryVfs) {
     match state.wm.active_window() {

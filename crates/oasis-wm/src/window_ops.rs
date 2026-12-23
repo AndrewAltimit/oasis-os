@@ -18,6 +18,7 @@
 //! taskbar), so snapped windows line up with maximized ones.
 
 use oasis_sdi::SdiRegistry;
+use oasis_types::input::{Key, Modifiers};
 
 use super::manager::{WindowManager, WmEvent};
 use super::snap::{KeyboardSnapDirection, SnapPreview, SnapZone};
@@ -54,6 +55,36 @@ fn fit_geometry(g: Geometry, area: Geometry, top: u32, sw: u32, sh: u32) -> Geom
 /// Whether a window can be snapped or tiled at all.
 fn snappable(w: &Window) -> bool {
     w.is_resizable() && w.state != WindowState::Minimized
+}
+
+/// Result of [`WindowManager::handle_shortcut`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WmShortcut {
+    /// Not a window-management shortcut: the key goes to the focused app.
+    NotOurs,
+    /// Done.
+    Handled,
+    /// The tiling layout changed (`None` = back to floating windows).
+    Tiled(Option<TilingLayout>),
+}
+
+impl WmShortcut {
+    /// The toast text for [`Self::Tiled`].
+    pub fn tiling_message(layout: Option<TilingLayout>) -> String {
+        match layout {
+            Some(layout) => {
+                let name = match layout {
+                    TilingLayout::MasterStack => oasis_i18n::tr!("shell.tile_main"),
+                    TilingLayout::Grid => oasis_i18n::tr!("shell.tile_grid"),
+                    TilingLayout::Columns => oasis_i18n::tr!("shell.tile_columns"),
+                    TilingLayout::Rows => oasis_i18n::tr!("shell.tile_rows"),
+                    TilingLayout::Monocle => oasis_i18n::tr!("shell.tile_single"),
+                };
+                oasis_i18n::tr!("shell.tiling", layout = name)
+            },
+            None => oasis_i18n::tr!("shell.tiling_off").to_string(),
+        }
+    }
 }
 
 impl WindowManager {
@@ -202,6 +233,51 @@ impl WindowManager {
         let wid = window.id.clone();
         self.update_sdi_positions(id, sdi);
         WmEvent::WindowRestored(wid)
+    }
+
+    /// Handle `key` as a window-management shortcut:
+    ///
+    /// | Shortcut | Action |
+    /// |---|---|
+    /// | Alt+Tab / Alt+Shift+Tab | Cycle focus forward / backward (minimized windows skipped) |
+    /// | Super+Left/Right or Ctrl+Alt+Left/Right | Snap active window to that half (opposite half unsnaps) |
+    /// | Super+Up or Ctrl+Alt+Up | Maximize active window |
+    /// | Super+Down or Ctrl+Alt+Down | Restore a maximized/snapped window, else minimize |
+    /// | Super+T or Ctrl+Alt+T | Cycle tiling layouts (last step returns to floating) |
+    ///
+    /// Every combo includes Ctrl, Alt or Super, so a text-entry window keeps
+    /// receiving plain Tab, arrows and letters. Ctrl+Alt+Arrow exists because
+    /// desktop OSes commonly swallow Super+Arrow before it reaches the app.
+    /// Hosts skip this while a kiosk-fullscreen app owns the screen.
+    pub fn handle_shortcut(
+        &mut self,
+        key: Key,
+        mods: Modifiers,
+        sdi: &mut SdiRegistry,
+    ) -> WmShortcut {
+        use KeyboardSnapDirection as Dir;
+
+        let alt_only = mods.only(Modifiers::ALT) || mods.only(Modifiers::ALT | Modifiers::SHIFT);
+        let wm_mod = mods.only(Modifiers::SUPER) || mods.only(Modifiers::CTRL | Modifiers::ALT);
+        let dir = match key {
+            Key::Tab if alt_only => {
+                // Modal dialogs keep focus until dismissed.
+                if !self.has_modal() {
+                    self.cycle_focus(!mods.shift(), sdi);
+                }
+                return WmShortcut::Handled;
+            },
+            Key::Char('t') if wm_mod => return WmShortcut::Tiled(self.cycle_tiling(sdi)),
+            Key::Left if wm_mod => Dir::Left,
+            Key::Right if wm_mod => Dir::Right,
+            Key::Up if wm_mod => Dir::Up,
+            Key::Down if wm_mod => Dir::Down,
+            _ => return WmShortcut::NotOurs,
+        };
+        if let Some(active) = self.active_window().map(str::to_string) {
+            self.keyboard_snap_window(&active, dir, sdi);
+        }
+        WmShortcut::Handled
     }
 
     /// Keyboard window management (Super+Arrow / Ctrl+Alt+Arrow):

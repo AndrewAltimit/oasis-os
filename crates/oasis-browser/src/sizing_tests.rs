@@ -6,6 +6,8 @@
 use super::*;
 use crate::layout::box_model::{BoxType, LayoutBox, Rect};
 
+mod flow;
+
 /// A loaded page (`body` without margins).
 struct Page(BrowserWidget);
 
@@ -529,8 +531,11 @@ fn text_in_a_float_or_positioned_box_is_placed_once() {
          <div id=r style='clear:both;position:relative;top:7px'>text</div>",
     );
     let (r, _) = &p.text("f")[0];
-    assert_eq!((r.x, r.y), (10.0, 10.0));
-    assert_eq!(p.text("r")[0].0.y, p.rect("r")[1] as f32);
+    // (Half of the leading is above the text, CSS 2.1 §10.8.1.)
+    let half_leading = r.y - 10.0;
+    assert!(half_leading < 5.0);
+    assert_eq!(r.x, 10.0);
+    assert_eq!(p.text("r")[0].0.y, p.rect("r")[1] as f32 + half_leading);
 }
 
 /// In-flow blocks extend under a float, which is drawn over them and
@@ -544,6 +549,39 @@ fn float_is_hit_before_the_block_under_it() {
     let root = p.0.layout_root.as_ref().expect("laid out");
     assert_eq!(root.hit_test(10.0, 10.0), Some(p.node("f")));
     assert_eq!(root.hit_test(100.0, 10.0), Some(p.node("b")));
+}
+
+/// What `border-radius`, a rounded scroll container and `clip-path` cut
+/// off is not hit, and the innermost element around a text is.
+#[test]
+fn hits_follow_the_shape_of_a_box() {
+    let p = page(
+        "<style>div{width:40px;height:40px} p{margin:0;height:40px}</style>\
+         <div id=r style='border-radius:50%'></div>\
+         <div id=o style='border-radius:20px;overflow:hidden'><p id=p></p></div>\
+         <div id=c style='clip-path:polygon(0 0,100% 0,0 100%)'><p id=q></p></div>\
+         <b id=b><i id=i>text</i></b><p id=l><b id=k style='padding:0 9px'>text</b></p>",
+    );
+    let root = p.0.layout_root.as_ref().expect("laid out");
+    let doc = p.0.document.as_ref().expect("document");
+    let at = |x, y| {
+        let id = |n: usize| match &doc.nodes[n].kind {
+            crate::html::dom::NodeKind::Element(e) => e.id().map(str::to_string),
+            _ => None,
+        };
+        let hit = root.hit_test(x, y)?;
+        std::iter::successors(Some(hit), |&n| doc.nodes[n].parent).find_map(id)
+    };
+    assert_eq!([at(2.0, 2.0), at(38.0, 38.0)], [None, None]);
+    assert_eq!(at(20.0, 2.0).as_deref(), Some("r"));
+    assert_eq!([at(2.0, 42.0), at(38.0, 78.0)], [None, None]);
+    assert_eq!(at(20.0, 60.0).as_deref(), Some("p"));
+    assert_eq!(at(35.0, 115.0), None);
+    assert_eq!(at(5.0, 85.0).as_deref(), Some("q"));
+    let text = p.text("b")[0].0;
+    assert_eq!(at(text.x + 2.0, text.y + 2.0).as_deref(), Some("i"));
+    let padded = p.text("l")[0].0;
+    assert_eq!(at(padded.x - 4.0, padded.y + 5.0).as_deref(), Some("k"));
 }
 
 // -------------------------------------------------------------------
@@ -841,7 +879,8 @@ fn block_images_center_with_auto_margins() {
     assert_eq!(p.rect("c"), [190, 0, 100, 20]);
     assert_eq!(p.rect("l"), [380, 20, 100, 20]);
     assert_eq!(p.rect("pct"), [120, 45, 240, 20]);
-    assert_eq!(p.rect("i")[0], 140);
+    // (With its border.)
+    assert_eq!(p.rect("i")[0], 139);
 }
 
 #[test]

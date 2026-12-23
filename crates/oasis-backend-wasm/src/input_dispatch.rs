@@ -14,19 +14,28 @@
 
 use oasis_core::apps::content_scale::content_point;
 use oasis_core::apps::{AppAction, OwnedMedia};
-use oasis_core::bottombar::MediaTab;
+use oasis_core::bottombar::{BarHit, MediaTab};
+use oasis_core::clipboard;
+use oasis_core::dashboard::IconRelease;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
-use oasis_core::startmenu::StartMenuAction;
-use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent};
+use oasis_core::settings::store_icon_position;
+use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent, echo_lines};
 use oasis_core::terminal_sdi;
+use oasis_core::toast::ToastLevel;
 use oasis_core::transition;
+use oasis_core::wm::HitRegion;
+use oasis_core::wm::WmShortcut;
+use oasis_core::wm::hit_test::hit_test;
 use oasis_core::wm::manager::WmEvent;
 #[cfg(feature = "wasm-youtube")]
 use oasis_types::backend::SdiCore;
 
 use crate::vfs_content::trim_output;
 use crate::{Mode, OasisWasm};
+
+/// Title of the on-screen keyboard when it edits the terminal's prompt.
+const TERMINAL_OSK_TITLE: &str = "Terminal Input";
 
 impl OasisWasm {
     // -----------------------------------------------------------------------
@@ -38,7 +47,7 @@ impl OasisWasm {
             // Launch app from dashboard.
             InputEvent::ButtonPress(Button::Confirm) if self.mode == Mode::Dashboard => {
                 self.dashboard.trigger_press_flash();
-                if self.bottom_bar.active_tab == MediaTab::None
+                if self.dashboard_icons_visible()
                     && let Some(app) = self.dashboard.selected_app()
                 {
                     let app = app.clone();
@@ -46,63 +55,49 @@ impl OasisWasm {
                 }
             },
 
-            // Pointer click on dashboard: start menu takes priority.
+            // Pointer click on dashboard: the shell chrome takes priority.
             InputEvent::PointerClick { x, y } if self.mode == Mode::Dashboard => {
-                if self.start_menu.hit_test_button(*x, *y) {
-                    self.start_menu.toggle();
-                    return;
+                if !self.chrome_click(*x, *y) {
+                    self.press_dashboard_icon(*x, *y);
                 }
-                if self.start_menu.open {
-                    if let Some(action) = self.start_menu.hit_test_item(*x, *y) {
-                        self.start_menu.close();
-                        self.handle_start_menu_action(&action);
-                    } else {
-                        self.start_menu.close();
-                    }
-                    return;
-                }
-                if self.bottom_bar.active_tab == MediaTab::None {
-                    let cfg = &self.dashboard.config;
-                    let gx = *x - cfg.grid_x;
-                    let gy = *y - cfg.grid_y;
-                    if gx >= 0 && gy >= 0 {
-                        let col = gx as usize / cfg.cell_w as usize;
-                        let row = gy as usize / cfg.cell_h as usize;
-                        if col < cfg.grid_cols as usize && row < cfg.grid_rows as usize {
-                            let idx = row * cfg.grid_cols as usize + col;
-                            let page_apps = self.dashboard.current_page_apps().len();
-                            if idx < page_apps {
-                                if self.dashboard.selected == idx {
-                                    if let Some(app) = self.dashboard.selected_app() {
-                                        let app = app.clone();
-                                        self.launch_app_window(&app);
-                                    }
-                                } else {
-                                    self.dashboard.selected = idx;
-                                }
-                            }
-                        }
-                    }
-                }
+            },
+            InputEvent::CursorMove { x, y } if self.mode == Mode::Dashboard => {
+                self.taskbar.set_hover(*x, *y);
+                self.start_menu.set_hover(*x, *y);
+                self.dashboard.drag_icon_to(*x, *y);
+                self.hover_dashboard_icons(*x, *y, true);
+            },
+            InputEvent::PointerRelease { x, y } if self.mode == Mode::Dashboard => {
+                self.release_dashboard_icon(*x, *y);
             },
 
             InputEvent::ButtonPress(Button::Start) => {
                 self.mode = match self.mode {
                     Mode::Dashboard => Mode::Terminal,
-                    Mode::Terminal => Mode::Dashboard,
+                    Mode::Terminal => self.home_mode(),
                     other => other,
                 };
             },
             InputEvent::ButtonPress(Button::Select) if self.mode != Mode::Osk => {
+                // Opened from the terminal, the OSK edits the prompt line
+                // and hands the result back to it (see `handle_osk_input`).
+                let (title, initial) = if self.mode == Mode::Terminal {
+                    (TERMINAL_OSK_TITLE, self.shell.buffer())
+                } else {
+                    ("On-Screen Keyboard", "")
+                };
                 let osk_cfg = OskConfig {
-                    title: "On-Screen Keyboard".to_string(),
+                    title: title.to_string(),
                     ..OskConfig::for_screen(self.active_theme.screen_w, self.active_theme.screen_h)
                 };
-                self.osk = Some(OskState::new(osk_cfg, ""));
+                self.osk = Some(OskState::new(osk_cfg, initial));
                 self.mode = Mode::Osk;
             },
 
-            InputEvent::ButtonPress(Button::Cancel) if self.mode == Mode::Dashboard => {},
+            // Escape leaves a media page for the icons.
+            InputEvent::ButtonPress(Button::Cancel) if self.mode == Mode::Dashboard => {
+                self.bottom_bar.active_tab = MediaTab::None;
+            },
 
             // L trigger: cycle top tabs.
             InputEvent::TriggerPress(Trigger::Left) if self.mode == Mode::Dashboard => {
@@ -127,30 +122,29 @@ impl OasisWasm {
                 self.bottom_bar.r_pressed = false;
             },
 
-            // Start menu intercepts input when open.
-            InputEvent::ButtonPress(btn)
-                if self.mode == Mode::Dashboard && self.start_menu.open =>
+            // The wheel turns the dashboard's pages.
+            InputEvent::MouseWheel { delta }
+                if self.mode == Mode::Dashboard && self.dashboard_icons_visible() =>
             {
-                let action = self.start_menu.handle_input(btn);
-                if action != StartMenuAction::None {
-                    self.handle_start_menu_action(&action);
+                if self.dashboard.wheel_page(*delta) {
+                    self.page_changed();
                 }
             },
 
             // Dashboard D-pad navigation.
             InputEvent::ButtonPress(btn) if self.mode == Mode::Dashboard => match btn {
                 Button::Up | Button::Down | Button::Left | Button::Right
-                    if self.bottom_bar.active_tab == MediaTab::None =>
+                    if self.dashboard_icons_visible() =>
                 {
                     self.dashboard.handle_input(btn);
                 },
-                Button::Triangle if self.bottom_bar.active_tab == MediaTab::None => {
+                Button::Triangle if self.dashboard_icons_visible() => {
                     self.dashboard.next_page();
-                    self.bottom_bar.current_page = self.dashboard.page;
+                    self.page_changed();
                 },
-                Button::Square if self.bottom_bar.active_tab == MediaTab::None => {
+                Button::Square if self.dashboard_icons_visible() => {
                     self.dashboard.prev_page();
-                    self.bottom_bar.current_page = self.dashboard.page;
+                    self.page_changed();
                 },
                 _ => {},
             },
@@ -163,8 +157,12 @@ impl OasisWasm {
             | InputEvent::ButtonPress(_)
                 if self.mode == Mode::Terminal && self.terminal_event(event) => {},
             InputEvent::ButtonPress(Button::Cancel) if self.mode == Mode::Terminal => {
-                terminal_sdi::set_terminal_visible(&mut self.sdi, false);
-                self.mode = Mode::Dashboard;
+                self.leave_terminal();
+            },
+            InputEvent::PointerClick { x, y } if self.mode == Mode::Terminal => {
+                if terminal_sdi::close_button_at(&self.sdi, *x, *y) {
+                    self.leave_terminal();
+                }
             },
             InputEvent::MouseWheel { delta } if self.mode == Mode::Terminal => {
                 let max = terminal_sdi::max_scroll_offset(&self.output_lines, &self.active_theme);
@@ -179,51 +177,35 @@ impl OasisWasm {
     // Input dispatch: Desktop (windowed WM) mode
     // -----------------------------------------------------------------------
 
+    /// Pass pointer motion to the app window the held button was pressed
+    /// in. Returns whether there is one.
+    fn drag_app(&mut self, x: i32, y: i32) -> bool {
+        let Some(id) = self.pointer_app.as_deref() else {
+            return false;
+        };
+        if let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| rid == id)
+            && let Some(win) = self.wm.get_window(id)
+        {
+            let (cx, cy, cw, ch) = win.content_rect(self.wm.theme());
+            runner.handle_drag(x - cx, y - cy, cw, ch, &self.active_theme, &self.vfs);
+        }
+        true
+    }
+
+    /// Tell the app holding the pointer (if any) that the button is up.
+    fn end_app_drag(&mut self) {
+        let Some(id) = self.pointer_app.take() else {
+            return;
+        };
+        if let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| *rid == id) {
+            runner.handle_drag_end(&self.vfs);
+        }
+    }
+
     pub(crate) fn handle_desktop_input(&mut self, event: &InputEvent) {
         match event {
             InputEvent::PointerClick { x, y } => {
-                // Start menu takes priority over window manager.
-                if self.start_menu.hit_test_button(*x, *y) {
-                    self.start_menu.toggle();
-                    return;
-                }
-                if self.start_menu.open {
-                    if let Some(action) = self.start_menu.hit_test_item(*x, *y) {
-                        self.start_menu.close();
-                        self.handle_start_menu_action(&action);
-                    } else {
-                        self.start_menu.close();
-                    }
-                    return;
-                }
-
-                // Desktop indicator hit test.
-                if let Some(hit) = self.taskbar.desktop_hit_test(*x, *y) {
-                    match hit {
-                        oasis_core::taskbar::DesktopHit::Prev => {
-                            self.desktops.switch_prev();
-                        },
-                        oasis_core::taskbar::DesktopHit::Next => {
-                            self.desktops.switch_next();
-                        },
-                    }
-                    return;
-                }
-
-                // Taskbar hit test before WM.
-                if let Some(win_id) = self.taskbar.hit_test(*x, *y) {
-                    let win_id = win_id.to_string();
-                    if self.wm.active_window() == Some(win_id.as_str()) {
-                        let _ = self.wm.minimize_window(&win_id, &mut self.sdi);
-                    } else if self
-                        .wm
-                        .get_window(&win_id)
-                        .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
-                    {
-                        let _ = self.wm.restore_window(&win_id, &mut self.sdi);
-                    } else {
-                        let _ = self.wm.focus_window(&win_id, &mut self.sdi);
-                    }
+                if self.chrome_click(*x, *y) {
                     return;
                 }
 
@@ -231,7 +213,7 @@ impl OasisWasm {
                 // with unsaved changes answers with its prompt instead of
                 // closing (the WM would otherwise drop the window, and the
                 // edits, on the spot).
-                if let Some(id) = self.close_button_under(*x, *y) {
+                if let Some(id) = self.wm.close_button_at(*x, *y).map(str::to_string) {
                     self.request_close_window(&id);
                     return;
                 }
@@ -269,40 +251,19 @@ impl OasisWasm {
                             let (_, _, cw, ch) = win.content_rect(self.wm.theme());
                             let action =
                                 runner.handle_click(lx, ly, cw, ch, &self.active_theme, &self.vfs);
-                            if action == AppAction::RequestFullscreen
-                                && self.fullscreen_app.is_none()
-                            {
-                                let _ = self.wm.enter_fullscreen(&id, &mut self.sdi);
-                                self.fullscreen_app = Some(id.to_string());
-                            }
+                            self.pointer_app = Some(id.to_string());
+                            // The same actions as for buttons: a
+                            // double-clicked file opens in its app, a
+                            // File > Close menu item closes the window.
+                            self.apply_window_action(action, id.to_string());
                         }
                     },
                     WmEvent::DesktopClick(dx, dy) => {
                         if self.wm.window_count() == 0 {
-                            self.mode = Mode::Dashboard;
-                        } else if self.bottom_bar.active_tab == MediaTab::None {
+                            self.mode = self.home_mode();
+                        } else {
                             // Forward desktop clicks to dashboard icons.
-                            let cfg = &self.dashboard.config;
-                            let gx = dx - cfg.grid_x;
-                            let gy = dy - cfg.grid_y;
-                            if gx >= 0 && gy >= 0 {
-                                let col = gx as usize / cfg.cell_w as usize;
-                                let row = gy as usize / cfg.cell_h as usize;
-                                if col < cfg.grid_cols as usize && row < cfg.grid_rows as usize {
-                                    let idx = row * cfg.grid_cols as usize + col;
-                                    let page_apps = self.dashboard.current_page_apps().len();
-                                    if idx < page_apps {
-                                        if self.dashboard.selected == idx {
-                                            if let Some(app) = self.dashboard.selected_app() {
-                                                let app = app.clone();
-                                                self.launch_app_window(&app);
-                                            }
-                                        } else {
-                                            self.dashboard.selected = idx;
-                                        }
-                                    }
-                                }
-                            }
+                            self.press_dashboard_icon(dx, dy);
                         }
                     },
                     _ => {},
@@ -311,18 +272,34 @@ impl OasisWasm {
             InputEvent::CursorMove { x, y } => {
                 self.taskbar.set_hover(*x, *y);
                 self.start_menu.set_hover(*x, *y);
+                // Icons sit behind windows: hover them only where the
+                // pointer reaches the bare desktop.
+                let on_desktop =
+                    hit_test(self.wm.windows(), *x, *y, self.wm.theme()) == HitRegion::Desktop;
+                self.hover_dashboard_icons(*x, *y, on_desktop);
+                if self.dashboard.icon_drag_active() {
+                    self.dashboard.drag_icon_to(*x, *y);
+                    return;
+                }
                 self.wm
                     .handle_input(&InputEvent::CursorMove { x: *x, y: *y }, &mut self.sdi);
+                if self.drag_app(*x, *y) {
+                    return;
+                }
+                self.browser_hover(*x, *y);
             },
             InputEvent::PointerRelease { x, y } => {
+                if self.dashboard.pointer_down() {
+                    self.release_dashboard_icon(*x, *y);
+                    return;
+                }
+                self.end_app_drag();
                 self.wm
                     .handle_input(&InputEvent::PointerRelease { x: *x, y: *y }, &mut self.sdi);
             },
             InputEvent::ToggleFullscreen => {
-                if let Some(ref fs_id) = self.fullscreen_app {
-                    let id = fs_id.clone();
-                    let _ = self.wm.exit_fullscreen(&id, &mut self.sdi);
-                    self.fullscreen_app = None;
+                if let Some(id) = self.fullscreen_app.clone() {
+                    self.exit_kiosk(&id);
                 } else if let Some(active_id) = self.wm.active_window().map(|s| s.to_string()) {
                     let _ = self.wm.enter_fullscreen(&active_id, &mut self.sdi);
                     self.fullscreen_app = Some(active_id);
@@ -330,6 +307,10 @@ impl OasisWasm {
             },
             InputEvent::ButtonPress(Button::Cancel) => self.desktop_cancel(),
             InputEvent::ButtonPress(Button::Start) if !self.skin.features.window_manager => {
+                // An app in kiosk fullscreen would keep covering the terminal.
+                if let Some(id) = self.fullscreen_app.clone() {
+                    self.exit_kiosk(&id);
+                }
                 self.mode = Mode::Terminal;
             },
             // Windowed terminal: line editing goes to the shell session.
@@ -338,6 +319,14 @@ impl OasisWasm {
             | InputEvent::Tab
             | InputEvent::ButtonPress(_)
                 if self.wm.active_window() == Some("terminal") && self.terminal_event(event) => {},
+            // Tab moves between the browser's links.
+            InputEvent::Tab | InputEvent::ShiftTab
+                if self.wm.active_window() == Some("browser") =>
+            {
+                if let Some(ref mut bw) = self.browser {
+                    bw.handle_input(event, &self.vfs);
+                }
+            },
             InputEvent::TextInput(ch) => match self.wm.active_window() {
                 Some("browser") => {
                     if let Some(ref mut bw) = self.browser {
@@ -370,26 +359,7 @@ impl OasisWasm {
                 },
                 None => {},
             },
-            InputEvent::MouseWheel { delta } => match self.wm.active_window() {
-                Some("browser") => {
-                    if let Some(ref mut bw) = self.browser {
-                        bw.handle_input(&InputEvent::MouseWheel { delta: *delta }, &self.vfs);
-                    }
-                },
-                Some("terminal") => {
-                    let runner = self.open_runners.iter().find(|(id, _)| id == "terminal");
-                    let max = runner.map_or(0, |(_, r)| r.terminal_max_scroll());
-                    self.scroll_terminal(*delta, max);
-                },
-                Some(id) => {
-                    if let Some((_, runner)) =
-                        self.open_runners.iter_mut().find(|(rid, _)| rid == id)
-                    {
-                        runner.handle_scroll(*delta, &self.vfs);
-                    }
-                },
-                None => {},
-            },
+            InputEvent::MouseWheel { delta } => self.desktop_wheel(*delta),
             InputEvent::ButtonPress(btn) => {
                 if let Some(active_id) = self.wm.active_window().map(|s| s.to_string()) {
                     if active_id == "browser" {
@@ -406,7 +376,13 @@ impl OasisWasm {
                     }
                 }
             },
-            // L/R triggers switch virtual desktops.
+            // L/R triggers switch virtual desktops, or windows while there is
+            // only one desktop (as the gamepad's Alt+Tab).
+            InputEvent::TriggerPress(trigger) if self.desktops.desktop_count() == 1 => {
+                if self.fullscreen_app.is_none() {
+                    self.switch_window(*trigger == Trigger::Right);
+                }
+            },
             InputEvent::TriggerPress(Trigger::Left) => {
                 self.desktops.switch_prev();
             },
@@ -414,6 +390,33 @@ impl OasisWasm {
                 self.desktops.switch_next();
             },
             _ => {},
+        }
+    }
+
+    /// The wheel scrolls the window under the pointer, focused or not; over
+    /// the bare desktop it goes to the focused window.
+    fn desktop_wheel(&mut self, delta: i32) {
+        let target = self
+            .wm
+            .window_at(self.mouse_cursor.x, self.mouse_cursor.y)
+            .or_else(|| self.wm.active_window());
+        match target {
+            Some("browser") => {
+                if let Some(ref mut bw) = self.browser {
+                    bw.handle_input(&InputEvent::MouseWheel { delta }, &self.vfs);
+                }
+            },
+            Some("terminal") => {
+                let runner = self.open_runners.iter().find(|(id, _)| id == "terminal");
+                let max = runner.map_or(0, |(_, r)| r.terminal_max_scroll());
+                self.scroll_terminal(delta, max);
+            },
+            Some(id) => {
+                if let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| rid == id) {
+                    runner.handle_scroll(delta, &self.vfs);
+                }
+            },
+            None => {},
         }
     }
 
@@ -435,17 +438,14 @@ impl OasisWasm {
         }
     }
 
-    /// The window whose titlebar close button is at `(x, y)`, if any (and
-    /// clickable: not behind a modal, not a kiosk-fullscreen window).
-    fn close_button_under(&self, x: i32, y: i32) -> Option<String> {
-        let id = self.wm.window_at(x, y)?;
-        if self.wm.topmost_modal().is_some_and(|m| m != id) {
-            return None;
+    /// Leave kiosk fullscreen when window `id` is the one in it, before
+    /// anything else happens to that window: otherwise the bars stay hidden
+    /// around it and take no input. The desktop's `windows::exit_kiosk`.
+    pub(crate) fn exit_kiosk(&mut self, id: &str) {
+        if self.fullscreen_app.as_deref() == Some(id) {
+            let _ = self.wm.exit_fullscreen(id, &mut self.sdi);
+            self.fullscreen_app = None;
         }
-        let win = self.wm.get_window(id).filter(|w| !w.fullscreen_kiosk)?;
-        let (bx, by, bw, bh) = win.close_btn_rect(self.wm.theme())?;
-        let hit = x >= bx && y >= by && x < bx + bw as i32 && y < by + bh as i32;
-        hit.then(|| id.to_string())
     }
 
     /// The user asked to close window `id` (titlebar button, Cancel on a
@@ -477,7 +477,7 @@ impl OasisWasm {
                 // Cancel reaches it instead of leaving them dead to input.
                 let _ = self.wm.focus_window(&top, &mut self.sdi);
             } else {
-                self.mode = Mode::Dashboard;
+                self.mode = self.home_mode();
             }
             return;
         };
@@ -511,10 +511,7 @@ impl OasisWasm {
     /// the desktop shell's `windows::close_app_window`; user-initiated
     /// closes go through [`Self::request_close_window`].
     pub(crate) fn close_app_window(&mut self, id: &str) {
-        if self.fullscreen_app.as_deref() == Some(id) {
-            let _ = self.wm.exit_fullscreen(id, &mut self.sdi);
-            self.fullscreen_app = None;
-        }
+        self.exit_kiosk(id);
         if self.wm.get_window(id).is_some() {
             let _ = self.wm.close_window(id, &mut self.sdi);
         }
@@ -545,7 +542,7 @@ impl OasisWasm {
             }
         }
         if self.wm.window_count() == 0 && self.mode == Mode::Desktop {
-            self.mode = Mode::Dashboard;
+            self.mode = self.home_mode();
         }
     }
 
@@ -582,6 +579,134 @@ impl OasisWasm {
     }
 
     // -----------------------------------------------------------------------
+    // Pointer: start menu, desktop icons, browser hover
+    // -----------------------------------------------------------------------
+
+    /// Where leaving the terminal, or the last window, leads.
+    pub(crate) fn home_mode(&self) -> Mode {
+        Mode::home(&self.wm, &self.skin.features)
+    }
+
+    fn leave_terminal(&mut self) {
+        terminal_sdi::set_terminal_visible(&mut self.sdi, false);
+        self.mode = self.home_mode();
+    }
+
+    /// Carry out a click on a page dot, media tab or dock control of the
+    /// bottom bar.
+    pub(crate) fn bar_press(&mut self, hit: BarHit) {
+        match hit {
+            BarHit::Page(page) => {
+                // The dots stay up on a media tab's page: go back to the
+                // icons.
+                self.bottom_bar.active_tab = MediaTab::None;
+                if self.dashboard.go_to_page(page) {
+                    self.page_changed();
+                }
+            },
+            BarHit::Tab(tab) => {
+                self.bottom_bar.click_tab(tab);
+                self.active_transition = Some(self.make_transition());
+            },
+            BarHit::Dock(hit) => match hit.request(&self.media, &self.audio) {
+                Some(request) => {
+                    let line = request.to_line();
+                    if let Err(e) = oasis_audio::queue_request(&mut self.vfs, &line) {
+                        log::warn!("media dock: {e}");
+                    }
+                },
+                None => self.launch_app(oasis_apps::titles::MUSIC_PLAYER),
+            },
+        }
+    }
+
+    /// The dashboard shows another page: move the page dots, and overlay a
+    /// fade on skins that turn pages that way instead of sliding.
+    pub(crate) fn page_changed(&mut self) {
+        self.bottom_bar.current_page = self.dashboard.page;
+        if self.active_theme.transition_page_style == "fade" {
+            self.active_transition = Some(transition::fade_in_custom(
+                self.width,
+                self.height,
+                self.active_theme.page_slide_duration.max(1),
+            ));
+        }
+    }
+
+    /// End an icon or window drag where it is, launching nothing.
+    pub(crate) fn abandon_drags(&mut self) {
+        let released = self.dashboard.end_icon_drag();
+        self.keep_icon_position(released);
+        self.end_app_drag();
+        if self.wm.is_dragging() {
+            self.wm
+                .handle_input(&InputEvent::PointerRelease { x: 0, y: 0 }, &mut self.sdi);
+        }
+    }
+
+    /// Whether the dashboard icon grid is on screen: the skin has one and no
+    /// media tab page replaces it.
+    pub(crate) fn dashboard_icons_visible(&self) -> bool {
+        self.skin.features.dashboard && self.bottom_bar.active_tab == MediaTab::None
+    }
+
+    /// Press the desktop icon under the pointer, if any. The layout, the
+    /// hit test and the drag live in `oasis_core::dashboard`, shared with
+    /// the desktop shell.
+    fn press_dashboard_icon(&mut self, x: i32, y: i32) {
+        if self.dashboard_icons_visible()
+            && let Some(idx) = self.dashboard.press_icon(x, y)
+        {
+            self.launch_dashboard_icon(idx);
+        }
+    }
+
+    fn release_dashboard_icon(&mut self, x: i32, y: i32) {
+        let single_click = self.skin.features.launch_on_single_click;
+        match self.dashboard.release_icon(x, y, single_click) {
+            IconRelease::Launch(idx) => self.launch_dashboard_icon(idx),
+            IconRelease::PageChanged => self.page_changed(),
+            released => self.keep_icon_position(released),
+        }
+    }
+
+    /// Remember where a dragged icon was left.
+    fn keep_icon_position(&mut self, released: IconRelease) {
+        if let IconRelease::Moved { path, pos } = released {
+            let skin = &self.skin.manifest.name;
+            store_icon_position(&mut self.settings, skin, &path, pos);
+            self.settings.save(&mut self.vfs);
+        }
+    }
+
+    pub(crate) fn launch_dashboard_icon(&mut self, idx: usize) {
+        self.dashboard.selected = idx;
+        if let Some(app) = self.dashboard.selected_app().cloned() {
+            self.launch_app_window(&app);
+        }
+    }
+
+    fn hover_dashboard_icons(&mut self, x: i32, y: i32, reachable: bool) {
+        let reachable = reachable && !self.start_menu.is_open() && self.dashboard_icons_visible();
+        self.dashboard.hover_icons(x, y, reachable);
+    }
+
+    /// Hover (links, status-bar URL) and wheel routing to nested scroll
+    /// containers need the pointer.
+    fn browser_hover(&mut self, x: i32, y: i32) {
+        if !self.wm.is_dragging()
+            && self.wm.window_at(x, y) == Some("browser")
+            && let Some(win) = self.wm.get_window("browser")
+            && let Some(ref mut bw) = self.browser
+        {
+            let (cx, cy, _, _) = win.content_rect(self.wm.theme());
+            let (lx, ly) = content_point(x - cx, y - cy, self.active_theme.ui_scale);
+            let (x, y) = (bw.window_x() + lx, bw.window_y() + ly);
+            bw.handle_input(&InputEvent::CursorMove { x, y }, &self.vfs);
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Input dispatch: raw keyboard keys
     // -----------------------------------------------------------------------
 
@@ -608,6 +733,14 @@ impl OasisWasm {
     fn route_key(&mut self, key: &Key, mods: Modifiers) -> bool {
         match self.mode {
             Mode::Desktop => {
+                // The browser takes its own shortcuts (history, URL bar,
+                // paging); everything else reaches it as legacy events.
+                if self.wm.active_window() == Some("browser") {
+                    return self.browser.as_mut().is_some_and(|bw| {
+                        clipboard::browser_key(bw, *key, mods, &mut self.vfs)
+                            || bw.handle_key(*key, mods, &self.vfs)
+                    });
+                }
                 let Some(active_id) = self
                     .wm
                     .active_window()
@@ -633,6 +766,24 @@ impl OasisWasm {
         }
     }
 
+    /// Type the clipboard into the focused app's text field, for the apps
+    /// with no paste of their own. Returns whether there is one.
+    fn paste_into_app(&mut self) -> bool {
+        if self.mode != Mode::Desktop || !self.text_focus() {
+            return false;
+        }
+        let Some(id) = self.wm.active_window() else {
+            return false;
+        };
+        let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| rid == id) else {
+            return false;
+        };
+        for c in clipboard::paste_lines(&self.vfs).join(" ").chars() {
+            runner.handle_text_input(c);
+        }
+        true
+    }
+
     // -----------------------------------------------------------------------
     // Terminal line editing (shared ShellSession, same keys as desktop)
     // -----------------------------------------------------------------------
@@ -648,6 +799,23 @@ impl OasisWasm {
 
     /// Offer a raw key to the line editor; `true` when it was a shortcut.
     fn terminal_key(&mut self, key: Key, mods: Modifiers) -> bool {
+        if clipboard::is_paste_key(key, mods) {
+            let text = clipboard::paste_lines(&self.vfs).join("\n");
+            self.shell.paste(&text, &self.cmd_reg);
+            return true;
+        }
+        if clipboard::is_terminal_copy_key(key, mods) {
+            let text = clipboard::terminal_copy(self.shell.buffer(), &self.output_lines);
+            let message = match text {
+                Some(text) => {
+                    clipboard::copy(&text, &mut self.vfs);
+                    clipboard::copied_message(&text)
+                },
+                None => "Nothing to copy".to_string(),
+            };
+            self.toast(message, ToastLevel::Info);
+            return true;
+        }
         let Some(ev) = self
             .shell
             .handle_key(key, mods, &self.cmd_reg, &self.cwd, &self.vfs)
@@ -688,24 +856,25 @@ impl OasisWasm {
             SessionEvent::Submit(line) => {
                 self.terminal_scroll_offset = 0;
                 if !line.trim().is_empty() {
-                    self.output_lines.push(format!("> {line}"));
+                    self.output_lines.extend(echo_lines(PROMPT, &line));
                     self.execute_terminal_command(&line);
                 }
             },
             SessionEvent::SubmitBlock { text, last_line } => {
                 self.terminal_scroll_offset = 0;
                 self.output_lines
-                    .push(format!("{CONTINUATION_PROMPT}{last_line}"));
+                    .extend(echo_lines(CONTINUATION_PROMPT, &last_line));
                 self.execute_terminal_command(&text);
             },
             SessionEvent::Continue(line) => {
                 let first = self.shell.block_lines() == 1;
                 let prompt = if first { PROMPT } else { CONTINUATION_PROMPT };
-                self.output_lines.push(format!("{prompt}{line}"));
+                self.output_lines.extend(echo_lines(prompt, &line));
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::Interrupted(line) => {
-                self.output_lines.push(format!("> {line}^C"));
+                self.output_lines
+                    .extend(echo_lines(PROMPT, &format!("{line}^C")));
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::ClearScreen => {
@@ -713,7 +882,8 @@ impl OasisWasm {
                 self.terminal_scroll_offset = 0;
             },
             SessionEvent::Candidates(candidates) => {
-                self.output_lines.push(format!("> {}", self.shell.buffer()));
+                self.output_lines
+                    .extend(echo_lines(PROMPT, self.shell.buffer()));
                 self.output_lines.push(candidates.join("  "));
                 self.terminal_scroll_offset = 0;
             },
@@ -731,7 +901,45 @@ impl OasisWasm {
         if self.key_filter.should_drop(event) {
             return;
         }
+        // Anything but another step settles the window switcher.
+        self.settle_switcher(event);
         if let InputEvent::Key { key, mods } = event {
+            // The same order as the desktop shell's `input::handle_event`:
+            // the shell's shortcuts, window shortcuts, an open start menu or
+            // pop-up list (driven by the key's twin), the terminal's line
+            // editor, the focused app.
+            if self.shell_shortcut(*key, *mods) {
+                self.key_filter.suppress_twin(*key, *mods);
+                return;
+            }
+            if self.mode == Mode::Desktop
+                && self.skin.features.window_manager
+                && self.fullscreen_app.is_none()
+            {
+                let shortcut = self.wm.handle_shortcut(*key, *mods, &mut self.sdi);
+                if let WmShortcut::Tiled(layout) = shortcut {
+                    self.toast(WmShortcut::tiling_message(layout), ToastLevel::Info);
+                }
+                if shortcut != WmShortcut::NotOurs {
+                    self.key_filter.suppress_twin(*key, *mods);
+                    return;
+                }
+            }
+            // Letters are typed into the menu's search.
+            if self.start_menu_focused() || self.popup.is_some() {
+                if key.produces_text(*mods) {
+                    self.key_filter.suppress_twin(*key, *mods);
+                }
+                return;
+            }
+            // Q / E are the L / R triggers, which switch windows when there
+            // is one virtual desktop: too easy to hit by accident in an app.
+            if self.mode == Mode::Desktop
+                && self.desktops.desktop_count() == 1
+                && matches!(key, Key::Char('q' | 'e'))
+            {
+                self.key_filter.suppress_twin(*key, *mods);
+            }
             // Terminal line-editing shortcuts (Home/End/Delete, Ctrl+A/E/K/
             // ..., Ctrl+R search); their twins are dropped.
             if self.terminal_focused() && self.terminal_key(*key, *mods) {
@@ -739,16 +947,39 @@ impl OasisWasm {
                 return;
             }
             let typing = key.produces_text(*mods) && self.text_focus();
-            let consumed = self.route_key(key, *mods);
+            let consumed = self.route_key(key, *mods)
+                || clipboard::is_paste_key(*key, *mods) && self.paste_into_app();
             if consumed || typing {
                 self.key_filter.suppress_twin(*key, *mods);
             }
             return;
         }
-        match self.mode {
+        // The page lost the focus, or the browser took the pointer away: no
+        // release will come for what is held.
+        if *event == InputEvent::FocusLost {
+            self.abandon_drags();
+            self.bottom_bar.l_pressed = false;
+            self.bottom_bar.r_pressed = false;
+            return;
+        }
+        if self.popup_event(event) || self.start_menu_focused() && self.start_menu_event(event) {
+            return;
+        }
+        if let InputEvent::ContextClick { x, y } = event {
+            self.context_click(*x, *y);
+            return;
+        }
+        let mode = self.mode;
+        match mode {
             Mode::Osk => self.handle_osk_input(event),
             Mode::Desktop => self.handle_desktop_input(event),
             _ => self.handle_default_input(event),
+        }
+        // The release handlers run in the mode the press started in: a drag
+        // the event moved out of ends where it is instead of resuming later
+        // with no button held.
+        if self.mode != mode {
+            self.abandon_drags();
         }
     }
 
@@ -764,19 +995,27 @@ impl OasisWasm {
                 },
                 InputEvent::ButtonPress(btn) => {
                     osk_state.handle_input(btn);
-                    if let Some(text) = osk_state.confirmed_text() {
-                        self.output_lines.push(format!("[OSK] Input: {text}"));
-                        trim_output(&mut self.output_lines);
-                        osk_state.hide_sdi(&mut self.sdi);
-                        self.osk = None;
-                        self.mode = Mode::Dashboard;
-                    } else if osk_state.is_cancelled() {
-                        self.output_lines.push("[OSK] Cancelled".to_string());
-                        trim_output(&mut self.output_lines);
-                        osk_state.hide_sdi(&mut self.sdi);
-                        self.osk = None;
-                        self.mode = Mode::Dashboard;
+                    let for_terminal = osk_state.config.title == TERMINAL_OSK_TITLE;
+                    let confirmed = osk_state.confirmed_text().map(str::to_string);
+                    if confirmed.is_none() && !osk_state.is_cancelled() {
+                        return;
                     }
+                    osk_state.hide_sdi(&mut self.sdi);
+                    self.osk = None;
+                    if for_terminal {
+                        // The OSK edited the prompt line: put it back.
+                        if let Some(text) = confirmed {
+                            self.shell.set_line(&text);
+                        }
+                        self.mode = Mode::Terminal;
+                        return;
+                    }
+                    self.output_lines.push(match confirmed {
+                        Some(text) => format!("[OSK] Input: {text}"),
+                        None => "[OSK] Cancelled".to_string(),
+                    });
+                    trim_output(&mut self.output_lines);
+                    self.mode = self.home_mode();
                 },
                 _ => {},
             }

@@ -55,7 +55,7 @@ pub(crate) fn update_music_browser(
         };
         let size_info = if !entry.is_dir {
             let s = oasis_backend_psp::format_size(entry.size);
-            let x = 480 - (s.len() as i32 * CHAR_W) - 4;
+            let x = 480 - text_width(&s) - 4;
             Some((s, at.app.dim_text, x))
         } else {
             None

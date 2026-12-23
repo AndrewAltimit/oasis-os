@@ -3,9 +3,9 @@
 //! Wraps `oasis_core::dashboard::DashboardState` with PSP-specific setup:
 //! converting the local `APPS` list to `CoreAppEntry`, creating the
 //! `DashboardConfig` from skin features, and managing the SDI update cycle
-//! (show/hide, animation ticks, vector icon overlays).
+//! (show/hide).
 
-use oasis_backend_psp::{PspBackend, SdiRegistry};
+use oasis_backend_psp::SdiRegistry;
 
 use oasis_core::active_theme::ActiveTheme;
 use oasis_core::dashboard::{AppEntry as CoreAppEntry, DashboardConfig, DashboardState};
@@ -42,17 +42,4 @@ pub(crate) fn create_dashboard(
 /// Hide dashboard icons in the SDI registry.
 pub(crate) fn hide_dashboard_sdi(dashboard: &mut DashboardState, sdi: &mut SdiRegistry) {
     dashboard.hide_sdi(sdi);
-}
-
-/// Render vector icon overlays on top of the SDI-drawn dashboard.
-///
-/// Only called when `active_theme.icon.style == "vector"` and icons are visible.
-pub(crate) fn render_vector_overlays(
-    backend: &mut PspBackend,
-    dashboard: &mut DashboardState,
-    active_theme: &ActiveTheme,
-    viz_frame: u32,
-) {
-    let _ = oasis_core::vector_overlay::render_vector_background(backend, active_theme, viz_frame);
-    let _ = dashboard.render_vector_icons(backend, active_theme, viz_frame);
 }

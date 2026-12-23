@@ -1,6 +1,8 @@
 //! The Appearance category: the 9 base-color palette editor (live
 //! contrast readout, apply / save as a custom skin, variants).
 
+use oasis_i18n::hint;
+
 use super::*;
 
 /// Labels for the 9 editable base palette colors, in `SkinTheme` order.
@@ -140,12 +142,13 @@ impl SettingsApp {
                     mark(2, 'B', c.b),
                 )
             } else {
-                format!("{label:<11} {}  {readout}", hex(c))
+                format!("{label:<10} {} {readout}", hex(c))
             };
             rows.push(Row::Item {
                 item: i,
                 label: text,
                 active: false,
+                swatch: Some(c),
             });
         }
 
@@ -167,15 +170,16 @@ impl SettingsApp {
                 item: n + i,
                 label,
                 active: false,
+                swatch: None,
             });
         }
 
         rows.push(Row::Blank);
         if self.appearance.editing_channel.is_some() {
             rows.push(Row::Text(tr!("settings.edit_hint_value").to_string()));
-            rows.push(Row::Text(tr!("settings.edit_hint_done").to_string()));
+            rows.push(Row::Text(hint!("settings.edit_hint_done").to_string()));
         } else {
-            rows.push(Row::Text(tr!("settings.edit_hint").to_string()));
+            rows.push(Row::Text(hint!("settings.edit_hint").to_string()));
             rows.push(Row::Text(tr!("settings.contrast_hint").to_string()));
         }
     }
@@ -191,7 +195,7 @@ impl SettingsApp {
             self.appearance.colors[partner],
         );
         let verdict = if ratio >= required { "AA" } else { "low" };
-        format!("vs {} {ratio:.1}:1 {verdict}", short_role(partner))
+        format!("vs {} {ratio:.1} {verdict}", short_role(partner))
     }
 
     /// Name used by "Save as custom skin": `custom-<base>` where `<base>` is

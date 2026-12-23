@@ -24,6 +24,7 @@ oasis-css = { workspace = true }
 oasis-http = { workspace = true }
 oasis-vfs = { workspace = true }
 oasis-net = { workspace = true }
+oasis-rasterize = { workspace = true }
 oasis-skin = { workspace = true }
 oasis-js = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
@@ -53,6 +54,10 @@ harness = false
 
 [[bench]]
 name = "paint"
+harness = false
+
+[[bench]]
+name = "page_scenarios"
 harness = false
 
 [lints]

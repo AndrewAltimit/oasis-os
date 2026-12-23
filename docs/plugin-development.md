@@ -449,18 +449,6 @@ test through the real desktop shell, register plugin factories with
 `HarnessOptions::plugins` (see `crates/oasis-app/tests/e2e_plugins.rs` and
 [testing.md](testing.md)).
 
-> **Breaking change (App trait, 2026-10):** `as_any` / `as_any_mut` are no
-> longer written by apps (blanket `AsAny` impl); `handle_click` is
-> `(lx, ly, &dyn Vfs)` (its size comes from `layout`); `refresh` is gone (do follow-ups in `handle_click` /
-> `handle_key`, polling in `tick`); `take_pending_request` /
-> `peek_pending_request` became `drain_requests(&mut Vec<AppRequest>)`;
-> `lines` has a default; new optional hooks `layout` and `handle_scroll`.
->
-> **Breaking change (app registry, 2026-10):** `PluginManager::create_plugin_app`
-> is gone (hosts launch plugin apps from their `AppRegistry` after
-> `extend_registry`), and `PluginAppRegistration::factory` is an
-> `Arc<dyn PluginAppFactory>` (shared with the registry entry).
-
 ---
 
 ## API Versioning

@@ -15,7 +15,7 @@ use crate::parser::CssValue;
 use crate::token_util::split_top_level;
 use crate::tokenizer::CssToken;
 use crate::values::types::ListStyleType;
-use crate::values::{ComputedStyle, Display};
+use crate::values::{ComputedStyle, Display, SharedStyle};
 
 /// One item of a `content` value.
 #[derive(Debug, Clone, PartialEq)]
@@ -277,14 +277,14 @@ fn shows_counters(style: &ComputedStyle) -> bool {
 
 /// Fill in the counters shown by the generated content in `styles`, those
 /// of a whole tree.
-pub fn resolve_counters(doc: &Document, styles: &mut [Option<ComputedStyle>]) {
-    if !styles.iter().flatten().any(shows_counters) {
+pub fn resolve_counters(doc: &Document, styles: &mut [Option<SharedStyle>]) {
+    if !styles.iter().flatten().any(|s| shows_counters(s)) {
         return;
     }
     let mut texts = Vec::new();
     walk(doc, doc.root, 0, styles, &mut Scopes::default(), &mut texts);
     for (node, after, text) in texts {
-        let Some(style) = &mut styles[node] else {
+        let Some(style) = styles[node].as_deref_mut() else {
             continue;
         };
         let (own, pseudo) = if after {
@@ -303,11 +303,11 @@ fn walk<'a>(
     doc: &Document,
     node: NodeId,
     depth: u32,
-    styles: &'a [Option<ComputedStyle>],
+    styles: &'a [Option<SharedStyle>],
     scopes: &mut Scopes<'a>,
     texts: &mut Vec<(NodeId, bool, String)>,
 ) {
-    let style = styles[node].as_ref();
+    let style = styles[node].as_deref();
     if style.is_some_and(|s| s.display == Display::None) {
         return;
     }

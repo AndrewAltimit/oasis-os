@@ -18,16 +18,76 @@ use oasis_backend_psp::{
 use oasis_core::active_theme::ActiveTheme;
 use oasis_core::dashboard::DashboardState;
 use oasis_core::skin::SkinFeatures;
+use oasis_core::taskbar::Taskbar;
 
 use crate::app_states::{
-    BrowserState, FileManagerState, MusicPlayerState, PhotoViewerState, RadioState, SettingsState,
-    TerminalState, TvGuideState,
+    BrowserState, FileManagerState, GamesState, MusicPlayerState, PhotoViewerState, RadioState,
+    SettingsState, TerminalState, TvGuideState,
 };
 use crate::desktop;
 use crate::skins;
 use crate::types::*;
 
 pub(crate) use app_input::dispatch_app_input;
+
+/// What a press of the shoulder buttons asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TriggerAction {
+    /// One trigger on its own: the open app to that side.
+    Tap(Trigger),
+    /// Both together.
+    CloseAll,
+}
+
+/// Tells L, R, L+R and L+R+START apart. The action comes with the last
+/// release: only then is it certain that a press of L was not the start of
+/// L+R, or of L+R+START, which opens the PRX overlay and must do nothing here.
+#[derive(Default)]
+pub(crate) struct TriggerGesture {
+    left: bool,
+    right: bool,
+    both: bool,
+    start: bool,
+}
+
+impl TriggerGesture {
+    fn press(&mut self, trigger: Trigger) {
+        match trigger {
+            Trigger::Left => self.left = true,
+            Trigger::Right => self.right = true,
+        }
+        self.both |= self.left && self.right;
+    }
+
+    /// START went down.
+    fn start_pressed(&mut self) {
+        self.start = self.left || self.right;
+    }
+
+    fn release(&mut self, trigger: Trigger) -> Option<TriggerAction> {
+        let was_down = match trigger {
+            Trigger::Left => std::mem::take(&mut self.left),
+            Trigger::Right => std::mem::take(&mut self.right),
+        };
+        if !was_down || self.left || self.right {
+            return None;
+        }
+        let Self { both, start, .. } = std::mem::take(self);
+        match (start, both) {
+            (true, _) => None,
+            (false, true) => Some(TriggerAction::CloseAll),
+            (false, false) => Some(TriggerAction::Tap(trigger)),
+        }
+    }
+}
+
+/// The app on screen in front: the kiosk app or the active window.
+fn current_app(kiosk_app: KioskApp, wm: &WindowManager) -> Option<String> {
+    match kiosk_app.window_id() {
+        Some(id) => Some(id.to_string()),
+        None => desktop::front_window(wm),
+    }
+}
 
 /// Return type for input dispatch.
 pub(crate) enum DispatchResult {
@@ -56,7 +116,9 @@ pub(crate) fn dispatch_unified(
     radio: &mut RadioState,
     tv: &mut TvGuideState,
     settings: &mut SettingsState,
-    icons_hidden: &mut bool,
+    games: &mut GamesState,
+    triggers: &mut TriggerGesture,
+    taskbar: &Taskbar,
     usb_storage: &mut Option<psp::usb::UsbStorageMode>,
     config: &mut psp::config::Config,
     current_preset: &mut skins::PspSkinPreset,
@@ -64,18 +126,18 @@ pub(crate) fn dispatch_unified(
     skin_features: &SkinFeatures,
     dbg_log: &dyn Fn(&str),
 ) -> DispatchResult {
+    if matches!(event, InputEvent::ButtonPress(Button::Start)) {
+        triggers.start_pressed();
+    }
     match event {
         InputEvent::Quit => return DispatchResult::Quit,
 
-        // -- Select: minimize focused window, return to dashboard --
+        // -- Select: minimize the app in front --
         InputEvent::ButtonPress(Button::Select) => {
-            if *kiosk_app != KioskApp::None {
-                if let Some(wid) = kiosk_app.window_id() {
-                    let _ = wm.exit_fullscreen(wid, sdi);
-                    let _ = wm.minimize_window(wid, sdi);
-                }
-                *kiosk_app = KioskApp::None;
+            if let Some(id) = current_app(*kiosk_app, wm) {
+                desktop::put_away(wm, sdi, &id);
             }
+            *kiosk_app = KioskApp::None;
         },
 
         // -- Start: toggle kiosk/windowed for focused app, or open terminal --
@@ -84,7 +146,10 @@ pub(crate) fn dispatch_unified(
         InputEvent::ButtonPress(Button::Start)
             if !backend.is_any_other_button_held(CtrlButtons::START) =>
         {
-            if *kiosk_app != KioskApp::None {
+            if *kiosk_app == KioskApp::Games {
+                // Start pauses, as in every game.
+                games.press(Button::Start);
+            } else if *kiosk_app != KioskApp::None {
                 // Kiosk → windowed: exit fullscreen but keep window visible.
                 if let Some(wid) = kiosk_app.window_id() {
                     let _ = wm.exit_fullscreen(wid, sdi);
@@ -107,6 +172,8 @@ pub(crate) fn dispatch_unified(
                     if ka != KioskApp::None {
                         desktop::open_app_window(wm, sdi, &win_id, "", true);
                         *kiosk_app = ka;
+                    } else if desktop::is_fullscreen(wm, &win_id) {
+                        let _ = wm.exit_fullscreen(&win_id, sdi);
                     } else {
                         let _ = wm.enter_fullscreen(&win_id, sdi);
                     }
@@ -118,29 +185,40 @@ pub(crate) fn dispatch_unified(
             }
         },
 
-        // -- L/R triggers: cycle window focus --
-        // L+R = close all windows, BUT L+R+START is reserved for the
-        // kernel PRX overlay trigger — ignore close if START is held.
-        InputEvent::TriggerPress(Trigger::Left) => {
-            if backend.is_button_held(CtrlButtons::RTRIGGER)
-                && !backend.is_button_held(CtrlButtons::START)
-            {
-                wm.close_all(sdi);
-                *kiosk_app = KioskApp::None;
-            } else if !backend.is_button_held(CtrlButtons::RTRIGGER) {
-                wm.cycle_focus(false, sdi);
-                audio.send(AudioCmd::PlaySfx(SfxId::Click));
-            }
-        },
-        InputEvent::TriggerPress(Trigger::Right) => {
-            if backend.is_button_held(CtrlButtons::LTRIGGER)
-                && !backend.is_button_held(CtrlButtons::START)
-            {
-                wm.close_all(sdi);
-                *kiosk_app = KioskApp::None;
-            } else if !backend.is_button_held(CtrlButtons::LTRIGGER) {
-                wm.cycle_focus(true, sdi);
-                audio.send(AudioCmd::PlaySfx(SfxId::Click));
+        // -- L/R triggers: see `TriggerGesture` --
+        InputEvent::TriggerPress(trigger) => triggers.press(*trigger),
+        InputEvent::TriggerRelease(trigger) => {
+            match triggers.release(*trigger) {
+                Some(TriggerAction::CloseAll) => {
+                    wm.close_all(sdi);
+                    *kiosk_app = KioskApp::None;
+                },
+                // In the browser: the page before / after this one.
+                Some(TriggerAction::Tap(side)) if *kiosk_app == KioskApp::Browser => {
+                    if let Some(w) = br.widget.as_mut() {
+                        match side {
+                            Trigger::Left => w.go_back(&br.vfs),
+                            Trigger::Right => w.go_forward(&br.vfs),
+                        }
+                    }
+                },
+                Some(TriggerAction::Tap(side)) => {
+                    let current = current_app(*kiosk_app, wm);
+                    let next = taskbar.neighbor(current.as_deref(), side == Trigger::Right);
+                    if let Some(next) = next.filter(|n| Some(*n) != current.as_deref()) {
+                        let mut fullscreen = false;
+                        if let Some(id) = &current
+                            && desktop::is_fullscreen(wm, id)
+                        {
+                            fullscreen = true;
+                            desktop::put_away(wm, sdi, id);
+                        }
+                        *kiosk_app = desktop::show_app(wm, sdi, next, fullscreen);
+                        dbg_log(&format!("[UI] switched to {next}"));
+                        audio.send(AudioCmd::PlaySfx(SfxId::Click));
+                    }
+                },
+                None => {},
             }
         },
 
@@ -170,6 +248,7 @@ pub(crate) fn dispatch_unified(
                     radio,
                     tv,
                     settings,
+                    games,
                     usb_storage,
                     config,
                     current_preset,
@@ -195,8 +274,8 @@ pub(crate) fn dispatch_unified(
                 radio,
                 tv,
                 settings,
+                games,
                 current_preset,
-                icons_hidden,
                 dbg_log,
             );
         },
@@ -225,8 +304,8 @@ fn dispatch_dashboard(
     radio: &mut RadioState,
     tv: &mut TvGuideState,
     settings: &mut SettingsState,
+    games: &mut GamesState,
     current_preset: &skins::PspSkinPreset,
-    _icons_hidden: &mut bool,
     dbg_log: &dyn Fn(&str),
 ) -> DispatchResult {
     match event {
@@ -259,6 +338,7 @@ fn dispatch_dashboard(
                                 radio,
                                 tv,
                                 settings,
+                                games,
                                 current_preset,
                                 backend,
                                 dbg_log,
@@ -282,6 +362,17 @@ fn dispatch_dashboard(
             let (cx, cy) = backend.cursor_pos();
             let ptr_event = InputEvent::PointerRelease { x: cx, y: cy };
             wm.handle_input(&ptr_event, sdi);
+        },
+
+        // Cancel leaves the window in front: fullscreen first, then closes.
+        InputEvent::ButtonPress(Button::Cancel) => {
+            if let Some(id) = desktop::front_window(wm) {
+                if desktop::is_fullscreen(wm, &id) {
+                    let _ = wm.exit_fullscreen(&id, sdi);
+                } else {
+                    let _ = wm.close_window(&id, sdi);
+                }
+            }
         },
 
         // D-pad pages the dashboard when no windows are focused.

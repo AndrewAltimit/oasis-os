@@ -12,6 +12,7 @@
 //!   [`HeadlessBackend::frame_text`];
 //! - implements [`InputBackend`] from a caller-filled queue (the boot
 //!   splash polls input for its skip gesture);
+//! - stands in for the system clipboard with a private one;
 //! - implements [`ShellBackend`]: a window resize resizes the framebuffer
 //!   in place and keeps every texture id (like an SDL window resize,
 //!   which keeps the renderer's textures); the host pointer is a no-op.
@@ -22,9 +23,9 @@ use oasis_backend_sdl::shader_bridge::ShaderBlitTarget;
 pub use oasis_backend_ue5::DrawnText;
 use oasis_backend_ue5::Ue5Backend;
 use oasis_core::backend::{
-    BatchRect, BatchText, BlendMode, Color, GradientStyle, InputBackend, RenderTargetId, SdiBatch,
-    SdiClipTransform, SdiCore, SdiGradients, SdiRenderTarget, SdiShapes, SdiText, SdiTextures,
-    SdiVector, TextureId,
+    BatchRect, BatchText, BlendMode, ClipboardBackend, Color, GradientStyle, InMemoryClipboard,
+    InputBackend, RenderTargetId, SdiBatch, SdiClipTransform, SdiCore, SdiGradients,
+    SdiRenderTarget, SdiShapes, SdiText, SdiTextures, SdiVector, TextureId,
 };
 use oasis_core::error::Result;
 use oasis_core::geometry::ClipRect;
@@ -36,6 +37,7 @@ use crate::shell_backend::ShellBackend;
 pub struct HeadlessBackend {
     inner: Ue5Backend,
     input: VecDeque<InputEvent>,
+    clipboard: InMemoryClipboard,
 }
 
 impl HeadlessBackend {
@@ -46,6 +48,7 @@ impl HeadlessBackend {
         Self {
             inner,
             input: VecDeque::new(),
+            clipboard: InMemoryClipboard::default(),
         }
     }
 
@@ -112,6 +115,10 @@ impl ShellBackend for HeadlessBackend {
     fn set_window_size(&mut self, width: u32, height: u32) -> Result<()> {
         // Resizes in place: texture and render-target ids stay valid.
         self.inner.init(width, height)
+    }
+
+    fn clipboard(&mut self) -> &mut dyn ClipboardBackend {
+        &mut self.clipboard
     }
 }
 

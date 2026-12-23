@@ -10,6 +10,8 @@ use crate::pipeline::{
 };
 use crate::types::{CommandOutput, Environment, MAX_EXEC_DEPTH};
 
+use crate::cmd_helpers::error_text;
+use crate::redirect::join_lines;
 use crate::registry::CommandRegistry;
 use crate::script::{is_compound, split_statements};
 
@@ -48,12 +50,15 @@ pub(crate) fn merge_outputs(outputs: Vec<CommandOutput>) -> CommandOutput {
     }
 }
 
-/// Split the leading `NAME=value` words off a simple command: their raw
-/// `(name, value)` text and the command after them (empty when the line is
-/// only assignments). `NAME` must be written plainly (an ASCII letter or
+/// A leading `NAME=value` word: name, raw value and whether it was `+=`.
+type Assignment<'a> = (&'a str, &'a str, bool);
+
+/// Split the leading `NAME=value` / `NAME+=value` words off a simple
+/// command: their raw text and the command after them (empty when the line
+/// is only assignments). `NAME` must be written plainly (an ASCII letter or
 /// `_`, then letters, digits, `_`); a value runs to the next unquoted
 /// blank (`X="a b"`, `X=$(echo a b)`).
-fn split_assignments(cmd: &str) -> (Vec<(&str, &str)>, &str) {
+fn split_assignments(cmd: &str) -> (Vec<Assignment<'_>>, &str) {
     let mut out = Vec::new();
     if !cmd.contains('=') {
         return (out, cmd);
@@ -69,17 +74,35 @@ fn split_assignments(cmd: &str) -> (Vec<(&str, &str)>, &str) {
         while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
             i += 1;
         }
-        if i == start || b[start].is_ascii_digit() || b.get(i) != Some(&b'=') {
+        let name = &cmd[start..i];
+        let append = b.get(i) == Some(&b'+');
+        i += usize::from(append);
+        if name.is_empty() || b[start].is_ascii_digit() || b.get(i) != Some(&b'=') {
             return (out, &cmd[start..]);
         }
-        let name = &cmd[start..i];
         i += 1;
         let value_start = i;
         while i < b.len() && !(top[i] && b[i].is_ascii_whitespace()) {
             i += 1;
         }
-        out.push((name, &cmd[value_start..i]));
+        out.push((name, &cmd[value_start..i], append));
     }
+}
+
+/// Whether `cmd` is `NAME() { ... }`.
+fn is_function_definition(cmd: &str) -> bool {
+    let Some((name, rest)) = cmd.split_once('(') else {
+        return false;
+    };
+    let name = name.trim_end();
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && rest
+            .trim_start()
+            .strip_prefix(')')
+            .is_some_and(|r| r.trim_start().starts_with('{'))
 }
 
 /// Split a leading `!` (pipeline negation) off `cmd`.
@@ -117,15 +140,14 @@ impl CommandRegistry {
             return Ok(CommandOutput::None);
         }
 
-        // History expansion: !! and !n
-        let expanded = self.expand_history(trimmed)?;
-        let line = if expanded != trimmed {
-            expanded
+        let depth = self.exec_depth.get();
+        // `!!`, `!n`, ... only on typed lines, as in other shells.
+        let line = if depth == 0 {
+            self.expand_history(trimmed)?
         } else {
             trimmed.to_string()
         };
 
-        let depth = self.exec_depth.get();
         if depth == 0 {
             // Push to history (after history expansion, before execution).
             self.push_history(&line);
@@ -168,6 +190,7 @@ impl CommandRegistry {
             // into the next command line.
             self.break_flag.set(false);
             self.continue_flag.set(false);
+            self.exit_flag.set(false);
         }
         result
     }
@@ -232,7 +255,7 @@ impl CommandRegistry {
                         if segments.len() == 1 {
                             return Err(e);
                         }
-                        all_outputs.push(CommandOutput::Text(format!("error: {e}")));
+                        all_outputs.extend(self.emit_error(format!("error: {}", error_text(&e))));
                     },
                 }
                 continue;
@@ -263,6 +286,20 @@ impl CommandRegistry {
                 },
                 None => self.execute_pipeline(pipeline, env),
             };
+            // Errors of its `$(...)`s come before its own output.
+            let mut pending = std::mem::take(&mut *self.pending_errors.borrow_mut());
+            // What the command itself wrote to stderr, unless redirected.
+            let stderr = std::mem::take(&mut env.stderr);
+            if let Some(CommandOutput::Text(stderr)) = Some(stderr)
+                .filter(|s| !s.is_empty())
+                .and_then(|s| self.emit_error(s))
+            {
+                pending = join_lines(pending, &stderr);
+            }
+            let had_errors = !pending.is_empty();
+            if had_errors {
+                all_outputs.push(CommandOutput::Text(pending));
+            }
             match result {
                 Ok(output) => {
                     let code = self.last_exit_code.get();
@@ -271,19 +308,19 @@ impl CommandRegistry {
                         CommandOutput::None => {},
                         other => all_outputs.push(other),
                     }
-                    // Stop executing further segments if `return`
-                    // was called.
-                    if self.return_flag.get() {
+                    // `return`, `exit`, `break` and `continue` leave the
+                    // rest of the list.
+                    if self.unwinding() || self.break_flag.get() || self.continue_flag.get() {
                         break;
                     }
                 },
                 Err(e) => {
                     self.set_status(i32::from(!negate));
                     // For single commands, propagate errors directly.
-                    if single_command && !negate {
+                    if single_command && !negate && !had_errors {
                         return Err(e);
                     }
-                    all_outputs.push(CommandOutput::Text(format!("error: {e}")));
+                    all_outputs.extend(self.emit_error(format!("error: {}", error_text(&e))));
                 },
             }
         }
@@ -310,6 +347,8 @@ impl CommandRegistry {
         // Errors of the stages before the last: shown, not piped.
         let mut errors: Vec<String> = Vec::new();
         let last = pipe_segments.len() - 1;
+        // What the first stage leaves of the stdin around the pipeline.
+        let mut outer = None;
 
         for (n, segment) in pipe_segments.iter().enumerate() {
             env.stdin = stdin.take();
@@ -318,27 +357,56 @@ impl CommandRegistry {
             self.last_exit_code.set(0);
             // All segments get redirection parsing so `>` / `>>` is
             // stripped instead of being passed as literal arguments.
-            let result = self.execute_with_redirect(segment, env);
+            let result = if n == last {
+                self.execute_with_redirect(segment, env)
+            } else {
+                let (result, shown) = self.with_error_sink(|| {
+                    // Only the last stage runs in the shell itself, so
+                    // that `cmd | read X` is of use.
+                    self.in_subshell(env, |env| self.execute_with_redirect(segment, env))
+                });
+                let shown = join_lines(std::mem::take(&mut env.stderr), &shown);
+                if !shown.is_empty() {
+                    errors.push(shown);
+                }
+                result
+            };
             // The piped text belongs to this stage only: it must not leak
             // into the commands after the pipeline (`a | b; wc`).
-            env.stdin = None;
+            let rest = env.stdin.take();
+            if n == 0 {
+                outer = rest;
+            }
             let result = match result {
                 Ok(output) => output,
-                Err(e) if n == last => return Err(e),
+                Err(e) if n == last && errors.is_empty() => {
+                    env.stdin = outer;
+                    return Err(e);
+                },
                 // A failing earlier stage feeds the next one nothing, as a
                 // POSIX shell does (`cat missing | wc -l` prints 0 and
                 // succeeds); its message is shown, not piped.
                 Err(e) => {
-                    errors.push(format!("error: {e}"));
+                    errors.push(format!("error: {}", error_text(&e)));
                     CommandOutput::Text(String::new())
                 },
             };
 
             stdin = match result {
-                CommandOutput::Text(_) | CommandOutput::Table { .. } => Some(capture_text(&result)),
+                // The last stage may clear the screen or signal the host.
+                CommandOutput::Clear | CommandOutput::Signal(_) if n == last => {
+                    env.stdin = outer;
+                    return Ok(result);
+                },
+                CommandOutput::Text(_) | CommandOutput::Table { .. } | CommandOutput::Multi(_) => {
+                    Some(capture_text(&result))
+                },
+                // Nothing is still input: the next stage reads an empty one.
+                _ if n < last => Some(String::new()),
                 _ => None,
             };
         }
+        env.stdin = outer;
 
         // Return the final output.
         let output = match stdin {
@@ -348,10 +416,9 @@ impl CommandRegistry {
         if errors.is_empty() {
             return Ok(output);
         }
-        Ok(merge_outputs(vec![
-            CommandOutput::Text(errors.join("\n")),
-            output,
-        ]))
+        let mut outputs: Vec<_> = self.emit_error(errors.join("\n")).into_iter().collect();
+        outputs.push(output);
+        Ok(merge_outputs(outputs))
     }
 
     /// Consume a [`CommandOutput::Status`] wrapper: record its exit code
@@ -411,6 +478,13 @@ impl CommandRegistry {
             let rest = trimmed.strip_prefix("function").unwrap_or("").trim();
             return self.execute_function_def_raw(rest);
         }
+        if is_function_definition(trimmed) {
+            return self.execute_function_def_raw(trimmed);
+        }
+        if let Some(truth) = self.eval_bracketed(trimmed, env) {
+            self.last_exit_code.set(i32::from(!truth?));
+            return Ok(CommandOutput::None);
+        }
 
         let (assignments, command) = split_assignments(trimmed);
         if !assignments.is_empty() {
@@ -418,6 +492,22 @@ impl CommandRegistry {
         }
         let words = self.expand_args(trimmed, env)?;
         self.run_expanded(&words, env)
+    }
+
+    /// `[[ COND ]]` and `(( EXPR ))`: whether they hold (`None`: `cmd` is
+    /// neither).
+    #[inline(never)]
+    fn eval_bracketed(&self, cmd: &str, env: &mut Environment<'_>) -> Option<Result<bool>> {
+        if let Some(text) = cmd.strip_prefix("[[ ") {
+            return Some(match text.strip_suffix("]]") {
+                Some(text) if text.is_empty() || text.ends_with(char::is_whitespace) => {
+                    self.eval_condition_text(text, env)
+                },
+                _ => Err(OasisError::Command("[[: missing ']]'".into())),
+            });
+        }
+        let text = cmd.strip_prefix("((")?.strip_suffix("))")?;
+        Some(self.arithmetic(text, env).map(|n| n != 0))
     }
 
     /// [`run_words`](Self::run_words) for a freshly expanded command: a
@@ -437,18 +527,23 @@ impl CommandRegistry {
     #[inline(never)]
     fn execute_with_assignments(
         &self,
-        assignments: &[(&str, &str)],
+        assignments: &[Assignment<'_>],
         command: &str,
         env: &mut Environment<'_>,
     ) -> Result<CommandOutput> {
         let mut values = Vec::with_capacity(assignments.len());
-        for &(name, raw) in assignments {
-            values.push((name, self.expand_case_word(raw, env)?));
+        for &(name, raw, append) in assignments {
+            let mut value = self.expand_case_word(raw, env)?;
+            if append {
+                value.insert_str(0, &self.get_variable(name).unwrap_or_default());
+            }
+            // Alone, each one sees those before it (`A=1 B=$A`).
+            if command.is_empty() {
+                self.assign_variable(name, &value)?;
+            }
+            values.push((name, value));
         }
         if command.is_empty() {
-            for (name, value) in &values {
-                self.assign_variable(name, value)?;
-            }
             return Ok(CommandOutput::None);
         }
         let saved: Vec<(&str, Option<String>)> = values
@@ -493,6 +588,15 @@ impl CommandRegistry {
         };
         let name_lower = first.to_ascii_lowercase();
         let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        if args == ["--help"]
+            && !matches!(
+                name_lower.as_str(),
+                "echo" | "printf" | "test" | "[" | "yes" | "banner"
+            )
+            && self.has_help(&name_lower)
+        {
+            return self.execute_help(&[&name_lower]);
+        }
 
         if let Some(b) = crate::builtins::builtin(&name_lower) {
             return self.apply_status((b.run)(self, &args, env));
@@ -501,14 +605,21 @@ impl CommandRegistry {
             if name_lower == "cd" {
                 return self.run_cd(cmd.as_ref(), &args, env);
             }
-            return self.apply_status(cmd.execute(&args, env));
+            let result = self.apply_status(cmd.execute(&args, env));
+            // `man` without a page falls back to what `help` knows.
+            if result.is_err()
+                && name_lower == "man"
+                && let [topic] = args[..]
+                && (topic == "syntax" || self.has_help(&topic.to_ascii_lowercase()))
+            {
+                return self.execute_help(&[topic]);
+            }
+            return result;
         }
         if self.functions.borrow().contains_key(name_lower.as_str()) {
             return self.call_function(&name_lower, &args, env);
         }
-        Err(OasisError::Command(
-            format!("unknown command: {first}").into(),
-        ))
+        Err(self.unknown_command(first))
     }
 
     /// Run the `cd` command with the forms that need shell variables

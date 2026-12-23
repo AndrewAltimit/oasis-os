@@ -1054,10 +1054,13 @@ fn mode_switch_ends_icon_and_window_drags() {
         },
     ]);
     h.move_to(from.0 + 160, from.1 + 90);
-    assert!(h.state().icon_drag.is_some(), "drag armed");
+    assert!(h.state().ui.dashboard.icon_drag_active(), "drag armed");
     h.button(Button::Start);
     assert_eq!(h.mode(), Mode::Terminal);
-    assert!(h.state().icon_drag.is_none(), "drag ended by the switch");
+    assert!(
+        !h.state().ui.dashboard.icon_drag_active(),
+        "drag ended by the switch"
+    );
     assert!(h.state().ui.dashboard.drag_index.is_none());
     h.button(Button::Start);
     h.settle();
@@ -1431,7 +1434,9 @@ fn f10_menus_in_paint_and_file_manager() {
     h.settle();
     let drawn = joined(&text_in_window(&mut h, "File Manager"));
     assert!(drawn.contains("List"), "Left wraps to View: {drawn}");
+    // File > Close is the last item.
     h.key(Key::Right);
+    h.key(Key::End);
     h.key(Key::Enter);
     h.settle();
     assert!(
@@ -1439,4 +1444,106 @@ fn f10_menus_in_paint_and_file_manager() {
         "File > Close: {:?}",
         h.windows()
     );
+}
+
+/// Holding the button in an app window drags inside the app: a Paint
+/// stroke follows the pointer, ends with the release even outside the
+/// window, and never moves the window.
+#[test]
+fn dragging_inside_an_app_reaches_the_app() {
+    let mut h = boot("xp");
+    assert!(h.open_app("Paint"));
+    h.settle();
+    let win = h.find_window("Paint").expect("Paint window");
+    let (x, y, w, ht) = win.content;
+    let (cx, cy) = (x + w as i32 / 2, y + ht as i32 / 2);
+    let black = [0, 0, 0, 255];
+    let white = h.pixel(cx as u32, cy as u32);
+    h.drag((cx - 60, cy), (cx + 60, cy), 6);
+    h.settle();
+    for dx in [-50, -13, 20, 47] {
+        assert_eq!(h.pixel((cx + dx) as u32, cy as u32), black, "dx {dx}");
+    }
+    assert_eq!(h.find_window("Paint").expect("window").content, win.content);
+    // Released outside the window: the stroke is over.
+    h.drag((cx, cy + 40), (x + w as i32 + 30, cy + 40), 4);
+    h.move_to(cx - 60, cy + 60);
+    h.settle();
+    assert_eq!(h.pixel((cx - 60) as u32, (cy + 60) as u32), white);
+}
+
+/// psix-hifi shows three icons a page and has no start menu: the pointer
+/// alone must reach the other pages (they used to need Space / Backspace).
+#[test]
+fn a_pointer_reaches_every_dashboard_page() {
+    let mut h = boot("psix-hifi");
+    h.run_frames(120); // The "assemble" entrance brings the bars in late.
+    let pages = h.state().ui.dashboard.page_count();
+    assert!(pages > 1);
+    let page = |h: &Harness| {
+        let ui = &h.state().ui;
+        assert_eq!(ui.bottom_bar.current_page, ui.dashboard.page, "dots follow");
+        ui.dashboard.page
+    };
+    // Page dots.
+    for i in (0..pages).rev() {
+        let dot = h.sdi_rect(&format!("bar_page_{i}")).expect("a dot a page");
+        let (x, y) = rect_center(dot);
+        h.click(x, y);
+        h.settle();
+        assert_eq!(page(&h), i);
+    }
+    // Wheel, stopping at the ends.
+    h.move_to(300, 120);
+    h.scroll(-1);
+    assert_eq!(page(&h), 0);
+    h.scroll(1);
+    h.scroll(1);
+    assert_eq!(page(&h), 1, "one page per gesture");
+    h.settle();
+    // A swipe across the bare desktop.
+    h.drag((300, 120), (220, 124), 4);
+    h.settle();
+    assert_eq!(page(&h), 2);
+    h.drag((220, 120), (300, 124), 4);
+    h.settle();
+    assert_eq!(page(&h), 1);
+    assert!(h.windows().is_empty(), "{:?}", h.windows());
+    // With a window open the dots still work, and do not close it.
+    open(&mut h, "Browser");
+    let dot = h.sdi_rect("bar_page_0").expect("dots stay up");
+    let (x, y) = rect_center(dot);
+    h.click(x, y);
+    h.settle();
+    assert_eq!(page(&h), 0);
+    assert_eq!(h.windows().len(), 1);
+}
+
+/// The media tabs of the dock are buttons: a click shows the tab's page,
+/// a second one returns to the icons.
+#[test]
+fn media_tabs_answer_clicks() {
+    let mut h = boot("psix-hifi");
+    h.run_frames(120); // The "assemble" entrance brings the bars in late.
+    assert!(h.click_sdi_text("FILE"), "{:?}", h.sdi_texts());
+    h.settle();
+    assert!(h.sdi_text_contains("readme.txt"), "{:?}", h.sdi_texts());
+    assert!(h.click_sdi_text("FILE"));
+    h.settle();
+    assert!(!h.sdi_text_contains("readme.txt"));
+    assert!(h.click_app_icon("Browser"), "the icons are back");
+}
+
+/// A menu fading out no longer swallows the click made meanwhile.
+#[test]
+fn a_click_right_after_closing_the_start_menu_counts() {
+    let mut h = boot("classic");
+    let (x, y) = rect_center(h.sdi_rect("start_btn_bg").unwrap());
+    h.click(x, y);
+    h.settle();
+    let icon = rect_center(h.app_icon_rect("Paint").unwrap());
+    h.key(Key::Escape);
+    h.click(icon.0, icon.1);
+    h.settle();
+    assert!(h.find_window("Paint").is_some(), "{:?}", h.windows());
 }

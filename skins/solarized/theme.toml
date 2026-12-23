@@ -28,6 +28,10 @@ btn_close = "#DC322F"
 btn_close_hover = "#FF4136"
 btn_minimize = "#B58900"
 btn_maximize = "#859900"
+glyph_minimize_color = "#002B36"
+glyph_maximize_color = "#002B36"
+glyph_close_color = "#FDF6E3"
+content_bg = "#002B36"
 frame_shadow_level = 1
 frame_border_radius = 4
 button_radius = 2
@@ -38,6 +42,9 @@ text_color = "#93A1A1"
 text_shadow = false
 gradient_top = "#073642"
 gradient_bottom = "#073642"
+clock_color = "#93A1A1"
+page_dot_active = "#EEE8D5"
+page_dot_inactive = "#839496"
 
 [icon_overrides]
 body_color = "#073642"

@@ -62,6 +62,21 @@ impl WindowManager {
             .map(|w| w.id.as_str())
     }
 
+    /// Id of the window whose titlebar close button is under `(px, py)`.
+    /// Only the topmost window there counts, not a kiosk-fullscreen one,
+    /// and only while no other window is modal (clicks outside a modal are
+    /// ignored). Hosts check this before [`Self::handle_input`], which would
+    /// drop the window without asking its app.
+    pub fn close_button_at(&self, px: i32, py: i32) -> Option<&str> {
+        let id = self.window_at(px, py)?;
+        if self.topmost_modal().is_some_and(|m| m != id) {
+            return None;
+        }
+        let win = self.get_window(id).filter(|w| !w.fullscreen_kiosk)?;
+        let (x, y, w, h) = win.close_btn_rect(self.theme())?;
+        point_in_rect(px, py, x, y, w, h).then_some(id)
+    }
+
     /// Return the topmost non-minimized window id.
     pub fn topmost_visible(&self) -> Option<&str> {
         self.windows
@@ -89,6 +104,9 @@ impl WindowManager {
             for window in &mut self.windows {
                 window.rescale(&self.theme, &theme);
             }
+            // Sizes remembered at the other scale no longer fit.
+            self.opened_at.clear();
+            self.remembered.clear();
         }
         self.theme = theme;
     }

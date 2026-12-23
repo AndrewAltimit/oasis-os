@@ -12,13 +12,17 @@ mod app_requests;
 pub mod archive;
 pub mod audio;
 mod batch;
+mod chrome;
 mod clip;
+mod device;
 pub mod font;
+mod frame;
+mod glyphs;
 mod gradients;
 pub mod iframe;
 pub mod input;
-mod lru;
 pub mod network;
+mod persist;
 pub mod platform;
 pub mod renderer;
 pub mod shader_bridge;
@@ -30,8 +34,10 @@ pub mod video;
 #[cfg(feature = "wasm-youtube")]
 pub mod youtube;
 
+mod clipboard;
 mod input_dispatch;
 mod media;
+mod settings_ipc;
 mod vfs_content;
 
 use wasm_bindgen::prelude::*;
@@ -40,25 +46,33 @@ use web_sys::HtmlCanvasElement;
 use oasis_apps::TvGuideRunnerExt as _;
 use oasis_core::active_theme::ActiveTheme;
 use oasis_core::apps::content_scale::content_size;
-use oasis_core::apps::{AppRegistry, AppRunner, default_window_size, window_id};
+use oasis_core::apps::{AppAction, AppRegistry, AppRunner, default_window_size, window_id};
 use oasis_core::backend::{AudioBackend, Color, InputBackend, SdiCore, TextureId};
-use oasis_core::bottombar::{BottomBar, MediaTab};
+use oasis_core::bottombar::{BottomBar, DockMedia, MediaTab};
 use oasis_core::browser::{BrowserConfig, BrowserWidget};
 use oasis_core::cursor::{self, CursorState};
-use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps};
+use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps_themed};
+use oasis_core::i18n::Locale;
+use oasis_core::input::InputEvent;
 use oasis_core::media_page;
+use oasis_core::mode::Mode;
 use oasis_core::osk::OskState;
+use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
+use oasis_core::settings::{self, SettingsStore, UserPrefs};
+use oasis_core::shell_chrome;
 use oasis_core::skin::Skin;
 use oasis_core::startmenu::{StartMenuAction, StartMenuState};
 use oasis_core::statusbar::StatusBar;
 use oasis_core::terminal::{
-    CommandOutput, CommandRegistry, Environment, ShellSession, register_builtins,
+    CommandOutput, CommandRegistry, Environment, ShellSession, error_text,
+    register_browser_commands, register_builtins,
 };
 use oasis_core::terminal_sdi;
-use oasis_core::toast::ToastManager;
+use oasis_core::toast::{ToastLevel, ToastManager};
 use oasis_core::transition::{self, TransitionState};
 use oasis_core::vfs::{MemoryVfs, Vfs};
+use oasis_core::window_switcher::WindowSwitcher;
 use oasis_core::wm::manager::WindowManager;
 use oasis_core::wm::window::{WindowConfig, WindowType};
 
@@ -93,11 +107,26 @@ mod tick;
 /// flood archive.org with catalog/files API hits.
 const RADIO_FAILURE_LIMIT: u32 = 3;
 
+/// Skin of a first visit without `?skin=` (the page's picker, in
+/// `site/js/demo.js`, shows whatever the shell reports).
+const DEFAULT_SKIN: &str = "xp";
+
+/// Frames between two looks at whether there is something to save (~2 s).
+const SAVE_INTERVAL_FRAMES: u64 = 120;
+
+/// The languages the user's browser asks pages for, the favourite first.
+fn browser_languages() -> Vec<String> {
+    let languages = web_sys::window().map(|w| w.navigator().languages());
+    let languages = languages.iter().flat_map(js_sys::Array::iter);
+    languages.filter_map(|tag| tag.as_string()).collect()
+}
+
 /// Dashboard tiles: the apps installed under `/apps`, plus the YouTube
 /// Video Embed app (feature `wasm-youtube`), which has no directory there.
-fn dashboard_apps(vfs: &MemoryVfs, apps: &AppRegistry) -> Vec<AppEntry> {
+fn dashboard_apps(vfs: &MemoryVfs, apps: &AppRegistry, at: &ActiveTheme) -> Vec<AppEntry> {
     #[allow(unused_mut)]
-    let mut tiles = discover_apps(vfs, "/apps", None).unwrap_or_default();
+    let mut tiles =
+        discover_apps_themed(vfs, "/apps", None, &at.icon.fallback_colors).unwrap_or_default();
     #[cfg(feature = "wasm-youtube")]
     if let Some(reg) = apps.get(oasis_apps::titles::VIDEO_EMBED) {
         tiles.push(reg.to_app_entry());
@@ -105,18 +134,6 @@ fn dashboard_apps(vfs: &MemoryVfs, apps: &AppRegistry) -> Vec<AppEntry> {
     #[cfg(not(feature = "wasm-youtube"))]
     let _ = apps;
     tiles
-}
-
-// ---------------------------------------------------------------------------
-// Mode enum (mirrors oasis-app's AppState::Mode)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Dashboard,
-    Terminal,
-    Osk,
-    Desktop,
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +155,10 @@ pub struct OasisWasm {
     cmd_reg: CommandRegistry,
     vfs: MemoryVfs,
     platform: WasmPlatform,
+    /// Preferences and icon positions (`/system/settings.toml`).
+    settings: SettingsStore,
+    /// Saves the user's files and settings in the browser.
+    persist: persist::Persistence,
     skin: Skin,
     active_theme: ActiveTheme,
     browser_config: BrowserConfig,
@@ -145,6 +166,13 @@ pub struct OasisWasm {
     status_bar: StatusBar,
     bottom_bar: BottomBar,
     taskbar: oasis_core::taskbar::Taskbar,
+    /// The open pop-up list: the windows, or a right-click menu.
+    popup: Option<PopupList>,
+    /// Alt+` and its list of windows.
+    switcher: WindowSwitcher,
+    /// Makes right clicks out of long presses.
+    long_press: input::LongPress,
+    hint_device: shell_chrome::HintDevice,
     desktops: oasis_wm::DesktopManager,
     start_menu: StartMenuState,
     mouse_cursor: CursorState,
@@ -165,6 +193,7 @@ pub struct OasisWasm {
     browser: Option<BrowserWidget>,
     iframe: IframeOverlay,
     toasts: ToastManager,
+    clipboard: clipboard::WebClipboard,
     osk: Option<OskState>,
     active_transition: Option<TransitionState>,
     mode: Mode,
@@ -201,9 +230,13 @@ pub struct OasisWasm {
     /// `tune_url` request from the per-frame request drain, or an
     /// auto-advance. Consumed by the TV section of the same frame.
     pending_tv_tune: Option<oasis_core::ipc::TvTune>,
-    shader_bridge: Option<shader_bridge::WasmShaderBridge>,
+    shader_bridge: shader_bridge::WasmShaderBridge,
+    /// Which frames get drawn, and the caches between them.
+    frame: frame::FrameState,
     /// Window id of the currently fullscreen-kiosk app (if any).
     fullscreen_app: Option<String>,
+    /// App window that got the pointer press still being held.
+    pointer_app: Option<String>,
     /// Drops the gamepad-style twin of a key press already consumed as a
     /// shortcut or as typing (see `oasis_types::input::KeyTwinFilter`).
     key_filter: oasis_core::input::KeyTwinFilter,
@@ -229,12 +262,26 @@ pub struct OasisWasm {
     youtube_active_url: Option<String>,
 }
 
+/// Tell the page around the canvas something: a `kind` event on `window`.
+fn notify_page(kind: &str, detail: &str) {
+    let init = web_sys::CustomEventInit::new();
+    init.set_detail(&JsValue::from_str(detail));
+    if let Some(window) = web_sys::window()
+        && let Ok(event) = web_sys::CustomEvent::new_with_event_init_dict(kind, &init)
+    {
+        let _ = window.dispatch_event(&event);
+    }
+}
+
 #[wasm_bindgen]
 impl OasisWasm {
     /// Create a new OASIS_OS instance attached to a canvas element.
     ///
     /// `canvas_id` is the DOM `id` of the target `<canvas>`.
-    /// `skin_name` is an optional built-in skin name (e.g. "classic", "modern").
+    /// `skin_name` is an optional built-in skin name (e.g. "classic",
+    /// "modern"); without one the skin picked in Settings on an earlier
+    /// visit is used, or the default. Files and settings of earlier visits
+    /// are restored from the browser's storage.
     #[wasm_bindgen(constructor)]
     pub fn new(canvas_id: &str, skin_name: Option<String>) -> Result<OasisWasm, JsValue> {
         // Route Rust panics through console.error with a readable stack
@@ -255,11 +302,39 @@ impl OasisWasm {
             .dyn_into::<HtmlCanvasElement>()
             .map_err(|_| JsValue::from_str("element is not a canvas"))?;
 
+        let apps = oasis_apps::builtin_registry(
+            &oasis_apps::HostInfo::new("Browser (WASM)", "WASM Canvas 2D")
+                .with_clock(WasmPlatform::new()),
+        );
+
+        // VFS with demo content, then what the user changed on earlier
+        // visits: their preferences decide the skin.
+        let mut vfs = MemoryVfs::new();
+        vfs_content::populate_wasm_vfs(&mut vfs, &vfs_content::installed_apps(&apps));
+        let persist = persist::Persistence::restore(&mut vfs);
+        let mut settings = SettingsStore::new();
+        settings.load(&vfs);
+        let prefs = UserPrefs::from_store(&settings);
+        // Until the user picks a language, the browser's.
+        let locale = prefs
+            .locale
+            .unwrap_or_else(|| Locale::preferred(browser_languages()));
+        oasis_core::i18n::set_ui_locale(locale);
+        // Until a gamepad is used, hints name keys.
+        oasis_core::i18n::set_keyboard_hints(true);
+
         // Resolve skin first so we can use its declared resolution.
-        let skin_ref = skin_name.as_deref().unwrap_or("xp");
+        let skin_ref = skin_name
+            .as_deref()
+            .or(prefs
+                .skin
+                .as_deref()
+                .filter(|name| oasis_core::skin::builtin::is_builtin(name)))
+            .unwrap_or(DEFAULT_SKIN);
         // Startup path: an unknown skin name falls back to classic (logged).
-        let skin = oasis_skin::resolve_skin_or_classic(skin_ref)
+        let mut skin = oasis_skin::resolve_skin_or_classic(skin_ref)
             .map_err(|e| JsValue::from_str(&format!("skin: {e}")))?;
+        prefs.patch_features(&mut skin.features);
 
         // Use the skin's declared resolution (e.g. classic=480x272,
         // desktop=800x600, xp=1024x768) so the WASM build matches the
@@ -283,12 +358,13 @@ impl OasisWasm {
 
         let mut audio = WasmAudioBackend::new();
         let _ = audio.init();
+        let _ = audio.set_volume(prefs.volume);
 
         let network = WasmNetworkBackend::new();
         let platform = WasmPlatform::new();
 
         // Iframe overlay for real web page rendering.
-        let iframe = IframeOverlay::new(&canvas)
+        let iframe = IframeOverlay::new(&canvas, (width, height))
             .map_err(|e| JsValue::from_str(&format!("iframe overlay: {e:?}")))?;
 
         // In-canvas video player for TV Guide playback.
@@ -299,16 +375,10 @@ impl OasisWasm {
         let mut cmd_reg = CommandRegistry::new();
         register_builtins(&mut cmd_reg);
         oasis_apps::register_commands(&mut cmd_reg);
-        let apps = oasis_apps::builtin_registry(&oasis_apps::HostInfo::new(
-            "Browser (WASM)",
-            "WASM Canvas 2D",
-        ));
+        register_browser_commands(&mut cmd_reg);
 
-        // VFS with demo content.
-        let mut vfs = MemoryVfs::new();
-        vfs_content::populate_wasm_vfs(&mut vfs);
-
-        let active_theme = skin.active_theme(width, height);
+        let mut active_theme = skin.active_theme(width, height);
+        prefs.apply_font_scale(&mut active_theme);
         let mut browser_config = BrowserConfig::from_skin_theme(&skin.theme);
         // In WASM mode, use Google's iframe-compatible search page as home
         // and delegate http(s) rendering to the <iframe> overlay. The
@@ -321,13 +391,15 @@ impl OasisWasm {
         // Apply skin layout and discover apps.
         skin.apply_layout(&mut sdi);
         let dash_config = DashboardConfig::from_features(&skin.features, &active_theme);
-        let dashboard = DashboardState::new(dash_config, dashboard_apps(&vfs, &apps));
+        let mut dashboard =
+            DashboardState::new(dash_config, dashboard_apps(&vfs, &apps, &active_theme));
+        settings::load_icon_positions(&settings, &skin.manifest.name, &mut dashboard);
 
         // Bars, start menu.
         let mut bottom_bar = BottomBar::new();
         bottom_bar.total_pages = dashboard.page_count();
         let start_menu = StartMenuState::new_with_theme(
-            StartMenuState::default_items(&active_theme),
+            StartMenuState::embedded_items(&active_theme),
             &active_theme,
         );
 
@@ -387,7 +459,8 @@ impl OasisWasm {
         let shell = ShellSession::new();
         shell.load_history(&cmd_reg, &vfs);
 
-        Ok(OasisWasm {
+        let mode = Mode::idle_for(&skin.features);
+        let mut shell_os = OasisWasm {
             backend,
             input: input_backend,
             audio,
@@ -396,6 +469,8 @@ impl OasisWasm {
             cmd_reg,
             vfs,
             platform,
+            settings,
+            persist,
             skin,
             active_theme,
             browser_config,
@@ -403,6 +478,10 @@ impl OasisWasm {
             status_bar: StatusBar::new(),
             bottom_bar,
             taskbar: oasis_core::taskbar::Taskbar::new(),
+            popup: None,
+            switcher: WindowSwitcher::default(),
+            long_press: input::LongPress::default(),
+            hint_device: shell_chrome::HintDevice::default(),
             desktops: oasis_wm::DesktopManager::new(1),
             start_menu,
             mouse_cursor,
@@ -417,13 +496,17 @@ impl OasisWasm {
             browser: None,
             iframe,
             toasts: ToastManager::new(),
+            clipboard: clipboard::WebClipboard::default(),
             osk: None,
             active_transition,
-            mode: Mode::Dashboard,
+            mode,
             cwd: "/".to_string(),
             shell,
             output_lines: vec![
-                "OASIS_OS v1.0.0 -- Type 'help' for commands".to_string(),
+                format!(
+                    "OASIS_OS v{} -- Type 'help' for commands",
+                    env!("CARGO_PKG_VERSION")
+                ),
                 "F1=terminal  F2=on-screen keyboard".to_string(),
                 String::new(),
             ],
@@ -443,7 +526,9 @@ impl OasisWasm {
             pending_tv_catalog: None,
             pending_tv_tune: None,
             shader_bridge: shader_bridge::WasmShaderBridge::new(width, height),
+            frame: frame::FrameState::default(),
             fullscreen_app: None,
+            pointer_app: None,
             key_filter: oasis_core::input::KeyTwinFilter::default(),
             #[cfg(feature = "wasm-youtube")]
             pending_youtube_search: None,
@@ -453,7 +538,9 @@ impl OasisWasm {
             youtube_active_id: None,
             #[cfg(feature = "wasm-youtube")]
             youtube_active_url: None,
-        })
+        };
+        shell_os.publish_runtime_state();
+        Ok(shell_os)
     }
 
     // -----------------------------------------------------------------------
@@ -463,40 +550,58 @@ impl OasisWasm {
     /// Advance the OS state by one frame.
     ///
     /// Call this from `requestAnimationFrame`. Processes input events,
-    /// updates the scene graph, and renders to the canvas.
+    /// updates the scene graph, and renders to the canvas if anything on it
+    /// can have changed.
     pub fn tick(&mut self, delta_seconds: f32) {
         self.frame_counter += 1;
         self.anim_secs += delta_seconds.clamp(0.0, 1.0);
+        self.frame.advance(delta_seconds);
 
         // Update system info on the first frame (so the clock never shows
         // a placeholder) and then every ~60 frames (~1s at 60fps).
         if self.frame_counter == 1 || self.frame_counter.is_multiple_of(60) {
-            use oasis_core::platform::TimeService;
-            let time = self.platform.now().ok();
-            self.status_bar.update_info(time.as_ref(), None);
-            self.bottom_bar.update_info(time.as_ref());
+            self.update_clock();
         }
 
         // Process queued input events.
         let events = self.input.poll_events();
-        for event in &events {
-            self.mouse_cursor.handle_input(event);
-            self.handle_event(event);
+        let had_input = !events.is_empty();
+        if had_input {
+            self.frame.touch();
+        }
+        if events.contains(&InputEvent::FocusGained) {
+            self.clipboard.focus_gained();
+        }
+        if let Some(text) = self.input.take_pasted() {
+            self.clipboard.paste(&text, &mut self.vfs);
+        }
+        let now = self.frame.now();
+        for event in events {
+            self.hint_device.observe(&event);
+            let holdable = self.holdable(&event);
+            for event in self.long_press.event(event, now, holdable) {
+                self.mouse_cursor.handle_input(&event);
+                self.handle_event(&event);
+            }
+        }
+        if let Some(event) = self.long_press.poll(now) {
+            self.frame.touch();
+            self.handle_event(&event);
+        }
+        self.input.sync_keyboard(self.text_focus());
+
+        self.tick_services(delta_seconds);
+        self.clipboard.push(&self.vfs, had_input);
+        if self.frame_counter.is_multiple_of(SAVE_INTERVAL_FRAMES) {
+            self.save_state();
         }
 
-        // Run the next queued background terminal job (`cmd &`), if any.
-        self.poll_terminal_jobs();
-
-        // Carry out every request the apps queued (radio tune, settings,
-        // ...), then advance the open apps.
-        self.tick_app_requests(delta_seconds);
-
-        // Internet radio, the Music Player, then the TV Guide.
-        self.tick_radio();
-        self.tick_music();
-        self.tick_tv_catalog();
-        self.start_pending_tv_tune();
-        self.tick_video();
+        // Windows may have been minimized, or come back.
+        let mode = shell_chrome::mode_for_windows(self.mode, &self.wm, &self.skin.features);
+        if self.mode != mode {
+            self.mode = mode;
+            self.abandon_drags();
+        }
 
         // Update SDI scene graph for the active mode.
         self.update_sdi();
@@ -506,7 +611,9 @@ impl OasisWasm {
             bw.tick(&self.vfs);
         }
 
-        self.render_frame();
+        if self.needs_redraw() {
+            self.render_frame();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -691,39 +798,76 @@ impl OasisWasm {
     // SDI scene graph update (mirrors oasis-app render.rs)
     // -----------------------------------------------------------------------
 
+    /// Show or hide the dashboard icons.
+    fn sync_dashboard_icons(&mut self) {
+        if self.dashboard_icons_visible() {
+            self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
+        } else {
+            self.dashboard.hide_sdi(&mut self.sdi);
+        }
+    }
+
+    /// Status bar, bottom bar with the taskbar, and start menu. The taskbar
+    /// is there whenever a window is open, minimized ones on the dashboard
+    /// included: it is the way back to them.
+    fn sync_bars(&mut self) {
+        let (sdi, at) = (&mut self.sdi, &self.active_theme);
+        let features = &self.skin.features;
+        let windows = self.wm.windows();
+        self.status_bar.update_sdi(sdi, at, features);
+        // The bar lays out first and leaves the taskbar its free span.
+        self.bottom_bar.reserve_taskbar = !windows.is_empty();
+        self.bottom_bar.media = DockMedia::of(&self.media, &self.audio);
+        self.bottom_bar.update_sdi(sdi, at, features);
+        self.taskbar.update_sdi_in(
+            sdi,
+            at,
+            windows,
+            self.wm.active_window(),
+            self.bottom_bar.taskbar_span(),
+        );
+        if self.mode == Mode::Desktop {
+            let (active, count) = (
+                self.desktops.active_desktop(),
+                self.desktops.desktop_count(),
+            );
+            self.taskbar
+                .update_desktop_indicator(sdi, at, active, count);
+        }
+        if features.start_menu {
+            self.start_menu.update_sdi(sdi, at);
+        }
+    }
+
+    /// The open pop-up list, or the window switcher's.
+    pub(crate) fn shown_popup(&self) -> Option<&PopupList> {
+        self.popup.as_ref().or(self.switcher.list())
+    }
+
     fn update_sdi(&mut self) {
         // Advance animations each frame.
         self.dashboard.tick_animation();
         self.start_menu.tick_animation();
         self.bottom_bar.tick_animation(&self.active_theme);
         self.toasts.tick();
+        self.switcher.tick();
         self.tick_image_layers();
 
         match self.mode {
             Mode::Dashboard => {
                 terminal_sdi::set_terminal_visible(&mut self.sdi, false);
-                self.taskbar.hide_sdi(&mut self.sdi);
-
+                self.sync_dashboard_icons();
                 if self.bottom_bar.active_tab == MediaTab::None {
-                    self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
                     media_page::hide_media_page(&mut self.sdi);
                 } else {
-                    self.dashboard.hide_sdi(&mut self.sdi);
-                    media_page::update_media_page(
+                    media_page::update_media_page_with_vfs(
                         &mut self.sdi,
                         &self.bottom_bar,
                         &self.active_theme,
+                        &self.vfs,
                     );
                 }
-
-                self.status_bar
-                    .update_sdi(&mut self.sdi, &self.active_theme, &self.skin.features);
-                self.bottom_bar
-                    .update_sdi(&mut self.sdi, &self.active_theme, &self.skin.features);
-                if self.skin.features.start_menu {
-                    self.start_menu
-                        .update_sdi(&mut self.sdi, &self.active_theme);
-                }
+                self.sync_bars();
             },
             Mode::Terminal => {
                 self.dashboard.hide_sdi(&mut self.sdi);
@@ -752,6 +896,8 @@ impl OasisWasm {
                     &self.active_theme,
                     cursor_visible,
                 );
+                let has_exit = self.home_mode() != Mode::Terminal;
+                terminal_sdi::sync_close_button(&mut self.sdi, &self.active_theme, has_exit);
             },
             Mode::Desktop => {
                 terminal_sdi::set_terminal_visible(&mut self.sdi, false);
@@ -776,11 +922,7 @@ impl OasisWasm {
                 }
 
                 // Keep dashboard icons visible behind windows.
-                if self.bottom_bar.active_tab == MediaTab::None {
-                    self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
-                } else {
-                    self.dashboard.hide_sdi(&mut self.sdi);
-                }
+                self.sync_dashboard_icons();
                 if self.fullscreen_app.is_some() {
                     StatusBar::hide_sdi(&mut self.sdi);
                     BottomBar::hide_sdi(&mut self.sdi);
@@ -791,36 +933,7 @@ impl OasisWasm {
                         obj.visible = false;
                     }
                 } else {
-                    self.status_bar.update_sdi(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        &self.skin.features,
-                    );
-                    // The bar lays out first and leaves the taskbar its
-                    // free span, as on the desktop shell.
-                    self.bottom_bar.reserve_taskbar = !self.wm.windows().is_empty();
-                    self.bottom_bar.update_sdi(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        &self.skin.features,
-                    );
-                    self.taskbar.update_sdi_in(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        self.wm.windows(),
-                        self.wm.active_window(),
-                        self.bottom_bar.taskbar_span(),
-                    );
-                    self.taskbar.update_desktop_indicator(
-                        &mut self.sdi,
-                        &self.active_theme,
-                        self.desktops.active_desktop(),
-                        self.desktops.desktop_count(),
-                    );
-                    if self.skin.features.start_menu {
-                        self.start_menu
-                            .update_sdi(&mut self.sdi, &self.active_theme);
-                    }
+                    self.sync_bars();
                 }
             },
             Mode::Osk => {
@@ -839,6 +952,15 @@ impl OasisWasm {
             _ => {
                 ToastManager::hide_sdi(&mut self.sdi);
             },
+        }
+
+        if !self.chrome_active() {
+            self.popup = None;
+            self.switcher.finish();
+        }
+        match self.popup.as_ref().or(self.switcher.list()) {
+            Some(list) => list.update_sdi(&mut self.sdi, &self.active_theme),
+            None => PopupList::hide_sdi(&mut self.sdi),
         }
 
         // Update cursor SDI position (always on top).
@@ -869,11 +991,8 @@ impl OasisWasm {
     /// Raise window `id` (restoring it if minimized) or create it at the
     /// default size. Returns whether it already existed.
     fn open_or_raise_window(&mut self, id: &str, title: &str) -> bool {
-        if let Some(win) = self.wm.get_window(id) {
-            if win.state == oasis_core::wm::window::WindowState::Minimized {
-                let _ = self.wm.restore_window(id, &mut self.sdi);
-            }
-            let _ = self.wm.focus_window(id, &mut self.sdi);
+        if self.wm.get_window(id).is_some() {
+            shell_chrome::raise_window(&mut self.wm, id, &mut self.sdi);
             return true;
         }
         let (width, height) = default_window_size(&self.active_theme);
@@ -936,9 +1055,18 @@ impl OasisWasm {
     /// Confirm-on-typed-file hand-off to Photo Viewer / Music Player /
     /// Text Editor). An already-open window of that app is reused: its
     /// runner is replaced, and the old runner's backend resources
-    /// (textures) are released before it is dropped.
-    fn launch_app_window_for_file(&mut self, app_title: &str, file_path: &str) {
+    /// (textures) are released before it is dropped -- unless it objects:
+    /// an editor with unsaved changes comes to the front with its prompt,
+    /// and the file is not opened. Returns whether it was.
+    fn launch_app_window_for_file(&mut self, app_title: &str, file_path: &str) -> bool {
         let win_id = window_id(app_title);
+        if let Some((_, old)) = self.open_runners.iter_mut().find(|(id, _)| *id == win_id)
+            && old.request_close(&self.vfs) != AppAction::Exit
+        {
+            self.open_or_raise_window(&win_id, app_title);
+            self.mode = Mode::Desktop;
+            return false;
+        }
         let entry = self.entry_for_title(app_title);
         let runner = AppRunner::launch_with_file(&self.apps, &entry, file_path, &self.vfs);
         self.open_or_raise_window(&win_id, app_title);
@@ -952,6 +1080,7 @@ impl OasisWasm {
             None => self.open_runners.push((win_id, runner)),
         }
         self.mode = Mode::Desktop;
+        true
     }
 
     fn make_transition(&self) -> TransitionState {
@@ -972,6 +1101,7 @@ impl OasisWasm {
             StartMenuAction::OpenTerminal => {
                 self.mode = Mode::Terminal;
             },
+            // (The menu has no Exit here: there is no quitting a web page.)
             StartMenuAction::Exit | StartMenuAction::RunCommand(_) | StartMenuAction::None => {},
         }
     }
@@ -1100,7 +1230,7 @@ impl OasisWasm {
                 return self.process_command_output(Ok(*output));
             },
             Err(e) => {
-                self.output_lines.push(format!("error: {e}"));
+                self.output_lines.push(format!("error: {}", error_text(&e)));
             },
         }
         None
@@ -1112,46 +1242,69 @@ impl OasisWasm {
     /// a Dark / Light / High-contrast variant of the currently active skin.
     fn apply_skin_swap(&mut self, name: &str) {
         match oasis_skin::resolve_skin_request(name, &self.skin) {
-            Ok(new_skin) => {
-                // Hide the outgoing skin's dashboard icons, taskbar and
-                // start button: the new skin re-shows only what it uses
-                // (a skin with fewer icons or no start menu otherwise
-                // keeps stale labels / a START pill from the old one).
-                self.dashboard.hide_sdi(&mut self.sdi);
-                self.taskbar.hide_sdi(&mut self.sdi);
-                self.start_menu.hide_sdi(&mut self.sdi);
-                let swapped =
-                    Skin::swap_scaled(&self.skin, new_skin, &mut self.sdi, self.width, self.height);
-                self.active_theme = swapped.active_theme(self.width, self.height);
-                self.browser_config = BrowserConfig::from_skin_theme(&swapped.theme);
-                self.wm.set_theme(swapped.wm_theme(&self.active_theme));
-                let (top, bottom) =
-                    oasis_core::apps::chrome_insets(&self.active_theme, &swapped.features);
-                self.wm.set_placement_insets(top, bottom);
-                // Open windows take the new skin's chrome (and its scale).
-                self.wm.restyle_windows(&mut self.sdi);
-                self.wm.fit_to_screen(&mut self.sdi);
-                let dash_config =
-                    DashboardConfig::from_features(&swapped.features, &self.active_theme);
-                self.dashboard =
-                    DashboardState::new(dash_config, dashboard_apps(&self.vfs, &self.apps));
-                self.bottom_bar.total_pages = self.dashboard.page_count();
-                self.bottom_bar.current_page = 0;
-                self.start_menu = StartMenuState::new_with_theme(
-                    StartMenuState::default_items(&self.active_theme),
-                    &self.active_theme,
-                );
-                self.output_lines
-                    .push(format!("Switched to skin: {}", swapped.manifest.name));
-                self.skin = swapped;
-                // New wallpaper (image or procedural), layout textures and
-                // image decals; the old skin's are freed.
-                self.refresh_skin_assets();
-            },
+            Ok(new_skin) => self.apply_skin_object(new_skin),
             Err(e) => {
-                self.output_lines.push(format!("Skin error: {e}"));
+                self.output_lines.push(format!("skin: {}", error_text(&e)));
             },
         }
+    }
+
+    /// Make `new_skin` (a resolved skin, or a theme preview) the active one,
+    /// at the canvas's current size.
+    fn apply_skin_object(&mut self, new_skin: Skin) {
+        let mut swapped =
+            Skin::swap_scaled(&self.skin, new_skin, &mut self.sdi, self.width, self.height);
+        let prefs = self.prefs();
+        prefs.patch_features(&mut swapped.features);
+        self.active_theme = swapped.active_theme(self.width, self.height);
+        prefs.apply_font_scale(&mut self.active_theme);
+        let home = self.browser_config.features.clone();
+        self.browser_config = BrowserConfig::from_skin_theme(&swapped.theme);
+        self.browser_config.features = home;
+        self.wm.set_theme(swapped.wm_theme(&self.active_theme));
+        let (top, bottom) = oasis_core::apps::chrome_insets(&self.active_theme, &swapped.features);
+        self.wm.set_placement_insets(top, bottom);
+        // Open windows take the new skin's chrome (and its scale).
+        self.wm.restyle_windows(&mut self.sdi);
+        self.wm.fit_to_screen(&mut self.sdi);
+        // The new skin's bars, icons and menus start from fresh objects:
+        // each sets only the attributes its own style uses.
+        oasis_core::mode::clear_component_objects(&mut self.sdi);
+        let name = swapped.manifest.name.clone();
+        let dash_config = DashboardConfig::from_features(&swapped.features, &self.active_theme);
+        self.dashboard = DashboardState::new(
+            dash_config,
+            dashboard_apps(&self.vfs, &self.apps, &self.active_theme),
+        );
+        settings::load_icon_positions(&self.settings, &name, &mut self.dashboard);
+        self.bottom_bar.total_pages = self.dashboard.page_count();
+        self.bottom_bar.current_page = 0;
+        // The new skin may draw no tab to leave a media page by.
+        self.bottom_bar.active_tab = MediaTab::None;
+        self.popup = None;
+        self.switcher.finish();
+        self.start_menu = StartMenuState::new_with_theme(
+            StartMenuState::embedded_items(&self.active_theme),
+            &self.active_theme,
+        );
+        self.output_lines.push(format!("Switched to skin: {name}"));
+        self.skin = swapped;
+        // A terminal-only skin has no dashboard to rest on.
+        if self.mode == Mode::Dashboard {
+            self.mode = Mode::idle_for(&self.skin.features);
+        }
+        // New wallpaper (image or procedural), layout textures and image
+        // decals; the old skin's are freed.
+        self.refresh_skin_assets();
+        self.publish_runtime_state();
+        notify_page("oasis:skin", &name);
+    }
+
+    fn update_clock(&mut self) {
+        use oasis_core::platform::TimeService;
+        let time = self.platform.now().ok();
+        self.status_bar.update_info(time.as_ref(), None);
+        self.bottom_bar.update_info(time.as_ref());
     }
 
     // -----------------------------------------------------------------------
@@ -1162,6 +1315,7 @@ impl OasisWasm {
     ///
     /// Also pushes output to the in-canvas terminal display.
     pub fn send_command(&mut self, cmd: &str) -> String {
+        self.frame.touch();
         self.output_lines.push(format!("> {cmd}"));
         let mut env = Environment {
             cwd: self.cwd.clone(),
@@ -1189,7 +1343,7 @@ impl OasisWasm {
                 }
                 out
             },
-            Err(e) => format!("error: {e}"),
+            Err(e) => format!("error: {}", error_text(e)),
             _ => String::new(),
         };
 
@@ -1199,6 +1353,36 @@ impl OasisWasm {
         }
         vfs_content::trim_output(&mut self.output_lines);
         output
+    }
+
+    /// Name of the active skin.
+    pub fn skin_name(&self) -> String {
+        self.skin.manifest.name.clone()
+    }
+
+    /// Save the user's files and settings in the browser now, if they
+    /// changed. `tick` does so every couple of seconds; the page calls this
+    /// when it is about to go away.
+    pub fn save_state(&mut self) {
+        if let Some(message) = self.persist.save(&self.vfs) {
+            self.toast(message, ToastLevel::Warning);
+        }
+    }
+
+    /// Whether an open app holds changes the user has not saved to a file:
+    /// the page asks before it goes away.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.persist.enabled()
+            && self
+                .open_runners
+                .iter()
+                .any(|(_, runner)| runner.has_unsaved_changes())
+    }
+
+    /// Forget the files and settings saved in the browser. The running
+    /// shell keeps them but saves nothing more: reload to start afresh.
+    pub fn reset_saved_state(&mut self) {
+        self.persist.reset();
     }
 
     /// Read the current framebuffer as RGBA pixel data.
@@ -1213,6 +1397,7 @@ impl OasisWasm {
 
     /// Add a file to the in-memory VFS.
     pub fn add_vfs_file(&mut self, path: &str, data: &[u8]) {
+        self.frame.touch();
         let _ = self.vfs.write(path, data);
     }
 
@@ -1226,21 +1411,109 @@ impl OasisWasm {
         self.height
     }
 
+    /// What is on screen, as JSON, in virtual screen pixels: `mode`, the
+    /// `icons` of the current dashboard page (empty when the skin shows
+    /// none), the `page` number, the page `dots`, the open `windows`, bottom
+    /// to top, the `start_button`, the `start_items` of an open start menu,
+    /// the taskbar's `tasks` buttons and its `more_button` ("+N"), the rows
+    /// of the open `popup` list (the window switcher's and right-click menus
+    /// included), the `toasts` and the terminal's prompt and last lines. For automated tests
+    /// (`scripts/wasm-smoke.mjs`), which click where this says things are.
+    pub fn ui_state(&self) -> String {
+        let icons: Vec<_> = if self.dashboard_icons_visible() {
+            let apps = self.dashboard.current_page_apps();
+            apps.iter()
+                .enumerate()
+                .filter_map(|(i, app)| {
+                    let rect = self.dashboard.icon_rect(i)?;
+                    let title = oasis_core::i18n::translate_app_title(&app.title);
+                    Some(serde_json::json!({ "title": title, "rect": rect }))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let active = self.wm.active_window();
+        let windows: Vec<_> = self
+            .wm
+            .windows()
+            .iter()
+            .map(|w| {
+                serde_json::json!({
+                    "id": w.id.to_string(),
+                    "title": oasis_core::i18n::translate_window_title(&w.title),
+                    "active": active.is_some_and(|a| w.id == *a),
+                    "content": w.content_rect(self.wm.theme()),
+                    "close": w.close_btn_rect(self.wm.theme()),
+                })
+            })
+            .collect();
+        let shown = |name: &str| self.sdi.get(name).ok().filter(|o| o.visible);
+        let dots: Vec<_> = (0..self.dashboard.page_count())
+            .filter_map(|i| shown(&format!("bar_page_{i}")))
+            .map(|o| (o.x, o.y, o.w, o.h))
+            .collect();
+        let start_items: Vec<_> = (0..self.start_menu.items.len())
+            .filter(|_| self.start_menu.is_open())
+            .filter_map(|i| shown(&format!("sm_item_label_{i}")))
+            .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
+            .collect();
+        let popup: Vec<_> = (0..self.shown_popup().map_or(0, |p| p.items().len()))
+            .filter_map(|i| shown(&format!("popup_row_{i}")))
+            .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
+            .collect();
+        let boxes = |prefix: &str| -> Vec<_> {
+            (0..16)
+                .filter_map(|i| shown(&format!("{prefix}{i}")))
+                .map(|o| (o.x, o.y, o.w, o.h))
+                .collect()
+        };
+        let dock: Vec<_> = ["prev", "play", "next", "progress_track", "vol_track"]
+            .iter()
+            .filter_map(|name| shown(&format!("bar_dock_{name}")))
+            .map(|o| (o.x, o.y, o.w, o.h))
+            .collect();
+        let tail = self.output_lines.len().saturating_sub(5);
+        serde_json::json!({
+            "mode": format!("{:?}", self.mode),
+            "size": [self.width, self.height],
+            "icons": icons,
+            "page": self.dashboard.page,
+            "pages": self.dashboard.page_count(),
+            "dots": dots,
+            "windows": windows,
+            "start_button": shown("start_btn_bg").map(|o| (o.x, o.y, o.w, o.h)),
+            "start_items": start_items,
+            "query": self.start_menu.query(),
+            "tasks": boxes("taskbar_btn_"),
+            "toasts": boxes("toast_bg_"),
+            "dock": dock,
+            "terminal_close": shown("term_close").map(|o| (o.x, o.y, o.w, o.h)),
+            "more_button": shown("taskbar_more").map(|o| (o.x, o.y, o.w, o.h)),
+            "popup": popup,
+            "prompt": self.shell.buffer(),
+            "output": &self.output_lines[tail..],
+        })
+        .to_string()
+    }
+
     /// Launch an app by title (e.g. "TV Guide", "Browser", "File Manager";
     /// ASCII case-insensitive): any registered app, with or without a
-    /// dashboard tile, or the Browser.
+    /// dashboard tile, the Browser, or the name shown on an icon.
     pub fn launch_app(&mut self, title: &str) {
+        self.frame.touch();
         let entry = if title.eq_ignore_ascii_case(oasis_apps::titles::BROWSER) {
             AppEntry::for_title(oasis_apps::titles::BROWSER)
         } else if let Some(reg) = self.apps.find(title) {
             reg.to_app_entry()
-        } else if let Some(tile) = self
-            .dashboard
-            .apps
-            .iter()
-            .find(|a| a.title.eq_ignore_ascii_case(title))
-        {
-            // A VFS-discovered app the registry doesn't know (placeholder).
+        } else if let Some(tile) = self.dashboard.apps.iter().find(|a| {
+            let shown = oasis_core::i18n::translate_app_title(&a.title);
+            [&a.title, shown]
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(title))
+        }) {
+            // Named as its icon is ("YouTube", "Radio"), or a VFS-discovered
+            // app the registry doesn't know (placeholder).
             tile.clone()
         } else {
             log::warn!("App not found: {title}");

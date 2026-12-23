@@ -194,14 +194,13 @@ directly.
 - Input preprocessing: CR LF / CR become LF and NUL becomes U+FFFD.
   Character references: numeric ones map C1 controls through
   Windows-1252 (`&#150;` is `–`), `&#;` stays literal. Named references
-  come from a ~300-entry table (`entities.rs`: all of HTML 4 plus common
-  HTML5 names such as `&check;` and the ASCII punctuation names), not
-  the full HTML list. Without a `;` only the legacy Latin-1 names match,
-  as the longest prefix (`&copy2024` is `©2024`, `&mdash` stays
+  come from the full HTML list (`entities.rs`). Without a `;` only the
+  legacy Latin-1 names match, as the longest prefix (`&copy2024` is
+  `©2024`, `&notit;` is `¬it;`, `&mdash` stays
   literal), and in attributes not even those when an alphanumeric or
   `=` follows (`?a=1&copy=2`).
 - Hostile-input bounds: at most 256 attributes per tag (duplicates
-  dropped, first wins), 100 000 nodes, open elements and DOM depth both
+  dropped, first wins), 100 000 nodes (700 on PSP), open elements and DOM depth both
   capped at `MAX_NESTING_DEPTH` (256; `MAX_DOM_DEPTH` = 257 including
   children appended at the cap), and a 200 000-attribute budget for the
   formatting-element clones the adoption agency and reconstruction make.
@@ -316,16 +315,37 @@ directly.
   `width: min-content | max-content | fit-content` and absolutely
   positioned boxes without a width shrink to fit
   (`min(max-content, max(min-content, available))`).
+- **Margins** collapse as CSS 2.1 §8.3.1 says: between siblings, through
+  empty blocks, and through a parent whose first or last child they
+  belong to, which they move along (`MarginStrut`, `collapse_top` in
+  `layout/block/mod.rs`). Clearance, borders, padding and formatting
+  contexts keep them apart.
+- **Lines** (`layout/inline.rs`, CSS 2.1 §10.8): text is centred in its
+  `line-height`, and what is on a line shares a baseline: text of several
+  sizes, images, controls, and inline-blocks by that of their last line.
+  The values of `vertical-align` apply; `<sub>` and
+  `<sup>` use them. An inline element with a background, border, padding,
+  margin, outline or `position: relative` has a box on each of its lines
+  (`has_inline_box`), open at the side where it goes on in another line. A
+  line does not break where one word goes on in another element
+  (`<b>so</b>,`). `inline-flex` and `inline-grid` boxes sit on the line
+  like inline-blocks. White space alone makes no line (§9.4.2), and
+  collapses across elements (`collapse_spaces`).
+- **Form controls** have the padding and border the page gives them, in
+  place of their own when larger, wherever they are; the `width` of a
+  button or select includes them (`frame_control`).
 - **Floats** (`layout/float.rs`): one `FloatContext` per block formatting
   context, shared by all blocks in it. Lines of any later paragraph are
   shortened beside a float, or moved below it when their first word does
   not fit; a sibling that starts its own formatting context (table, flex,
   grid, multi-column, `overflow: hidden`) narrows to the space beside the
-  floats or drops below them. `clear` applies to blocks, floats and
+  floats along its whole height, or drops below them. `clear` applies to
+  blocks, floats and
   `<br>`; only a formatting context root (or a `clear`ing `::after`)
-  contains its floats. A float never starts above an earlier one (CSS 2.1
+  contains its floats, `display: flow-root` among them. A float never starts above an earlier one (CSS 2.1
   §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
-  blocks that extend under them. A float in the middle of a line of text
+  blocks that extend under them; one that reaches below its parent does
+  so for the whole stacking context (`Layering::hangs`). A float in the middle of a line of text
   sits beside that line when it fits next to what is already on it, and
   below it otherwise.
 - **Blocks in inline content** (CSS 2.1 §9.2.1.1): a `<div>` or `<table>`
@@ -337,15 +357,15 @@ directly.
   takes a second layout.)
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
-  `align-items` / `align-self` (with `stretch`; `baseline` aligns like
-  `flex-start`), `align-content`, `min-` / `max-` sizes and auto margins
+  `align-items` / `align-self` (with `stretch`, and `baseline` in rows),
+  `align-content`, `min-` / `max-` sizes and auto margins
   on both axes. Free space is shared by the §9.7 loop, and items are not
   shrunk below their min-content size unless they set `min-width: 0` or
   clip their overflow (§4.5). Columns are as tall as their items unless
   the container has a height or `min-height` to fill. Inline children (a
   bare text run, `<a>` / `<span>`) are wrapped into anonymous items that
-  carry their flex properties; whitespace-only runs are dropped. Items of
-  a multi-line column are as wide as the container, not as their line.
+  carry their flex properties; whitespace-only runs are dropped. The
+  lines of a multi-line column are as wide as their widest item.
 - **CSS Grid** (`layout/grid.rs`). Paren-aware track lists
   (`repeat(3, minmax(0, 1fr))`, `repeat(2, 1fr 2fr)`, `%` / `em` /
   `min-content` / `max-content` / `fit-content()` tracks),
@@ -394,12 +414,24 @@ directly.
   stack, margins collapse, floats apply; its inline runs are wrapped in
   anonymous blocks that take no padding of their own). Whitespace-only
   text directly inside a table, row group or row is not rendered, even
-  when the table sits in inline content.
+  when the table sits in inline content. Without a width a table is as
+  wide as its columns, or wide enough that its percentage columns fit what
+  is in them. As in other browsers tables have no lines unless the page
+  asks for them, 2px between the cells and 1px inside. `display: table`, `table-row`, `table-cell`,
+  `table-row-group` (and header / footer) and `table-caption` work on any
+  element, and missing parts are made up (CSS 2.1 §17.2.1): cells without
+  a table get one, other content in a table becomes a cell. Rows and row
+  groups keep their boxes, backgrounds and `height`; cells centre their
+  content unless `vertical-align` says otherwise; a table with a `height`
+  shares it among its rows. With `border-collapse: collapse` the widest of
+  the borders of the cells, rows, groups and the table that meet is drawn,
+  by the cell right of or below it (`resolve_cell_edges`).
 - **Presentational HTML attributes → CSS:** `bgcolor`, `align`,
   `valign`, `nowrap`, `cellspacing`, `cellpadding` (table-level,
   propagated to descendant cells via an ancestor walk),
   `width`/`height` on `td`/`th`/`img`/`input`, `border` on
-  `<table>`, `size` on `<input>` (→ width), `<br clear="left|
+  `<table>` (`outset`, with 1px `inset` cells), `align` on `<table>`
+  (floats it, or centres it), `size` on `<input>` (→ width), `<br clear="left|
   right|all">` (→ CSS `clear`). `<center>` centres both inline
   content (via `text-align`) and block children (via
   `margin-left/right: auto`).
@@ -408,7 +440,7 @@ directly.
 - **`aspect-ratio`** for non-replaced blocks and replaced elements —
   width-driven height; CSS ratio overrides intrinsic.
 - Nested scroll containers (`overflow: auto/scroll` with per-element
-  scroll offsets).
+  scroll offsets). `overflow` clips at the padding edge.
 - **`position: sticky`** (`layout/sticky.rs`) honours all four insets
   (lengths and percentages) against the nearest scroll container, stops
   at its containing block, and works nested and on table cells. Clicks,
@@ -418,7 +450,11 @@ directly.
   containing block once it is known (`layout/positioning.rs`,
   `layout_absolute`): percentages, `auto` sizes that stretch between two
   insets (`inset: 0`), shrink-to-fit, and `auto` margins that centre.
-  Inline elements become blocks. The containing block of a fixed box is
+  Inline elements become blocks. An `overflow` between a box and its
+  containing block neither clips nor scrolls it (a dropdown in a clipped
+  bar), and a relatively positioned inline element is a containing block.
+  The static position follows `text-align`. The containing block of a
+  fixed box is
   the viewport, or the nearest ancestor with a transform, perspective or
   filter. Fixed boxes keep their place in the window when the page or a
   scroll container around them scrolls, and escape its clip
@@ -426,7 +462,8 @@ directly.
 - **Links** are regions of everything on their lines: text, images,
   inline SVG, inline-blocks and blocks, also when the `<a>` is inside
   another inline element (`LayoutBox::link`). Clicks and hovering ask the
-  hit test what is topmost, so a box over a link covers it. Keyboard
+  hit test what is topmost, so a box over a link covers it. What
+  `border-radius` and `clip-path` cut off is not hit. Keyboard
   selection and Tab stop once per link.
 - Soft hyphen (U+00AD) line breaking with visible hyphens.
 - Bidi text direction detection (Hebrew / Arabic / Syriac).
@@ -441,8 +478,8 @@ directly.
   background / mask tiles per box (4096, larger tiles past that),
   repeating-gradient repetitions (one per pixel), `blur()` sigma (100 px,
   running-sum passes), SVG `<pattern>` nesting (2), path points (65 536,
-  coordinates clamped to ±1e7), even-odd triangulation (2048 points) and
-  stroke stepping (clipped to ±16 384 px). Image decoders reject
+  coordinates clamped to ±1e7), backdrop pixels read in a replay (four surfaces), draws clipped to a
+  shape, the rings of a shadow and stroke stepping (clipped to ±16 384 px). Image decoders reject
   oversized headers before allocating (BMP, GIF frames, WebP via
   `image::Limits`). `tests/pipeline_fuzz.rs` drives the
   whole parse → style → layout → paint pipeline with generated hostile
@@ -452,20 +489,41 @@ directly.
 
 The `background` shorthand sets every longhand: colour, image, position
 (1 to 4 values), `/ size`, repeat, origin and clip
-(`oasis-css/src/shorthand/background.rs`). Gradients are sized, placed and
-repeated like images (at most 512 tiles of one).
+(`oasis-css/src/shorthand/background.rs`), for up to 32 comma-separated
+layers, the first on top. The longhands take the same lists, repeated to
+the number of images. Gradients are sized, placed and repeated like images
+(at most 512 tiles of one).
 
-Gradient stops take any colour function and up to two positions in % or
-px; stops without one share the space between their neighbours, two at the
-same place make a hard edge, and the first and last colours go on to the
-edges. `repeating-linear-gradient()` repeats at any angle, and `transparent`
-fades the colour beside it. Radial gradients are centred and reach the
-farthest corner. Backgrounds record them as strips of two-colour blends
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their
+`repeating-` forms are painted. Stops take any colour function and up to
+two positions in % or a length (angles in a conic one); stops without one
+share the space between their neighbours, two at the same place make a hard
+edge, and the first and last colours go on to the edges. `to top left` runs
+along the magic corners, radial gradients take a shape, a size and `at
+<position>`, and `transparent` fades the colour beside it. Backgrounds
+record gradients as strips of two-colour blends
 (`paint/record/gradient.rs`), masks as pixels, from the same stops
-(`resolve_stops`).
+(`Sampler` in `paint/background.rs`).
 
-The background is painted under the border by default. See the backlog for
-multiple layers.
+The background is painted under the border by default.
+`background-clip: text` fills the glyphs with the colour and gradients of
+the box, a small cell at a time.
+
+## Rounded corners, clip shapes, shadows
+
+A backend can clip to one rectangle, so a shape is a list of them
+(`paint/region.rs`): bands of whole pixel rows. Rounded `overflow`, images,
+SVG and canvas under a `border-radius`, layered backgrounds and `clip-path`
+(`inset()` with `round`, `circle()`, `ellipse()`, `polygon()`) push such a
+region; what lies inside one of its rectangles is drawn as usual, what
+reaches over the edge once for each rectangle it touches. Solid borders
+follow their rounded corners, with the sides meeting on the diagonals.
+
+`box-shadow` (outer and `inset`, up to 16) is drawn as at most twelve rings
+that follow a Gaussian (`paint/shadow.rs`), never under the box itself.
+
+`backdrop-filter` reads back what is painted under the box, runs the filter
+chain on it and draws it in the box's shape before the box is painted.
 
 ## Page background
 
@@ -528,7 +586,7 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
   screen stays put.
 - **SVG** (`svg/`) — `<rect>`, `<circle>`, `<ellipse>`, `<line>`,
   `<polygon>`, `<polyline>`, `<path>` (all commands, Bezier flattening)
-  with fill-rule / linecap / linejoin; `<g>` transform composition and
+  with fill-rule / linecap / linejoin and subpaths; `<g>` transform composition and
   presentation-attribute inheritance; `<defs>` linear / radial gradients
   and patterns via `url(#id)`; `<text>` / `<tspan>` with `text-anchor`.
   Colours use the CSS parser; `currentColor` is the element's CSS
@@ -549,7 +607,10 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
   render-target layers for `mix-blend-mode`, `isolation`, box-level
   `filter` and `mask-*` (CPU filter / mask / blend passes need
   render-target readback; PSP falls back to plain opacity).
-- **Images** — PNG / JPEG / GIF / BMP (+ WebP with `webp`). Images
+- **Images** — PNG / JPEG / GIF / BMP / SVG (+ WebP with `webp`), from
+  the network, the VFS or `data:` URLs (up to 8 MiB, 512 KiB on the PSP),
+  in `<img>`, `srcset` and CSS. SVG images are drawn by `svg/raster.rs`
+  with nine samples to a pixel (fewer in large ones). Images
   larger than `BrowserConfig::max_image_dimension` / `max_image_pixels`
   (desktop 4096 px / 2 Mpx, PSP 1024 px / 1 Mpx) are downscaled —
   JPEGs by DCT scaling during decode — and keep their natural layout
@@ -557,33 +618,35 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
 
 ## Forms
 
-- Text input, password masking, checkbox, radio button, textarea,
-  select with dropdown overlay, submit/reset buttons.
-- `<label for="">` click association, Tab focus navigation.
-- Direct click on `<input>` / `<button>` / `<textarea>` focuses or
-  submits (the click handler walks up from the hit node, so clicks
-  on wrapper spans like `<span class="lsbb"><input…>` still land on
-  the input).
-- Physical keyboard typing: `TextInput(ch)` / `Backspace` /
-  `Button::Confirm` route to the focused form element through
-  `dispatch_form_key`, and in-flight values sync back to the DOM
-  `value` attribute on each keystroke so the next relayout paints
-  the typed text. Clicking a field puts the caret at the end of its
-  value.
-- One form state with scripts: typed values are mirrored into the
-  script-side DOM too (so `input.value` reads them and a later script
-  DOM mutation doesn't wipe them), `input` events fire after the edit,
-  and values scripts write (`input.value = ...`, hidden inputs
-  included) are adopted by the `FormManager`, so they are edited and
-  submitted.
-- Form GET / POST submission (a GET replaces the action URL's query and
-  keeps its fragment). Enter in a text field (or Confirm on a submit
-  button) submits the owning form after the same validation a click
-  runs; Enter in a `<textarea>` inserts a newline.
-- Forms are rebuilt from the DOM on every page load via
-  `populate_forms_from_dom` (walks every `<form>` and registers
-  inputs, selects, textareas, and submit buttons with the
-  `FormManager`).
+- **State.** What the user or a script enters (text, checked boxes, chosen
+  options) is kept on the element (`ElementData::entered`); the attributes
+  stay the defaults a reset returns to. The page's scripts see the same
+  state. `forms/controls.rs` is what a control is and holds,
+  `forms/edit.rs` text being edited, `forms/validation.rs` the constraints,
+  `widget/input/{control,forms}.rs` what keys and clicks do.
+- **Text** (`<input>`, `<textarea>`, also the URL and find bars, through one
+  `TextEdit`): caret, selection with Shift, word steps with Ctrl, Home / End,
+  Up / Down by wrapped line, Delete, Ctrl+A; a click puts the caret, a
+  double click selects a word. Long text scrolls with the caret. Placeholder,
+  `maxlength`, `readonly`, password masking. A number field steps with Up and
+  Down.
+- **Other controls:** checkbox, radio (arrows move in the group), range (drag
+  or arrows), `<select>` as a list that opens (arrows, Enter, Escape, wheel;
+  disabled options are passed over) or, with `multiple` / `size`, a list box,
+  `<details>`. Date and time fields take typed text; there is no picker. A
+  file input opens nothing.
+- **Focus.** Tab and Shift+Tab visit links, controls and `tabindex` elements
+  in order, a radio group as one stop, and skip what is disabled (also by a
+  `<fieldset>`), hidden or `tabindex=-1`. `autofocus` works. The focus ring
+  is the page's `:focus` / `outline` or a default one.
+- **Validation** (`required`, `min` / `max` / `step`, `minlength`, `type=email`
+  / `url`, `setCustomValidity`) before a submission, unless `novalidate`: the
+  first wrong control gets the focus and a message under it. `pattern` is not
+  enforced.
+- **Submission.** GET (replaces the query of the action), POST as
+  `application/x-www-form-urlencoded`; Enter in a one-line field presses the
+  form's first submit button. `formaction` and `formmethod` of the button
+  apply. `submit` and `reset` events can be cancelled.
 
 ## Web fonts (`@font-face`)
 
@@ -606,8 +669,9 @@ Handled by the `javascript` feature. Engine details are in
 [`javascript-engine.md`](javascript-engine.md). The bindings exposed
 to page scripts include:
 
-- `document.getElementById`, `createElement`, `createTextNode`,
-  `querySelector`, `querySelectorAll`.
+- The DOM, events, forms, URLs, history, observers and `fetch()` that small
+  applications use; the catalogue is in
+  [`oasis-js.md`](oasis-js.md#dom-bindings-oasis-browser).
 - `textContent`, attributes, `innerHTML`, `classList`, `style`
   property. `innerHTML` / `outerHTML` serialize the text of raw-text
   elements (`<style>`, `<script>`, ...) verbatim and drop tag /
@@ -618,7 +682,8 @@ to page scripts include:
 - `localStorage` (persistent across navigations) / `sessionStorage`,
   partitioned per origin with a 5 MiB quota.
 - `document.cookie` getter/setter, `history.pushState` /
-  `replaceState`, `window.location` with assign/replace/reload.
+  `replaceState` (same origin only) with `popstate` and `hashchange`,
+  `window.location` with assign/replace/reload.
 - Event dispatch with three-phase capture/target/bubble via
   `__oasis_dispatch_with_bubbling`: click, keydown, keyup, mousedown,
   mouseup, mousemove. `addEventListener` options `{once, capture,
@@ -673,21 +738,43 @@ to page scripts include:
 
 ## Browser chrome (UI around the page)
 
-- URL bar with caret positioned via `bitmap_measure_text` (same
-  measurer used by content paint), click-to-select-all URL, bookmarks
-  via a "B" button that navigates to `vfs://bookmarks` (served inline
-  from `nav::bookmarks_page_html()`).
-- Back / Forward / Home / Bookmark buttons, 28 px tall chrome, 14 px
-  labels vertically centered. There is no Reload button; reload is a
-  key (below) or `browse reload`.
-- `vfs://history` serves the history page like `vfs://bookmarks`
-  (titles and URLs HTML-escaped).
+- **URL bar.** A click or Ctrl+L / F6 selects the address. An address may
+  leave out its scheme (`example.com/x`, `localhost:8000`); anything else is
+  searched for with `BrowserFeatures::search_url` (`%s` stands for the
+  words; empty: no search), except paths (`/x`, `notes.html`), which are
+  relative to the page, and those of the host computer (`C:\x`, `~/x`), which
+  are neither opened nor sent anywhere. The star bookmarks the page. While a
+  page loads the bar shows its address only if the user asked for it; where a
+  link or script goes is in the status bar until the page has arrived.
+- Back / Forward buttons, and "B" and "H" for `vfs://bookmarks` and
+  `vfs://history` (served from `nav.rs`; titles and URLs HTML-escaped).
+  Reload is a key (below) or `browse reload`.
+- **History.** Going back or forward returns to where the page was scrolled.
+  The same address again, or a reload, is not another entry. Entries a script
+  pushed belong to the document that is shown and only tell it `popstate`.
+- **Loading.** The old page stays, and can be used, until the new one has
+  arrived; the status bar says what is loading and Escape stops it. A failed
+  load shows an error page with a "Try again" link. The browser does not save
+  files: of one it cannot show it says so. `text/*` and JSON are shown as
+  text. `mailto:` and other foreign links only give a message.
+- **Status bar:** messages, what is loading, the link under the pointer or
+  with the focus, the zoom and how far the page is scrolled.
+- **Find in the page:** Ctrl+F, then Enter / F3 for the next match and
+  Shift+Enter / Shift+F3 for the previous one. Text is found across elements.
+- **Zoom:** Ctrl+Plus, Ctrl+Minus, Ctrl+0. Every length of the page grows
+  (`ComputedStyle::zoom`), and media queries see the smaller viewport, as in
+  other browsers. The place in the page is kept.
 - Keyboard (`BrowserWidget::handle_key`, delivered by the shell before
-  the key's gamepad twin): F5 / Ctrl+R reload (no new history entry),
-  Alt+Left / Alt+Right back / forward, Ctrl+L / F6 focus the URL bar,
-  Page Up / Page Down and Home / End scroll while nothing is being
-  typed. Escape (Cancel) discards a URL-bar edit or leaves a focused
-  text field; otherwise the shell closes the browser window.
+  the key's gamepad twin; the table is in its rustdoc): F5 / Ctrl+R reload,
+  Alt+Left / Alt+Right back / forward, Ctrl+D bookmarks the page, Ctrl+B and
+  Ctrl+H show bookmarks and history, Page Up / Page Down and Home / End
+  scroll while nothing is being typed. Escape closes an open list, stops
+  loading or leaves the field, then goes back; with nothing left to do, the
+  shell closes the browser window.
+- Clipboard: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste in the URL bar,
+  the find bar and form fields (`BrowserWidget::copy` / `paste`; passwords
+  are never copied). With nothing selected, all of the text is copied. The
+  host connects them to the system clipboard.
 - The shell titles the window `<page title> - Browser` (following
   `document.title`) and re-themes the chrome of an open browser on a
   skin swap (`apply_chrome_theme`).

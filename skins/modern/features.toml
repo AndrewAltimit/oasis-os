@@ -8,4 +8,4 @@ icons_per_page = 15
 grid_cols = 5
 grid_rows = 3
 show_tabs = false
-clock_in_bottombar = true
+clock_in_bottombar = false

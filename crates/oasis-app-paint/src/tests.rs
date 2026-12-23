@@ -421,7 +421,7 @@ fn redo_after_undo() {
     app.handle_input(&Button::Confirm, &vfs);
     let drawn = app.canvas.get_pixel(0, 0);
     app.handle_input(&Button::Start, &vfs);
-    app.handle_input(&Button::Select, &vfs);
+    app.run_menu_action("edit.redo");
     assert_eq!(app.canvas.get_pixel(0, 0), drawn);
 }
 
@@ -482,11 +482,11 @@ fn palette_all_opaque() {
 fn tool_cycle_all() {
     let mut t = Tool::Pencil;
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..Tool::ALL.len() {
         seen.push(t);
         t = t.next();
     }
-    assert_eq!(seen.len(), 8);
+    assert_eq!(seen, Tool::ALL);
     // Should wrap back to pencil.
     assert_eq!(t, Tool::Pencil);
 }
@@ -614,13 +614,26 @@ fn paint_app_start_undoes() {
 }
 
 #[test]
-fn paint_app_select_redoes() {
+fn gamepad_reaches_the_menus() {
     let mut app = PaintApp::new("/apps/paint");
-    let vfs = make_vfs();
-    // Select button should trigger redo (no-op when stack
-    // is empty, but should not panic).
-    let action = app.handle_input(&Button::Select, &vfs);
+    let mut vfs = make_vfs();
+    app.layout(CW, CH, &ActiveTheme::default());
+    let cursor = (app.cursor_x, app.cursor_y);
+    app.handle_input(&Button::Select, &vfs);
+    assert_eq!(app.menu.open, Some(0), "Select opens File");
+    // Walk down to Save; the drawing cursor stays where it is.
+    for _ in 0..5 {
+        app.handle_input(&Button::Down, &vfs);
+    }
+    assert_eq!((app.cursor_x, app.cursor_y), cursor);
+    app.handle_input(&Button::Confirm, &vfs);
+    assert!(app.apply_vfs_ops(&mut vfs));
+    assert!(vfs.exists("/home/user/pictures/paint_001.bmp"));
+    // Cancel closes an open menu, not the app.
+    app.handle_input(&Button::Select, &vfs);
+    let action = app.handle_input(&Button::Cancel, &vfs);
     assert_eq!(action, AppAction::None);
+    assert!(!app.menu.is_open());
 }
 
 #[test]
@@ -962,6 +975,7 @@ fn shortcuts_new_undo_grid() {
     assert!(app.show_grid);
     app.handle_key(&Key::Char(']'), Modifiers::NONE, &vfs);
     assert_eq!(app.brush_size, 2);
+    app.modified = false;
     app.handle_key(&Key::Char('n'), Modifiers::CTRL, &vfs);
     assert!(app.undo_stack.is_empty());
     assert_eq!(app.canvas.get_pixel(1, 1), Color::rgb(255, 255, 255));
@@ -986,6 +1000,7 @@ fn menu_actions_layers_and_brush() {
     assert_eq!(app.tool, Tool::Fill);
     app.run_menu_action("brush.color.prev");
     assert_eq!(app.palette_index, 15);
+    app.modified = false;
     assert_eq!(app.run_menu_action("file.exit"), AppAction::Exit);
 }
 
@@ -1131,4 +1146,205 @@ fn a_canvas_taller_than_the_window_pans_and_stays_off_the_palette() {
     h.click(lx, ly);
     let app = h.app_as::<PaintApp>();
     assert_eq!((app.cursor_x, app.cursor_y), (255, 255));
+}
+
+/// Content-local centre of canvas pixel `(px, py)` in a `CW` x `CH` window.
+fn at_pixel(app: &PaintApp, px: i32, py: i32) -> (i32, i32) {
+    let r = app.layout_at(0, 0, CW, CH).pixel_rect(px, py);
+    (r.x + r.w as i32 / 2, r.y + r.h as i32 / 2)
+}
+
+/// Press at the first canvas pixel, drag through the rest, release.
+fn drag(app: &mut PaintApp, points: &[(i32, i32)]) {
+    let vfs = make_vfs();
+    app.layout(CW, CH, &ActiveTheme::default());
+    for (i, &(px, py)) in points.iter().enumerate() {
+        let (x, y) = at_pixel(app, px, py);
+        if i == 0 {
+            app.handle_click(x, y, &vfs);
+        } else {
+            app.handle_drag(x, y, &vfs);
+        }
+    }
+    app.handle_drag_end(&vfs);
+}
+
+#[test]
+fn dragging_the_pencil_draws_one_gapless_stroke() {
+    let mut app = PaintApp::new("/apps/paint");
+    drag(&mut app, &[(2, 5), (12, 5), (12, 9)]);
+    for x in 2..=12 {
+        assert_eq!(app.canvas.get_pixel(x, 5), app.color, "x {x}");
+    }
+    assert_eq!(app.canvas.get_pixel(12, 9), app.color);
+    assert_eq!((app.cursor_x, app.cursor_y), (12, 9));
+    assert_eq!(app.undo_stack.len(), 1, "one stroke, one undo step");
+    // Released: motion no longer paints.
+    let (x, y) = at_pixel(&app, 30, 30);
+    assert!(!app.handle_drag(x, y, &make_vfs()));
+    assert_eq!(app.canvas.get_pixel(30, 30), Color::rgb(255, 255, 255));
+    app.undo();
+    assert_eq!(app.canvas.get_pixel(5, 5), Color::rgb(255, 255, 255));
+}
+
+#[test]
+fn a_stroke_leaving_the_canvas_reaches_its_edge() {
+    let mut app = PaintApp::new("/apps/paint");
+    drag(&mut app, &[(60, 10), (80, 10)]);
+    for x in 60..64 {
+        assert_eq!(app.canvas.get_pixel(x, 10), app.color, "x {x}");
+    }
+    assert_eq!((app.cursor_x, app.cursor_y), (63, 10));
+}
+
+#[test]
+fn shapes_can_be_dragged_and_are_previewed() {
+    let vfs = make_vfs();
+    let mut app = PaintApp::new("/apps/paint");
+    app.tool = Tool::Line;
+    app.layout(CW, CH, &ActiveTheme::default());
+    let (x, y) = at_pixel(&app, 2, 2);
+    app.handle_click(x, y, &vfs);
+    let (x, y) = at_pixel(&app, 9, 2);
+    assert!(app.handle_drag(x, y, &vfs));
+    // Shown, but not in the picture yet.
+    assert_eq!(app.shown_pixels()[2 * 64 + 5], app.color);
+    assert_ne!(app.canvas.get_pixel(5, 2), app.color);
+    app.handle_drag_end(&vfs);
+    assert_eq!(app.canvas.get_pixel(5, 2), app.color);
+    assert_eq!(app.drag_start, None);
+    assert_eq!(app.undo_stack.len(), 1);
+}
+
+#[test]
+fn brush_size_applies_to_shape_outlines() {
+    for tool in [Tool::Rectangle, Tool::Circle] {
+        let count = |brush: u32| {
+            let mut app = PaintApp::new("/apps/paint");
+            app.tool = tool;
+            app.brush_size = brush;
+            drag(&mut app, &[(30, 24), (42, 30)]);
+            app.canvas
+                .pixels
+                .iter()
+                .filter(|p| **p == app.color)
+                .count()
+        };
+        assert!(count(3) > count(1) * 2, "{tool:?}");
+    }
+}
+
+#[test]
+fn picking_a_colour_returns_to_the_previous_tool() {
+    let mut app = PaintApp::new("/apps/paint");
+    app.canvas.set_pixel(3, 3, palette()[4]);
+    app.canvas.set_pixel(4, 3, Color::rgb(1, 2, 3));
+    app.tool = Tool::Fill;
+    app.run_menu_action("tool.8");
+    click_canvas_pixel(&mut app, 3, 3);
+    assert_eq!((app.palette_index, app.color), (4, palette()[4]));
+    assert_eq!(app.tool, Tool::Fill);
+    // A colour outside the palette is kept exactly; cycling recovers.
+    app.run_menu_action("tool.8");
+    click_canvas_pixel(&mut app, 4, 3);
+    assert_eq!(app.color, Color::rgb(1, 2, 3));
+    assert_eq!(app.color_name(), "Custom");
+    app.cycle_color();
+    assert_eq!(app.palette_index, 0);
+}
+
+#[test]
+fn unsaved_picture_is_not_dropped_without_asking() {
+    let mut vfs = make_vfs();
+    for id in ["file.new", "file.new.128x96", "file.open", "file.exit"] {
+        let mut app = PaintApp::new("/apps/paint");
+        click_canvas_pixel(&mut app, 1, 1);
+        assert_eq!(app.run_menu_action(id), AppAction::None, "{id}");
+        assert!(app.prompt_open, "{id}");
+        // Cancel: back to the picture.
+        app.handle_input(&Button::Cancel, &vfs);
+        assert!(!app.prompt_open);
+        assert_eq!(app.canvas.get_pixel(1, 1), app.color, "{id}");
+        assert!(app.modified);
+    }
+    // The window's close button: Save writes the file, then closes.
+    let mut app = PaintApp::new("/apps/paint");
+    click_canvas_pixel(&mut app, 1, 1);
+    assert_eq!(app.on_close_requested(&vfs), AppAction::None);
+    app.handle_key(&Key::Char('s'), Modifiers::NONE, &vfs);
+    assert!(!app.take_close_request(), "not before it is written");
+    app.apply_vfs_ops(&mut vfs);
+    assert!(vfs.exists("/home/user/pictures/paint_001.bmp"));
+    assert!(app.take_close_request());
+    // Discard closes at once.
+    let mut app = PaintApp::new("/apps/paint");
+    click_canvas_pixel(&mut app, 1, 1);
+    app.on_close_requested(&vfs);
+    let action = app.handle_input(&Button::Square, &vfs);
+    assert_eq!(action, AppAction::Exit);
+    // Nothing to save: no question.
+    let mut app = PaintApp::new("/apps/paint");
+    assert_eq!(app.on_close_requested(&vfs), AppAction::Exit);
+}
+
+#[test]
+fn a_failed_save_keeps_paint_open() {
+    let mut vfs = make_vfs();
+    vfs.write("/home", b"a file where the folder should go")
+        .expect("write");
+    let mut app = PaintApp::new("/apps/paint");
+    click_canvas_pixel(&mut app, 1, 1);
+    app.on_close_requested(&vfs);
+    app.handle_input(&Button::Confirm, &vfs);
+    app.apply_vfs_ops(&mut vfs);
+    assert!(!app.take_close_request());
+    assert!(app.modified);
+    assert!(app.status.as_deref().unwrap().starts_with("Error"));
+}
+
+#[test]
+fn prompt_buttons_answer_clicks() {
+    let vfs = make_vfs();
+    let mut app = PaintApp::new("/apps/paint");
+    click_canvas_pixel(&mut app, 1, 1);
+    app.run_menu_action("file.new.128x96");
+    let area = app.layout_at(0, 0, CW, CH).prompt_area();
+    let (x, y, ..) = UnsavedChoice::Discard.button_rect(area);
+    click_at(&mut app, x + 2, y + 2, CW, CH, &vfs);
+    assert_eq!((app.canvas.width(), app.canvas.height()), (128, 96));
+}
+
+#[test]
+fn cancel_gives_up_a_shape_before_leaving() {
+    let vfs = make_vfs();
+    let mut app = PaintApp::new("/apps/paint");
+    app.tool = Tool::Line;
+    app.handle_input(&Button::Confirm, &vfs);
+    assert_eq!(app.handle_input(&Button::Cancel, &vfs), AppAction::None);
+    assert_eq!(app.drag_start, None);
+    assert_eq!(app.handle_input(&Button::Cancel, &vfs), AppAction::Exit);
+}
+
+#[test]
+fn opens_the_file_it_is_launched_with() {
+    let mut vfs = make_vfs();
+    let mut app = PaintApp::new("/apps/paint");
+    app.new_canvas(20, 10);
+    let path = app.save_to_vfs(&mut vfs).expect("save");
+    let app = PaintApp::open("/apps/paint", &path, &vfs);
+    assert_eq!((app.canvas.width(), app.canvas.height()), (20, 10));
+    assert_eq!(app.file_path.as_deref(), Some(path.as_str()));
+    let app = PaintApp::open("/apps/paint", "/nope.bmp", &vfs);
+    assert!(app.status.as_deref().unwrap().starts_with("Error"));
+}
+
+#[test]
+fn the_canvas_frame_shows_on_a_light_page() {
+    let mut at = ActiveTheme::default();
+    at.app.bg = Color::rgb(250, 248, 242);
+    at.app.divider = Color::rgb(240, 236, 228);
+    at.app.dim_text = Color::rgb(110, 105, 95);
+    assert_eq!(render::PaintColors::from_theme(&at).frame, at.app.dim_text);
+    at.app.divider = Color::rgb(100, 100, 100);
+    assert_eq!(render::PaintColors::from_theme(&at).frame, at.app.divider);
 }

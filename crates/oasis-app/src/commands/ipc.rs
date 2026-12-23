@@ -6,9 +6,9 @@ use oasis_core::sdi::SdiRegistry;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use super::skin::rebuild_dashboard;
-use super::{publish_if_changed, take_request};
 use crate::app_state::AppState;
 use crate::windows::{CloseHow, CloseOutcome, close_app_window, exit_kiosk};
+use oasis_core::vfs::ipc::{publish_if_changed, take_request};
 
 /// Service the `plugin` terminal command's VFS IPC: apply every
 /// [`PluginRequest`](oasis_core::ipc::PluginRequest) queued on
@@ -132,7 +132,10 @@ fn apply_wm_request(request: &str, state: &mut AppState, sdi: &mut SdiRegistry, 
         WmRequest::Open { .. } => return,
     };
     if state.wm.get_window(id).is_none() {
-        log::warn!("wm request for unknown window {id:?}");
+        state
+            .terminal
+            .print(format!("wm: no window '{id}' (see wm list)"));
+        state.terminal.dirty = true;
         return;
     }
     let result = match &req {

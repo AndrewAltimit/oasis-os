@@ -38,6 +38,7 @@ impl BrowserWidget {
                 let italic = style.font_style == crate::css::values::FontStyle::Italic;
                 let weight = style.font_weight.0;
                 if let Some(font_id) = reg.resolve_font(&style.font_family.families, weight, italic)
+                    && style.web_font_id != Some(font_id.as_raw())
                 {
                     style.web_font_id = Some(font_id.as_raw());
                 }
@@ -300,14 +301,7 @@ impl BrowserWidget {
         if self.pending_vfs_stylesheets.is_empty() {
             return;
         }
-        let viewport = css::parser::MediaViewport {
-            width: self.window_w as f32,
-            height: self.window_h as f32,
-            dark_mode: false,
-            prefers_reduced_motion: false,
-            hover: true,
-            pointer: "fine",
-        };
+        let viewport = self.media_viewport();
         let drained: Vec<(usize, ResourceRequest)> =
             std::mem::take(&mut self.pending_vfs_stylesheets);
         let mut arrived: Vec<(usize, String, String)> = Vec::new();
@@ -431,14 +425,7 @@ impl BrowserWidget {
             return;
         };
         self.styled_viewport = size;
-        let viewport = css::parser::MediaViewport {
-            width: self.window_w as f32,
-            height: self.window_h as f32,
-            dark_mode: false,
-            prefers_reduced_motion: false,
-            hover: true,
-            pointer: "fine",
-        };
+        let viewport = self.media_viewport();
         let (sheets, positions) = Self::collect_style_sheets(doc, viewport, &self.csp);
         self.cached_author_sheets = sheets;
         self.cached_author_sheet_positions = positions;
