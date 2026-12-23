@@ -373,26 +373,15 @@ fill_rect 77, 429, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 782, 429, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 77, 505, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 77, 429, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 86, 439, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 438, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 453, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 437, 146, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 454, 146, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 440, 148, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 437, 147, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 438, 148, 16, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 454, 147, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 draw_text "[target.mipsel-sony-psp]", 90, 440, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 86, 460, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 459, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 474, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 458, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 475, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 461, 198, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 458, 198, 18, Color { r: 245, g: 245, b: 245, a: 255 }
 draw_text "linker = \"/opt/pspdev/bin/psp-ld\"", 86, 461, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 86, 481, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 480, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 495, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 479, 128, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 496, 128, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 482, 130, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 479, 129, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 480, 130, 16, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 496, 129, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 draw_text "linker-flavor = \"gnu\"", 86, 482, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "You'll ", 77, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "also ", 119, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
@@ -433,4 +422,4 @@ draw_text "internally).", 499, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "reply", 77, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "quote", 119, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "flag", 161, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-# totals fill_rect=247 draw_text=187 other=0
+# totals fill_rect=236 draw_text=187 other=0

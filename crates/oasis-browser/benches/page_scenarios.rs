@@ -140,7 +140,7 @@ fn viewport(scroll_y: f32) -> PaintViewport {
         width: W as f32,
         height: H as f32,
         visible_height: H as f32,
-        focused_node: None,
+        editing: None,
         counter_styles: Vec::new(),
     }
 }

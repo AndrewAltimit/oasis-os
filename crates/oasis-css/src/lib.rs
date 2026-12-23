@@ -29,6 +29,7 @@ mod media;
 mod named_colors;
 pub mod parser;
 pub(crate) mod selectors;
+pub use selectors::is_disabled;
 mod shorthand;
 mod token_util;
 pub mod tokenizer;

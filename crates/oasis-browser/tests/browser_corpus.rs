@@ -88,7 +88,7 @@ fn run_pipeline_sized(
         width,
         height,
         visible_height: height,
-        focused_node: None,
+        editing: None,
         counter_styles: Vec::new(),
     };
     let link_map = HashMap::new();

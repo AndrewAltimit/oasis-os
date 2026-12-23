@@ -175,7 +175,7 @@ impl TimerQueue {
     }
 
     /// Advance elapsed time by `dt_ms` and return every timer that
-    /// fired, in registration order.
+    /// fired, in the order they came due (as registered when equal).
     ///
     /// One-shot timeouts are removed after firing; intervals are
     /// rescheduled one period after the current time (no catch-up burst
@@ -200,7 +200,7 @@ impl TimerQueue {
 
         for timer in &mut self.timers {
             if now >= timer.fire_at_ms {
-                fired.push(on_fire(timer));
+                fired.push((timer.fire_at_ms, on_fire(timer)));
                 match timer.interval_ms {
                     Some(iv) => timer.fire_at_ms = now + iv,
                     None => to_remove.push(timer.id),
@@ -213,7 +213,9 @@ impl TimerQueue {
             self.timers.retain(|t| !to_remove.contains(&t.id));
         }
 
-        fired
+        // (Stable: timers due at the same time stay as registered.)
+        fired.sort_by(|a, b| a.0.total_cmp(&b.0));
+        fired.into_iter().map(|(_, t)| t).collect()
     }
 }
 

@@ -426,7 +426,7 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         width,
         height,
         visible_height: height,
-        focused_node: None,
+        editing: None,
         counter_styles: Vec::new(),
     };
     let links = (0..doc.nodes.len()).map(|id| (id, "x".to_string()));

@@ -1,697 +1,300 @@
-//! Form controls: text inputs, checkboxes, radios, textareas, selects
-//! and buttons.
+//! Form controls: text inputs, checkboxes, radios, textareas, selects,
+//! sliders and buttons. (Their backgrounds are recorded like those of any
+//! box.)
 
 use super::*;
+use crate::forms::edit::{self, TextShape};
+use crate::layout::box_model::BorderEdge;
+use crate::paint::Editing;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn record_text_input(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
+const GRAY: Color = Color::rgb(118, 118, 118);
+const PLACEHOLDER: Color = Color::rgb(130, 130, 130);
+/// Selected text, over its background.
+const SELECTION: Color = Color::rgba(51, 122, 220, 90);
+
+/// A control at its place on the screen.
+pub(super) struct Control<'a> {
+    b: &'a LayoutBox,
     x: i32,
     y: i32,
-    value: &str,
-    placeholder: &str,
-    is_password: bool,
-    focused: bool,
-) {
-    let style = &layout_box.style;
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    let bg = if style.background_color.a > 0 {
-        style.background_color
-    } else {
-        Color::rgb(255, 255, 255)
-    };
-    fill_rounded(dl, (x, y, w, h), corners_of(layout_box).as_ref(), bg);
-    let has_css_border = style.border_top_style != BorderStyle::None;
-    if has_css_border {
-        let bw = style.border_top_width.max(1.0) as u32;
-        dl.push(DisplayItem::FillRect {
+    w: i32,
+    h: i32,
+    font_size: u16,
+}
+
+impl<'a> Control<'a> {
+    pub fn new(b: &'a LayoutBox, x: i32, y: i32) -> Self {
+        let content = &b.dimensions.content;
+        let (w, h) = (content.width as i32, content.height as i32);
+        Self {
+            b,
             x,
             y,
             w,
-            h: bw,
-            color: style.border_top_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: y + h as i32 - bw as i32,
-            w,
-            h: bw,
-            color: style.border_bottom_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w: bw,
             h,
-            color: style.border_left_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: x + w as i32 - bw as i32,
-            y,
-            w: bw,
-            h,
-            color: style.border_right_color,
-        });
-    } else {
-        let dark = Color::rgb(118, 118, 118);
-        let light = Color::rgb(200, 200, 200);
-        dl.push(DisplayItem::FillRect {
+            font_size: b.style.font_size as u16,
+        }
+    }
+
+    /// Record the border: layout made it part of the content.
+    fn border(&self, dl: &mut DisplayList) {
+        let sides = BorderEdge::of(&self.b.style).map(|e| (e.width, e.style, e.color));
+        let area = (self.x, self.y, self.w.max(0) as u32, self.h.max(0) as u32);
+        record_sides(dl, area, sides, corners_of(self.b));
+    }
+
+    /// Where the text goes, on the screen.
+    fn text_area(&self) -> (i32, i32, i32, i32) {
+        let (x, y, w, h) = edit::text_area(&self.b.style, self.w, self.h);
+        (self.x + x, self.y + y, w, h)
+    }
+
+    fn text(&self, dl: &mut DisplayList, text: String, x: i32, y: i32, color: Color) {
+        if text.is_empty() {
+            return;
+        }
+        dl.push(DisplayItem::DrawText {
+            width: oasis_types::backend::bitmap_measure_text(&text, self.font_size),
+            text,
             x,
             y,
-            w,
-            h: 1,
-            color: dark,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w: 1,
-            h,
-            color: dark,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: y + h as i32 - 1,
-            w,
-            h: 1,
-            color: light,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: x + w as i32 - 1,
-            y,
-            w: 1,
-            h,
-            color: light,
+            font_size: self.font_size,
+            color,
+            bold: false,
+            italic: false,
+            #[cfg(feature = "web-fonts")]
+            web_font_id: None,
         });
     }
-    let font_size = style.font_size as u16;
-    let pad = style.padding_left.max(3.0) as i32;
-    let pad_top = ((h as i32 - font_size as i32) / 2).max(1);
-    // Width of the rendered value text, used both to draw the text and
-    // to position the caret immediately after it.
-    let mut value_text_width: u32 = 0;
-    if !value.is_empty() {
-        let display_text = if is_password {
-            "\u{25CF}".repeat(value.chars().count())
+
+    fn caret(&self, dl: &mut DisplayList, x: i32, y: i32) {
+        let style = &self.b.style;
+        dl.push(DisplayItem::FillRect {
+            x,
+            y,
+            w: 1,
+            h: u32::from(self.font_size) + 2,
+            color: style.caret_color.unwrap_or(style.color),
+        });
+    }
+
+    /// The top of one line of text in the middle of the control.
+    fn middle(&self) -> i32 {
+        let (_, y, _, h) = self.text_area();
+        y + (h - i32::from(self.font_size)) / 2
+    }
+}
+
+fn fill(dl: &mut DisplayList, x: i32, y: i32, w: i32, h: i32, color: Color) {
+    if w > 0 && h > 0 {
+        let (w, h) = (w as u32, h as u32);
+        dl.push(DisplayItem::FillRect { x, y, w, h, color });
+    }
+}
+
+fn clipped(
+    dl: &mut DisplayList,
+    (x, y, w, h): (i32, i32, i32, i32),
+    draw: impl FnOnce(&mut DisplayList),
+) {
+    let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+    dl.push(DisplayItem::PushClip { x, y, w, h });
+    draw(dl);
+    dl.push(DisplayItem::PopClip);
+}
+
+/// The part `lo..hi` of `editing`'s selection within `line`.
+fn selected_part(editing: &Editing, line: (usize, usize)) -> Option<(usize, usize)> {
+    let (lo, hi) = (
+        editing.caret.min(editing.anchor),
+        editing.caret.max(editing.anchor),
+    );
+    let (lo, hi) = (lo.max(line.0), hi.min(line.1));
+    (lo < hi).then_some((lo, hi))
+}
+
+pub(super) fn record_text_input(
+    c: &Control,
+    dl: &mut DisplayList,
+    value: &str,
+    placeholder: &str,
+    masked: bool,
+    editing: Option<&Editing>,
+) {
+    c.border(dl);
+    let shape = TextShape {
+        font_size: c.font_size,
+        masked,
+    };
+    let (x, _, w, _) = c.text_area();
+    let y = c.middle();
+    // (Room for the caret after the last character.)
+    clipped(dl, (x, c.y, w + 1, c.h), |dl| {
+        if value.is_empty() {
+            c.text(dl, placeholder.to_string(), x, y, PLACEHOLDER);
+            if editing.is_some() {
+                c.caret(dl, x, y - 1);
+            }
+            return;
+        }
+        let x = x - editing.map_or(0, |e| e.scroll);
+        let to = |i: usize| x + shape.width(value.get(..i).unwrap_or(value));
+        if let Some((lo, hi)) = editing.and_then(|e| selected_part(e, (0, value.len()))) {
+            let h = i32::from(c.font_size) + 2;
+            fill(dl, to(lo), y - 1, to(hi) - to(lo), h, SELECTION);
+        }
+        let shown = if masked {
+            edit::MASK.to_string().repeat(value.chars().count())
         } else {
             value.to_string()
         };
-        let value_w = oasis_types::backend::bitmap_measure_text(&display_text, font_size);
-        value_text_width = value_w;
-        dl.push(DisplayItem::DrawText {
-            text: display_text,
-            x: x + pad,
-            y: y + pad_top,
-            font_size,
-            color: style.color,
-            bold: false,
-            italic: false,
-            width: value_w,
-            #[cfg(feature = "web-fonts")]
-            web_font_id: None,
-        });
-    } else if !placeholder.is_empty() {
-        let ph_w = oasis_types::backend::bitmap_measure_text(placeholder, font_size);
-        dl.push(DisplayItem::DrawText {
-            text: placeholder.to_string(),
-            x: x + pad,
-            y: y + pad_top,
-            font_size,
-            color: Color::rgb(160, 160, 160),
-            bold: false,
-            italic: false,
-            width: ph_w,
-            #[cfg(feature = "web-fonts")]
-            web_font_id: None,
-        });
-    }
-    // Draw a one-pixel caret after the value when the field has focus.
-    // `caret-color` overrides the text color; default to it.
-    if focused {
-        let caret_color = style.caret_color.unwrap_or(style.color);
-        let caret_x = x + pad + value_text_width as i32;
-        let caret_h = font_size as u32 + 2;
-        let caret_y = y + pad_top - 1;
-        // Clip the caret inside the visible content box.
-        if caret_x < x + w as i32 - 1 {
-            dl.push(DisplayItem::FillRect {
-                x: caret_x,
-                y: caret_y,
-                w: 1,
-                h: caret_h,
-                color: caret_color,
-            });
+        c.text(dl, shown, x, y, c.b.style.color);
+        if let Some(e) = editing {
+            c.caret(dl, to(e.caret), y - 1);
         }
-    }
-}
-
-pub(super) fn record_checkbox(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    checked: bool,
-) {
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    let accent = layout_box.style.accent_color;
-    // Background: when checked and the author supplied `accent-color`,
-    // tint the box with the accent like Blink does. Otherwise keep the
-    // plain white box.
-    let bg = match (checked, accent) {
-        (true, Some(c)) => c,
-        _ => Color::rgb(255, 255, 255),
-    };
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h,
-        color: bg,
     });
-    // Border
-    let bc = Color::rgb(118, 118, 118);
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h: 1,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y: y + h as i32 - 1,
-        w,
-        h: 1,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w: 1,
-        h,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x: x + w as i32 - 1,
-        y,
-        w: 1,
-        h,
-        color: bc,
-    });
-    // Checkmark when checked. If the box is filled with `accent-color`
-    // we draw the check in white for contrast; otherwise the check
-    // takes the accent color (or black as the spec default).
-    if checked && w >= 5 && h >= 5 {
-        let ck = if accent.is_some() {
-            Color::rgb(255, 255, 255)
-        } else {
-            Color::rgb(0, 0, 0)
-        };
-        // Short leg of checkmark
-        for &(dx, dy) in &[(2, -5), (3, -4), (4, -3)] {
-            dl.push(DisplayItem::FillRect {
-                x: x + dx,
-                y: y + h as i32 + dy,
-                w: 1,
-                h: 1,
-                color: ck,
-            });
-        }
-        // Long leg of checkmark
-        for &(dx, dy) in &[(5, -4), (6, -5), (7, -6), (8, -7), (9, -8), (10, -9)] {
-            dl.push(DisplayItem::FillRect {
-                x: x + dx,
-                y: y + h as i32 + dy,
-                w: 1,
-                h: 1,
-                color: ck,
-            });
-        }
-    }
-}
-
-pub(super) fn record_radio_button(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    checked: bool,
-) {
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    // White background (using rounded rect for circle)
-    let radius = w.min(h) as u16 / 2;
-    dl.push(DisplayItem::FillRoundedRect {
-        x,
-        y,
-        w,
-        h,
-        radius,
-        color: Color::rgb(255, 255, 255),
-    });
-    // Border edges for circle approximation
-    let bc = Color::rgb(118, 118, 118);
-    dl.push(DisplayItem::FillRect {
-        x: x + 2,
-        y,
-        w: w - 4,
-        h: 1,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x: x + 2,
-        y: y + h as i32 - 1,
-        w: w - 4,
-        h: 1,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y: y + 2,
-        w: 1,
-        h: h - 4,
-        color: bc,
-    });
-    dl.push(DisplayItem::FillRect {
-        x: x + w as i32 - 1,
-        y: y + 2,
-        w: 1,
-        h: h - 4,
-        color: bc,
-    });
-    // Corner pixels
-    for &(dx, dy) in &[
-        (1, 1),
-        (w as i32 - 2, 1),
-        (1, h as i32 - 2),
-        (w as i32 - 2, h as i32 - 2),
-    ] {
-        dl.push(DisplayItem::FillRect {
-            x: x + dx,
-            y: y + dy,
-            w: 1,
-            h: 1,
-            color: bc,
-        });
-    }
-    // Inner dot when checked. Take `accent-color` if the author set it,
-    // otherwise fall back to plain black.
-    if checked && w > 8 && h > 8 {
-        let inset = 4_u32;
-        let dw = w - inset * 2;
-        let dh = h - inset * 2;
-        let dot = layout_box.style.accent_color.unwrap_or(Color::rgb(0, 0, 0));
-        if dw > 0 && dh > 0 {
-            dl.push(DisplayItem::FillRect {
-                x: x + inset as i32,
-                y: y + inset as i32,
-                w: dw,
-                h: dh,
-                color: dot,
-            });
-        }
-    }
 }
 
 pub(super) fn record_textarea(
-    layout_box: &LayoutBox,
+    c: &Control,
     dl: &mut DisplayList,
-    x: i32,
-    y: i32,
     value: &str,
     placeholder: &str,
-    focused: bool,
+    editing: Option<&Editing>,
 ) {
-    let style = &layout_box.style;
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    // Background
-    let bg = if style.background_color.a > 0 {
-        style.background_color
+    c.border(dl);
+    let shape = TextShape::plain(c.font_size);
+    let area = c.text_area();
+    let (x, y, w, h) = area;
+    let (text, color) = if value.is_empty() {
+        (placeholder, PLACEHOLDER)
     } else {
-        Color::rgb(255, 255, 255)
+        (value, c.b.style.color)
     };
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h,
-        color: bg,
-    });
-    // Border: 3D inset
-    let dark = Color::rgb(118, 118, 118);
-    let light = Color::rgb(200, 200, 200);
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h: 1,
-        color: dark,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w: 1,
-        h,
-        color: dark,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y: y + h as i32 - 1,
-        w,
-        h: 1,
-        color: light,
-    });
-    dl.push(DisplayItem::FillRect {
-        x: x + w as i32 - 1,
-        y,
-        w: 1,
-        h,
-        color: light,
-    });
-    // Text content
-    let font_size = style.font_size as u16;
-    let pad = 3_i32;
-    let line_height = font_size as i32 + 2;
-    let (text, color) = if !value.is_empty() {
-        (value, style.color)
-    } else if !placeholder.is_empty() {
-        (placeholder, Color::rgb(160, 160, 160))
-    } else {
-        ("", style.color)
-    };
-    let mut last_line_index: i32 = 0;
-    let mut last_line_width: u32 = 0;
-    if !text.is_empty() {
-        // Use `split('\n')` rather than `lines()` so a trailing
-        // newline produces a final empty entry. That matters for the
-        // caret: typing "abc\n" should put the caret on the empty
-        // next line, not at the end of "abc".
-        for (i, line) in text.split('\n').enumerate() {
-            let ly = y + pad + i as i32 * line_height;
-            if ly > y + h as i32 {
+    let y = y - editing.map_or(0, |e| e.scroll);
+    let pitch = edit::line_height(c.font_size);
+    let lines = shape.wrap(text, w);
+    let caret_line = editing.map(|e| edit::line_of(&lines, e.caret));
+    clipped(dl, (x, area.1, w + 1, h), |dl| {
+        for (i, &line) in lines.iter().enumerate() {
+            let top = y + i as i32 * pitch;
+            if top + pitch <= area.1 {
+                continue;
+            }
+            if top >= area.1 + h {
                 break;
             }
-            let lw = oasis_types::backend::bitmap_measure_text(line, font_size);
-            // Skip the empty trailing draw call (no text to render),
-            // but still record the index/width so the caret lands on
-            // the empty line.
-            if !line.is_empty() {
-                dl.push(DisplayItem::DrawText {
-                    text: line.to_string(),
-                    x: x + pad,
-                    y: ly,
-                    font_size,
-                    color,
-                    bold: false,
-                    italic: false,
-                    width: lw,
-                    #[cfg(feature = "web-fonts")]
-                    web_font_id: None,
-                });
+            let to = |i: usize| x + shape.width(text.get(line.0..i).unwrap_or(""));
+            if let Some((lo, hi)) = editing.and_then(|e| selected_part(e, line)) {
+                fill(dl, to(lo), top, to(hi) - to(lo), pitch, SELECTION);
             }
-            last_line_index = i as i32;
-            last_line_width = lw;
+            c.text(dl, text[line.0..line.1].to_string(), x, top + 1, color);
+            if let Some(e) = editing.filter(|_| caret_line == Some(i)) {
+                c.caret(dl, if value.is_empty() { x } else { to(e.caret) }, top);
+            }
         }
-    }
-    // Caret on the last visible line, after the last character.
-    if focused {
-        let caret_color = style.caret_color.unwrap_or(style.color);
-        // If the value is empty (we drew the placeholder), put the
-        // caret at the top-left of the field instead of after the
-        // placeholder text.
-        let (caret_x, caret_y) = if value.is_empty() {
-            (x + pad, y + pad)
-        } else {
-            (
-                x + pad + last_line_width as i32,
-                y + pad + last_line_index * line_height,
-            )
-        };
-        let caret_h = font_size as u32 + 2;
-        if caret_x < x + w as i32 - 1 && caret_y + caret_h as i32 <= y + h as i32 {
-            dl.push(DisplayItem::FillRect {
-                x: caret_x,
-                y: caret_y,
-                w: 1,
-                h: caret_h,
-                color: caret_color,
-            });
-        }
+    });
+}
+
+pub(super) fn record_select_box(c: &Control, dl: &mut DisplayList, label: &str) {
+    c.border(dl);
+    let (x, _, w, _) = c.text_area();
+    let color = c.b.style.color;
+    let room = (w - 11).max(0);
+    clipped(dl, (x, c.y, room, c.h), |dl| {
+        c.text(dl, label.to_string(), x, c.middle(), color);
+    });
+    // A triangle.
+    let (left, top) = (x + w - 8, c.y + c.h / 2 - 2);
+    for i in 0..4 {
+        fill(dl, left + i, top + i, 7 - 2 * i, 1, color);
     }
 }
 
-pub(super) fn record_select_box(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    label: &str,
-    open: bool,
-    options: &[String],
-    selected_index: Option<usize>,
-) {
-    let style = &layout_box.style;
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    let bg = if style.background_color.a > 0 {
-        style.background_color
-    } else {
-        Color::rgb(255, 255, 255)
-    };
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h,
-        color: bg,
-    });
-    let border_color = Color::rgb(118, 118, 118);
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w,
-        h: 1,
-        color: border_color,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y: y + h as i32 - 1,
-        w,
-        h: 1,
-        color: border_color,
-    });
-    dl.push(DisplayItem::FillRect {
-        x,
-        y,
-        w: 1,
-        h,
-        color: border_color,
-    });
-    dl.push(DisplayItem::FillRect {
-        x: x + w as i32 - 1,
-        y,
-        w: 1,
-        h,
-        color: border_color,
-    });
-    let font_size = style.font_size as u16;
-    let pad_top = ((h as i32 - font_size as i32) / 2).max(1);
-    let label_w = oasis_types::backend::bitmap_measure_text(label, font_size);
-    dl.push(DisplayItem::DrawText {
-        text: label.to_string(),
-        x: x + 3,
-        y: y + pad_top,
-        font_size,
-        color: style.color,
-        bold: false,
-        italic: false,
-        width: label_w,
-        #[cfg(feature = "web-fonts")]
-        web_font_id: None,
-    });
-    let arrow_w = oasis_types::backend::bitmap_measure_text("v", font_size);
-    dl.push(DisplayItem::DrawText {
-        text: "v".to_string(),
-        x: x + w as i32 - 10,
-        y: y + pad_top,
-        font_size,
-        color: style.color,
-        bold: false,
-        italic: false,
-        width: arrow_w,
-        #[cfg(feature = "web-fonts")]
-        web_font_id: None,
-    });
-    if open && !options.is_empty() {
-        let line_h = font_size as u32 + 4;
-        let dropdown_h = options.len() as u32 * line_h;
-        let dy = y + h as i32;
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: dy,
-            w,
-            h: dropdown_h,
-            color: Color::rgb(255, 255, 255),
+pub(super) fn record_range(c: &Control, dl: &mut DisplayList, fraction: f32) {
+    let accent = c.b.style.accent_color.unwrap_or(Color::rgb(0, 102, 204));
+    let (track, thumb) = range_geometry(c.w, c.h);
+    let at = (track as f32 * fraction) as i32;
+    let middle = c.y + c.h / 2;
+    let x = c.x + thumb / 2;
+    fill(dl, x, middle - 2, track, 4, Color::rgb(200, 200, 200));
+    fill(dl, x, middle - 2, at, 4, accent);
+    if thumb > 0 {
+        dl.push(DisplayItem::FillRoundedRect {
+            x: c.x + at,
+            y: middle - thumb / 2,
+            w: thumb as u32,
+            h: thumb as u32,
+            radius: thumb as u16 / 2,
+            color: accent,
         });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: dy,
-            w,
-            h: 1,
-            color: border_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: dy + dropdown_h as i32 - 1,
-            w,
-            h: 1,
-            color: border_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: dy,
-            w: 1,
-            h: dropdown_h,
-            color: border_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: x + w as i32 - 1,
-            y: dy,
-            w: 1,
-            h: dropdown_h,
-            color: border_color,
-        });
-        for (i, opt_label) in options.iter().enumerate() {
-            let oy = dy + i as i32 * line_h as i32;
-            let is_selected = selected_index == Some(i);
-            if is_selected {
-                dl.push(DisplayItem::FillRect {
-                    x: x + 1,
-                    y: oy,
-                    w: w.saturating_sub(2),
-                    h: line_h,
-                    color: Color::rgb(51, 122, 183),
-                });
-            }
-            let text_color = if is_selected {
-                Color::rgb(255, 255, 255)
-            } else {
-                style.color
-            };
-            let opt_w = oasis_types::backend::bitmap_measure_text(opt_label, font_size);
-            dl.push(DisplayItem::DrawText {
-                text: opt_label.clone(),
-                x: x + 3,
-                y: oy + 2,
-                font_size,
-                color: text_color,
-                bold: false,
-                italic: false,
-                width: opt_w,
-                #[cfg(feature = "web-fonts")]
-                web_font_id: None,
-            });
-        }
     }
 }
 
-pub(super) fn record_submit_button(
-    layout_box: &LayoutBox,
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    label: &str,
-) {
-    let style = &layout_box.style;
-    let w = layout_box.dimensions.content.width as u32;
-    let h = layout_box.dimensions.content.height as u32;
-    let bg = if style.background_color.a > 0 {
-        style.background_color
-    } else {
-        Color::rgb(239, 239, 239)
-    };
-    fill_rounded(dl, (x, y, w, h), corners_of(layout_box).as_ref(), bg);
-    let has_css_border = style.border_top_style != BorderStyle::None;
-    if has_css_border {
-        let bw = style.border_top_width.max(1.0) as u32;
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w,
-            h: bw,
-            color: style.border_top_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: y + h as i32 - bw as i32,
-            w,
-            h: bw,
-            color: style.border_bottom_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w: bw,
-            h,
-            color: style.border_left_color,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: x + w as i32 - bw as i32,
-            y,
-            w: bw,
-            h,
-            color: style.border_right_color,
-        });
-    } else {
-        let light = Color::rgb(255, 255, 255);
-        let dark = Color::rgb(160, 160, 160);
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w,
-            h: 1,
-            color: light,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w: 1,
-            h,
-            color: light,
-        });
-        dl.push(DisplayItem::FillRect {
-            x,
-            y: y + h as i32 - 1,
-            w,
-            h: 1,
-            color: dark,
-        });
-        dl.push(DisplayItem::FillRect {
-            x: x + w as i32 - 1,
-            y,
-            w: 1,
-            h,
-            color: dark,
-        });
+/// How far the thumb of a slider goes, and how wide it is.
+pub(crate) fn range_geometry(w: i32, h: i32) -> (i32, i32) {
+    let thumb = h.min(12).min(w).max(0);
+    ((w - thumb).max(0), thumb)
+}
+
+pub(super) fn record_checkbox(c: &Control, dl: &mut DisplayList, checked: bool) {
+    let accent = c.b.style.accent_color.filter(|_| checked);
+    // Filled with the accent colour when checked, like Blink does.
+    fill(dl, c.x, c.y, c.w, c.h, accent.unwrap_or(GRAY));
+    if accent.is_none() {
+        fill(
+            dl,
+            c.x + 1,
+            c.y + 1,
+            c.w - 2,
+            c.h - 2,
+            Color::rgb(255, 255, 255),
+        );
     }
-    let font_size = style.font_size as u16;
-    let text_w = oasis_types::backend::bitmap_measure_text(label, font_size);
-    let text_x = x + (w as i32 - text_w as i32) / 2;
-    let text_y = y + (h as i32 - font_size as i32) / 2;
-    dl.push(DisplayItem::DrawText {
-        text: label.to_string(),
-        x: text_x,
-        y: text_y,
-        font_size,
-        color: style.color,
-        bold: false,
-        italic: false,
-        width: text_w,
-        #[cfg(feature = "web-fonts")]
-        web_font_id: None,
-    });
+    if !checked || c.w < 5 || c.h < 5 {
+        return;
+    }
+    let ink = match accent {
+        Some(_) => Color::rgb(255, 255, 255),
+        None => Color::rgb(0, 0, 0),
+    };
+    // Down to a third of the width, then up to the other side.
+    let size = c.w.min(c.h) - 5;
+    let (x, bottom) = (c.x + (c.w - size) / 2, c.y + c.h - 3);
+    let turn = size / 3;
+    let thick = 1 + size / 8;
+    for i in 0..size {
+        let up = if i < turn { turn - i } else { i - turn };
+        fill(dl, x + i, bottom - up - thick, 1, thick + 1, ink);
+    }
+}
+
+pub(super) fn record_radio_button(c: &Control, dl: &mut DisplayList, checked: bool) {
+    let mut disc = |inset: i32, color: Color| {
+        let (w, h) = (c.w - 2 * inset, c.h - 2 * inset);
+        if w > 0 && h > 0 {
+            dl.push(DisplayItem::FillRoundedRect {
+                x: c.x + inset,
+                y: c.y + inset,
+                w: w as u32,
+                h: h as u32,
+                radius: w.min(h) as u16 / 2,
+                color,
+            });
+        }
+    };
+    disc(0, GRAY);
+    disc(1, Color::rgb(255, 255, 255));
+    if checked {
+        let dot = c.b.style.accent_color.unwrap_or(Color::rgb(0, 0, 0));
+        disc((c.w.min(c.h) / 4).max(2), dot);
+    }
+}
+
+pub(super) fn record_submit_button(c: &Control, dl: &mut DisplayList, label: &str) {
+    c.border(dl);
+    let width = oasis_types::backend::bitmap_measure_text(label, c.font_size) as i32;
+    let (x, _, w, _) = c.text_area();
+    let x = x + (w - width) / 2;
+    c.text(dl, label.to_string(), x, c.middle(), c.b.style.color);
 }

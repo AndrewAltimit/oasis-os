@@ -259,7 +259,7 @@ fn clicks_follow_sticky_boxes_and_nested_scrolling() {
     // The focus ring (2 px around the input) is there too.
     s.paint();
     let left = s.border("q").x as u32 - 1;
-    assert_eq!(s.at(left, 12), [0, 120, 212]);
+    assert_eq!(s.at(left, 12), [0, 102, 204]);
     s.scroll_to(0);
     let scroller = id_of(&s, "s").expect("#s");
     s.browser
@@ -495,4 +495,79 @@ fn page_gradient_is_sized_by_the_html_element() {
         "<style>html{height:100%} body{margin:0;background:linear-gradient(#f00,#00f)}</style>x",
     );
     assert!(s.at(5, 1)[0] > 240 && s.at(5, 100)[0] < 200);
+}
+
+/// An inline box over several lines is one box, cut in pieces: only its
+/// ends are round.
+#[test]
+fn pieces_of_an_inline_box_are_square_where_it_is_cut() {
+    let s = screen(
+        "<style>body{margin:0;line-height:30px;width:100px}\
+         span{background:#ff0000;border-radius:9px;padding:2px 0}</style>\
+         <span id=a>aaaaaaaaaa bbbbbbbbbb</span>",
+    );
+    let root = s.browser.layout_root.as_ref().unwrap();
+    let mut pieces = Vec::new();
+    let mut stack = vec![root];
+    while let Some(b) = stack.pop() {
+        if b.style.background_color.r == 255 && b.style.background_color.g == 0 && b.text.is_none()
+        {
+            pieces.push(b.dimensions.border_box());
+        }
+        stack.extend(&b.children);
+    }
+    pieces.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(pieces.len(), 2);
+    let corners = |r: &Rect| {
+        let y = r.y.ceil() as u32;
+        [r.x as u32, (r.x + r.width) as u32 - 1].map(|x| s.at(x, y) == [255, 0, 0])
+    };
+    assert_eq!(
+        corners(&pieces[0]),
+        [false, true],
+        "the end of the line is cut"
+    );
+    assert_eq!(
+        corners(&pieces[1]),
+        [true, false],
+        "and goes on in the next"
+    );
+}
+
+/// Collapsed borders of a cell, not those of its style, tell what they
+/// cover of its background.
+#[test]
+fn a_dashed_collapsed_border_shows_the_background_of_the_cell() {
+    let s = screen(
+        "<style>body{margin:0}table{border-collapse:collapse;border:6px dashed #0000ff}\
+         td{border:2px solid #0000ff;background:#ffff00;width:80px;height:40px}</style>\
+         <table><tr><td id=c>x</table>",
+    );
+    let r = s.border("c");
+    let y = r.y as u32 + 1;
+    let seen: Vec<_> = (0..r.width as u32)
+        .map(|x| s.at(r.x as u32 + x, y))
+        .collect();
+    assert!(
+        seen.contains(&[0, 0, 255]) && seen.contains(&[255, 255, 0]),
+        "{seen:?}"
+    );
+}
+
+/// On the PSP the bar at the bottom is 10 px high.
+#[test]
+fn the_status_text_fits_a_small_bar() {
+    let mut s = screen("<p>x</p>");
+    s.browser.config.status_bar_height = 10;
+    s.browser.set_window(0, 0, W, 100);
+    let mut backend = oasis_test_backend::RecordingBackend::new(W, H);
+    s.browser.paint(&mut backend).expect("paint");
+    let ready = backend.commands().iter().find_map(|c| match c {
+        oasis_test_backend::DrawCommand::DrawText {
+            text, y, font_size, ..
+        } if text == "Ready" => Some((*y, i32::from(*font_size))),
+        _ => None,
+    });
+    let (y, size) = ready.expect("status text");
+    assert!(y >= 90 && y + size <= 100, "{y} + {size}");
 }

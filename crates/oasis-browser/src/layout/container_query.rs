@@ -13,8 +13,8 @@ use crate::layout::box_model::LayoutBox;
 /// (any element whose computed `container-type` is not `Normal`), keyed
 /// by its DOM node id. `@container` rule conditions are evaluated
 /// against the container's content-box size.
-pub fn build_container_lookup(root: &LayoutBox) -> ContainerLookup {
-    fn walk(b: &LayoutBox, out: &mut ContainerLookup) {
+pub fn build_container_lookup(root: &LayoutBox, zoom: f32) -> ContainerLookup {
+    fn walk(b: &LayoutBox, zoom: f32, out: &mut ContainerLookup) {
         if let Some(nid) = b.node
             && b.style.container_type != ContainerType::Normal
         {
@@ -22,20 +22,20 @@ pub fn build_container_lookup(root: &LayoutBox) -> ContainerLookup {
                 nid,
                 ContainerEntry {
                     names: b.style.container_name.clone(),
-                    width: b.dimensions.content.width,
-                    height: b.dimensions.content.height,
+                    width: b.dimensions.content.width / zoom,
+                    height: b.dimensions.content.height / zoom,
                     container_type: b.style.container_type,
                     custom_properties: std::sync::Arc::clone(&b.style.custom_properties),
                 },
             );
         }
         for c in &b.children {
-            walk(c, out);
+            walk(c, zoom, out);
         }
     }
 
     let mut lookup = ContainerLookup::new();
-    walk(root, &mut lookup);
+    walk(root, zoom, &mut lookup);
     lookup
 }
 
@@ -59,7 +59,7 @@ mod tests {
             ..Dimensions::default()
         };
 
-        let lookup = build_container_lookup(&child);
+        let lookup = build_container_lookup(&child, 1.0);
         let entry = lookup.get(7).expect("container should be indexed");
         assert_eq!(entry.names, vec!["card".to_string()]);
         assert!((entry.width - 320.0).abs() < 0.01);

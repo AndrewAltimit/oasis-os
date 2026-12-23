@@ -63,15 +63,16 @@ pub(super) const MAX_SCRIPT_DOM_BYTES: usize = if cfg!(feature = "psp") {
 /// the bound reaches [`MAX_SCRIPT_DOM_BYTES`].
 pub(super) type ByteBudget = Rc<Cell<usize>>;
 
-/// Text / comment data and attribute bytes held by one node.
+/// Text / comment data, attribute and entered bytes held by one node.
 fn node_bytes(kind: &NodeKind) -> usize {
     match kind {
         NodeKind::Text(s) | NodeKind::Comment(s) => s.len(),
-        NodeKind::Element(e) => e
-            .attributes
-            .iter()
-            .map(|a| a.name.len() + a.value.len())
-            .sum(),
+        NodeKind::Element(e) => {
+            let attributes = e.attributes.iter().map(|a| a.name.len() + a.value.len());
+            let entered = e.entered.iter().flat_map(|e| [&e.value, &e.invalid]);
+            let entered = entered.flatten().map(String::len);
+            attributes.chain(entered).sum()
+        },
         _ => 0,
     }
 }
@@ -374,6 +375,13 @@ fn descendants_where(
             && pred(e)
         {
             out.push(n as i32);
+        }
+        // (What a `<template>` holds is not in the document.)
+        if doc
+            .element(n)
+            .is_some_and(|e| e.tag == crate::html::dom::TagName::Template)
+        {
+            continue;
         }
         stack.extend(doc.nodes[n].children.iter().rev().copied());
     }

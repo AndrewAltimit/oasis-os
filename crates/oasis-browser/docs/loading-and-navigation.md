@@ -44,8 +44,9 @@ total bytes (default 8 MiB, `BrowserFeatures::max_cache_mb`). Entries
 store the response, its ETag and `Last-Modified`, the page's CSP and, for an
 image, the decoded texture. The page is parsed again on back / forward.
 
-`navigate_cached_or_fetch()` is the canonical entry point — it tries
-the cache first, then falls back to a fresh fetch. Cache validators
+`BrowserWidget::load_page()` is the entry point of every navigation. Going
+back or forward tries the cache first, then falls back to a fresh fetch. The
+page on display stays until the new one has arrived (`PendingPage`). Cache validators
 (ETag, If-Modified-Since) are honored on revalidation.
 
 ## IO thread
@@ -157,35 +158,23 @@ remote page can never end up labelled with a local URL.
 
 ## Navigation history
 
-`NavigationController` (`nav.rs`) keeps the history. An entry
-(`BrowserHistoryEntry`) holds the URL, title, scroll position, whether the
-reader mode was on, and the page that opened it.
+`NavigationController` (`nav.rs`) has a stack of entries to go back to, one to
+go forward to and the current one. An entry (`BrowserHistoryEntry`) is an
+address with its title, the scroll position, whether the reader mode was on,
+who asked for it (`initiator`,
+for `SameSite` cookies) and the document that showed it.
 
-- `navigate_to(href)` (address bar, bookmarks) and links add an entry and
-  drop the ones ahead of it. A link to a `#fragment` of the open page only
-  scrolls.
-- `go_back()` / `go_forward()` show the page from the cache when it is still
-  there, and return to its scroll position. What was typed into form fields
-  is not kept.
+- A page that arrives goes on the stack as its `Landing` says: a new entry,
+  the same one (reload, the same address again) or the one that was gone back
+  to. A load that is stopped changes nothing.
+- Entries of the document on display (made by `history.pushState` or a
+  fragment) are traversed without a load.
+- The scroll position is restored when the page is laid out. What was typed
+  into forms is not kept.
 
 ## Forms
 
-`forms/` implements form state and submission:
-
-- **`FormManager`** owns per-form state and focus.
-- **Input types**: `text`, `password`, `email`, `number`, `checkbox`,
-  `radio`, `hidden`, `submit`, `button`, `reset`, plus `<textarea>` and
-  `<select>` (with overlay dropdown). Any other type (`date`, `range`,
-  `color`, ...) is a text field. There is no file upload.
-- **`<label for="…">`** click forwards focus to the labelled control.
-- **Tab key** cycles through links and controls in document order
-  (`tabindex` is ignored).
-- **Submission** sends the fields as `application/x-www-form-urlencoded`,
-  in the URL for GET and as the body (`BrowserWidget::navigate_post`) for
-  POST.
-
-Validation (`forms/validation.rs`: `required`, `minlength`, `maxlength`,
-`pattern`, `min`, `max`) runs on submit.
+See [Forms in `docs/browser-engine.md`](../../../docs/browser-engine.md#forms).
 
 ## Image loading
 

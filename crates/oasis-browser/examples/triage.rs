@@ -259,7 +259,7 @@ fn triage_one(path: &Path, w: f32, h: f32, slow_budget: Duration) -> Outcome {
             width: w,
             height: h,
             visible_height: h,
-            focused_node: None,
+            editing: None,
             counter_styles: Vec::new(),
         };
         let paint_result = paint_page(&layout, &mut backend, vp, &HashMap::new());

@@ -243,15 +243,17 @@ draw_text "Newsletter", 542, 224, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Newsletter", 543, 224, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 542, 245, 168, 18, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 542, 245, 168, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 709, 245, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 542, 262, 168, 1, Color { r: 118, g: 118, b: 118, a: 255 }
 fill_rect 542, 245, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 542, 262, 168, 1, Color { r: 200, g: 200, b: 200, a: 255 }
-fill_rect 709, 245, 1, 18, Color { r: 200, g: 200, b: 200, a: 255 }
-draw_text "you@example.com", 545, 250, 8, Color { r: 160, g: 160, b: 160, a: 255 }
+set_clip_rect 545, 245, 163, 18
+draw_text "you@example.com", 545, 250, 8, Color { r: 130, g: 130, b: 130, a: 255 }
+set_clip_rect 0, 0, 800, 600
 fill_rect 542, 263, 77, 20, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 542, 263, 77, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 542, 263, 1, 20, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 542, 282, 77, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 618, 263, 1, 20, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 542, 263, 77, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 618, 263, 1, 20, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 542, 282, 77, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 542, 263, 1, 20, Color { r: 118, g: 118, b: 118, a: 255 }
 draw_text "Subscribe", 550, 269, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 0, 502, 800, 23, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "© ", 265, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
@@ -262,4 +264,4 @@ draw_text "Daily. ", 373, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "All ", 415, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "rights ", 439, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
 draw_text "reserved.", 481, 511, 6, Color { r: 170, g: 170, b: 170, a: 255 }
-# totals fill_rect=76 draw_text=187 other=0
+# totals fill_rect=76 draw_text=187 other=2

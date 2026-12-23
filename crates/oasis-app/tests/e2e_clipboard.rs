@@ -148,3 +148,31 @@ fn the_terminal_opens_pages_in_the_browser() {
         assert_eq!(bw.current_url(), Some(url), "{command}");
     }
 }
+
+/// Tab went from link to link only, and `autofocus` did nothing.
+#[test]
+fn tab_goes_through_the_fields_of_a_page() {
+    let mut h = Harness::new("modern");
+    h.vfs_mut()
+        .write(
+            "/home/user/form.html",
+            b"<form><input autofocus><a href=x>a link</a><input></form>",
+        )
+        .unwrap();
+    h.open_app("Terminal");
+    h.terminal("open Browser /home/user/form.html");
+    h.settle();
+    h.type_text("first");
+    h.key_with(Key::Char('a'), Modifiers::CTRL);
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("first"));
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.type_text("last");
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("last"));
+    h.key_with(Key::Tab, Modifiers::SHIFT);
+    h.key_with(Key::Tab, Modifiers::SHIFT);
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("first"));
+}

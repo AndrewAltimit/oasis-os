@@ -613,33 +613,35 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
 
 ## Forms
 
-- Text input, password masking, checkbox, radio button, textarea,
-  select with dropdown overlay, submit/reset buttons.
-- `<label for="">` click association, Tab focus navigation.
-- Direct click on `<input>` / `<button>` / `<textarea>` focuses or
-  submits (the click handler walks up from the hit node, so clicks
-  on wrapper spans like `<span class="lsbb"><input…>` still land on
-  the input).
-- Physical keyboard typing: `TextInput(ch)` / `Backspace` /
-  `Button::Confirm` route to the focused form element through
-  `dispatch_form_key`, and in-flight values sync back to the DOM
-  `value` attribute on each keystroke so the next relayout paints
-  the typed text. Clicking a field puts the caret at the end of its
-  value.
-- One form state with scripts: typed values are mirrored into the
-  script-side DOM too (so `input.value` reads them and a later script
-  DOM mutation doesn't wipe them), `input` events fire after the edit,
-  and values scripts write (`input.value = ...`, hidden inputs
-  included) are adopted by the `FormManager`, so they are edited and
-  submitted.
-- Form GET / POST submission (a GET replaces the action URL's query and
-  keeps its fragment). Enter in a text field (or Confirm on a submit
-  button) submits the owning form after the same validation a click
-  runs; Enter in a `<textarea>` inserts a newline.
-- Forms are rebuilt from the DOM on every page load via
-  `populate_forms_from_dom` (walks every `<form>` and registers
-  inputs, selects, textareas, and submit buttons with the
-  `FormManager`).
+- **State.** What the user or a script enters (text, checked boxes, chosen
+  options) is kept on the element (`ElementData::entered`); the attributes
+  stay the defaults a reset returns to. The page's scripts see the same
+  state. `forms/controls.rs` is what a control is and holds,
+  `forms/edit.rs` text being edited, `forms/validation.rs` the constraints,
+  `widget/input/{control,forms}.rs` what keys and clicks do.
+- **Text** (`<input>`, `<textarea>`, also the URL and find bars, through one
+  `TextEdit`): caret, selection with Shift, word steps with Ctrl, Home / End,
+  Up / Down by wrapped line, Delete, Ctrl+A; a click puts the caret, a
+  double click selects a word. Long text scrolls with the caret. Placeholder,
+  `maxlength`, `readonly`, password masking. A number field steps with Up and
+  Down.
+- **Other controls:** checkbox, radio (arrows move in the group), range (drag
+  or arrows), `<select>` as a list that opens (arrows, Enter, Escape, wheel;
+  disabled options are passed over) or, with `multiple` / `size`, a list box,
+  `<details>`. Date and time fields take typed text; there is no picker. A
+  file input opens nothing.
+- **Focus.** Tab and Shift+Tab visit links, controls and `tabindex` elements
+  in order, a radio group as one stop, and skip what is disabled (also by a
+  `<fieldset>`), hidden or `tabindex=-1`. `autofocus` works. The focus ring
+  is the page's `:focus` / `outline` or a default one.
+- **Validation** (`required`, `min` / `max` / `step`, `minlength`, `type=email`
+  / `url`, `setCustomValidity`) before a submission, unless `novalidate`: the
+  first wrong control gets the focus and a message under it. `pattern` is not
+  enforced.
+- **Submission.** GET (replaces the query of the action), POST as
+  `application/x-www-form-urlencoded`; Enter in a one-line field presses the
+  form's first submit button. `formaction` and `formmethod` of the button
+  apply. `submit` and `reset` events can be cancelled.
 
 ## Web fonts (`@font-face`)
 
@@ -662,8 +664,9 @@ Handled by the `javascript` feature. Engine details are in
 [`javascript-engine.md`](javascript-engine.md). The bindings exposed
 to page scripts include:
 
-- `document.getElementById`, `createElement`, `createTextNode`,
-  `querySelector`, `querySelectorAll`.
+- The DOM, events, forms, URLs, history, observers and `fetch()` that small
+  applications use; the catalogue is in
+  [`oasis-js.md`](oasis-js.md#dom-bindings-oasis-browser).
 - `textContent`, attributes, `innerHTML`, `classList`, `style`
   property. `innerHTML` / `outerHTML` serialize the text of raw-text
   elements (`<style>`, `<script>`, ...) verbatim and drop tag /
@@ -674,7 +677,8 @@ to page scripts include:
 - `localStorage` (persistent across navigations) / `sessionStorage`,
   partitioned per origin with a 5 MiB quota.
 - `document.cookie` getter/setter, `history.pushState` /
-  `replaceState`, `window.location` with assign/replace/reload.
+  `replaceState` (same origin only) with `popstate` and `hashchange`,
+  `window.location` with assign/replace/reload.
 - Event dispatch with three-phase capture/target/bubble via
   `__oasis_dispatch_with_bubbling`: click, keydown, keyup, mousedown,
   mouseup, mousemove. `addEventListener` options `{once, capture,
@@ -729,24 +733,39 @@ to page scripts include:
 
 ## Browser chrome (UI around the page)
 
-- URL bar with caret positioned via `bitmap_measure_text` (same
-  measurer used by content paint), click-to-select-all URL, bookmarks
-  via a "B" button that navigates to `vfs://bookmarks` (served inline
-  from `nav::bookmarks_page_html()`).
-- Back / Forward / Home / Bookmark buttons, 28 px tall chrome, 14 px
-  labels vertically centered. There is no Reload button; reload is a
-  key (below) or `browse reload`.
-- `vfs://history` serves the history page like `vfs://bookmarks`
-  (titles and URLs HTML-escaped).
+- **URL bar.** A click or Ctrl+L / F6 selects the address. An address may
+  leave out its scheme (`example.com/x`, `localhost:8000`); anything else is
+  searched for with `BrowserFeatures::search_url` (`%s` stands for the
+  words; empty: no search), except paths (`/x`, `notes.html`), which are
+  relative to the page. The star bookmarks the page.
+- Back / Forward buttons, and "B" and "H" for `vfs://bookmarks` and
+  `vfs://history` (served from `nav.rs`; titles and URLs HTML-escaped).
+  Reload is a key (below) or `browse reload`.
+- **History.** Going back or forward returns to where the page was scrolled.
+  The same address again, or a reload, is not another entry. Entries a script
+  pushed belong to the document that is shown and only tell it `popstate`.
+- **Loading.** The old page stays, and can be used, until the new one has
+  arrived; the status bar says what is loading and Escape stops it. A failed
+  load shows an error page with a "Try again" link. The browser does not save
+  files: of one it cannot show it says so. `text/*` and JSON are shown as
+  text. `mailto:` and other foreign links only give a message.
+- **Status bar:** messages, what is loading, the link under the pointer or
+  with the focus, the zoom and how far the page is scrolled.
+- **Find in the page:** Ctrl+F, then Enter / F3 for the next match and
+  Shift+Enter / Shift+F3 for the previous one. Text is found across elements.
+- **Zoom:** Ctrl+Plus, Ctrl+Minus, Ctrl+0. Every length of the page grows
+  (`ComputedStyle::zoom`), and media queries see the smaller viewport, as in
+  other browsers. The place in the page is kept.
 - Keyboard (`BrowserWidget::handle_key`, delivered by the shell before
-  the key's gamepad twin): F5 / Ctrl+R reload (no new history entry),
-  Alt+Left / Alt+Right back / forward, Ctrl+L / F6 focus the URL bar,
-  Page Up / Page Down and Home / End scroll while nothing is being
-  typed. Escape (Cancel) discards a URL-bar edit or leaves a focused
-  text field; otherwise the shell closes the browser window.
-- Clipboard: Ctrl+A selects the URL bar's text; Ctrl+C / Ctrl+X / Ctrl+V
-  copy, cut and paste in the URL bar and in form fields
-  (`BrowserWidget::copy` / `paste`; passwords are never copied). The
+  the key's gamepad twin; the table is in its rustdoc): F5 / Ctrl+R reload,
+  Alt+Left / Alt+Right back / forward, Ctrl+D bookmarks the page, Ctrl+B and
+  Ctrl+H show bookmarks and history, Page Up / Page Down and Home / End
+  scroll while nothing is being typed. Escape closes an open list, stops
+  loading or leaves the field, then goes back; with nothing left to do, the
+  shell closes the browser window.
+- Clipboard: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste in the URL bar,
+  the find bar and form fields (`BrowserWidget::copy` / `paste`; passwords
+  are never copied). With nothing selected, all of the text is copied. The
   host connects them to the system clipboard.
 - The shell titles the window `<page title> - Browser` (following
   `document.title`) and re-themes the chrome of an open browser on a

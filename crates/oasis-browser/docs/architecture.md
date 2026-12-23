@@ -6,7 +6,7 @@
 every piece of mutable per-tab state: the parsed `Document`, the cascaded
 styles, the layout tree, the recorded display list, the navigation
 history, the IO thread handle, the JavaScript engine (when enabled), and
-the form manager.
+the text being edited.
 
 The window manager creates one `BrowserWidget` per browser tab and drives
 it through three methods every frame:
