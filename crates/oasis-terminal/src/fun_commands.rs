@@ -257,53 +257,9 @@ define_command!(
     }
 );
 
-// ---------------------------------------------------------------------------
-// watch
-// ---------------------------------------------------------------------------
-
-define_command!(
-    WatchCmd,
-    "watch",
-    "Execute a command (one-shot in terminal)",
-    "watch <command>",
-    "fun",
-    |args, _env| {
-        if args.is_empty() {
-            return Err(OasisError::Command("usage: watch <command>".into()));
-        }
-        let cmd = args.join(" ");
-        Ok(CommandOutput::Text(format!(
-            "watch: would repeat '{cmd}' every 2s (one-shot mode)"
-        )))
-    }
-);
-
-// ---------------------------------------------------------------------------
-// time
-// ---------------------------------------------------------------------------
-
-define_command!(
-    TimeCmd,
-    "time",
-    "Time a command execution (simulated)",
-    "time <command>",
-    "fun",
-    |args, _env| {
-        if args.is_empty() {
-            return Err(OasisError::Command("usage: time <command>".into()));
-        }
-        let cmd = args.join(" ");
-        Ok(CommandOutput::Text(format!(
-            "time: '{cmd}'\nreal\t0m0.001s\nuser\t0m0.000s\nsys\t0m0.001s"
-        )))
-    }
-);
-
 register_commands!(
     register_fun_commands,
-    [
-        CalCmd, FortuneCmd, BannerCmd, MatrixCmd, YesCmd, WatchCmd, TimeCmd,
-    ]
+    [CalCmd, FortuneCmd, BannerCmd, MatrixCmd, YesCmd,]
 );
 
 #[cfg(test)]

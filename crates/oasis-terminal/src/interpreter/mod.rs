@@ -21,8 +21,6 @@ pub use crate::types::{Command, CommandOutput, CommandSignal, Environment};
 
 // Items re-exported only for tests and internal use.
 #[cfg(test)]
-pub(crate) use crate::expander::expand_braces;
-#[cfg(test)]
 pub use crate::expander::tokenize;
 #[cfg(test)]
 pub(crate) use crate::pipeline::parse_redirect;
@@ -47,3 +45,12 @@ mod tests_pipeline;
 mod tests_script;
 #[cfg(test)]
 mod tests_semantics;
+
+/// [`crate::expander::expand_braces`] of `tokens` joined, split again.
+#[cfg(test)]
+fn expand_braces(tokens: &[String]) -> Vec<String> {
+    crate::expander::expand_braces(&tokens.join(" "))
+        .split(' ')
+        .map(str::to_string)
+        .collect()
+}

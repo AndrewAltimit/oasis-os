@@ -23,27 +23,45 @@ The terminal in `oasis-terminal/src/` supports:
 - quoting: `'...'` is literal, `"..."` allows `$VAR` and `$(...)`, a
   backslash escapes the next character (`\$HOME`, `\>`); `""` is an empty
   argument
-- variable expansion (`$VAR`, `${VAR}`, `$?`, `$#`, `$0`..`$9` -- one digit,
-  so `$1x` is `${1}x` --, `$@` / `$*`, and `"$@"` as one word per
-  argument), `${VAR:-default}` / `${VAR-default}`, `${VAR:=default}`,
-  `${#VAR}`; any other `${...}` form is a `bad substitution` error. The
-  `}` closing a `${...}` is found past quoted or escaped braces in the
-  word (`${X:-"}"}`), and inside double quotes the word is double-quoted
-  text (`"${X:-it's}"`)
+- variable expansion (`$VAR`, `${VAR}`, `$?`, `$#`, `$RANDOM`, `$0`..`$9` --
+  one digit, so `$1x` is `${1}x` --, `$@` / `$*`, and `"$@"` as one word per
+  argument) and the operators
+  - `${V:-word}` `${V:=word}` `${V:+word}` `${V:?word}` (without the `:` only
+    an unset variable counts, not an empty one)
+  - `${#V}` length, `${V:offset:length}` slice
+  - `${V#glob}` `${V##glob}` `${V%glob}` `${V%%glob}` strip the shortest /
+    longest match from the start / end
+  - `${V/glob/word}` `${V//glob/word}` replace the first / every match (`/#`
+    and `/%` anchor it), `${V^}` `${V^^}` `${V,}` `${V,,}` change case
+
+  any other `${...}` form is a `bad substitution` error. The `}` closing a
+  `${...}` is found past quoted or escaped braces in the word
+  (`${X:-"}"}`), and inside double quotes the word is double-quoted text
+  (`"${X:-it's}"`)
+- arithmetic: `$((X * 2 + 1))` on 64-bit integers with C's operators, `**`,
+  `?:`, `,` and assignments (`$((N++))`); `(( X > 3 ))` as a command succeeds
+  when the result is not 0. Overflow and division by zero are errors, and a
+  leading `0` does not mean octal
+- conditions: `[[ $x == a* && -f $y ]]` with glob (`==`, `!=`), regular
+  expression (`=~`), `<`, `>`, `!`, `&&`, `||`, parentheses and every `test`
+  operator; variables in it are not split
 - variable assignments: `NAME=value` sets a shell variable (`A=1 B="x y"`;
   the value gets expansion and quote removal but no field splitting or
   globbing, so `C=$B` keeps the spaces). Before a command
   (`P=temp myfunc`) the assignments hold only while that command runs.
-  `set NAME=value` still works
+  `NAME+=value` appends. `set NAME=value` still works; `export` assigns too
+  (there is one set of variables and every command sees it)
 - tilde expansion: an unquoted `~` starting a word (`~`, `~/notes`) is
   `$HOME`
-- command substitution (`$(cmd)`, nested)
+- command substitution (`$(cmd)`, nested, and `` `cmd` ``). Errors inside
+  are shown, not substituted; `cd`s inside do not reach the shell
 - expansion results are *words*, never shell syntax: an unquoted `$VAR` /
   `$(...)` is split into fields on whitespace, a quoted one stays one
   word, and quotes, `$`, `\`, `;` or `|` inside a value are plain
   characters (`echo $(echo '$HOME')` prints `$HOME`)
-- brace expansion (`{a,b}`) on plain unquoted words; glob expansion
-  (`*.txt`, `dir/*`) wherever a `*` / `?` / `[` is unquoted, including
+- brace expansion (`{a,b}`, nested, `{1..10}`, `{a..e..2}`, `{01..12}`);
+  glob expansion (`*.txt`, `dir/*`, `*/*.c`; matches are written the way the
+  pattern was, relative or absolute) wherever a `*` / `?` / `[` is unquoted, including
   inside an unquoted expansion (`P='*.txt'; echo $P` globs, `"$P"` does
   not); a quoted `"*"` is always literal. A `*` / `?` does not match a
   leading `.` (`rm *` spares dotfiles; `.*` matches them)
@@ -51,9 +69,10 @@ The terminal in `oasis-terminal/src/` supports:
   with the rest of the line). An alias holding `|`, `;`, `&`, `<` or `>`
   (`alias ll='ls | sort'`) is substituted before the line is split, so its
   operators work; an alias does not expand again inside its own text
-- pipes (`cmd1 | cmd2`; an empty stage is a syntax error). There are no
-  subshells: every stage runs in the shell itself, so a builtin or `cd` in
-  a pipeline still takes effect (`cd /tmp | cat` changes directory). A
+- pipes (`cmd1 | cmd2`; an empty stage is a syntax error). A stage may be a
+  compound command or group (`cat f | while read line; do ...; done`). Every
+  stage runs in the shell itself, so variables set in such a loop are still
+  set after it (unlike bash). A
   pipeline's status is its last stage's; a stage before the last that
   fails shows its error and feeds the next stage empty input
   (`cat missing | wc -l` prints the error, then `0`, and succeeds)
@@ -74,11 +93,17 @@ The terminal in `oasis-terminal/src/` supports:
 - commands over several lines: a typed line that leaves a here-document or
   a block (`for ... do`, `if ... then`, `name() {`) open continues at a
   `. ` prompt until it is complete; Ctrl+C gives the whole command up
+- groups: `{ a; b; }` in this shell and `( a; b )` in a subshell, whose
+  variables, aliases, functions and `cd`s end with it; both take pipes and
+  redirections
 - command lists (`;`, `&&`, `||`, `&`) and pipeline negation (`! cmd`)
 - `#` comments, on typed lines as in scripts (`echo hi # note`; `a#b` and
   `$#` are not comments)
-- persistent command history (`history`, `!!`, `!N`, Up/Down, Ctrl+R)
+- persistent command history (`history`, `!!`, `!N`, `!-N`, `!text` for the last line
+  starting with `text`, `!$` for its last word, Up/Down, Ctrl+R)
 - `cd` with no argument goes to `$HOME`, `cd -` to `$OLDPWD` (printing it)
+- `cmd --help` prints a command's help, a mistyped name suggests the nearest
+  command, and `help syntax` sums this section up in the terminal
 - control flow in one-liners and scripts (see below)
 - background jobs (`cmd &` anywhere, `jobs`, `fg`, `bg`, `kill %N`)
 
@@ -93,16 +118,16 @@ without stopping the other one. Other hosts (WASM, UE5, PSP) don't call it yet.
 
 ### Shell builtins
 
-Twenty-one builtins are dispatched by the executor from one table
+Thirty-three builtins are dispatched by the executor from one table
 (`BUILTINS` in `oasis-terminal/src/builtins.rs`) before the command map, so
 a registered command can never shadow them; `help`, `help <name>`,
 `which` and tab completion read the same table.
 
 | Category | Builtins |
 |---|---|
-| general | `help [--category <cat>] [command]`, `which <command>`, `history [clear]` |
-| config | `set [VAR=value...]`, `unset <VAR>...`, `env`, `alias [name=command]`, `unalias <name>...` |
-| scripting | `run <script> [args...]`, `xargs [-n N] [-I REPL] [command...]`, `function name() { body }`, `return [code]`, `local NAME[=VALUE]...`, `break`, `continue`, `true`, `false` |
+| general | `help [command \| category \| word \| syntax]`, `which <name>...`, `type <name>...`, `command [-v\|-V] <name> [args...]`, `history [N \| clear]`, `time <command>`, `watch <command>` (runs it once) |
+| config | `set [VAR=value... \| -- args...]`, `export [NAME[=VALUE]]...`, `unset <VAR>...`, `env`, `alias [name=command]`, `unalias <name>...` |
+| scripting | `run <script> [args...]`, `source <file> [args...]` / `. <file>`, `eval <text>`, `read [-r] [VAR...]`, `shift [N]`, `exit [code]` (scripts and subshells), `:`, `xargs [-n N] [-I REPL] [command...]`, `function name() { body }`, `return [code]`, `local NAME[=VALUE]...`, `break`, `continue`, `true`, `false` |
 | jobs | `jobs`, `fg [%job]`, `bg [%job]`, `kill [-STOP\|-CONT\|-TERM] <%job\|N>...` |
 
 `xargs` runs its command (default `echo`) with the whitespace-separated
@@ -121,6 +146,11 @@ attached or separate (`-n5`, `-n 5`), `--` ends the options (`grep -- -x f`)
 and options may follow operands. An unknown option is an error that
 prints the usage line instead of being taken as a file name.
 
+### Several files
+
+A command given several files goes on past one it cannot read: it names the
+problem (`cat: no such path: /x`), handles the rest and exits 1.
+
 ### Exit status
 
 Every command finishes with an exit status (0 = success), and that status
@@ -130,7 +160,7 @@ is status 1; a command can also print output *and* fail by returning
 `CommandOutput::status(code, output)`. `test` / `[ ... ]` print nothing and
 exit 0 (true) or 1 (false); `grep` exits 1 when nothing matched, `diff` when
 the files differ, `false` always. Commands print no placeholder text for
-an empty result (`grep`, `ls` of an empty directory, `find`), so their
+an empty result (`grep`, `ls` of an empty directory, `find`, `diff` of equal files), so their
 output pipes cleanly. The executor records the code and unwraps
 the output, so hosts never receive a `CommandOutput::Status`.
 
@@ -207,9 +237,15 @@ case $X in start|go) echo run;; stop) echo halt;; *) echo "?";; esac
   are globs. A `case` with no matching arm and a `for` over no words
   exit 0.
 - `break`, `continue` and `return` work in loops and functions; `while` /
-  `until` stop after 1000 iterations with a warning.
+  `until` stop after 10,000 iterations and any loop after 10 seconds, with
+  a warning. Functions may be written `name() { ...; }`; `exit [code]` ends a
+  script or subshell.
 - `run <script> [args...]` sets `$1`..`$n` and `$#` for the script and
-  restores the caller's afterwards.
+  restores the caller's afterwards; `source <file>` runs a file in the
+  current shell.
+- `read VAR...` takes one line of the piped or redirected input and fails at
+  its end, so `while read a b; do ...; done < file` walks a file. There is no
+  reading from the keyboard.
 - Resource limits keep a runaway line from freezing the host frame: at most
   100,000 simple commands per top-level line (across nested loops,
   functions, scripts and jobs; then `command limit exceeded`), 256 KiB per
@@ -277,34 +313,41 @@ shell prints command errors in red (SGR 31).
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `ls` | `ls [-al] [path...]` | List directory contents (`-a` includes dotfiles, `-l` adds kind and size). |
+| `ls` | `ls [-aAdhlrRS1] [path...]` | List directories and files (`-a` dotfiles, `-l` kind and size, `-h` readable sizes, `-d` the directory itself, `-R` recursive, `-S` by size, `-r` reversed). |
 | `cd` | `cd [path\|-]` | Change working directory (`$HOME` without an argument, `$OLDPWD` for `-`). |
 | `pwd` | `pwd` | Print working directory. |
-| `cat` | `cat [file]` | Display file contents (stdin with no file). |
+| `cat` | `cat [-n] [file...]` | Print files one after another, `-n` numbered (stdin with no file or for `-`). |
 | `mkdir` | `mkdir [-p] <path>...` | Create directories (`-p`: with missing parents, no error if it exists). |
 | `rm` | `rm [-rf] <path>...` | Remove files or empty directories (`-r`: whole trees, `-f`: ignore missing). |
-| `echo` | `echo [text...]` | Print text. |
 | `clear` | `clear` | Clear terminal output. |
 | `status` | `status` | Show system status. |
 | `touch` | `touch <file>` | Create an empty file. |
-| `cp` | `cp <src> <dst>` | Copy a file. |
-| `mv` | `mv <src> <dst>` | Move or rename a file. |
-| `find` | `find [path] <pattern>` | Find files whose name matches a glob (`'*.txt'`); a pattern without `*` / `?` / `[` matches as a substring. |
+| `cp` | `cp [-rnv] <src>... <dst>` | Copy files, `-r` directories. Several sources need an existing directory as destination; `-n` keeps existing files, `-v` names each. |
+| `mv` | `mv [-nv] <src>... <dst>` | Move or rename files and directories (same rules as `cp`). |
+| `find` | `find [path...] [-name <glob>] [-iname <glob>] [-path <glob>] [-type f\|d] [-empty] [-maxdepth N] [-mindepth N] [!]` / `find [path] <text>` | List what is below the paths and meets every condition. The short form finds names matching a glob, or containing the text. |
+| `basename` | `basename <path> [suffix]` | Last component of a path. |
+| `dirname` | `dirname <path>...` | Path without its last component. |
 
 ## Text processing (`oasis-terminal/src/text_commands/`)
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `head` | `head [-n N\|-N] [file]` | Show first N lines. |
-| `tail` | `tail [-n N\|-N] [file]` | Show last N lines. |
-| `wc` | `wc [-clw] [file]` | Count lines, words, bytes (one count alone prints bare). |
-| `grep` | `grep [-cinqv] <pattern> [file]` | Search for pattern in text (`-q`: status only); prints nothing and exits 1 when nothing matches. |
-| `sort` | `sort [-nru] [file]` | Sort lines of text (`-u`: drop duplicates). |
-| `uniq` | `uniq [-c] [file]` | Remove adjacent duplicate lines. |
-| `tee` | `tee [-a] <file>` | Read stdin, write to file and stdout. |
-| `tr` | `tr [-d] <set1> [set2]` | Translate or delete characters; sets take ranges (`a-z`) and `\n` / `\t`. |
-| `cut` | `cut [-d <delim>] -f <fields> [file]` | Extract fields or columns. |
-| `diff` | `diff <file1> <file2>` | Compare two files line by line. |
+| `echo` | `echo [-neE] [text...]` | Print text (`-e`: escapes such as `\n`). |
+| `printf` | `printf <format> [args...]` | Print formatted text: `%s %b %c %d %u %x %X %o %f %e %g %%` with flags, width and precision; the format repeats while arguments are left. |
+| `head` | `head [-n N\|-N] [-c N] [file...]` | First N lines (`-n -N`: all but the last N; `-c`: bytes). |
+| `tail` | `tail [-n N\|-N\|-n +N] [-c N] [file...]` | Last N lines (`+N`: from line N). |
+| `tac` | `tac [file...]` | Lines in reverse order. |
+| `rev` | `rev [file...]` | Characters of each line reversed. |
+| `nl` | `nl [file...]` | Number the lines that are not blank. |
+| `wc` | `wc [-clmw] [file...]` | Count lines, words, bytes, `-m` characters (one count of one file prints bare); a total for several files. |
+| `grep` | `grep [-EFHLRchilnoqrsvwx] [-e <pattern>] [-m N] [-A N] [-B N] [-C N] <pattern> [file...]` | Lines matching a regular expression, basic syntax (`\\|`, `\+`, `\(..\)`) or `-E` extended; `-F` plain text. `-r` searches directories, `-o` prints the matching parts, `-l` file names. Exits 1 when nothing matches. |
+| `sed` | `sed [-nEi] [-e <script>] <script> [file...]` | Edit line by line: `s/re/new/[gipN]`, `y`, `d`, `p`, `q`, `=`, `a`, `i`, `c` with line, `$`, `/re/` and range addresses. No hold space or branches. |
+| `sort` | `sort [-bfnru] [-t <sep>] [-k <field>[,<last>]] [file...]` | Sort lines (`-n` by number, `-f` ignoring case, `-u` without duplicates, `-k2n` by the second field). |
+| `uniq` | `uniq [-cdiu] [file]` | Merge adjacent equal lines (`-c` count them, `-d` only repeated ones, `-u` only single ones). |
+| `tee` | `tee [-a] <file>...` | Copy stdin to files and stdout. |
+| `tr` | `tr [-cds] <set1> [set2]` | Translate, delete (`-d`) or squeeze (`-s`) characters; sets take ranges (`a-z`), classes (`[:upper:]`) and `\n` / `\t`; `-c` is every other character. |
+| `cut` | `cut (-f <fields> [-d <delim>] [-s] \| -c <chars>) [file...]` | Fields or characters of each line: `1,3`, `2-4`, `-3`, `5-`. |
+| `diff` | `diff [-uqi] <file1> <file2>` | Differences of two files (`-u` unified); nothing when they are equal. |
 
 ## File utilities (`oasis-terminal/src/file_commands.rs`)
 
@@ -325,9 +368,9 @@ shell prints command errors in red (SGR 31).
 | `base64` | `base64 [-d\|--decode] [text]` | Encode or decode base64. |
 | `json` | `json <text>` / `json validate <text>` | Pretty-print or validate JSON. |
 | `uuid` | `uuid` | Generate a pseudo-random UUID v4. |
-| `seq` | `seq [start] <end> [step]` | Print a sequence of numbers. |
-| `expr` | `expr <expression>` | Evaluate an arithmetic expression. |
-| `test` | `test [!] -e\|-f\|-d <path>` / `test -n\|-z <str>` / `test <a> =\|!=\|-eq\|-ne\|-lt\|-le\|-gt\|-ge <b>` / `test <str>` | Evaluate a condition: no output, exit status 0 (true) or 1 (false); a malformed expression is an error. |
+| `seq` | `seq [-w] [-s <sep>] [first [step]] <last>` | Print a sequence of numbers (decimals allowed, at most 100,000). |
+| `expr` | `expr <expression>` | Evaluate `+ - * / %`, comparisons and parentheses; whole numbers divide to whole numbers. Status 1 when the result is 0. |
+| `test` | `test -e\|-f\|-d\|-s\|-r\|-w\|-x\|-L <path>` / `test -n\|-z <str>` / `test <a> =\|!=\|<\|>\|-eq\|-ne\|-lt\|-le\|-gt\|-ge\|-ef <b>` / `test <str>` | Evaluate a condition, combined with `!`, `-a`, `-o` and `( )`: no output, exit status 0 (true) or 1 (false); a malformed expression is an error. |
 | `[` | `[ <expression> ]` | `test` with a closing `]`. |
 
 ## System (`oasis-terminal/src/system_commands.rs`)
@@ -338,7 +381,7 @@ shell prints command errors in red (SGR 31).
 | `df` | `df` | Show VFS filesystem usage. |
 | `whoami` | `whoami` | Print current user name. |
 | `hostname` | `hostname` | Print system hostname. |
-| `date` | `date` | Print current date and time. |
+| `date` | `date [+<format>]` | Print the date and time (`date +%Y-%m-%d`). |
 | `sleep` | `sleep <seconds>` | Pause execution (simulated). |
 
 ## Platform services (`oasis-terminal/src/platform_commands.rs`)
@@ -453,8 +496,6 @@ the wire protocol and PSK auth.
 | `banner` | `banner <text>` | Print text in large ASCII letters. |
 | `matrix` | `matrix` | Matrix rain snapshot. |
 | `yes` | `yes [text]` | Repeat a string (capped at 20 lines). |
-| `watch` | `watch <command>` | Execute a command (one-shot). |
-| `time` | `time <command>` | Time a command (simulated). |
 
 ## Scripting (`oasis-core/src/script/mod.rs`)
 
@@ -547,11 +588,11 @@ on-screen clock through `/var/pclock/visible`; hidden by default).
   `oasis-core/src/plugin/examples.rs` add `hello`, `note` and `pclock`);
   they are not part of the built-in set.
 
-Counted from the source: 75 commands in `oasis-terminal`, 19 in `oasis-core`,
-1 in `oasis-apps` (`tv`) and 1 in `oasis-app` (96, or 95 without the `mcp`
-feature), plus the 21 shell builtins. To recount, call
+Counted from the source: 80 commands in `oasis-terminal`, 19 in `oasis-core`,
+1 in `oasis-apps` (`tv`) and 1 in `oasis-app` (101, or 100 without the `mcp`
+feature), plus the 33 shell builtins. To recount, call
 `CommandRegistry::list_commands()` after `oasis_terminal::register_builtins`
-(75) and look for `fn name(&self)` / `define_command!` in `oasis-core/src`,
+(80) and look for `fn name(&self)` / `define_command!` in `oasis-core/src`,
 `oasis-apps/src` and `oasis-app/src` (skipping test modules and the example
 plugins).
 

@@ -6,6 +6,7 @@ use oasis_vfs::Vfs;
 use super::expander::resolve_path;
 use super::heredoc::EXPAND_MARK;
 use super::interpreter::CommandOutput;
+use super::nesting::{Class, Nesting};
 
 // ---------------------------------------------------------------------------
 // Lexical scan: which bytes are shell operators?
@@ -16,60 +17,30 @@ use super::interpreter::CommandOutput;
 /// `<`, `>`) acts as an operator.
 pub(crate) struct Scan {
     /// `top[i]`: byte `i` is outside quotes, not escaped by a backslash,
-    /// and not inside `{ ... }` or `$( ... )`. Quote characters and
-    /// backslashes themselves are never top-level.
+    /// not inside `{ ... }`, `( ... )`, `$( ... )` or `[[ ... ]]`, and not
+    /// in a comment. Quote characters and backslashes themselves are never
+    /// top-level.
     pub(crate) top: Vec<bool>,
     /// Every quote was closed.
     pub(crate) balanced: bool,
 }
 
-/// The one quoting / nesting scanner the chain, pipe, redirect and
-/// background splitters share (they used to carry three slightly different
-/// copies, none of which knew about `$( ... )`, so `echo $(ls | wc -l)` was
-/// split into two pipeline stages).
-///
-/// Rules: `'...'` is literal; inside `"..."` a backslash escapes the next
-/// character; outside quotes a backslash escapes the next character; `{`
-/// / `}` nest (function bodies, `${VAR}`); `$(` opens a substitution in
-/// which `(` / `)` nest. Operators are ASCII, so byte positions reported
-/// as top-level are always char boundaries.
+/// Scan `input` with the shell's one lexical scanner ([`Nesting`]).
+/// Operators are ASCII, so byte positions reported as top-level are always
+/// char boundaries.
 pub(crate) fn scan(input: &str) -> Scan {
-    let b = input.as_bytes();
-    let mut top = vec![false; b.len()];
-    let (mut in_single, mut in_double) = (false, false);
-    let (mut braces, mut parens) = (0usize, 0usize);
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if in_single {
-            in_single = c != b'\'';
-        } else if in_double {
-            match c {
-                b'"' => in_double = false,
-                b'\\' => i += 1,
-                _ => {},
-            }
-        } else {
-            match c {
-                b'\'' => in_single = true,
-                b'"' => in_double = true,
-                b'\\' => i += 1,
-                b'$' if b.get(i + 1) == Some(&b'(') => {
-                    parens += 1;
-                    i += 1;
-                },
-                b'(' if parens > 0 => parens += 1,
-                b')' if parens > 0 => parens -= 1,
-                b'{' => braces += 1,
-                b'}' => braces = braces.saturating_sub(1),
-                _ => top[i] = braces == 0 && parens == 0,
-            }
+    let mut top = vec![false; input.len()];
+    let mut nesting = Nesting::new();
+    let mut chars = input.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, c)| c);
+        if nesting.feed(c, next) == Class::Top {
+            top[i..i + c.len_utf8()].fill(true);
         }
-        i += 1;
     }
     Scan {
         top,
-        balanced: !in_single && !in_double,
+        balanced: !nesting.in_quotes(),
     }
 }
 
@@ -160,42 +131,26 @@ pub(crate) fn split_chains(input: &str) -> Result<Vec<ChainSegment>> {
     Ok(segments)
 }
 
-/// Byte offset of the first top-level `&&` or `||` in `input`.
-pub(crate) fn find_and_or(input: &str) -> Option<usize> {
-    let Scan { top, .. } = scan(input);
-    let b = input.as_bytes();
-    (0..b.len().saturating_sub(1))
-        .find(|&i| matches!(b[i], b'&' | b'|') && b[i + 1] == b[i] && top[i] && top[i + 1])
-}
-
 /// Remove `#` comments: an unquoted, top-level `#` at the start of a word
 /// comments out the rest of its line (`echo a#b` and `$#` are not
 /// comments; nor is a `#` inside `{ ... }` or `$( ... )`, whose text is
 /// executed, and stripped, later).
-pub(crate) fn strip_comments(input: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn strip_comments(input: &str) -> Cow<'_, str> {
     if !input.contains('#') {
-        return std::borrow::Cow::Borrowed(input);
+        return Cow::Borrowed(input);
     }
-    let Scan { top, .. } = scan(input);
-    let b = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let (mut i, mut copied, mut stripped) = (0, 0, false);
-    while i < b.len() {
-        if b[i] == b'#' && top[i] && (i == 0 || b[i - 1].is_ascii_whitespace()) {
-            out.push_str(&input[copied..i]);
-            // Skip to the end of the line (keep the newline).
-            i = input[i..].find('\n').map_or(b.len(), |n| i + n);
-            copied = i;
-            stripped = true;
-            continue;
+    let mut nesting = Nesting::new();
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if nesting.feed(c, chars.peek().copied()) != Class::Comment {
+            out.push(c);
         }
-        i += 1;
     }
-    if !stripped {
-        return std::borrow::Cow::Borrowed(input);
+    if out.len() == input.len() {
+        return Cow::Borrowed(input);
     }
-    out.push_str(&input[copied..]);
-    std::borrow::Cow::Owned(out)
+    Cow::Owned(out)
 }
 
 /// If `input` ends with an unquoted, unescaped single `&` (background
@@ -321,6 +276,7 @@ impl Redirections<'_> {
     }
 
     /// The file stdout ends up in, if any.
+    #[cfg(test)]
     pub(crate) fn stdout_file(&self) -> Option<&Redirect<'_>> {
         match self.stdout {
             StreamDest::File(i) => self.files.get(i),
@@ -329,6 +285,7 @@ impl Redirections<'_> {
     }
 
     /// The file stderr ends up in, if any.
+    #[cfg(test)]
     pub(crate) fn stderr_file(&self) -> Option<&Redirect<'_>> {
         match self.stderr {
             StreamDest::File(i) => self.files.get(i),
@@ -513,6 +470,20 @@ pub(crate) fn output_to_text(output: &CommandOutput) -> String {
             out
         },
         CommandOutput::Status { output, .. } => output_to_text(output),
+        CommandOutput::Multi(outputs) => outputs
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o,
+                    CommandOutput::Text(_)
+                        | CommandOutput::Table { .. }
+                        | CommandOutput::Status { .. }
+                        | CommandOutput::Multi(_)
+                )
+            })
+            .map(output_to_text)
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => String::new(),
     }
 }
@@ -553,7 +524,7 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 }
 
 /// The path a redirect to which discards its text.
-const DEV_NULL: &str = "/dev/null";
+pub(crate) const DEV_NULL: &str = "/dev/null";
 
 /// Write text to a VFS file, handling append mode. `/dev/null` (no VFS
 /// has a `/dev`) swallows the text.

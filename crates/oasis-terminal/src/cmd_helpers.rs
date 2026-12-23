@@ -68,6 +68,14 @@ impl<'a> Flags<'a> {
         self.switches.contains(&c) || self.values.iter().any(|(k, _)| *k == c)
     }
 
+    /// Every value given for option `c`, in order.
+    pub(crate) fn values(&self, c: char) -> impl Iterator<Item = &'a str> + '_ {
+        self.values
+            .iter()
+            .filter(move |(k, _)| *k == c)
+            .map(|(_, v)| *v)
+    }
+
     /// The value of option `c` (the last one when given several times).
     pub fn value(&self, c: char) -> Option<&'a str> {
         self.values
@@ -140,6 +148,108 @@ pub fn parse_flags<'a>(args: &[&'a str], spec: &FlagSpec<'_>, usage: &str) -> Re
         }
     }
     Ok(flags)
+}
+
+/// `e` without the name of its kind (`VFS error: `, `command error: `),
+/// which tells a shell user nothing.
+pub fn error_text(e: &OasisError) -> String {
+    let text = e.to_string();
+    ["command error: ", "VFS error: "]
+        .iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(&text)
+        .to_string()
+}
+
+/// Report a problem with one of several operands and go on: the message
+/// joins the command's stderr, which the executor shows (or redirects).
+pub(crate) fn complain(env: &mut crate::Environment<'_>, command: &str, msg: &str) {
+    if !env.stderr.is_empty() {
+        env.stderr.push('\n');
+    }
+    env.stderr.push_str(&format!("{command}: {msg}"));
+}
+
+/// The named inputs of a text command.
+pub(crate) struct Inputs {
+    /// File name as typed (`-` or empty: stdin) and its text.
+    pub(crate) texts: Vec<(String, String)>,
+    /// Some file could not be read (already reported).
+    pub(crate) failed: bool,
+}
+
+impl Inputs {
+    /// `output` with exit status `code`, or 1 when a file was unreadable.
+    /// Empty text is no output (rather than one blank line).
+    pub(crate) fn finish(&self, code: i32, output: crate::CommandOutput) -> crate::CommandOutput {
+        let output = match output {
+            crate::CommandOutput::Text(t) if t.is_empty() => crate::CommandOutput::None,
+            output => output,
+        };
+        crate::CommandOutput::status(code.max(i32::from(self.failed)), output)
+    }
+}
+
+/// Largest file the text commands read (10 MiB).
+const MAX_TEXT_SIZE: u64 = 10 * 1024 * 1024;
+
+/// Read `file` as text; `/dev/null` is empty.
+fn read_text_file(file: &str, env: &crate::Environment<'_>) -> Result<String> {
+    let path = crate::resolve_path(&env.cwd, file);
+    if path == "/dev/null" {
+        return Ok(String::new());
+    }
+    let meta = env.vfs.stat(&path)?;
+    if meta.kind == oasis_vfs::EntryKind::Directory {
+        return Err(OasisError::Command(
+            format!("{file}: is a directory").into(),
+        ));
+    }
+    if meta.size > MAX_TEXT_SIZE {
+        return Err(OasisError::Command(
+            format!(
+                "{file}: file too large ({} bytes, max {MAX_TEXT_SIZE})",
+                meta.size
+            )
+            .into(),
+        ));
+    }
+    let data = env.vfs.read(&path)?;
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
+/// Read the `files` of `command` (stdin when there are none, or for `-`).
+/// A single unreadable file is an error; one of several is reported and
+/// skipped.
+pub(crate) fn read_inputs(
+    command: &str,
+    files: &[&str],
+    env: &mut crate::Environment<'_>,
+) -> Result<Inputs> {
+    let mut inputs = Inputs {
+        texts: Vec::new(),
+        failed: false,
+    };
+    if files.is_empty() {
+        let text = env.stdin.clone().unwrap_or_default();
+        inputs.texts.push((String::new(), text));
+    }
+    for &file in files {
+        if file == "-" {
+            let text = env.stdin.clone().unwrap_or_default();
+            inputs.texts.push((file.to_string(), text));
+            continue;
+        }
+        match read_text_file(file, env) {
+            Ok(text) => inputs.texts.push((file.to_string(), text)),
+            Err(e) if files.len() == 1 => return Err(e),
+            Err(e) => {
+                complain(env, command, &error_text(&e));
+                inputs.failed = true;
+            },
+        }
+    }
+    Ok(inputs)
 }
 
 /// Platform-safe seed for PRNG. Uses `TimeService` when available (required on

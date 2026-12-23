@@ -7,7 +7,7 @@
 use crate::interpreter::CommandRegistry;
 
 mod arith;
-mod condition;
+pub(crate) mod condition;
 mod encoding;
 #[cfg(test)]
 mod tests;

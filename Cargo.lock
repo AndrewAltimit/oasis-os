@@ -1447,6 +1447,7 @@ dependencies = [
  "oasis-types",
  "oasis-vfs",
  "proptest",
+ "web-time",
 ]
 
 [[package]]
