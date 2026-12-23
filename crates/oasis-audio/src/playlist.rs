@@ -38,8 +38,10 @@ impl Playlist {
     /// Create an empty playlist.
     pub fn new() -> Self {
         // Seed from the clock: every session gets its own shuffle order.
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        // `web_time` is std on native and `Date.now()` in the browser, where
+        // `std::time::SystemTime::now()` panics (it took down the WASM boot).
+        let nanos = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
         Self::with_seed(nanos)
     }
