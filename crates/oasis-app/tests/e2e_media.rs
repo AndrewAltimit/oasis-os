@@ -793,3 +793,55 @@ fn headless_resize_preserves_texture_ids() {
     be.blit_sub(b, 0, 0, 1, 1, 8, 0, 2, 2).unwrap();
     assert_eq!(&be.pixels()[..4], &[0, 255, 0, 255]);
 }
+
+/// psix-hifi's dock used to be a picture of a player.
+#[test]
+fn the_media_dock_plays_pauses_seeks_and_sets_the_volume() {
+    use oasis_audio::PlaybackState;
+    use oasis_core::vfs::Vfs;
+    let mut h = Harness::new("psix-hifi");
+    // (The bars slide in at boot, their content after them.)
+    h.settle();
+    h.run_frames(2);
+    let track = h.vfs().read("/home/user/music/ambient_dawn.mp3").unwrap();
+    let second = "/home/user/music/zz_second.mp3";
+    h.vfs_mut().write(second, &track).unwrap();
+    let click = |h: &mut Harness, name: &str, percent: i32| {
+        let (x, y, w, hh) = h.sdi_rect(name).unwrap_or_else(|| panic!("no {name}"));
+        h.click(x + (w as i32 - 1) * percent / 100, y + hh as i32 / 2);
+        h.run_frames(3);
+    };
+    // Nothing to play: the player, to pick something.
+    click(&mut h, "bar_dock_play", 50);
+    assert!(h.find_window("Music Player").is_some());
+    h.close_window("Music Player");
+    h.settle();
+
+    h.set_track_length(100_000);
+    h.open_app_with_file("Music Player", "/home/user/music/ambient_dawn.mp3");
+    h.settle();
+    assert_eq!(h.state().media.state(), PlaybackState::Playing);
+    assert!(
+        h.sdi_rect("bar_dock_pause_0").is_some(),
+        "shows it is playing"
+    );
+    click(&mut h, "bar_dock_play", 50);
+    assert_eq!(h.state().media.state(), PlaybackState::Paused);
+    assert!(h.sdi_rect("bar_dock_pause_0").is_none());
+    click(&mut h, "bar_dock_play", 50);
+    assert_eq!(h.state().media.state(), PlaybackState::Playing);
+
+    click(&mut h, "bar_dock_progress_track", 50);
+    let at = h.state().audio_backend.position_ms();
+    assert!((45_000..55_000).contains(&at), "seeked to {at} ms");
+    let (_, _, track, _) = h.sdi_rect("bar_dock_progress_track").unwrap();
+    let (_, _, fill, _) = h.sdi_rect("bar_dock_progress_fill").unwrap();
+    assert!(fill.abs_diff(track / 2) <= 2, "{fill} of {track}");
+
+    click(&mut h, "bar_dock_vol_track", 100);
+    assert_eq!(h.state().audio_backend.get_volume(), 100);
+    click(&mut h, "bar_dock_vol_track", 0);
+    assert_eq!(h.state().audio_backend.get_volume(), 0);
+    click(&mut h, "bar_dock_next", 50);
+    assert_eq!(h.state().media.current_path(), Some(second));
+}

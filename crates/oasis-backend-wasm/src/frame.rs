@@ -37,6 +37,11 @@ impl FrameState {
         self.now += f64::from(delta_seconds.clamp(0.0, 1.0));
     }
 
+    /// Seconds of `tick` time so far.
+    pub(crate) fn now(&self) -> f64 {
+        self.now
+    }
+
     /// Something happened: draw the next frame and those shortly after.
     pub(crate) fn touch(&mut self) {
         self.draw_until = self.now + GRACE_SECS;

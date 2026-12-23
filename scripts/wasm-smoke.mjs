@@ -93,6 +93,9 @@ async function connect(url) {
   };
 }
 
+/** Modifier bits of Input.dispatchKeyEvent. */
+const [ALT, CTRL] = [1, 2];
+
 const middle = ([x, y, w, h]) => [x + Math.floor(w / 2), y + Math.floor(h / 2)];
 
 /**
@@ -250,6 +253,17 @@ class Page {
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, modifiers });
   }
 
+  /** Ask the shell for something the way its apps do. */
+  request(path, value) {
+    return this.eval(`window.__oasis.add_vfs_file("${path}", new TextEncoder().encode("${value}"))`);
+  }
+
+  /** Click `title` in the open menu. */
+  async pick(title) {
+    const row = await this.until(`"${title}" in the menu`, (s) => s.popup.find((r) => r.title === title));
+    await this.click(row.at[0] + 4, row.at[1] + 2);
+  }
+
   async type(text) { for (const c of text) await this.key(c); }
 
   /** Type a terminal command, once the terminal has the keyboard. */
@@ -331,12 +345,130 @@ const FLOWS = {
     await page.boot("classic");
     await page.eval(`window.addEventListener("contextmenu", (e) => { window.__menu = e.defaultPrevented; })`);
     const [x, y] = middle(await page.icon("Calculator"));
-    await page.click(x, y, "right");
     await page.click(x, y, "middle");
     await sleep(100);
-    check(!(await page.state()).windows.length, "the right or middle button opened an app");
+    check(!(await page.state()).windows.length, "the middle button opened an app");
+    await page.click(x, y, "right");
+    await page.pick("Open");
     check(await page.eval("window.__menu !== false"), "the browser's context menu opened over the shell");
-    await page.openApp("Calculator");
+    const win = await page.until("the icon's menu opens the app", (s) => s.windows[0]);
+    check(win.title === "Calculator", `the menu of Calculator opened ${win.title}`);
+    // The title bar has the window's menu, the taskbar button as well.
+    const [wx, wy, w] = win.content;
+    await page.click(wx + Math.floor(w / 2), wy - 6, "right");
+    await page.pick("Maximize");
+    await page.until("the window menu maximizes", (s) => s.windows[0].content[2] > w);
+    const [tx, ty] = middle((await page.state()).tasks[0]);
+    await page.click(tx, ty, "right");
+    await page.pick("Minimize");
+    // With nothing open but the taskbar, the dashboard is back.
+    await page.until("the taskbar button's menu minimizes", (s) => s.mode === "Dashboard" && s.tasks.length === 1);
+    await page.click(tx, ty);
+    await page.until("the taskbar button restores", (s) => s.mode === "Desktop");
+    await page.click(tx, ty, "right");
+    await page.until("a menu", (s) => s.popup.length);
+    await page.key("Escape");
+    await page.until("Escape closes only the menu", (s) => !s.popup.length && s.windows.length === 1);
+  },
+
+  /** The keys a browser leaves to the page (it keeps Alt+Tab and Ctrl+W). */
+  async "window keys"(page) {
+    await page.boot("xp");
+    for (const title of ["Calculator", "Paint", "Settings"]) {
+      await page.eval(`window.__oasis.launch_app("${title}")`);
+    }
+    const front = (s) => s.windows.find((w) => w.active)?.title;
+    await page.until("three windows", (s) => s.windows.length === 3 && front(s) === "Settings");
+    await page.key("`", ALT);
+    await page.until("Alt+` shows the windows and goes to the last one",
+      (s) => s.popup.length === 3 && front(s) === "Paint");
+    await page.key("`", ALT);
+    await page.until("another Alt+` goes on", (s) => front(s) === "Calculator");
+    await page.until("the list goes away by itself", (s) => !s.popup.length);
+    await page.key("w", CTRL | ALT);
+    await page.until("Ctrl+Alt+W closes the window", (s) => s.windows.length === 2 && front(s) !== "Calculator");
+    await page.key("F1", ALT);
+    await page.until("Alt+F1 opens the start menu", (s) => s.start_items.length);
+    await page.type("calc");
+    await page.until("typing searches the apps",
+      (s) => s.query === "calc" && s.start_items.length === 1 && s.start_items[0].title === "Calculator");
+    await page.key("Enter");
+    await page.until("Enter opens what was found", (s) => front(s) === "Calculator");
+  },
+
+  async "windows come back where they were"(page) {
+    await page.boot("xp");
+    const { content: [x, y, w] } = await page.openApp("Calculator");
+    const bar = [x + Math.floor(w / 2), y - 8];
+    await page.drag(bar, [bar[0] + 90, bar[1] + 60]);
+    const moved = await page.until("the window moves", (s) => s.windows[0].content[0] === x + 90 && s.windows[0]);
+    await page.click(...middle(moved.close));
+    await page.until("it closes", (s) => !s.windows.length);
+    const again = await page.openApp("Calculator");
+    check(String(again.content) === String(moved.content), `reopened at ${again.content}, not ${moved.content}`);
+  },
+
+  /** A click puts a message away before its time. */
+  async "toasts"(page) {
+    await page.boot("xp");
+    await page.request("/system/ipc/locale", "ja");
+    await page.until("a message about the font", (s) => s.toasts.length);
+    await sleep(500); // It slides in.
+    await page.click(...middle((await page.state()).toasts[0]));
+    await page.until("a click dismisses it", (s) => !s.toasts.length, 1000);
+  },
+
+  /** Skins without windows: the terminal's own close button. */
+  async "leaving the terminal"(page) {
+    for (const skin of ["highcontrast", "paper", "retro-cga", "vaporwave"]) {
+      await page.boot(skin);
+      await page.click(...middle(await page.icon("Terminal")));
+      const close = await page.until(`${skin}: a close button`, (s) => s.mode === "Terminal" && s.terminal_close);
+      await page.click(...middle(close));
+      await page.until(`${skin}: the button leaves the terminal`, (s) => s.mode === "Dashboard" && !s.terminal_close);
+    }
+  },
+
+  async "media dock"(page) {
+    await page.boot("psix-hifi");
+    await page.until("the dock", (s) => s.dock.length === 5);
+    const press = async (i) => page.click(...middle((await page.state()).dock[i]));
+    const music = async () => page.eval("window.__oasis.send_command('music status')");
+    await press(4);
+    await page.until("the volume bar sets the volume", async () => /Volume: (49|5[01])%/.test(await music()));
+    await press(1);
+    await page.until("without music, play opens the player", (s) => s.windows[0]?.title === "Music Player");
+    await page.eval("window.__oasis.send_command('music play /home/user/music/ambient_dawn.mp3')");
+    await page.until("music plays", async () => /State: playing/.test(await music()));
+    await press(1);
+    await page.until("the button pauses", async () => /State: paused/.test(await music()));
+    await press(1);
+    await page.until("and plays on", async () => /State: playing/.test(await music()));
+  },
+
+  /** The browser's language and time zone, until the user picks a language. */
+  async "language and time zone"(page) {
+    await page.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Kathmandu" });
+    await page.send("Emulation.setUserAgentOverride",
+      { userAgent: await page.eval("navigator.userAgent"), acceptLanguage: "ja,de-AT,en" });
+    await page.boot("xp");
+    await page.icon("Taschenrechner");
+    const date = await page.eval("window.__oasis.send_command('date; date -u')");
+    const [local, utc] = date.trim().split("\n").map((l) => Date.parse(`${l.slice(0, 19).replace(" ", "T")}Z`));
+    check(Math.abs(local - utc - 345 * 60000) <= 2000, `Kathmandu is 5:45 ahead: ${date}`);
+    check(Math.abs(utc - Date.now()) < 60000, `date -u is not the time: ${date}`);
+    // Another setting does not turn the default into a choice.
+    await page.request("/system/ipc/volume", "40");
+    const saved = await page.until("the volume is saved", async () => {
+      const file = await page.eval("window.__oasis.send_command('cat /system/settings.toml')");
+      return file.includes("prefs.volume = 40") && file;
+    });
+    check(!saved.includes("prefs.locale"), "a language was saved that nobody picked");
+    await page.request("/system/ipc/locale", "fr");
+    await page.until("the icons are in French", (s) => s.icons.some((i) => i.title === "Calculatrice"));
+    await page.eval("window.__oasis.save_state()");
+    await page.reload();
+    await page.icon("Calculatrice");
   },
 
   async "start menu"(page) {
@@ -446,11 +578,9 @@ const FLOWS = {
 
   async "settings app"(page) {
     await page.boot("classic");
-    const request = (path, value) =>
-      page.eval(`window.__oasis.add_vfs_file("/system/ipc/${path}", new TextEncoder().encode("${value}"))`);
     const files = await page.eval("window.__oasis.send_command('ls /system/ipc')");
     check(!files.startsWith("error"), `no /system/ipc: ${files}`);
-    await request("skin-change", "gnome");
+    await page.request("/system/ipc/skin-change", "gnome");
     await page.until("a skin picked in Settings is applied",
       () => page.eval("window.__oasis.skin_name() === 'gnome'"));
     await page.eval("window.__oasis.save_state()");
@@ -466,6 +596,26 @@ const FLOWS = {
     await page.key("Escape");
     await sleep(100);
     check((await page.state()).mode === "Terminal", "Escape left the only screen there is");
+  },
+
+  /** Holding a finger down is the right click. */
+  async "touch and hold"(page) {
+    await page.boot("xp");
+    const at = middle(await page.icon("Calculator"));
+    await page.touch("touchStart", at);
+    await page.until("holding opens the icon's menu", (s) => s.popup.length && !s.windows.length);
+    await page.touch("touchEnd");
+    await sleep(100);
+    const { popup, windows } = await page.state();
+    check(popup.length && !windows.length, "letting go closed the menu or opened the app");
+    const open = popup.find((row) => row.title === "Open");
+    await page.tap(open.at[0] + 4, open.at[1] + 2);
+    await page.until("a tap picks from it", (s) => s.windows[0]?.title === "Calculator" && !s.popup.length);
+    await page.boot("paper");
+    await page.tap(...middle(await page.icon("Terminal")));
+    const close = await page.until("the terminal's close button", (s) => s.terminal_close);
+    await page.tap(...middle(close));
+    await page.until("a tap leaves the terminal", (s) => s.mode === "Dashboard");
   },
 
   async "touch"(page) {
@@ -594,7 +744,7 @@ try {
   const flows = Object.entries(FLOWS)
     .filter(([name]) => !FLOW_FILTER || FLOW_FILTER.some((f) => name.includes(f)));
   const queue = [
-    ...flows.map(([name, test]) => () => run(cdp, base, name, test, { touch: name === "touch" })),
+    ...flows.map(([name, test]) => () => run(cdp, base, name, test, { touch: name.startsWith("touch") })),
     ...SKINS.map((skin) => () => run(cdp, base, skin, (page) => testSkin(page, skin))),
   ];
   total = queue.length;

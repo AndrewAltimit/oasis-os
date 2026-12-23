@@ -1,7 +1,7 @@
 use oasis_backend_sdl::shader_bridge::Visibility;
 use oasis_core::apps::AppRunner;
 use oasis_core::backend::{Color, SdiBackend};
-use oasis_core::bottombar::{BottomBar, MediaTab};
+use oasis_core::bottombar::{BottomBar, DockMedia, MediaTab};
 use oasis_core::browser::BrowserWidget;
 use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
@@ -41,6 +41,7 @@ fn sync_bars(state: &mut AppState, sdi: &mut SdiRegistry) {
     let features = &state.skin.features;
     let windows = state.wm.windows();
     let ui = &mut state.ui;
+    ui.bottom_bar.media = DockMedia::of(&state.media, state.audio_backend.as_ref());
     ui.status_bar.update_sdi(sdi, at, features);
     // The bar lays out first and leaves the taskbar its span (clear of the
     // URL plate, USB label and media dock).
@@ -141,6 +142,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 0 => state.terminal.cwd.as_str(),
                 _ => "...",
             };
+            let has_exit = Mode::home(&state.wm, &state.skin.features) != Mode::Terminal;
             let sig = {
                 use std::hash::{Hash, Hasher};
                 let at = &state.active_theme;
@@ -157,6 +159,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 cursor_col.hash(&mut h);
                 term.scroll_offset.hash(&mut h);
                 cursor_visible.hash(&mut h);
+                has_exit.hash(&mut h);
                 (
                     at.screen_w,
                     at.screen_h,
@@ -186,6 +189,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                     &state.active_theme,
                     cursor_visible,
                 );
+                terminal_sdi::sync_close_button(sdi, &state.active_theme, has_exit);
                 state.terminal.sdi_signature = Some(sig);
             }
         },

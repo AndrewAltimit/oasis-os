@@ -479,13 +479,14 @@ fn sub_second_episode_does_not_hang_the_grid() {
 // On screen
 // ---------------------------------------------------------------------------
 
-/// A guide in a 380x196 window (480x272 skins) at 14:00:00 UTC plus
+/// A guide in a 380x196 window (480x272 skins) in London, at 14:00:00 plus
 /// `past` seconds, with `episodes` on every channel but index 3.
 fn on_screen(past: u64, episodes: &[(&str, f64)]) -> AppHarness {
     let vfs = MemoryVfs::new();
     let mut app = TvGuideApp::new("/apps/TV Guide", &vfs);
     let g = &mut app.guide;
     g.current_time = TWO_PM + past;
+    g.utc_offset_secs = 0;
     g.fetch_attempted = true;
     for i in [0, 1, 2, 4] {
         let eps = episodes.iter().map(|(t, d)| episode("x", t, *d)).collect();
@@ -683,4 +684,50 @@ fn fuzz_random_input_and_sizes() {
     h.draw_all_sizes_and_themes();
     h.press(Button::Confirm);
     h.draw_all_sizes_and_themes();
+}
+
+/// The clock, the grid's columns and the programme times are the user's; what
+/// is on is the same everywhere.
+#[test]
+fn the_guide_shows_local_time_for_the_same_schedule() {
+    let show = |offset: i32| {
+        let vfs = MemoryVfs::new();
+        let mut app = TvGuideApp::new("/apps/TV Guide", &vfs);
+        let g = &mut app.guide;
+        g.current_time = TWO_PM + 600;
+        g.utc_offset_secs = offset;
+        g.fetch_attempted = true;
+        let eps = vec![
+            episode("a", "First", 7200.0),
+            episode("b", "Second", 7200.0),
+        ];
+        g.catalogs[0] = Some(catalog(g.channels[0].number, eps));
+        g.rebuild_cached_schedule(0);
+        let title = schedule_at(g.catalogs[0].as_ref().unwrap(), g.current_time);
+        let title = title.unwrap().episode.title;
+        app.refresh_text();
+        let mut h = AppHarness::with_vfs(Box::new(app), vfs);
+        h.set_size(600, 300);
+        (title, h.screen_text())
+    };
+    let (london, text) = show(0);
+    assert!(
+        text.contains("2:10 PM") && text.contains("2:30 PM"),
+        "{text}"
+    );
+    // New York; the columns stay on the half hours.
+    let (new_york, text) = show(-5 * 3600);
+    assert!(
+        text.contains("9:10 AM") && text.contains("9:30 AM"),
+        "{text}"
+    );
+    assert_eq!(new_york, london);
+    // Nepal is 5:45 ahead.
+    let (nepal, text) = show(5 * 3600 + 45 * 60);
+    assert!(text.contains("7:55 PM"), "{text}");
+    assert!(
+        text.contains("7:30 PM") && text.contains("8:00 PM"),
+        "{text}"
+    );
+    assert_eq!(nepal, london);
 }

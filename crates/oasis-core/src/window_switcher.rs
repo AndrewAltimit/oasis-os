@@ -152,7 +152,7 @@ fn recent_order(wm: &WindowManager) -> Vec<String> {
 
 fn window_item(w: &Window) -> PopupItem {
     PopupItem {
-        label: oasis_i18n::translate_app_title(&w.title).to_string(),
+        label: oasis_i18n::translate_window_title(&w.title).to_string(),
         dim: w.state == WindowState::Minimized,
         choice: PopupChoice::RaiseWindow(w.id.to_string()),
     }
@@ -214,7 +214,7 @@ pub fn window_menu(
             PopupItem::new(tr!(key), PopupChoice::Window(id.to_string(), action))
         })
         .collect();
-    let title = oasis_i18n::translate_app_title(&window.title);
+    let title = oasis_i18n::translate_window_title(&window.title);
     Some(PopupList::new(title, items, 0, anchor, at))
 }
 

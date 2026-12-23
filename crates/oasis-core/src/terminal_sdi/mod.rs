@@ -155,6 +155,60 @@ fn term_names() -> &'static TermNames {
     })
 }
 
+const CLOSE_BUTTON: &str = "term_close";
+const CLOSE_LABEL: &str = "term_close_x";
+
+/// Show the button that leaves the fullscreen terminal, in its top right
+/// corner: without it, a skin that opens the terminal in place of a window
+/// has no way out for a mouse or a finger. Hosts call this after
+/// [`setup_terminal_objects_with_cursor`], with `shown` false on a
+/// terminal-only skin, and ask [`close_button_at`] about clicks.
+pub fn sync_close_button(sdi: &mut SdiRegistry, at: &ActiveTheme, shown: bool) {
+    if !shown {
+        sdi.set_visible(CLOSE_BUTTON, false);
+        sdi.set_visible(CLOSE_LABEL, false);
+        return;
+    }
+    // In the strip the status bar leaves empty, or over the terminal's
+    // corner on a skin whose strip is too low.
+    let font = at.font_small;
+    let h = (i32::from(font) + 4).max(at.statusbar_height as i32 - 4);
+    let w = h + h / 2;
+    let x = at.screen_w as i32 - w - 4;
+    let colors = TerminalColors::from_theme(at);
+    crate::sdi::helpers::ensure_rounded_fill(
+        sdi,
+        CLOSE_BUTTON,
+        x,
+        2,
+        w as u32,
+        h as u32,
+        oasis_types::color::with_alpha(colors.bg, 255),
+        at.terminal_border_radius.min(h as u16 / 3),
+    );
+    if let Ok(obj) = sdi.get_mut(CLOSE_BUTTON) {
+        obj.z = 20;
+        obj.stroke_width = Some(1);
+        obj.stroke_color = Some(colors.prompt);
+        obj.visible = true;
+    }
+    let text_x = x + (w - glyph_advance_scaled('X', font) as i32) / 2;
+    let text_y = 2 + (h - i32::from(font)) / 2;
+    crate::sdi::helpers::ensure_text(sdi, CLOSE_LABEL, text_x, text_y, font, colors.prompt);
+    if let Ok(obj) = sdi.get_mut(CLOSE_LABEL) {
+        obj.set_text("X");
+        obj.z = 21;
+        obj.visible = true;
+    }
+}
+
+/// Whether `(x, y)` is on the button of [`sync_close_button`], or between it
+/// and the corner of the screen.
+pub fn close_button_at(sdi: &SdiRegistry, x: i32, y: i32) -> bool {
+    sdi.get(CLOSE_BUTTON)
+        .is_ok_and(|o| o.visible && x >= o.x - 2 && y < o.y + o.h as i32 + 2)
+}
+
 /// Set terminal-mode SDI objects visible/hidden.
 ///
 /// Only objects whose visibility actually changes are touched, so the
@@ -166,6 +220,8 @@ fn term_names() -> &'static TermNames {
 pub fn set_terminal_visible(sdi: &mut SdiRegistry, visible: bool) {
     let names = term_names();
     if !visible {
+        sdi.set_visible(CLOSE_BUTTON, false);
+        sdi.set_visible(CLOSE_LABEL, false);
         let hidden = |name: &str| sdi.get(name).ok().is_none_or(|o| !o.visible);
         if hidden("terminal_bg") && hidden("term_prompt") && hidden(&names.lines[0]) {
             return;

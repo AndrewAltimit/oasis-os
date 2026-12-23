@@ -12,6 +12,7 @@
 //! [`history::HISTORY_PATH`].
 
 use oasis_app_core::{App, AppAction, ContentState};
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::SdiBackend;
 use oasis_types::input::{Button, Key, Modifiers};
@@ -820,7 +821,7 @@ impl App for CalculatorApp {
         if self.history_dirty {
             self.history_dirty = false;
             if let Err(e) = history::save(vfs, &self.history) {
-                self.error_message = Some(format!("History not saved: {e}"));
+                self.error_message = Some(tr!("calculator.not_saved", reason = e));
                 self.refresh_lines();
             }
             changed = true;

@@ -81,6 +81,7 @@ pub mod plugin;
 pub mod popup;
 pub mod script;
 pub mod settings;
+pub mod shell_chrome;
 pub mod startmenu;
 pub mod statusbar;
 pub mod taskbar;

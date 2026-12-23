@@ -8,6 +8,7 @@
 //! (Normal / Insert / Find / Replace / prompt modes).
 
 use oasis_app_core::{App, AppAction, AppRequest, ContentState, MAX_WHEEL_STEPS};
+use oasis_i18n::{Locale, get_locale, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{InMemoryClipboard, SdiBackend};
 use oasis_types::input::{Button, Key, Modifiers};
@@ -159,6 +160,8 @@ pub struct TextEditorApp {
     pub(crate) viewport_line_h: i32,
     /// Top menu bar widget (File / Edit / View / Help) with drop-downs.
     pub(crate) menu: MenuBar,
+    /// The language the menus are in.
+    menu_locale: Locale,
     /// Glyph advances of the last draw, for click hit-testing.
     pub(crate) advances: std::cell::RefCell<render::Advances>,
 }
@@ -167,38 +170,49 @@ pub struct TextEditorApp {
 fn default_menu_bar() -> MenuBar {
     MenuBar::new(vec![
         Menu::new(
-            "File",
+            tr!("menu.file"),
             vec![
-                MenuEntry::action("New", "file.new").with_shortcut("Ctrl+N"),
-                MenuEntry::action("Save", "file.save").with_shortcut("Ctrl+S"),
-                MenuEntry::action("Save As…", "file.save_as").with_shortcut("Ctrl+Shift+S"),
+                MenuEntry::action(tr!("ui.new"), "file.new").with_shortcut("Ctrl+N"),
+                MenuEntry::action(tr!("ui.save"), "file.save").with_shortcut("Ctrl+S"),
+                MenuEntry::action(format!("{}…", tr!("ui.save_as")), "file.save_as")
+                    .with_shortcut("Ctrl+Shift+S"),
                 MenuEntry::Separator,
-                MenuEntry::action("Exit", "file.exit").with_shortcut("Esc"),
+                MenuEntry::action(tr!("ui.exit"), "file.exit").with_shortcut("Esc"),
             ],
         ),
         Menu::new(
-            "Edit",
+            tr!("menu.edit"),
             vec![
-                MenuEntry::action("Undo", "edit.undo").with_shortcut("Ctrl+Z"),
-                MenuEntry::action("Redo", "edit.redo").with_shortcut("Ctrl+Y"),
+                MenuEntry::action(tr!("ui.undo"), "edit.undo").with_shortcut("Ctrl+Z"),
+                MenuEntry::action(tr!("ui.redo"), "edit.redo").with_shortcut("Ctrl+Y"),
                 MenuEntry::Separator,
-                MenuEntry::action("Cut", "edit.cut").with_shortcut("Ctrl+X"),
-                MenuEntry::action("Copy", "edit.copy").with_shortcut("Ctrl+C"),
-                MenuEntry::action("Paste", "edit.paste").with_shortcut("Ctrl+V"),
-                MenuEntry::action("Select All", "edit.select_all").with_shortcut("Ctrl+A"),
+                MenuEntry::action(tr!("ui.cut"), "edit.cut").with_shortcut("Ctrl+X"),
+                MenuEntry::action(tr!("ui.copy"), "edit.copy").with_shortcut("Ctrl+C"),
+                MenuEntry::action(tr!("ui.paste"), "edit.paste").with_shortcut("Ctrl+V"),
+                MenuEntry::action(tr!("ui.select_all"), "edit.select_all").with_shortcut("Ctrl+A"),
                 MenuEntry::Separator,
-                MenuEntry::action("Find…", "edit.find").with_shortcut("Ctrl+F"),
-                MenuEntry::action("Find Next", "edit.find_next").with_shortcut("F3"),
-                MenuEntry::action("Match Case", "edit.match_case").with_shortcut("Alt+C"),
-                MenuEntry::action("Replace…", "edit.replace").with_shortcut("Ctrl+H"),
-                MenuEntry::action("Go To Line…", "edit.goto").with_shortcut("Ctrl+G"),
+                MenuEntry::action(format!("{}…", tr!("ui.find")), "edit.find")
+                    .with_shortcut("Ctrl+F"),
+                MenuEntry::action(tr!("editor.find_next"), "edit.find_next").with_shortcut("F3"),
+                MenuEntry::action(tr!("editor.match_case"), "edit.match_case")
+                    .with_shortcut("Alt+C"),
+                MenuEntry::action(format!("{}…", tr!("ui.replace")), "edit.replace")
+                    .with_shortcut("Ctrl+H"),
+                MenuEntry::action(format!("{}…", tr!("editor.goto")), "edit.goto")
+                    .with_shortcut("Ctrl+G"),
             ],
         ),
         Menu::new(
-            "View",
-            vec![MenuEntry::action("Line Numbers", "view.line_numbers")],
+            tr!("menu.view"),
+            vec![MenuEntry::action(
+                tr!("editor.line_numbers"),
+                "view.line_numbers",
+            )],
         ),
-        Menu::new("Help", vec![MenuEntry::action("About", "help.about")]),
+        Menu::new(
+            tr!("menu.help"),
+            vec![MenuEntry::action(tr!("ui.about"), "help.about")],
+        ),
     ])
 }
 
@@ -245,6 +259,7 @@ impl TextEditorApp {
             viewport_line_h: 0,
             advances: std::cell::RefCell::default(),
             menu: default_menu_bar(),
+            menu_locale: get_locale(),
         };
         editor.rebuild_display_lines();
         editor
@@ -467,6 +482,10 @@ impl App for TextEditorApp {
     }
 
     fn layout(&mut self, cw: u32, ch: u32, at: &ActiveTheme) {
+        if self.menu_locale != get_locale() {
+            self.menu = default_menu_bar();
+            self.menu_locale = get_locale();
+        }
         self.content_size = (cw, ch);
         let (lines, line_h) = render::notepad_viewport(ch, at);
         self.viewport_lines = lines.max(1);

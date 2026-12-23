@@ -1,3 +1,4 @@
+use oasis_i18n::tr;
 use oasis_types::backend::Color;
 
 /// Drawing tool selection.
@@ -39,15 +40,15 @@ impl Tool {
     /// Display name for the tool.
     pub fn name(self) -> &'static str {
         match self {
-            Tool::Pencil => "Pencil",
-            Tool::Line => "Line",
-            Tool::Rectangle => "Rectangle",
-            Tool::FilledRectangle => "Filled Rectangle",
-            Tool::Circle => "Circle",
-            Tool::FilledCircle => "Filled Circle",
-            Tool::Eraser => "Eraser",
-            Tool::Fill => "Fill",
-            Tool::PickColor => "Pick Colour",
+            Tool::Pencil => tr!("paint.pencil"),
+            Tool::Line => tr!("paint.line"),
+            Tool::Rectangle => tr!("paint.rectangle"),
+            Tool::FilledRectangle => tr!("paint.filled_rectangle"),
+            Tool::Circle => tr!("paint.circle"),
+            Tool::FilledCircle => tr!("paint.filled_circle"),
+            Tool::Eraser => tr!("paint.eraser"),
+            Tool::Fill => tr!("paint.fill"),
+            Tool::PickColor => tr!("paint.pick_colour"),
         }
     }
 

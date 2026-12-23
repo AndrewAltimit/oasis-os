@@ -39,9 +39,10 @@ cargo check -p oasis-backend-wasm --target wasm32-unknown-unknown
 no npm packages) serves the repo, boots every skin in headless Chrome and
 clicks every desktop icon on every page of icons, checking that the app drawn
 there opens. It then runs user flows with real mouse, touch and key events:
-start menu, terminal, right click, paging, an interrupted drag, taps, the
-on-screen keyboard field, and files, settings and icon positions across a
-reload. The whole run takes about 20 seconds.
+start menu and its search, terminal, right-click and long-press menus, window
+keys, toasts, the media dock, paging, an interrupted drag, taps, the on-screen
+keyboard field, the browser's language and time zone, and files, settings and
+icon positions across a reload. The whole run takes about 25 seconds.
 
 ```bash
 ./scripts/build-wasm.sh --release && node scripts/wasm-smoke.mjs
@@ -193,7 +194,7 @@ URL parameters read by `index.js`:
 | `skin_name()` | Name of the active skin |
 | `save_state()` | Save the user's files and settings now if they changed; the page calls it when it is hidden or closed |
 | `reset_saved_state()` | Delete the saved files and settings and save nothing more until the next load |
-| `ui_state()` | JSON for tests, in virtual screen pixels: mode, icons, page dots, windows, start button and menu items, terminal prompt and last lines |
+| `ui_state()` | JSON for tests, in virtual screen pixels: mode, icons, page dots, windows, start button, menu items and search, taskbar buttons, open menu, toasts, media dock, terminal prompt and last lines |
 | `launch_app(title)` | Launch an app by title, case-insensitive: any registered app (with or without a dashboard tile), `"Browser"`, or a VFS-discovered tile |
 
 `index.js` also exposes the instance as `window.__oasis` and sets
@@ -208,23 +209,25 @@ and pointer events on the canvas. Pointer coordinates are converted from CSS
 pixels to virtual-screen pixels accounting for the letterboxed canvas and
 device scale. What the events then do is decided by the same code as on the
 desktop shell where possible: icon hit test, drag and paging
-(`oasis_core::dashboard`), start menu (`StartMenuState::press`), page dots and
-media tabs (`BottomBar::hit_test`), window close buttons and shortcuts
-(`WindowManager`), modes (`oasis_core::mode`) and the list of windows behind the
-taskbar's "+N" button (`window_switcher::window_list`).
+(`oasis_core::dashboard`), start menu (`StartMenuState::press`), page dots,
+media tabs and media dock (`BottomBar::hit_test`), window close buttons and
+shortcuts (`WindowManager`), modes (`oasis_core::mode`), window switcher and
+menus (`oasis_core::window_switcher`), and which shortcut or right click means
+what (`oasis_core::shell_chrome`). `src/chrome.rs` carries these out.
 
 | DOM event | `InputEvent` |
 |-----------|--------------|
 | any pointer event | `CursorMove { x, y }` |
 | left button, pen tip or first finger down | `PointerClick { x, y }` |
 | the same up | `PointerRelease { x, y }`. The canvas captures the pointer, so this comes wherever it happens; one the page never saw is made up for on the next motion |
+| right button down, or a finger held down for half a second on something with a menu | `ContextClick { x, y }`. On such a thing a finger's `PointerClick` waits until it moves or lifts |
 | `pointercancel` (the browser took a touch away) | `FocusLost` |
 | `wheel` | `MouseWheel { delta }`: one step per mouse notch, one per 40 px of trackpad motion. Ctrl+wheel is left to the browser (zoom) |
 | window `focus` / `blur` | `FocusGained` / `FocusLost` |
 | `keydown` | `Key { key, mods }`, then its gamepad-style twin (if any), then `TextInput(ch)` |
 | `keyup` | the gamepad-style release twin (if any) |
 
-Other mouse buttons and further fingers do nothing, and the canvas has no
+The middle button and further fingers do nothing, and the canvas has no
 browser context menu. `FocusLost` ends an icon or window drag where it is,
 without launching anything.
 
@@ -270,8 +273,12 @@ a text-entry target (terminal, browser URL bar / form field, or an app that
 accepts text) -- a `KeyTwinFilter` drops the gamepad-style twin, so typing `q`
 in the terminal does not also fire the left trigger.
 
-Before that come window shortcuts (`WindowManager::handle_shortcut`) and an
-open start menu, which takes arrows, Enter and Escape. AltGr is not treated as
+Before that come window shortcuts (`WindowManager::handle_shortcut`), those of
+the shell, and an open start menu, which takes arrows, Enter, Escape and
+typing. The [shortcuts](window-manager.md#keyboard-window-management) are the
+desktop's; of each one's keys, these get past browser and OS: Alt+\` (switch
+windows), Alt+F1 (start menu), Ctrl+Alt+W (close the window), Ctrl+Alt+Space
+(its menu), Page Up / Page Down (dashboard pages). AltGr is not treated as
 Ctrl+Alt, so the characters it types arrive.
 
 `preventDefault()` is called for keys with a gamepad twin, for
@@ -349,6 +356,13 @@ deletes it all.
 Of the Settings app's requests (`src/settings_ipc.rs`) the browser version
 carries out skin, theme preview, volume, language, font scale, reduced motion
 and high contrast; resolution and saving a custom skin answer with a toast.
+
+## Language and time
+
+Until the user picks a language in the Settings app, the shell uses the first
+of `navigator.languages` it has and can draw, else English
+(`Locale::preferred`). That default is not saved, so it follows the browser.
+Clock, `date` and TV Guide show the browser's time zone.
 
 ## Iframe overlay
 
