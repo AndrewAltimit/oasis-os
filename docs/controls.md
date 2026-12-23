@@ -24,7 +24,7 @@ open app fills the screen; everything else is the same.
 | Q / E | Next tab at the top / next media tab, in skins that have them |
 | F1 | Full-screen terminal, and back |
 | F2 | On-screen keyboard |
-| Esc | Desktop: quit (press twice if windows are minimized). Web: nothing |
+| Esc | On a media page, back to the icons. On the icons, desktop: quit (press twice if windows are minimized); web: nothing |
 
 ### Windows and menus
 
