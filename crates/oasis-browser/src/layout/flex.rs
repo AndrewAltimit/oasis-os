@@ -35,7 +35,7 @@
 
 use super::block::{
     ContentExtent, TextMeasurer, calculate_block_height, clamp_size, content_limit, is_out_of_flow,
-    layout_contained, layout_out_of_flow, offset_descendant, resolve_edge_sizes,
+    layout_contained, offset_descendant, place_out_of_flow, resolve_edge_sizes,
 };
 use super::box_model::*;
 use super::intrinsic::{self, PassGuard, current_pass};
@@ -324,7 +324,7 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
     let mut items: Vec<FlexItem> = Vec::with_capacity(container.children.len());
     for (i, child) in container.children.iter_mut().enumerate() {
         if is_out_of_flow(child) {
-            layout_out_of_flow(child, content_x, content_y, content_width, measurer);
+            place_out_of_flow(child, content_x, content_y);
             continue;
         }
         resolve_edge_sizes(child, content_width);

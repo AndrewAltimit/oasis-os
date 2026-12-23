@@ -338,7 +338,9 @@ pub fn style_tree(
             &par_styles,
             ctx,
         );
-        par_styles.into_inner()
+        let mut styles = par_styles.into_inner();
+        crate::content::resolve_counters(doc, &mut styles);
+        styles
     }
 
     // --- Sequential path (default) ---
@@ -374,6 +376,7 @@ pub fn style_tree(
             element_count,
         );
         cascade_progress(elements_styled, element_count);
+        crate::content::resolve_counters(doc, &mut styles);
         styles
     }
 }

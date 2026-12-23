@@ -2,6 +2,7 @@
 
 use crate::color::try_parse_color;
 use crate::parser::CssColor;
+use crate::token_util::layers;
 use crate::tokenizer::CssToken;
 
 /// Parse the inner tokens of a `linear-gradient(...)` function call.
@@ -24,20 +25,7 @@ pub fn parse_linear_gradient(inner_tokens: &[CssToken]) -> Option<crate::values:
     };
 
     // Split by commas into argument groups.
-    let mut groups: Vec<Vec<&CssToken>> = Vec::new();
-    let mut current: Vec<&CssToken> = Vec::new();
-    for tok in args {
-        if matches!(tok, CssToken::Comma) {
-            if !current.is_empty() {
-                groups.push(std::mem::take(&mut current));
-            }
-        } else if !matches!(tok, CssToken::Whitespace) {
-            current.push(tok);
-        }
-    }
-    if !current.is_empty() {
-        groups.push(current);
-    }
+    let groups = argument_groups(args);
 
     if groups.len() < 2 {
         return None;
@@ -143,20 +131,7 @@ pub fn parse_radial_gradient(inner_tokens: &[CssToken]) -> Option<crate::values:
     };
 
     // Split by commas into argument groups.
-    let mut groups: Vec<Vec<&CssToken>> = Vec::new();
-    let mut current: Vec<&CssToken> = Vec::new();
-    for tok in args {
-        if matches!(tok, CssToken::Comma) {
-            if !current.is_empty() {
-                groups.push(std::mem::take(&mut current));
-            }
-        } else if !matches!(tok, CssToken::Whitespace) {
-            current.push(tok);
-        }
-    }
-    if !current.is_empty() {
-        groups.push(current);
-    }
+    let groups = argument_groups(args);
 
     if groups.len() < 2 {
         return None;
@@ -219,15 +194,31 @@ fn parse_radial_shape(group: &[&CssToken]) -> (bool, usize) {
     (false, 1) // skip unrecognised shape descriptor
 }
 
+/// The comma-separated arguments of a gradient, without white space and
+/// empty ones.
+fn argument_groups(args: &[CssToken]) -> Vec<Vec<&CssToken>> {
+    let word = |t: &&CssToken| !matches!(t, CssToken::Whitespace);
+    layers(args)
+        .map(|arg| arg.iter().filter(word).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
 fn parse_gradient_stop(group: &[&CssToken]) -> Option<(CssColor, Option<f32>)> {
     // Try to parse the color from the tokens.
     let color_tokens: Vec<CssToken> = group.iter().map(|t| (*t).clone()).collect();
 
     // Try to get color from first token(s).
-    let color = try_parse_color(&color_tokens)?;
+    // (A functional colour ends itself.)
+    let color = try_parse_color(&color_tokens).or_else(|| try_parse_color(&color_tokens[..1]))?;
 
     // Check for position (percentage or length) in remaining tokens.
-    let position = group.iter().find_map(|tok| match tok {
+    // (Not in the arguments of `hsl(0 100% 50%)`.)
+    let after = group
+        .iter()
+        .rposition(|t| matches!(t, CssToken::CloseParen));
+    let rest = &group[after.map_or(0, |i| i + 1)..];
+    let position = rest.iter().find_map(|tok| match tok {
         CssToken::Percentage(p) => Some(*p / 100.0),
         CssToken::Dimension(v, unit) if unit.eq_ignore_ascii_case("px") => {
             // Position in px -- can't resolve without knowing box size,

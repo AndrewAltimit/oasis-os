@@ -25,7 +25,7 @@ draw_text "·", 75, 98, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "top", 87, 98, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text "·", 105, 98, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "rising", 21, 111, 10, Color { r: 0, g: 121, b: 211, a: 255 }
-fill_rect 10, 135, 135, 278, Color { r: 245, g: 253, b: 253, a: 255 }
+fill_rect 10, 135, 135, 279, Color { r: 245, g: 253, b: 253, a: 255 }
 fill_rect 10, 413, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 12, 413, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 14, 413, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
@@ -133,48 +133,6 @@ fill_rect 175, 109, 280, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 175, 92, 1, 18, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 454, 92, 1, 18, Color { r: 199, g: 199, b: 199, a: 255 }
 draw_text "search", 181, 95, 12, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 176, 129, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 128, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 147, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 178, 126, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 178, 149, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 177, 127, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 177, 148, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 130, 298, 17, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 175, 125, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 474, 125, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 175, 150, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 175, 125, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
-draw_text "Submit ", 274, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "Submit ", 275, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "a ", 316, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "a ", 317, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "new ", 328, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "new ", 329, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "link", 352, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "link", 353, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-fill_rect 176, 170, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 169, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 188, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 178, 167, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 178, 190, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 177, 168, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 177, 189, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 176, 171, 298, 17, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 175, 166, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 474, 166, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 175, 191, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 175, 166, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
-draw_text "Submit ", 259, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "Submit ", 260, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "a ", 301, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "a ", 302, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "new ", 313, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "new ", 314, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "text ", 337, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "text ", 338, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "post", 367, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "post", 368, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 176, 208, 298, 217, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 175, 207, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 474, 207, 1, 219, Color { r: 199, g: 199, b: 199, a: 255 }
@@ -271,4 +229,46 @@ draw_text "sign ", 361, 72, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text "up", 391, 72, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text " in ", 403, 72, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "seconds.", 427, 72, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+fill_rect 176, 129, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 128, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 147, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 178, 126, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 178, 149, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 177, 127, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 177, 148, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 130, 298, 17, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 175, 125, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 474, 125, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 175, 150, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 175, 125, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
+draw_text "Submit ", 274, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "Submit ", 275, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "a ", 316, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "a ", 317, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "new ", 328, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "new ", 329, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "link", 352, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "link", 353, 129, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+fill_rect 176, 170, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 169, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 188, 298, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 178, 167, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 178, 190, 294, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 177, 168, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 177, 189, 296, 1, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 176, 171, 298, 17, Color { r: 240, g: 240, b: 240, a: 255 }
+fill_rect 175, 166, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 474, 166, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 175, 191, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 175, 166, 1, 26, Color { r: 199, g: 199, b: 199, a: 255 }
+draw_text "Submit ", 259, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "Submit ", 260, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "a ", 301, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "a ", 302, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "new ", 313, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "new ", 314, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "text ", 337, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "text ", 338, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "post", 367, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "post", 368, 170, 14, Color { r: 51, g: 102, b: 153, a: 255 }
 # totals fill_rect=171 draw_text=89 other=12

@@ -2,8 +2,9 @@
 //! box shadows.
 
 use super::*;
+use crate::css::values::types::BackgroundBox;
 use crate::css::values::{BackgroundImage, BackgroundSize, ComputedStyle};
-use crate::paint::background::tiles_over;
+use crate::paint::background::{BgTile, MAX_BG_TILES, tiles_over};
 
 /// Whether the element has a background to give to the canvas.
 fn has_background(style: &ComputedStyle) -> bool {
@@ -49,39 +50,7 @@ pub(super) fn record_canvas_background(
         content.width as u32,
         content.height as u32,
     );
-    // (Like on any other box, a gradient ignores `background-size`.)
-    let (size, auto) = ((placed_by.2, placed_by.3), BackgroundSize::Auto);
-    let tiles = |image: (u32, u32), size: &BackgroundSize| {
-        let (position, repeat) = (&style.background_position, style.background_repeat);
-        tiles_over(placed_by, area, image, size, position, repeat)
-    };
-    match &style.background_image {
-        BackgroundImage::Gradient(grad) => {
-            for t in tiles(size, &auto) {
-                record_linear_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
-            }
-        },
-        BackgroundImage::RadialGradient(grad) => {
-            for t in tiles(size, &auto) {
-                record_radial_gradient(dl, t.x, t.y, t.w, t.h, grad, 1.0);
-            }
-        },
-        _ => {
-            if let Some(texture) = source.background_texture {
-                let texture_size = source.background_texture_size.unwrap_or(size);
-                for t in tiles(texture_size, &style.background_size) {
-                    dl.push(DisplayItem::Blit {
-                        texture,
-                        x: t.x,
-                        y: t.y,
-                        w: t.w,
-                        h: t.h,
-                        texture_size,
-                    });
-                }
-            }
-        },
-    }
+    record_background_image(source, dl, placed_by, area, 1.0);
     from_body
 }
 
@@ -93,24 +62,41 @@ pub(super) fn record_background(
     ctx: &RecordContext,
     effective_opacity: f32,
 ) {
-    let padding = layout_box.dimensions.padding_box();
-    let x = (padding.x - ctx.scroll_x + offset_x as f32).floor() as i32;
-    let y = (padding.y - ctx.scroll_y + offset_y as f32).floor() as i32;
-    let w = padding.width as u32;
-    let h = padding.height as u32;
+    let style = &layout_box.style;
+    if !has_background(style) {
+        return;
+    }
+    let d = &layout_box.dimensions;
+    let on_screen = |r: Rect| {
+        (
+            (r.x - ctx.scroll_x + offset_x as f32).floor() as i32,
+            (r.y - ctx.scroll_y + offset_y as f32).floor() as i32,
+            r.width as u32,
+            r.height as u32,
+        )
+    };
+    let area = on_screen(match style.background_clip {
+        BackgroundBox::ContentBox => d.content,
+        BackgroundBox::PaddingBox => d.padding_box(),
+        // (What an opaque border covers need not be painted.)
+        _ if borders_cover(layout_box) => d.padding_box(),
+        // `text` is not implemented.
+        BackgroundBox::BorderBox | BackgroundBox::Text => d.border_box(),
+    });
 
     // Box-level `filter` is not baked in here: the element's
     // compositing layer applies it at replay (per-pixel on readback, or
     // the per-color approximation where the backend has no readback).
-    let bg = apply_opacity(layout_box.style.background_color, effective_opacity);
+    let bg = apply_opacity(style.background_color, effective_opacity);
     if bg.a > 0 {
-        if !layout_box.style.border_radius.is_zero() {
+        let (x, y, w, h) = area;
+        if !style.border_radius.is_zero() {
             dl.push(DisplayItem::FillRoundedRect {
                 x,
                 y,
                 w,
                 h,
-                radius: layout_box.style.border_radius.max_radius() as u16,
+                radius: style.border_radius.max_radius() as u16,
                 color: bg,
             });
         } else {
@@ -124,44 +110,101 @@ pub(super) fn record_background(
         }
     }
 
-    // Linear gradient.
-    if let crate::css::values::BackgroundImage::Gradient(ref grad) =
-        layout_box.style.background_image
-    {
-        record_linear_gradient(dl, x, y, w, h, grad, effective_opacity);
-    }
+    let placed_by = on_screen(match style.background_origin {
+        BackgroundBox::ContentBox => d.content,
+        BackgroundBox::BorderBox => d.border_box(),
+        BackgroundBox::PaddingBox | BackgroundBox::Text => d.padding_box(),
+    });
+    record_background_image(layout_box, dl, placed_by, area, effective_opacity);
+}
 
-    // Radial gradient.
-    if let crate::css::values::BackgroundImage::RadialGradient(ref grad) =
-        layout_box.style.background_image
-    {
-        record_radial_gradient(dl, x, y, w, h, grad, effective_opacity);
-    }
+/// Whether nothing under the borders of `b` can show.
+fn borders_cover(b: &LayoutBox) -> bool {
+    let (d, s) = (&b.dimensions.border, &b.style);
+    [
+        (d.top, s.border_top_style, s.border_top_color),
+        (d.right, s.border_right_style, s.border_right_color),
+        (d.bottom, s.border_bottom_style, s.border_bottom_color),
+        (d.left, s.border_left_style, s.border_left_color),
+    ]
+    .iter()
+    .all(|(width, style, color)| *width <= 0.0 || (*style == BorderStyle::Solid && color.a == 255))
+}
 
-    // Background image texture: emit one Blit per tile so background-size,
-    // background-position, and background-repeat are honored.
-    if let Some(tex) = layout_box.background_texture {
-        let intrinsic = layout_box.background_texture_size.unwrap_or((w, h));
-        let tiles = crate::paint::background::background_image_tiles(
-            x,
-            y,
-            w,
-            h,
-            intrinsic,
-            &layout_box.style.background_size,
-            &layout_box.style.background_position,
-            layout_box.style.background_repeat,
-        );
-        for tile in tiles {
-            dl.push(DisplayItem::Blit {
-                texture: tex,
-                x: tile.x,
-                y: tile.y,
-                w: tile.w,
-                h: tile.h,
-                texture_size: intrinsic,
-            });
+/// Most tiles of a gradient: each is several items.
+const MAX_GRADIENT_TILES: u64 = 512;
+
+/// Paint the `background-image` of `source`, sized and placed by
+/// `placed_by`, over `area` (both `(x, y, w, h)` on the screen).
+fn record_background_image(
+    source: &LayoutBox,
+    dl: &mut DisplayList,
+    placed_by: (i32, i32, u32, u32),
+    area: (i32, i32, u32, u32),
+    opacity: f32,
+) {
+    let style = &source.style;
+    let whole = (placed_by.2, placed_by.3);
+    let gradient = matches!(
+        style.background_image,
+        BackgroundImage::Gradient(_) | BackgroundImage::RadialGradient(_)
+    );
+    let (image, size, limit) = if gradient {
+        // It has no size of its own: `auto` is all there is.
+        let size = match style.background_size {
+            BackgroundSize::Explicit(w, h) => {
+                BackgroundSize::Explicit(w.or(Some(whole.0 as f32)), h.or(Some(whole.1 as f32)))
+            },
+            _ => BackgroundSize::Auto,
+        };
+        (whole, size, MAX_GRADIENT_TILES)
+    } else if source.background_texture.is_some() {
+        let size = source.background_texture_size.unwrap_or(whole);
+        (size, style.background_size, MAX_BG_TILES)
+    } else {
+        return;
+    };
+    let tiles = tiles_over(
+        placed_by,
+        area,
+        image,
+        &size,
+        &style.background_position,
+        style.background_repeat,
+        limit,
+    );
+    let inside = |t: &BgTile| {
+        t.x >= area.0
+            && t.y >= area.1
+            && t.x + t.w as i32 <= area.0 + area.2 as i32
+            && t.y + t.h as i32 <= area.1 + area.3 as i32
+    };
+    let clipped = !tiles.iter().all(inside);
+    if clipped {
+        let (x, y, w, h) = area;
+        dl.push(DisplayItem::PushClip { x, y, w, h });
+    }
+    for t in tiles {
+        match (&style.background_image, source.background_texture) {
+            (BackgroundImage::Gradient(grad), _) => {
+                record_linear_gradient(dl, t.x, t.y, t.w, t.h, grad, opacity);
+            },
+            (BackgroundImage::RadialGradient(grad), _) => {
+                record_radial_gradient(dl, t.x, t.y, t.w, t.h, grad, opacity);
+            },
+            (_, Some(texture)) => dl.push(DisplayItem::Blit {
+                texture,
+                x: t.x,
+                y: t.y,
+                w: t.w,
+                h: t.h,
+                texture_size: image,
+            }),
+            _ => {},
         }
+    }
+    if clipped {
+        dl.push(DisplayItem::PopClip);
     }
 }
 
@@ -174,7 +217,8 @@ pub(super) fn record_linear_gradient(
     grad: &crate::css::values::LinearGradient,
     opacity: f32,
 ) {
-    use crate::css::values::GradientDirection;
+    use crate::css::values::{GradientDirection, GradientStop};
+    use crate::paint::background::lerp_color;
     use oasis_types::backend::GradientStyle;
 
     if grad.stops.len() < 2 || w == 0 || h == 0 {
@@ -203,7 +247,26 @@ pub(super) fn record_linear_gradient(
         };
 
         let total_len = if is_vertical { h } else { w } as f32;
-        let stops = &grad.stops;
+        let mut stops = std::borrow::Cow::Borrowed(&grad.stops);
+        if !grad.repeating {
+            // The first and last colours go on to the edges.
+            let (first, last) = (stops[0].clone(), stops[stops.len() - 1].clone());
+            if first.position > 0.0 {
+                stops.to_mut().insert(
+                    0,
+                    GradientStop {
+                        position: 0.0,
+                        ..first
+                    },
+                );
+            }
+            if last.position < 1.0 {
+                stops.to_mut().push(GradientStop {
+                    position: 1.0,
+                    ..last
+                });
+            }
+        }
 
         let last_pos = stops.last().map(|s| s.position).unwrap_or(1.0);
         let first_pos = stops.first().map(|s| s.position).unwrap_or(0.0);
@@ -247,9 +310,17 @@ pub(super) fn record_linear_gradient(
                 if start_frac >= 1.0 {
                     break;
                 }
-                let end_frac = end_frac.min(1.0);
-                let c0 = apply_opacity(s0.color, opacity);
-                let c1 = apply_opacity(s1.color, opacity);
+                if end_frac <= 0.0 {
+                    continue;
+                }
+                // The part of a segment outside the box is cut off.
+                let at = |frac: f32| {
+                    let t = (frac - start_frac) / (end_frac - start_frac).max(f32::EPSILON);
+                    let color = lerp_color(s0.color, s1.color, t.clamp(0.0, 1.0));
+                    apply_opacity(color, opacity)
+                };
+                let (c0, c1) = (at(start_frac.max(0.0)), at(end_frac.min(1.0)));
+                let (start_frac, end_frac) = (start_frac.max(0.0), end_frac.min(1.0));
 
                 let start_px = (start_frac * total_len) as i32;
                 let end_px = ((end_frac * total_len) as i32).min(total_len as i32);

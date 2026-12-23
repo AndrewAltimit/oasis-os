@@ -424,7 +424,12 @@ pub(super) fn resolve_pseudo_style_indexed(
         .rev()
         .find(|d| d.property == "content")
         .map(|d| &*d.value)
-        .filter(|v| matches!(v, CssValue::String(_) | CssValue::Unresolved(_)))?;
+        .filter(|v| {
+            matches!(
+                v,
+                CssValue::String(_) | CssValue::Content(_) | CssValue::Unresolved(_)
+            )
+        })?;
 
     // Pseudo-elements inherit from the originating element.
     let mut style = ComputedStyle::inherit(element_style);
@@ -451,19 +456,14 @@ pub(super) fn resolve_pseudo_style_indexed(
         );
     }
 
-    let content_text = match content_value {
-        CssValue::String(s) => s.clone(),
-        // `content: var(--icon)`.
-        CssValue::Unresolved(text) => {
-            let text = super::var_resolve::substitute_vars(text, &style.custom_properties)?;
-            crate::parser::parse_substituted_declaration("content", &text)
-                .into_iter()
-                .find_map(|d| match d.value {
-                    CssValue::String(s) => Some(s),
-                    _ => None,
-                })?
-        },
-        _ => return None,
+    // `content: var(--icon)`.
+    let substituted;
+    let content_value = if let CssValue::Unresolved(text) = content_value {
+        let text = super::var_resolve::substitute_vars(text, &style.custom_properties)?;
+        substituted = crate::parser::parse_substituted_declaration("content", &text);
+        &substituted.first()?.value
+    } else {
+        content_value
     };
 
     // Apply font-size first (for em-unit resolution in other properties).
@@ -486,8 +486,7 @@ pub(super) fn resolve_pseudo_style_indexed(
         super::apply::apply_matched(&mut style, parent, &matched, i, pseudo_font_size);
     }
 
-    style.content = Some(content_text);
-    Some(style)
+    crate::content::set_content(&mut style, content_value, doc, node_id).then_some(style)
 }
 
 /// Match a selector against a node, ignoring any pseudo-element part.

@@ -5,14 +5,16 @@
 
 use super::super::shorthand::expand_shorthands;
 use super::super::shorthand::{
-    parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient,
+    parse_background, parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient,
 };
 use super::super::tokenizer::{CssToken, CssTokenizer};
 use super::CssParser;
 use super::types::PropertyId;
 use super::types::{CssValue, Declaration};
 use crate::color::{named_color, parse_hex_color, try_parse_color, try_parse_light_dark};
-use crate::token_util::{is_color_property, parse_font_weight, parse_unit, tokens_to_css_text};
+use crate::token_util::{
+    is_color_property, layers, parse_font_weight, parse_unit, tokens_to_css_text,
+};
 
 impl CssParser {
     // -- declarations ------------------------------------------------
@@ -205,6 +207,19 @@ fn parse_property_value(property: &str, tokens: &[CssToken]) -> CssValue {
     if prop_lower == "font-weight" {
         return parse_font_weight(tokens);
     }
+
+    if prop_lower == "background" {
+        return parse_background(tokens);
+    }
+    if prop_lower == "content" {
+        return crate::content::parse_content(tokens);
+    }
+    // The engine has one background layer: the first.
+    let tokens = if prop_lower.starts_with("background-") && prop_lower != "background-image" {
+        layers(tokens).next().unwrap_or(tokens)
+    } else {
+        tokens
+    };
 
     // Grid track lists and placements need `repeat()` / `minmax()`
     // nesting and the `/` separator, which the generic value-list

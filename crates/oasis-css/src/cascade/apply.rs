@@ -36,7 +36,8 @@ impl Rollback {
     /// rollback falls back to: the cascade winner among the entries from
     /// an earlier origin (`revert`) or layer (`revert-layer`). That entry
     /// may be a shorthand still holding `var()` (`background: var(--bg)`
-    /// is expanded only at computed-value time) that sets the property.
+    /// is expanded only at computed-value time) that sets the property,
+    /// or the reset a `background` expands to.
     fn fallback(self, matched: &[MatchedDeclaration], i: usize) -> Option<usize> {
         let this = &matched[i];
         (0..i).rev().find(|&j| {
@@ -47,7 +48,8 @@ impl Rollback {
             };
             below
                 && (cand.property == this.property
-                    || (matches!(&*cand.value, CssValue::Unresolved(_))
+                    || ((matches!(&*cand.value, CssValue::Unresolved(_))
+                        || cand.property == "background")
                         && shorthand_sets(&cand.property, &this.property)))
         })
     }
@@ -73,6 +75,7 @@ fn apply_longhand_of(
     longhand: &str,
     font_size: f32,
 ) {
+    // (The reset of a `background` is the `unset` already applied.)
     let CssValue::Unresolved(text) = value else {
         return;
     };

@@ -6,57 +6,102 @@
 //! or removed from flow and placed against their containing block
 //! (absolute/fixed).
 
-use super::box_model::{LayoutBox, Rect};
+use super::block::{TextMeasurer, layout_absolute};
+use super::box_model::{BoxType, LayoutBox, Rect};
 use crate::css::values::{Dimension, Position};
+use crate::paint::{contains_fixed_boxes, sorts_items, stack_level};
 
-/// Apply positioning offsets to a layout tree after normal-flow layout
-/// is complete.
+/// Apply positioning to a layout tree after normal-flow layout is
+/// complete.
 ///
 /// This is a post-layout pass that walks the tree and:
 /// - Offsets `position: relative` boxes by their `top`/`left`/`bottom`/`right`
-/// - Positions `position: absolute` boxes relative to their nearest
-///   positioned ancestor's padding box
-/// - Positions `position: fixed` boxes relative to the viewport
+/// - Lays out and places `position: absolute` boxes in the padding box of
+///   their nearest positioned (or transformed) ancestor
+/// - Does the same with `position: fixed` boxes in the viewport, or the
+///   nearest transformed ancestor; `layout::sticky` keeps the former in
+///   place when the page scrolls
+/// - Notes the [`Layering`](super::box_model::Layering) of every box
 ///
 /// `viewport` is the full viewport rect (typically 0,0,480,272).
-pub fn apply_positioning(root: &mut LayoutBox, viewport: Rect) {
-    apply_positioning_recursive(root, &viewport, &viewport);
+pub fn apply_positioning(root: &mut LayoutBox, viewport: Rect, measurer: &dyn TextMeasurer) {
+    let page = ContainingBlocks {
+        absolute: viewport,
+        fixed: viewport,
+    };
+    match root.style.position {
+        Position::Relative => apply_relative_offset(root, &viewport),
+        Position::Absolute | Position::Fixed => apply_absolute_position(root, &viewport),
+        _ => {},
+    }
+    position_children(root, &page, measurer);
+    assign_layering(root);
 }
 
-/// Recursively apply positioning. `containing_block` is the padding box
-/// of the nearest positioned ancestor (or viewport for the root).
-fn apply_positioning_recursive(
-    layout_box: &mut LayoutBox,
-    containing_block: &Rect,
-    viewport: &Rect,
+/// The containing blocks of the positioned boxes at some place.
+#[derive(Clone, Copy)]
+struct ContainingBlocks {
+    absolute: Rect,
+    fixed: Rect,
+}
+
+fn position_children(
+    parent: &mut LayoutBox,
+    outer: &ContainingBlocks,
+    measurer: &dyn TextMeasurer,
 ) {
-    let position = layout_box.style.position;
-
-    match position {
-        Position::Relative => {
-            apply_relative_offset(layout_box, containing_block);
-        },
-        Position::Absolute => {
-            apply_absolute_position(layout_box, containing_block);
-        },
-        Position::Fixed => {
-            apply_absolute_position(layout_box, viewport);
-        },
-        // A sticky box stays in normal flow; `layout::sticky` shifts it by
-        // the scroll position at paint time.
-        Position::Sticky | Position::Static => {},
+    let mut blocks = *outer;
+    let holds_fixed = contains_fixed_boxes(parent);
+    if holds_fixed || is_positioned(parent) {
+        blocks.absolute = parent.dimensions.padding_box();
     }
-
-    // Determine the containing block for positioned descendants.
-    let child_cb = if is_positioned(layout_box) {
-        layout_box.dimensions.padding_box()
-    } else {
-        *containing_block
-    };
-
-    for child in &mut layout_box.children {
-        apply_positioning_recursive(child, &child_cb, viewport);
+    if holds_fixed {
+        blocks.fixed = blocks.absolute;
     }
+    for child in &mut parent.children {
+        match child.style.position {
+            Position::Relative => apply_relative_offset(child, &blocks.absolute),
+            Position::Absolute | Position::Fixed => {
+                let cb = match child.style.position {
+                    Position::Fixed => &blocks.fixed,
+                    _ => &blocks.absolute,
+                };
+                // (Text of an inline element has its `position`, but no
+                // layout of its own.)
+                if !matches!(child.box_type, BoxType::Inline) {
+                    layout_absolute(child, cb, measurer);
+                }
+                apply_absolute_position(child, cb);
+            },
+            // A sticky box stays in normal flow; `layout::sticky` shifts it
+            // by the scroll position at paint time.
+            Position::Sticky | Position::Static => {},
+        }
+        position_children(child, &blocks, measurer);
+    }
+}
+
+/// Note the [`Layering`](super::box_model::Layering) of every box below `root`. It depends on
+/// properties that otherwise do not affect layout (`opacity`,
+/// `transform`), so a restyle has to call this too.
+pub(crate) fn assign_layering(root: &mut LayoutBox) {
+    fn walk(b: &mut LayoutBox, order: &mut u32, in_page: bool) {
+        *order += 1;
+        b.layering.order = *order;
+        let items = sorts_items(b);
+        let in_page = in_page && !contains_fixed_boxes(b);
+        let (mut positioned, mut fixed) = (false, false);
+        for child in &mut b.children {
+            walk(child, order, in_page);
+            child.layering.positioned |= stack_level(child, items).is_some();
+            child.layering.fixed |= in_page && child.style.position == Position::Fixed;
+            positioned |= child.layering.positioned;
+            fixed |= child.layering.fixed;
+        }
+        b.layering.positioned = positioned;
+        b.layering.fixed = fixed;
+    }
+    walk(root, &mut 0, true);
 }
 
 /// Returns true if this box establishes a containing block for
@@ -230,6 +275,14 @@ mod tests {
     use super::*;
     use crate::css::values::{ComputedStyle, Display};
 
+    struct FixedMeasurer;
+
+    impl TextMeasurer for FixedMeasurer {
+        fn measure_text(&self, text: &str, font_size: u16) -> u32 {
+            text.len() as u32 * u32::from(font_size) / 2
+        }
+    }
+
     fn block_style() -> ComputedStyle {
         ComputedStyle {
             display: Display::Block,
@@ -251,6 +304,8 @@ mod tests {
         s.bottom = bottom;
         s.right = right;
         let mut lb = LayoutBox::new(super::super::box_model::BoxType::Block, s, None);
+        lb.style.width = Dimension::Px(50.0);
+        lb.style.height = Dimension::Px(20.0);
         lb.dimensions.content.width = 50.0;
         lb.dimensions.content.height = 20.0;
         lb
@@ -278,7 +333,7 @@ mod tests {
         child.dimensions.content.y = 0.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(
@@ -309,7 +364,7 @@ mod tests {
         child.dimensions.content.y = 50.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         // right: 15px => offset x by -15
@@ -342,7 +397,7 @@ mod tests {
         child.dimensions.content.y = 0.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         // top wins: y += 10
@@ -369,7 +424,7 @@ mod tests {
         child.dimensions.content.y = 0.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         // left wins: x += 20
@@ -396,7 +451,7 @@ mod tests {
         child.dimensions.content.y = 40.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(
@@ -427,7 +482,7 @@ mod tests {
         );
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(
@@ -456,7 +511,7 @@ mod tests {
         );
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         // right: 20px => x = 480 - 20 - 50 (box width) = 410
@@ -498,7 +553,7 @@ mod tests {
         ancestor.children = vec![child];
         root.children = vec![ancestor];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0].children[0];
         // Containing block is ancestor's padding box (50, 50, 200, 100).
@@ -541,7 +596,7 @@ mod tests {
         ancestor.children = vec![child];
         root.children = vec![ancestor];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0].children[0];
         assert!(
@@ -570,7 +625,7 @@ mod tests {
         );
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         // bottom: 0, right: 0 => snaps to bottom-right corner.
@@ -606,7 +661,7 @@ mod tests {
         child.dimensions.content.y = 40.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(
@@ -645,7 +700,7 @@ mod tests {
         parent.children = vec![grandchild];
         root.children = vec![parent];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let gc = &root.children[0].children[0];
         // Grandchild should move by the same offset as parent.
@@ -679,7 +734,7 @@ mod tests {
         child.dimensions.content.y = 0.0;
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(
@@ -708,7 +763,7 @@ mod tests {
         );
         root.children = vec![child];
 
-        apply_positioning(&mut root, viewport());
+        apply_positioning(&mut root, viewport(), &FixedMeasurer);
 
         let c = &root.children[0];
         assert!(

@@ -6,7 +6,10 @@
 use super::block::{clamp_size, content_limit, is_out_of_flow};
 use super::float::FIT_EPSILON;
 use super::sticky::{ScrollView, StickyFrame};
-use crate::css::values::{ComputedStyle, Dimension, Display, Float, Overflow, Position};
+use crate::css::values::types::PointerEvents;
+use crate::css::values::{
+    ComputedStyle, Dimension, Display, Float, Overflow, Position, Visibility,
+};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
 use oasis_types::backend::TextureId;
@@ -303,6 +306,35 @@ pub enum ReplacedContent {
     },
 }
 
+/// What is at a point of the page.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hit {
+    /// The deepest element or text.
+    pub node: NodeId,
+    /// The [`link`](LayoutBox::link) it is content of.
+    pub link: Option<NodeId>,
+}
+
+/// The state of a hit test.
+struct HitWalk<'v> {
+    view: &'v ScrollView<'v>,
+    /// The topmost hit so far in the current stacking context, with its
+    /// `z-index` and place in tree order. (The walk goes from the last box
+    /// to the first, so equals stay below.)
+    best: Option<((i32, u32), Hit)>,
+    /// Whether the point is where the current box is clipped away, and
+    /// only what is fixed to the page can show.
+    clipped: bool,
+}
+
+impl HitWalk<'_> {
+    fn offer(&mut self, level: (i32, u32), hit: Hit) {
+        if self.best.is_none_or(|(best, _)| level > best) {
+            self.best = Some((level, hit));
+        }
+    }
+}
+
 /// A single box in the layout tree.
 #[derive(Debug, Clone)]
 pub struct LayoutBox {
@@ -339,9 +371,28 @@ pub struct LayoutBox {
     /// column flex item at its flexed height, a relayout after images
     /// load) matches the first instead of gluing words together.
     pub inline_source: Option<Box<Vec<LayoutBox>>>,
+    /// The `<a>` this box is content of, when that is an inline one:
+    /// inline boxes leave no box behind, only what is on their lines.
+    pub link: Option<NodeId>,
+    /// Where the box is in its page (see [`Layering`]).
+    pub layering: Layering,
     /// On the root box, which is `<body>`: the box of `<html>`, for the
     /// background of the canvas. It has no children.
     pub html: Option<Box<LayoutBox>>,
+}
+
+/// What painting in stacking order needs to know of a box, found by the
+/// positioning pass of layout (`layout::positioning`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Layering {
+    /// Position in tree order.
+    pub order: u32,
+    /// Whether the box or one in it is painted by its stacking context
+    /// and not by its parent.
+    pub positioned: bool,
+    /// Whether the box or one in it is `position: fixed` in the page, and
+    /// may show where the boxes around it do not.
+    pub fixed: bool,
 }
 
 /// Layout-time sizing state of a box that is not part of its style.
@@ -419,6 +470,8 @@ impl LayoutBox {
             cell_span: CellSpan::default(),
             sizing: SizingState::default(),
             inline_source: None,
+            link: None,
+            layering: Layering::default(),
             html: None,
         }
     }
@@ -635,83 +688,138 @@ impl LayoutBox {
     }
 
     /// [`hit_test`](Self::hit_test) in a page scrolled as `view` says:
-    /// sticky boxes are found where they stick, and the content of scroll
-    /// containers where it is scrolled to. `(x, y)` counts from the top
-    /// left of the page, not of the viewport.
+    /// sticky and fixed boxes are found where they show, and the content
+    /// of scroll containers where it is scrolled to. `(x, y)` counts from
+    /// the top left of the page, not of the viewport.
     pub(crate) fn hit_test_in(&self, x: f32, y: f32, view: &ScrollView<'_>) -> Option<NodeId> {
-        self.hit_test_frame(x, y, None, view)
+        self.hit_in(x, y, view).map(|hit| hit.node)
     }
 
-    fn hit_test_frame(
+    /// The topmost thing at a point; see
+    /// [`hit_test_in`](Self::hit_test_in).
+    pub(crate) fn hit_in(&self, x: f32, y: f32, view: &ScrollView<'_>) -> Option<Hit> {
+        let mut walk = HitWalk {
+            view,
+            best: None,
+            clipped: false,
+        };
+        self.hit_box((x, y), None, None, true, &mut walk)
+    }
+
+    /// The hit in this box, at `point` in the coordinates of its parent
+    /// (`parent` is what a hit there gives). With `isolated` that is the
+    /// topmost one of the whole stacking context; else boxes that its
+    /// stacking context paints are offered to `walk` instead.
+    fn hit_box(
         &self,
-        x: f32,
-        y: f32,
+        point: (f32, f32),
         frame: Option<&StickyFrame>,
-        view: &ScrollView<'_>,
-    ) -> Option<NodeId> {
+        parent: Option<Hit>,
+        isolated: bool,
+        walk: &mut HitWalk<'_>,
+    ) -> Option<Hit> {
+        let clipped = walk.clipped;
+        if frame.is_some_and(|f| f.fixes_to_page(self)) {
+            walk.clipped = false;
+        }
+        let outer = isolated.then(|| walk.best.take());
+        let mut hit = self.hit_contents(point, frame, parent, isolated, walk);
+        if let Some(outer) = outer {
+            hit = std::mem::replace(&mut walk.best, outer).map(|(_, hit)| hit);
+        }
+        walk.clipped = clipped;
+        hit
+    }
+
+    fn hit_contents(
+        &self,
+        (x, y): (f32, f32),
+        frame: Option<&StickyFrame>,
+        parent: Option<Hit>,
+        isolated: bool,
+        walk: &mut HitWalk<'_>,
+    ) -> Option<Hit> {
+        if walk.clipped && !self.layering.fixed {
+            return None;
+        }
         let shift = frame.map_or((0.0, 0.0), |f| f.shift(self));
         let (x, y) = (x - shift.0, y - shift.1);
         // If this box has CSS transforms, apply the inverse transform
         // to the test point so AABB check works in local coordinates.
         let border = self.dimensions.border_box();
-        let (test_x, test_y) = match crate::paint::element_matrix(self, &border) {
+        let (x, y) = match crate::paint::element_matrix(self, &border) {
             Some(m) => crate::paint::projected::Projection::new(&m).point_under(x, y)?,
             None => (x, y),
         };
-
-        let d = &self.dimensions;
-        let bx = d.content.x - d.padding.left - d.border.left;
-        let by = d.content.y - d.padding.top - d.border.top;
-        let bw =
-            d.content.width + d.padding.left + d.padding.right + d.border.left + d.border.right;
-        let bh =
-            d.content.height + d.padding.top + d.padding.bottom + d.border.top + d.border.bottom;
-
-        let inside = test_x >= bx && test_x < bx + bw && test_y >= by && test_y < by + bh;
+        let inside = x >= border.x
+            && x < border.x + border.width
+            && y >= border.y
+            && y < border.y + border.height;
         // A point outside this box can still land on a descendant that
         // overflows it, unless the box clips (or has nothing to overflow).
-        if !inside && (self.clips_overflow() || self.children.is_empty()) {
-            return None;
-        }
-
-        // Check children in reverse paint order: positioned ones on top,
-        // then floats (in-flow blocks beside a float extend under it),
-        // then in-flow boxes, later siblings first. Pass the (possibly
-        // inverse-transformed) coordinates so children are tested in
-        // local coordinate space.
-        let scrolled = view.offset_of(self);
-        let (cx, cy) = (test_x + scrolled.0, test_y + scrolled.1);
-        let inner = match frame {
-            Some(frame) => frame.enter(self, view),
-            None => StickyFrame::new(self, view),
-        };
-        for tier in (0..=3).rev() {
-            for child in self.children.iter().rev() {
-                if child.paint_tier() == tier
-                    && let Some(nid) = child.hit_test_frame(cx, cy, Some(&inner), view)
-                {
-                    return Some(nid);
+        if !inside {
+            if self.children.is_empty() {
+                return None;
+            }
+            if self.clips_overflow() {
+                if !self.layering.fixed {
+                    return None;
                 }
+                walk.clipped = true;
             }
         }
 
-        if inside { self.node } else { None }
-    }
-
-    /// Which of its parent's painting steps draws this box (CSS 2.1
-    /// appendix E): `0` behind the content (negative `z-index`), `1`
-    /// in-flow, `2` floats, `3` positioned.
-    pub(crate) fn paint_tier(&self) -> u8 {
-        let positioned = self.style.position != Position::Static;
-        if positioned && self.style.z_index < 0 {
-            0
-        } else if positioned {
-            3
-        } else if self.style.float != Float::None {
-            2
-        } else {
-            1
+        // (Generated and anonymous boxes stand for the element they are
+        // in.)
+        let own = Hit {
+            node: self.node.or(parent.map(|p| p.node))?,
+            link: self.link.or(parent.and_then(|p| p.link)),
+        };
+        let scrolled = walk.view.offset_of(self);
+        let point = (x + scrolled.0, y + scrolled.1);
+        let inner = match frame {
+            Some(frame) => frame.enter(self, walk.view),
+            None => StickyFrame::new(self, walk.view),
+        };
+        // In reverse paint order: floats (in-flow blocks beside a float
+        // extend under it), then the other in-flow boxes, later siblings
+        // first.
+        let items = crate::paint::sorts_items(self);
+        let mut content = None;
+        for floats in [true, false] {
+            for child in self.children.iter().rev() {
+                if (child.style.float != Float::None) != floats
+                    || (content.is_some() && !child.layering.positioned)
+                {
+                    continue;
+                }
+                let Some((z, isolated)) = crate::paint::stack_level(child, items) else {
+                    let hit = child.hit_box(point, Some(&inner), Some(own), false, walk);
+                    content = content.or(hit);
+                    continue;
+                };
+                if let Some(hit) = child.hit_box(point, Some(&inner), Some(own), isolated, walk) {
+                    walk.offer((z, child.layering.order), hit);
+                }
+            }
         }
+        // (Clipped here means that the point is not inside.)
+        let shows = inside
+            && !walk.clipped
+            && self.style.visibility == Visibility::Visible
+            && self.style.pointer_events != PointerEvents::None;
+        let own = shows.then_some(own);
+        if !isolated {
+            return content.or(own);
+        }
+        // Negative levels are between the box and its content.
+        if let Some(hit) = content {
+            walk.offer((0, self.layering.order), hit);
+        }
+        if let Some(hit) = own {
+            walk.offer((i32::MIN, 0), hit);
+        }
+        None
     }
 
     /// Mark a specific node and its ancestors as dirty.
@@ -828,6 +936,8 @@ pub enum InlineFragment {
         width: f32,
         style: ComputedStyle,
         node: Option<NodeId>,
+        /// [`LayoutBox::link`] of the text.
+        link: Option<NodeId>,
         /// When true, this fragment originated from a soft-hyphen split
         /// and a visible "-" should be appended when it ends a line.
         soft_hyphen: bool,
@@ -842,6 +952,7 @@ pub enum InlineFragment {
         height: f32,
         style: ComputedStyle,
         node: Option<NodeId>,
+        link: Option<NodeId>,
     },
     /// A float or an absolutely positioned block among the inline
     /// content. It is never put on a line: line breaking places it.
@@ -1013,6 +1124,7 @@ mod tests {
             width: 40.0,
             style: style.clone(),
             node: None,
+            link: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag1, || (0.0, 0.0)));
@@ -1025,6 +1137,7 @@ mod tests {
             width: 40.0,
             style: style.clone(),
             node: None,
+            link: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag2, || (0.0, 0.0)));
@@ -1038,6 +1151,7 @@ mod tests {
             width: 30.0,
             style,
             node: None,
+            link: None,
             soft_hyphen: false,
         };
         assert!(!line.fits(&frag3, || (0.0, 0.0)));
@@ -1055,6 +1169,7 @@ mod tests {
             width: 200.0,
             style,
             node: None,
+            link: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag, || (0.0, 0.0)));

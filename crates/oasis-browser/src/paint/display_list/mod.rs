@@ -213,6 +213,9 @@ pub enum DisplayItem {
     },
     /// End a [`PushCompositingLayer`](Self::PushCompositingLayer).
     PopCompositingLayer,
+    /// Leave the open clips, up to the matching `PopClip`: for a box that
+    /// is fixed to the page.
+    PushUnclipped,
     /// Begin a sticky-positioned element group: the display list's sticky
     /// box `index`. Replay at another scroll position moves the group by
     /// what its shift changed since recording.
@@ -330,6 +333,7 @@ impl DisplayItem {
             | DisplayItem::PushLayer { .. }
             | DisplayItem::PopLayer
             | DisplayItem::PopCompositingLayer
+            | DisplayItem::PushUnclipped
             | DisplayItem::PushSticky { .. }
             | DisplayItem::PopSticky
             | DisplayItem::PushTransform { .. }
@@ -379,6 +383,12 @@ impl DisplayList {
         self.recording_scroll = scroll;
     }
 
+    /// Move the items from `from` on up to before item `to`.
+    pub(crate) fn move_to(&mut self, from: usize, to: usize) {
+        let moved = self.items.len() - from;
+        self.items[to..].rotate_right(moved);
+    }
+
     /// Open the group of a sticky box and return its index.
     pub(crate) fn push_sticky(&mut self, sticky: StickyBox) -> usize {
         let index = self.stickies.len();
@@ -409,7 +419,6 @@ impl DisplayList {
     }
 
     /// Number of recorded items.
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
     }

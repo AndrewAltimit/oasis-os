@@ -295,6 +295,16 @@ impl DisplayList {
                     st.push_clip(backend, raw)?;
                     continue;
                 },
+                DisplayItem::PushUnclipped => {
+                    st.flush(backend)?;
+                    let all = st.base_clip.unwrap_or_else(|| {
+                        let (w, h) = backend.viewport_size();
+                        (-st.compositor_dx, -st.compositor_dy, w, h)
+                    });
+                    st.clip_stack.push(all);
+                    st.apply_clip(backend, all)?;
+                    continue;
+                },
                 DisplayItem::PopClip => {
                     st.flush(backend)?;
                     st.pop_clip(backend)?;
@@ -685,6 +695,7 @@ impl<'a> ReplayState<'a> {
             | DisplayItem::PopLayer
             | DisplayItem::PushCompositingLayer { .. }
             | DisplayItem::PopCompositingLayer
+            | DisplayItem::PushUnclipped
             | DisplayItem::PushSticky { .. }
             | DisplayItem::PopSticky
             | DisplayItem::PushTransform { .. }

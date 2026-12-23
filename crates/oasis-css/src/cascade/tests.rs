@@ -4070,6 +4070,13 @@ mod origins {
                    div { --bg: red; background-image: none; background-color: revert-layer }";
         let s = ua_styled(r#"<div id="t">x</div>"#, css, "t");
         assert_eq!(s.background_color, RED);
+        // The other longhands are what the shorthand resets them to.
+        let css = "div { background-size: cover } @layer b { div { background-size: 5px } } \
+                   @layer c { div { background: red } } \
+                   div { background-size: revert-layer; background-color: revert-layer }";
+        let s = ua_styled(r#"<div id="t">x</div>"#, css, "t");
+        assert_eq!(s.background_color, RED);
+        assert_eq!(s.background_size, crate::values::BackgroundSize::Auto);
         // A shorthand `revert-layer` (expanded to longhands at parse time)
         // likewise.
         let css = "@layer a { p { margin: var(--m) } } p { --m: 3px; margin: revert-layer }";

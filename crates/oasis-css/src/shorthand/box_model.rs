@@ -1,5 +1,5 @@
 //! Four-side shorthand expansion: `margin`, `padding`, `border-width`,
-//! `border-style`, `border-color`.
+//! `border-style`, `border-color`, `inset`.
 
 use crate::parser::{CssValue, Declaration, PropertyId};
 
@@ -32,6 +32,7 @@ fn side_longhands(property: &str) -> Option<[&'static str; 4]> {
             "border-bottom-color",
             "border-left-color",
         ],
+        "inset" => ["top", "right", "bottom", "left"],
         _ => return None,
     })
 }

@@ -75,17 +75,10 @@ impl BrowserWidget {
         if default_prevented {
             return;
         }
-        for link in &self.link_map {
-            let lx = link.rect.x;
-            let ly = link.rect.y;
-            let lw = link.rect.width;
-            let lh = link.rect.height;
-            if (x as f32) >= lx && (x as f32) < lx + lw && (y as f32) >= ly && (y as f32) < ly + lh
-            {
-                let href = link.href.clone();
-                self.follow_link(&href, vfs);
-                return;
-            }
+        if let Some((_, href)) = self.link_at(x, y) {
+            let href = href.to_string();
+            self.follow_link(&href, vfs);
+            return;
         }
 
         // Handle <summary> click: toggle the parent <details> open state.
@@ -118,6 +111,27 @@ impl BrowserWidget {
         let ly = (screen_y - self.window_y - self.config.url_bar_height as i32) as f32
             + self.scroll.scroll_y as f32;
         (lx, ly)
+    }
+
+    /// The link shown at a screen position: its `<a>` element and target.
+    pub(crate) fn link_at(&self, x: i32, y: i32) -> Option<(NodeId, &str)> {
+        let Some(layout) = &self.layout_root else {
+            // (Pages without boxes: only the regions are known.)
+            let (x, y) = (x as f32, y as f32);
+            let link = self.link_map.iter().find(|l| {
+                let r = l.rect;
+                x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+            })?;
+            return Some((link.node, &link.href));
+        };
+        let (lx, ly) = self.screen_to_layout(x, y);
+        let hit = layout.hit_in(lx, ly, &self.scroll_view())?;
+        let doc = self.document.as_ref()?;
+        let around = std::iter::successors(Some(hit.node), |&n| doc.nodes.get(n)?.parent);
+        hit.link
+            .into_iter()
+            .chain(around)
+            .find_map(|n| Some((n, self.href_map.get(&n)?.as_str())))
     }
 
     /// The deepest DOM node shown at a screen position.

@@ -196,6 +196,24 @@ const DECLS: &[&str] = &[
     "position:sticky;bottom:10%;left:5px",
     "position:sticky;top:1e30px;right:-1e30px",
     "overflow:auto;height:50px",
+    // Containing blocks, stacking, backgrounds, counters.
+    "position:fixed;inset:0",
+    "position:fixed;top:10%;bottom:1e30px;width:50%",
+    "position:absolute;inset:-1e30px 0 5% 1e30px;margin:auto",
+    "position:absolute;left:0;right:0;margin:auto;width:40px",
+    "position:relative;z-index:-1",
+    "position:relative;z-index:3",
+    "z-index:1",
+    "opacity:.5",
+    "transform:translate(3px,4px)",
+    "isolation:isolate",
+    "background:url(a) no-repeat 50% 1e30px/cover, red",
+    "background:radial-gradient(red, blue) right 1px bottom 1px/3px 0.001px",
+    "background:linear-gradient(red -1e30%, blue 1e30%) 0 0/7px 1e-30px repeat-y",
+    "background:linear-gradient(45deg, red 20%, blue) calc(100% - 1e30px) 0/5px content-box",
+    "background:linear-gradient(red, blue) -1e30px 0/1e30px 2px round",
+    "counter-reset:c d 5",
+    "counter-set:c -2147483648",
 ];
 
 const ATTRS: &[&str] = &[
@@ -340,7 +358,9 @@ fn check_relayout(fresh: &LayoutBox, width: f32, height: f32) -> Result<(), Stri
             ));
         }
         for (i, (e, a)) in expected.iter().zip(&actual).enumerate() {
-            if e.iter().zip(a).any(|(e, a)| (e - a).abs() > 0.01) {
+            // (`f32` itself is that coarse far out.)
+            let differ = |e: f32, a: f32| (e - a).abs() > (e.abs() * 1e-6).max(0.01);
+            if e.iter().zip(a).any(|(e, a)| differ(*e, *a)) {
                 return Err(format!(
                     "relayout (detour {detour:?}): box {i} is {a:?}, was {e:?}"
                 ));
@@ -402,9 +422,25 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         focused_node: None,
         counter_styles: Vec::new(),
     };
-    paint_page(&layout, &mut backend, vp, &HashMap::new())
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let links = (0..doc.nodes.len()).map(|id| (id, "x".to_string()));
+    let links = links.collect();
+    paint_page(&layout, &mut backend, vp.clone(), &HashMap::new()).map_err(|e| e.to_string())?;
+    let scrolled = PaintViewport {
+        scroll_y: 100.0,
+        ..vp
+    };
+    let regions = paint_page(&layout, &mut backend, scrolled, &links).map_err(|e| e.to_string())?;
+    for link in regions.links {
+        let r = link.rect;
+        if ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+            return Err(format!("non-finite link region {r:?}"));
+        }
+    }
+    for i in 0..8 {
+        let at = i as f32 / 8.0;
+        layout.hit_test(width * at, height * at);
+    }
+    Ok(())
 }
 
 /// Inputs the generators found, each of which used to abort the process
@@ -461,6 +497,16 @@ fn known_hostile_inputs() {
             "<h1 style='columns:9'>x<svg style='float:left;width:30px;height:9px'></svg></h1>",
             "body { width: 0 }",
         ),
+        // A block in a table cell in a line was never laid out.
+        (
+            "<div style='float:left'><b>x</b><div style='display:table-cell'>y<hr></div></div>",
+            "",
+        ),
+        // The height of a fixed table cell stayed for the next layout.
+        (
+            "<table><td style='position:fixed;inset:0'></td></table>",
+            "td::before { content: 'x' }",
+        ),
     ];
     for &(html, sheet) in cases {
         // Some of these were only reached on particular hash orders, so
@@ -509,6 +555,9 @@ proptest! {
             }
             sheet.push('}');
         }
+        sheet.push_str("li, b { counter-increment: c } ul { counter-reset: c } ");
+        sheet.push_str("::before { content: counters(c, '.', lower-roman) counter(d) }");
+        sheet.push_str("div::after { content: counter(c, upper-alpha); position: absolute }");
         let mut html = String::new();
         render(&root, &mut html);
         if let Err(e) = run(&html, Some(&sheet), 480.0, 272.0) {

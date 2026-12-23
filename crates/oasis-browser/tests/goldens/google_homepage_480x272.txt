@@ -1,6 +1,41 @@
 # viewport 480x272
 fill_rect 0, 0, 480, 272, Color { r: 255, g: 255, b: 255, a: 255 }
 set_clip_rect 0, 0, 480, 272
+fill_rect 104, 72, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 104, 163, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 104, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 375, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
+set_clip_rect 104, 72, 272, 92
+draw_text "Google", 106, 74, 8, Color { r: 31, g: 31, b: 31, a: 255 }
+set_clip_rect 0, 0, 480, 272
+draw_text "\u{a0}", 1, 165, 8, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 9, 165, 496, 25, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 9, 165, 496, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 9, 165, 1, 25, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 9, 189, 496, 1, Color { r: 200, g: 200, b: 200, a: 255 }
+fill_rect 504, 165, 1, 25, Color { r: 200, g: 200, b: 200, a: 255 }
+fill_rect 61, 205, 177, 1, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 237, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 61, 236, 177, 1, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 61, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 62, 206, 175, 30, Color { r: 239, g: 239, b: 239, a: 255 }
+fill_rect 62, 206, 175, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 62, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 62, 235, 175, 1, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 236, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
+draw_text "Google Search", 70, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
+fill_rect 242, 205, 215, 1, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 456, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 242, 236, 215, 1, Color { r: 112, g: 117, b: 122, a: 255 }
+fill_rect 242, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
+fill_rect 243, 206, 213, 30, Color { r: 239, g: 239, b: 239, a: 255 }
+fill_rect 243, 206, 213, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 243, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 243, 235, 213, 1, Color { r: 160, g: 160, b: 160, a: 255 }
+fill_rect 455, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
+draw_text "I'm Feeling Lucky", 251, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
+set_clip_rect 0, 0, 480, 272
+set_clip_rect 0, 0, 480, 272
 draw_text "Gmail", 225, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
 draw_text "Images", 270, 18, 27, Color { r: 31, g: 31, b: 31, a: 255 }
 fill_rect 337, 22, 4, 1, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -107,38 +142,5 @@ fill_rect 385, 2, 63, 1, Color { r: 11, g: 87, b: 208, a: 255 }
 fill_rect 385, 29, 63, 1, Color { r: 11, g: 87, b: 208, a: 255 }
 draw_text "Sign ", 395, 6, 14, Color { r: 255, g: 255, b: 255, a: 255 }
 draw_text "in", 425, 6, 14, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 104, 72, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 104, 163, 272, 1, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 104, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 375, 72, 1, 92, Color { r: 31, g: 31, b: 31, a: 255 }
-set_clip_rect 104, 72, 272, 92
-draw_text "Google", 106, 74, 8, Color { r: 31, g: 31, b: 31, a: 255 }
 set_clip_rect 0, 0, 480, 272
-draw_text "\u{a0}", 1, 165, 8, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 9, 165, 496, 25, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 9, 165, 496, 1, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 9, 165, 1, 25, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 9, 189, 496, 1, Color { r: 200, g: 200, b: 200, a: 255 }
-fill_rect 504, 165, 1, 25, Color { r: 200, g: 200, b: 200, a: 255 }
-fill_rect 61, 205, 177, 1, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 237, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 61, 236, 177, 1, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 61, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 62, 206, 175, 30, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 62, 206, 175, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 62, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 62, 235, 175, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 236, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
-draw_text "Google Search", 70, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
-fill_rect 242, 205, 215, 1, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 456, 205, 1, 32, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 242, 236, 215, 1, Color { r: 112, g: 117, b: 122, a: 255 }
-fill_rect 242, 205, 1, 32, Color { r: 210, g: 210, b: 210, a: 255 }
-fill_rect 243, 206, 213, 30, Color { r: 239, g: 239, b: 239, a: 255 }
-fill_rect 243, 206, 213, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 243, 206, 1, 30, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 243, 235, 213, 1, Color { r: 160, g: 160, b: 160, a: 255 }
-fill_rect 455, 206, 1, 30, Color { r: 160, g: 160, b: 160, a: 255 }
-draw_text "I'm Feeling Lucky", 251, 213, 15, Color { r: 31, g: 31, b: 31, a: 255 }
-set_clip_rect 0, 0, 480, 272
-# totals fill_rect=130 draw_text=8 other=4
+# totals fill_rect=130 draw_text=8 other=6

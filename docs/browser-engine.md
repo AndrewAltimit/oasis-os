@@ -412,6 +412,20 @@ directly.
   at its containing block, and works nested and on table cells. Clicks,
   links and the focus ring follow it; `PushSticky` / `PopSticky` display
   items let a cached list replay at another scroll position.
+- **`position: absolute` / `fixed`** boxes are laid out for their
+  containing block once it is known (`layout/positioning.rs`,
+  `layout_absolute`): percentages, `auto` sizes that stretch between two
+  insets (`inset: 0`), shrink-to-fit, and `auto` margins that centre.
+  Inline elements become blocks. The containing block of a fixed box is
+  the viewport, or the nearest ancestor with a transform, perspective or
+  filter. Fixed boxes keep their place in the window when the page or a
+  scroll container around them scrolls, and escape its clip
+  (`PushUnclipped`), for painting, clicks and links alike.
+- **Links** are regions of everything on their lines: text, images,
+  inline SVG, inline-blocks and blocks, also when the `<a>` is inside
+  another inline element (`LayoutBox::link`). Clicks and hovering ask the
+  hit test what is topmost, so a box over a link covers it. Keyboard
+  selection and Tab stop once per link.
 - Soft hyphen (U+00AD) line breaking with visible hyphens.
 - Bidi text direction detection (Hebrew / Arabic / Syriac).
 - **Hostile-input bounds.** Layout runs in `f32`; once it finishes,
@@ -431,6 +445,14 @@ directly.
   `image::Limits`). `tests/pipeline_fuzz.rs` drives the
   whole parse → style → layout → paint pipeline with generated hostile
   markup and CSS (raise `PROPTEST_CASES` for a longer run).
+
+## Backgrounds
+
+The `background` shorthand sets every longhand: colour, image, position
+(1 to 4 values), `/ size`, repeat, origin and clip
+(`oasis-css/src/shorthand/background.rs`). Gradients are sized, placed and
+repeated like images (at most 512 tiles of one). The background is
+painted under the border by default. See the backlog for multiple layers.
 
 ## Page background
 
@@ -468,9 +490,17 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
 
 - Hover-triggered CSS transitions — 27 numeric properties
   auto-interpolate on state change.
-- `::before` / `::after` pseudo-elements.
+- `::before` / `::after` pseudo-elements, with `content` lists of
+  strings, `attr()`, `counter()` and `counters()`. `counter-reset`,
+  `-increment` and `-set` are walked once per cascade, over the whole
+  document (`oasis-css/src/content.rs`), and only when some generated
+  content shows a counter.
 - `text-overflow: ellipsis`.
-- Z-index stacking contexts, CSS 2.1 appendix E paint order.
+- Stacking contexts, CSS 2.1 appendix E paint order: a positioned box
+  (or flex / grid item) with a `z-index` is sorted in its nearest
+  stacking context, whatever boxes are around it there. The recorder
+  collects such boxes with the state they were met in and paints them
+  after the content of the context; hit testing uses the same order.
 
 ## Canvas, SVG, compositor
 

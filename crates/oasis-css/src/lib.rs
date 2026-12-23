@@ -23,6 +23,7 @@
 pub mod animation;
 pub mod cascade;
 mod color;
+pub mod content;
 pub mod default;
 mod media;
 mod named_colors;

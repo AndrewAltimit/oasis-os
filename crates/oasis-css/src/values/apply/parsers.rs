@@ -350,7 +350,7 @@ fn length_or_percent(text: Option<&str>, parent_font_size: f32) -> (f32, f32) {
         .map_or((0.0, 0.0), |v| px_and_fraction(&v, parent_font_size))
 }
 
-fn px_and_fraction(value: &CssValue, parent_font_size: f32) -> (f32, f32) {
+pub(super) fn px_and_fraction(value: &CssValue, parent_font_size: f32) -> (f32, f32) {
     match value {
         CssValue::Percentage(p) => (0.0, p / 100.0),
         CssValue::Calc(expr) => {
@@ -660,35 +660,6 @@ pub(super) fn parse_filter(value: &CssValue) -> Vec<super::super::types::FilterF
         result.push(f);
     }
 
-    result
-}
-
-/// Parse a CSS `counter-reset` or `counter-increment` value.
-pub(super) fn parse_counter_directive(value: &CssValue) -> Vec<(String, i32)> {
-    let raw = match value {
-        CssValue::Keyword(s) if s == "none" => return Vec::new(),
-        CssValue::Keyword(s) | CssValue::String(s) => s.clone(),
-        _ => return Vec::new(),
-    };
-
-    let mut result = Vec::new();
-    let tokens: Vec<&str> = raw.split_whitespace().collect();
-    let mut i = 0;
-    while i < tokens.len() {
-        let name = tokens[i].to_string();
-        let value = if i + 1 < tokens.len() {
-            if let Ok(v) = tokens[i + 1].parse::<i32>() {
-                i += 1;
-                v
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-        result.push((name, value));
-        i += 1;
-    }
     result
 }
 

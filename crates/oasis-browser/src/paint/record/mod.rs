@@ -5,7 +5,7 @@
 //! `display_list/replay.rs`), or recorded and replayed in one go by
 //! [`super::paint`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::css::values::types::{BackfaceVisibility, TransformStyle};
 use crate::css::values::{
@@ -42,10 +42,10 @@ use {controls::*, decorations::*, replaced::*, text::*};
 
 /// Mutable state threaded through the recursive recording walk.
 struct RecordContext<'a> {
-    /// Accumulated link regions.
-    links: Vec<LinkRegion>,
+    /// Accumulated link regions, with the place of their box in the tree.
+    links: Vec<(u32, LinkRegion)>,
     /// When recording inside an `<a>` element, holds `(href, node_id)`.
-    current_link: Option<(String, NodeId)>,
+    current_link: Option<(&'a str, NodeId)>,
     /// Vertical scroll offset (includes nested container offsets).
     scroll_y: f32,
     /// Horizontal scroll offset (includes nested container offsets).
@@ -85,8 +85,27 @@ struct RecordContext<'a> {
     /// the innermost open transform. Its children are drawn through it
     /// one by one instead of flattened into its plane.
     preserved_3d: Option<Matrix3d>,
+    /// Boxes met that the current stacking context paints after its other
+    /// content, by `z-index`, tree order and order of discovery.
+    deferred: BTreeMap<(i32, u32, u32), Deferred<'a>>,
     /// The canvas has the background of the root box, which paints none.
     root_background_moved: bool,
+}
+
+/// A box to paint later, and the state it is recorded in. (The transform
+/// and the sticky group are those of its stacking context.)
+struct Deferred<'a> {
+    b: &'a LayoutBox,
+    /// Whether it is a stacking context itself.
+    isolated: bool,
+    offset: (i32, i32),
+    scroll: (f32, f32),
+    link: Option<(&'a str, NodeId)>,
+    sticky_frame: Option<StickyFrame>,
+    clip_rect: Option<Rect>,
+    text_overflow_ellipsis: bool,
+    perspective_context: Option<PerspectiveContext>,
+    preserved_3d: Option<Matrix3d>,
 }
 
 /// A perspective frustum inherited from a `perspective:` parent.
@@ -110,12 +129,12 @@ struct PerspectiveContext {
 ///
 /// `nested_scroll_offsets` maps scroll-container node ids
 /// (`overflow: auto/scroll`) to their `(scroll_x, scroll_y)`.
-pub fn record(
-    layout: &LayoutBox,
+pub fn record<'a>(
+    layout: &'a LayoutBox,
     viewport: PaintViewport,
-    link_map: &HashMap<NodeId, String>,
+    link_map: &'a HashMap<NodeId, String>,
     display_list: &mut DisplayList,
-    nested_scroll_offsets: &HashMap<NodeId, (f32, f32)>,
+    nested_scroll_offsets: &'a HashMap<NodeId, (f32, f32)>,
 ) -> Vec<LinkRegion> {
     display_list.clear();
     let scroll = (viewport.scroll_x, viewport.scroll_y);
@@ -144,6 +163,7 @@ pub fn record(
         projection: None,
         perspective_context: None,
         preserved_3d: None,
+        deferred: BTreeMap::new(),
         root_background_moved: false,
     };
 
@@ -161,6 +181,7 @@ pub fn record(
 
     record_box(
         layout,
+        true,
         display_list,
         viewport.x,
         viewport.y,
@@ -168,8 +189,37 @@ pub fn record(
         link_map,
     );
 
-    ctx.links
+    link_regions(ctx.links)
 }
+
+/// The regions in tree order, without those that add nothing: the parts
+/// of a link on one line are one region, and what is in a region of the
+/// same link needs none of its own.
+fn link_regions(mut found: Vec<(u32, LinkRegion)>) -> Vec<LinkRegion> {
+    found.sort_by_key(|&(order, _)| order);
+    let mut regions: Vec<LinkRegion> = Vec::with_capacity(found.len());
+    for (_, link) in found {
+        if let Some(last) = regions.last_mut()
+            && last.node == link.node
+            && last.sticky == link.sticky
+        {
+            let (a, b) = (last.rect, link.rect);
+            if intersect_rects(a, b) == b {
+                continue;
+            }
+            let near = b.x >= a.x && b.x <= a.x + a.width + LINK_GAP;
+            if a.y == b.y && a.height == b.height && near {
+                last.rect.width = (b.x + b.width - a.x).max(a.width);
+                continue;
+            }
+        }
+        regions.push(link);
+    }
+    regions
+}
+
+/// Widest space between two words of a link that is part of its region.
+const LINK_GAP: f32 = 8.0;
 
 // -------------------------------------------------------------------
 // Recursive box recorder
@@ -188,13 +238,17 @@ enum LayerKind {
     Compositing,
 }
 
-fn record_box(
-    layout_box: &LayoutBox,
+/// Record a box where it is in paint order. When it is a stacking context
+/// (`isolated`) that includes everything in it; else the positioned boxes
+/// in it are left in [`RecordContext::deferred`].
+fn record_box<'a>(
+    layout_box: &'a LayoutBox,
+    isolated: bool,
     dl: &mut DisplayList,
     offset_x: i32,
     offset_y: i32,
-    ctx: &mut RecordContext,
-    link_map: &HashMap<NodeId, String>,
+    ctx: &mut RecordContext<'a>,
+    link_map: &'a HashMap<NodeId, String>,
 ) {
     // A sticky group moves its contents by the shift at the recording
     // scroll; replay corrects it for a scroll delta without re-recording.
@@ -209,12 +263,41 @@ fn record_box(
         sticky_shift = (own.0 - outer.0, own.1 - outer.1);
         ctx.sticky = Some(index);
     }
-    let offset_x = offset_x + sticky_shift.0;
-    let offset_y = offset_y + sticky_shift.1;
+    let mut offset_x = offset_x + sticky_shift.0;
+    let mut offset_y = offset_y + sticky_shift.1;
+
+    // A fixed box is that far from its containing block. For the page
+    // that is a sticky group which undoes all of a scroll delta, outside
+    // the clips around the box.
+    let outer_scroll = (ctx.scroll_x, ctx.scroll_y);
+    let outer_clip = ctx.clip_rect;
+    let mut unclipped = false;
+    let is_fixed = layout_box.style.position == Position::Fixed;
+    let is_page_fixed = frame.as_ref().is_some_and(|f| f.fixes_to_page(layout_box));
+    if let Some(frame) = frame.as_ref().filter(|_| is_fixed) {
+        if is_page_fixed {
+            ctx.sticky = Some(dl.push_sticky(frame.sticky_box(layout_box, None)));
+            (offset_x, offset_y) = ctx.viewport_pos;
+            (ctx.scroll_x, ctx.scroll_y) = (0.0, 0.0);
+            unclipped = ctx.clip_rect.take().is_some();
+            if unclipped {
+                dl.push(DisplayItem::PushUnclipped);
+            }
+        } else {
+            let shift = frame.shift(layout_box);
+            offset_x += shift.0.round() as i32;
+            offset_y += shift.1.round() as i32;
+        }
+    }
 
     // Every way out has to close the sticky group.
     let close_sticky = |dl: &mut DisplayList, ctx: &mut RecordContext| {
-        if is_sticky {
+        if unclipped {
+            dl.push(DisplayItem::PopClip);
+        }
+        (ctx.scroll_x, ctx.scroll_y) = outer_scroll;
+        ctx.clip_rect = outer_clip;
+        if is_sticky || is_page_fixed {
             dl.push(DisplayItem::PopSticky);
         }
         ctx.sticky = prev_sticky;
@@ -276,7 +359,9 @@ fn record_box(
             || x + r.width < 0.0
             || x > ctx.viewport_width
     });
-    if offscreen && (layout_box.clips_overflow() || layout_box.children.is_empty()) {
+    // (Boxes fixed to the page may show wherever the boxes around are.)
+    let clips = layout_box.clips_overflow() && !layout_box.layering.fixed;
+    if offscreen && (clips || layout_box.children.is_empty()) {
         close_sticky(dl, ctx);
         return;
     }
@@ -286,16 +371,16 @@ fn record_box(
     let is_visible = layout_box.style.visibility == Visibility::Visible && !offscreen;
 
     // Track link entry.
-    let entered_link = if let Some(node_id) = layout_box.node {
-        if let Some(href) = link_map.get(&node_id) {
-            ctx.current_link = Some((href.clone(), node_id));
-            true
-        } else {
-            false
+    let outer_link = ctx.current_link;
+    for node in [layout_box.node, layout_box.link].into_iter().flatten() {
+        if let Some(href) = link_map.get(&node) {
+            ctx.current_link = Some((href, node));
+            break;
         }
-    } else {
-        false
-    };
+    }
+
+    // A stacking context collects the boxes it paints by itself.
+    let outer_deferred = isolated.then(|| std::mem::take(&mut ctx.deferred));
 
     let prev_projection = ctx.projection;
     let prev_group_clip = ctx.clip_rect;
@@ -361,6 +446,11 @@ fn record_box(
         ctx.projection = prev_projection;
         ctx.clip_rect = prev_group_clip;
     }
+
+    // What is painted of the content clips itself, and then what the
+    // context paints of it does, relative to this.
+    let content_start = dl.len();
+    let content_clip = ctx.clip_rect;
 
     // Overflow clipping.
     let prev_ellipsis = ctx.text_overflow_ellipsis;
@@ -442,16 +532,17 @@ fn record_box(
         },
         BoxType::Inline => {
             if is_visible {
-                record_inline_content(layout_box, dl, offset_x, offset_y, ctx, link_map);
+                record_inline_text(layout_box, dl, offset_x, offset_y, ctx);
+            }
+            if is_visible || layout_box.layering.positioned {
+                record_block_children(layout_box, None, dl, offset_x, offset_y, ctx, link_map);
             }
         },
         BoxType::ListItem { marker } => {
             if is_visible {
                 record_list_marker(marker, layout_box, dl, offset_x, offset_y, ctx);
             }
-            for child in &layout_box.children {
-                record_box(child, dl, offset_x, offset_y, ctx, link_map);
-            }
+            record_block_children(layout_box, None, dl, offset_x, offset_y, ctx, link_map);
         },
         BoxType::Replaced(replaced) => {
             if is_visible {
@@ -462,6 +553,11 @@ fn record_box(
 
     if overflow_clipped {
         dl.push(DisplayItem::PopClip);
+    }
+    ctx.clip_rect = content_clip;
+    if let Some(outer) = outer_deferred {
+        record_deferred(content_start, dl, ctx, link_map);
+        ctx.deferred = outer;
     }
     match layer_kind {
         Some(LayerKind::Compositing) => dl.push(DisplayItem::PopCompositingLayer),
@@ -481,51 +577,113 @@ fn record_box(
         dl.push(DisplayItem::PopTransform);
     }
 
+    // Record link hit region: the box of the link itself, what is on the
+    // lines of an inline one, and the inline content of others.
+    if let Some((href, link_node)) = ctx.current_link
+        && !offscreen
+        && (layout_box.node == Some(link_node)
+            || layout_box.link == Some(link_node)
+            || has_text_content(layout_box)
+            || matches!(layout_box.box_type, BoxType::Replaced(_)))
+    {
+        let border = layout_box.dimensions.border_box();
+        let rect = Rect {
+            x: border.x - ctx.scroll_x + offset_x as f32,
+            y: border.y - ctx.scroll_y + offset_y as f32,
+            width: border.width,
+            height: border.height,
+        };
+        let rect = match &projection {
+            Some(p) => p.bounds(&rect).unwrap_or_default(),
+            None => rect,
+        };
+        let region = LinkRegion {
+            rect,
+            href: href.to_string(),
+            node: link_node,
+            sticky: ctx.sticky,
+        };
+        ctx.links.push((layout_box.layering.order, region));
+    }
     // Close the sticky group (outermost, pushed before opacity).
-    if is_sticky {
-        dl.push(DisplayItem::PopSticky);
-    }
-
-    // Record link hit region.
-    if let Some((ref href, link_node)) = ctx.current_link {
-        if !offscreen && (layout_box.node == Some(link_node) || has_text_content(layout_box)) {
-            let border = layout_box.dimensions.border_box();
-            let rect = Rect {
-                x: border.x - ctx.scroll_x + offset_x as f32,
-                y: border.y - ctx.scroll_y + offset_y as f32,
-                width: border.width,
-                height: border.height,
-            };
-            let rect = match &projection {
-                Some(p) => p.bounds(&rect).unwrap_or_default(),
-                None => rect,
-            };
-            ctx.links.push(LinkRegion {
-                rect,
-                href: href.clone(),
-                node: link_node,
-                sticky: ctx.sticky,
-            });
-        }
-    }
-    ctx.sticky = prev_sticky;
+    close_sticky(dl, ctx);
 
     // Restore the transform context.
     ctx.projection = prev_projection;
     ctx.perspective_context = prev_perspective_context;
     ctx.preserved_3d = prev_preserved_3d;
+    ctx.current_link = outer_link;
+}
 
-    // Reset link tracking.
-    if entered_link {
-        if let Some(node_id) = layout_box.node {
-            if ctx
-                .current_link
-                .as_ref()
-                .is_some_and(|(_, n)| *n == node_id)
-            {
-                ctx.current_link = None;
+/// Paint the boxes that the current stacking context collected from its
+/// content, recorded from `content_start` on: those with a negative
+/// `z-index` below it, the others above.
+fn record_deferred<'a>(
+    content_start: usize,
+    dl: &mut DisplayList,
+    ctx: &mut RecordContext<'a>,
+    link_map: &'a HashMap<NodeId, String>,
+) {
+    if ctx.deferred.is_empty() {
+        return;
+    }
+    // (Painting one that is not a stacking context finds more, of any
+    // level, and only then are all the negative ones known.)
+    let mut start = (0, 0, 0);
+    let mut above = None;
+    // The clip between the context and the box; often the same one for
+    // many boxes.
+    let mut open = None;
+    loop {
+        let key = ctx.deferred.range(start..).next().map(|(key, _)| *key);
+        let Some(d) = key.and_then(|key| ctx.deferred.remove(&key)) else {
+            if open.take().is_some() {
+                dl.push(DisplayItem::PopClip);
             }
+            if above.is_some() {
+                break;
+            }
+            above = Some(dl.len());
+            start = (i32::MIN, 0, 0);
+            continue;
+        };
+        if d.clip_rect != open {
+            if open.is_some() {
+                dl.push(DisplayItem::PopClip);
+            }
+            let own_clip = ctx.clip_rect;
+            open = d.clip_rect.filter(|clip| push_clip(dl, ctx, *clip));
+            ctx.clip_rect = own_clip;
         }
+        let state = Deferred {
+            scroll: (ctx.scroll_x, ctx.scroll_y),
+            link: ctx.current_link,
+            sticky_frame: ctx.sticky_frame,
+            clip_rect: ctx.clip_rect,
+            text_overflow_ellipsis: ctx.text_overflow_ellipsis,
+            perspective_context: ctx.perspective_context,
+            preserved_3d: ctx.preserved_3d,
+            ..d
+        };
+        let (b, isolated, offset) = (d.b, d.isolated, d.offset);
+        d.apply(ctx);
+        record_box(b, isolated, dl, offset.0, offset.1, ctx, link_map);
+        state.apply(ctx);
+    }
+    if let Some(above) = above {
+        dl.move_to(above, content_start);
+    }
+}
+
+impl<'a> Deferred<'a> {
+    fn apply(self, ctx: &mut RecordContext<'a>) {
+        (ctx.scroll_x, ctx.scroll_y) = self.scroll;
+        ctx.current_link = self.link;
+        ctx.sticky_frame = self.sticky_frame;
+        ctx.clip_rect = self.clip_rect;
+        ctx.text_overflow_ellipsis = self.text_overflow_ellipsis;
+        ctx.perspective_context = self.perspective_context;
+        ctx.preserved_3d = self.preserved_3d;
     }
 }
 
@@ -655,6 +813,14 @@ fn push_layer(
             repeat: style.mask_repeat,
         }),
     };
+    // (Boxes fixed to the page can be anywhere on it.)
+    let bounds = if layout_box.layering.fixed && mask.is_none() {
+        let (x, y) = ctx.viewport_pos;
+        let (width, height) = ctx.view.size;
+        bounds.union(&Rect::new(x as f32, y as f32, width, height))
+    } else {
+        bounds
+    };
     dl.push(DisplayItem::PushCompositingLayer {
         bounds,
         opacity: style.opacity,
@@ -665,120 +831,116 @@ fn push_layer(
     Some(LayerKind::Compositing)
 }
 
-/// Record the children of a block-level container in CSS 2.1 painting
-/// order (appendix E), after the box's own background and borders:
-///
-/// 1. stacking-context children with negative z-index (ascending),
-/// 2. in-flow, non-positioned children in tree order,
-/// 3. floats in tree order (over the backgrounds and borders of the
-///    in-flow blocks whose text wraps around them),
-/// 4. positioned children with `z-index: auto` in tree order,
-/// 5. stacking-context children with z-index >= 0 (ascending).
-///
-/// A sticky cell counts as a positioned child of the table, not of its
-/// row: it sticks over the rows that scroll past.
+/// Record the children of a box: its in-flow, non-positioned ones in tree
+/// order, then the floats (over the backgrounds and borders of the in-flow
+/// blocks whose text wraps around them). The others are left to the
+/// stacking context ([`stack_level`](super::stack_level)), which paints in
+/// the order of CSS 2.1 appendix E.
 ///
 /// Inside a `preserve-3d` context (`preserve3d_parent`) the children
 /// without an explicit z-index are instead Z-sorted back to front.
 /// Children entirely outside the active clip are skipped.
-fn record_block_children(
-    layout_box: &LayoutBox,
+fn record_block_children<'a>(
+    layout_box: &'a LayoutBox,
     preserve3d_parent: Option<Matrix3d>,
     dl: &mut DisplayList,
     offset_x: i32,
     offset_y: i32,
-    ctx: &mut RecordContext,
-    link_map: &HashMap<NodeId, String>,
+    ctx: &mut RecordContext<'a>,
+    link_map: &'a HashMap<NodeId, String>,
 ) {
-    let mut normal_children: Vec<&LayoutBox> = Vec::new();
-    let mut floats: Vec<&LayoutBox> = Vec::new();
-    let mut positioned_auto: Vec<&LayoutBox> = Vec::new();
-    let mut stacking_neg: Vec<(i32, usize, &LayoutBox)> = Vec::new();
-    let mut stacking_pos: Vec<(i32, usize, &LayoutBox)> = Vec::new();
-
-    let is_row = matches!(layout_box.box_type, BoxType::TableRow);
-    for (idx, child) in layout_box.children.iter().enumerate() {
-        if is_row && child.style.position == Position::Sticky {
-            // The table paints it, above the rows it sticks over.
-            continue;
-        }
+    if let Some(m_parent) = preserve3d_parent {
         // Children with an explicit z-index opt out of the 3D context
-        // (CSS Transforms 2 §6.1) and keep the CSS 2.1 stacking tiers.
-        let stacking = super::creates_stacking_context(child);
-        let in_3d_sort = preserve3d_parent.is_some() && (child.style.z_index_auto || !stacking);
-        if in_3d_sort {
-            normal_children.push(child);
-        } else if stacking {
-            if child.style.z_index < 0 {
-                stacking_neg.push((child.style.z_index, idx, child));
-            } else {
-                stacking_pos.push((child.style.z_index, idx, child));
-            }
-        } else if super::is_positioned(child) {
-            positioned_auto.push(child);
-        } else if child.style.float != Float::None {
-            floats.push(child);
-        } else {
-            normal_children.push(child);
-        }
-    }
-
-    // Back-to-front Z sort of the 3D context's children (stable, so
-    // ties keep DOM order).
-    if let Some(m_parent) = preserve3d_parent
-        && normal_children.len() > 1
-    {
-        let mut z_keys: Vec<(f32, &LayoutBox)> = normal_children
+        // (CSS Transforms 2 §6.1). The sort is stable, so ties keep DOM
+        // order.
+        let (mut sorted, others): (Vec<_>, Vec<_>) = layout_box
+            .children
             .iter()
-            .map(|c| {
-                (
-                    preserve3d_child_z(c, &m_parent, ctx, offset_x, offset_y),
-                    *c,
-                )
-            })
-            .collect();
+            .partition(|c| c.style.z_index_auto || c.style.position == Position::Static);
+        for child in others {
+            defer_or_record(layout_box, child, dl, offset_x, offset_y, ctx, link_map);
+        }
+        let z = |c: &LayoutBox| preserve3d_child_z(c, &m_parent, ctx, offset_x, offset_y);
+        let mut z_keys: Vec<(f32, &LayoutBox)> = sorted.drain(..).map(|c| (z(c), c)).collect();
         z_keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-        normal_children = z_keys.into_iter().map(|(_, c)| c).collect();
+        for (_, child) in z_keys {
+            record_box(child, true, dl, offset_x, offset_y, ctx, link_map);
+        }
+        return;
     }
-    stacking_neg.sort_by_key(|&(z, idx, _)| (z, idx));
-    stacking_pos.sort_by_key(|&(z, idx, _)| (z, idx));
-
-    let sticky_cells = layout_box
-        .children
-        .iter()
-        .filter(|row| matches!(row.box_type, BoxType::TableRow))
-        .flat_map(|row| &row.children)
-        .filter(|cell| cell.style.position == Position::Sticky);
-
-    let ordered = stacking_neg
-        .iter()
-        .map(|&(_, _, c)| c)
-        .chain(normal_children)
-        .chain(floats)
-        .chain(positioned_auto)
-        .chain(sticky_cells)
-        .chain(stacking_pos.iter().map(|&(_, _, c)| c));
-    for child in ordered {
-        // (Sticky and transformed children are not where normal flow put
-        // them.)
-        if let Some(clip) = &ctx.clip_rect
-            && child.style.position != Position::Sticky
-            && child.style.transforms.is_empty()
-            && ctx.preserved_3d.is_none()
-        {
-            let cb = child.dimensions.border_box();
-            let x = cb.x - ctx.scroll_x + offset_x as f32;
-            let y = cb.y - ctx.scroll_y + offset_y as f32;
-            if y + cb.height < clip.y
-                || y > clip.y + clip.height
-                || x + cb.width < clip.x
-                || x > clip.x + clip.width
-            {
-                continue;
+    let mut has_floats = false;
+    for child in &layout_box.children {
+        if child.style.float != Float::None {
+            has_floats = true;
+        } else {
+            defer_or_record(layout_box, child, dl, offset_x, offset_y, ctx, link_map);
+        }
+    }
+    if has_floats {
+        for child in &layout_box.children {
+            if child.style.float != Float::None {
+                defer_or_record(layout_box, child, dl, offset_x, offset_y, ctx, link_map);
             }
         }
-        record_box(child, dl, offset_x, offset_y, ctx, link_map);
     }
+}
+
+/// Record `child`, unless its stacking context paints it.
+fn defer_or_record<'a>(
+    parent: &LayoutBox,
+    child: &'a LayoutBox,
+    dl: &mut DisplayList,
+    offset_x: i32,
+    offset_y: i32,
+    ctx: &mut RecordContext<'a>,
+    link_map: &'a HashMap<NodeId, String>,
+) {
+    if clipped_out(child, ctx, offset_x, offset_y) {
+        return;
+    }
+    let Some((z, isolated)) = super::stack_level(child, super::sorts_items(parent)) else {
+        record_box(child, false, dl, offset_x, offset_y, ctx, link_map);
+        return;
+    };
+    let found = ctx.deferred.len() as u32;
+    ctx.deferred.insert(
+        (z, child.layering.order, found),
+        Deferred {
+            b: child,
+            isolated,
+            offset: (offset_x, offset_y),
+            scroll: (ctx.scroll_x, ctx.scroll_y),
+            link: ctx.current_link,
+            sticky_frame: ctx.sticky_frame,
+            clip_rect: ctx.clip_rect,
+            text_overflow_ellipsis: ctx.text_overflow_ellipsis,
+            perspective_context: ctx.perspective_context,
+            preserved_3d: ctx.preserved_3d,
+        },
+    );
+}
+
+/// Whether `child` is entirely outside the active clip, with all in it.
+fn clipped_out(child: &LayoutBox, ctx: &RecordContext, offset_x: i32, offset_y: i32) -> bool {
+    let Some(clip) = &ctx.clip_rect else {
+        return false;
+    };
+    // (Sticky, fixed and transformed children are not where normal flow
+    // put them.)
+    if matches!(child.style.position, Position::Sticky | Position::Fixed)
+        || !child.style.transforms.is_empty()
+        || ctx.preserved_3d.is_some()
+        || (child.layering.positioned && child.children.iter().any(|c| c.layering.positioned))
+    {
+        return false;
+    }
+    let cb = child.dimensions.border_box();
+    let x = cb.x - ctx.scroll_x + offset_x as f32;
+    let y = cb.y - ctx.scroll_y + offset_y as f32;
+    y + cb.height < clip.y
+        || y > clip.y + clip.height
+        || x + cb.width < clip.x
+        || x > clip.x + clip.width
 }
 
 // -------------------------------------------------------------------

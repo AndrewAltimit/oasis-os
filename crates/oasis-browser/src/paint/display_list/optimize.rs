@@ -214,6 +214,7 @@ impl DisplayList {
         for item in &self.items {
             match item {
                 DisplayItem::PushClip { .. }
+                | DisplayItem::PushUnclipped
                 | DisplayItem::PushSticky { .. }
                 | DisplayItem::PushTransform { .. }
                 | DisplayItem::PushCompositingLayer { .. } => {

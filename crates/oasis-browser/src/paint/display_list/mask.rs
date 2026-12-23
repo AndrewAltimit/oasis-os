@@ -856,6 +856,7 @@ mod tests {
                 y: 0.5,
                 x_is_px: false,
                 y_is_px: false,
+                offset: (0.0, 0.0),
             },
             BackgroundRepeat::NoRepeat,
         );

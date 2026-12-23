@@ -492,6 +492,25 @@ pub enum ListStyleType {
     Custom(String),
 }
 
+impl ListStyleType {
+    /// The style a `list-style-type` or `counter()` keyword names.
+    pub(crate) fn from_keyword(kw: &str) -> Self {
+        match kw {
+            "none" => Self::None,
+            "disc" => Self::Disc,
+            "circle" => Self::Circle,
+            "square" => Self::Square,
+            "decimal" => Self::Decimal,
+            "decimal-leading-zero" => Self::DecimalLeadingZero,
+            "lower-alpha" | "lower-latin" => Self::LowerAlpha,
+            "upper-alpha" | "upper-latin" => Self::UpperAlpha,
+            "lower-roman" => Self::LowerRoman,
+            "upper-roman" => Self::UpperRoman,
+            other => Self::Custom(other.to_string()),
+        }
+    }
+}
+
 /// CSS `list-style-position` property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListStylePosition {
@@ -648,6 +667,8 @@ pub struct BackgroundPosition {
     pub x_is_px: bool,
     /// When `true`, `y` is in pixels rather than fraction of (container - image).
     pub y_is_px: bool,
+    /// Pixels to move it by from there (`right 10px`, `calc(50% + 4px)`).
+    pub offset: (f32, f32),
 }
 
 impl Default for BackgroundPosition {
@@ -657,6 +678,7 @@ impl Default for BackgroundPosition {
             y: 0.0,
             x_is_px: false,
             y_is_px: false,
+            offset: (0.0, 0.0),
         }
     }
 }
