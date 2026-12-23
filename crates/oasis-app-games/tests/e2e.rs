@@ -24,7 +24,7 @@ fn active(h: &AppHarness) -> ActiveGame {
 }
 
 fn open(h: &mut AppHarness, index: usize) {
-    for _ in 0..5 {
+    for _ in 0..6 {
         h.press(Button::Up);
     }
     for _ in 0..index {
@@ -806,6 +806,74 @@ fn memory_and_puzzle_play_with_the_mouse() {
     assert_eq!(after[next_to_gap], 0);
 }
 
+// ── 2048 ──────────────────────────────────────────────────────────
+
+/// The pointer swipes right, left, down and up across the board.
+const SWIPES: [((i32, i32), (i32, i32)); 4] = [
+    ((60, 100), (130, 104)),
+    ((130, 100), (60, 96)),
+    ((90, 60), (94, 130)),
+    ((90, 130), (86, 60)),
+];
+
+#[test]
+fn twenty48_plays_with_pad_and_swipes_and_saves_the_score() {
+    let mut h = games();
+    h.click_text("2048");
+    assert_eq!(active(&h), ActiveGame::Twenty48);
+    h.frame(16);
+
+    // A swipe slides once however far it goes; a short one does nothing.
+    let cells = |h: &AppHarness| h.app_as::<GamesApp>().twenty48().grid_text();
+    let before = cells(&h);
+    h.drag(&[(90, 100), (94, 104)]);
+    assert_eq!(cells(&h), before, "a click is not a swipe");
+    let mut slid = false;
+    for (from, to) in SWIPES {
+        h.drag(&[from, to]);
+        slid |= cells(&h) != before;
+    }
+    assert!(slid, "swiping slides the tiles: {before:?}");
+    // The glide needs frames, then the board is still again.
+    h.press(Button::Down);
+    h.press(Button::Left);
+    h.frames(30, 16);
+    assert!(!h.frame(16), "an idle board asks for no frames");
+
+    // Play on with the D-pad until the board is stuck.
+    let dirs = [Button::Down, Button::Left, Button::Right, Button::Up];
+    for i in 0..20_000 {
+        if state(&h) != GameState::Playing {
+            break;
+        }
+        h.press(dirs[i % 4]);
+    }
+    assert_eq!(state(&h), GameState::GameOver);
+    let score = h.app_as::<GamesApp>().twenty48().score();
+    assert!(score > 0);
+    h.frame(1000);
+    assert_eq!(saved(&h).twenty48, score);
+
+    // "New game" is a click away.
+    h.click_text("New game");
+    assert_eq!(state(&h), GameState::Playing);
+    assert_eq!(h.app_as::<GamesApp>().twenty48().score(), 0);
+}
+
+#[test]
+fn snake_is_steered_by_swiping() {
+    let mut h = games();
+    h.click_text("Snake");
+    let head = |h: &AppHarness| snake_view(h).cells;
+    // It starts to the right: swipe up, and it leaves its row.
+    let rows = |c: &HashSet<(i32, i32)>| c.iter().map(|(_, y)| *y).min().unwrap();
+    let start = rows(&head(&h));
+    h.drag(&[(90, 130), (92, 100)]);
+    h.frame(STEP_MS);
+    h.frame(STEP_MS);
+    assert!(rows(&head(&h)) < start);
+}
+
 // ── Common ────────────────────────────────────────────────────────
 
 #[test]
@@ -819,7 +887,7 @@ fn keyboard_twins_and_menu_rendering() {
     h.key(Key::Escape);
     assert_eq!(active(&h), ActiveGame::Menu);
     assert!(h.app().lines().contains(&"> Sliding Puzzle".to_string()));
-    for game in 0..5 {
+    for game in 0..6 {
         open(&mut h, game);
         h.frame(250);
         h.draw_all_sizes_and_themes();

@@ -6,14 +6,14 @@
 //! agree; all colors come from the active theme via [`RadioColors`].
 
 use oasis_app_core::render::ellipsize;
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
-use oasis_types::color::{legible, over};
+use oasis_types::color::{legible, lerp_color, over};
 use oasis_ui::button::{Button as UiButton, ButtonStyle};
-use oasis_ui::progress_bar::ProgressBar;
 use oasis_ui::{DrawContext, Widget};
 
-use crate::layout::{LIST_HEADER_H, PanelButton, ROW_H, RadioLayout};
+use crate::layout::{LIST_HEADER_H, PanelButton, ROW_H, RadioLayout, STAR_W};
 use crate::{PlayState, RadioApp};
 
 /// Radio color roles, derived from the active theme. Skins can override
@@ -121,7 +121,11 @@ impl RadioApp {
         oasis_app_core::render::draw_status_strip(
             backend,
             (f.x - 4, f.y, f.w + 8, f.h),
-            "Enter=Tune  Space=Fav  Esc/Start=Stop  +/-=Vol",
+            if self.registry_error.is_some() {
+                tr!("radio.bad_stations")
+            } else {
+                tr!("radio.hint")
+            },
             "",
             at.font_hint,
             (colors.list_dim, colors.list_dim),
@@ -152,7 +156,11 @@ impl RadioApp {
         backend.draw_text(label, p.x + 10, p.y + 7, font, badge_text)?;
         let name_x = p.x + 12 + badge_w as i32;
         let name_w = (p.x + p.w as i32 - 6 - name_x).max(0) as u32;
-        let station = self.status.station.as_deref().unwrap_or("No station");
+        let station = self
+            .status
+            .station
+            .as_deref()
+            .unwrap_or(tr!("radio.no_station"));
         let station = ellipsize(backend, station, at.font_body, name_w);
         backend.draw_text(&station, name_x, p.y + 6, at.font_body, colors.text)?;
 
@@ -162,10 +170,12 @@ impl RadioApp {
                 (err.as_str(), legible(colors.error, panel, 3.0))
             },
             (_, Some(np)) => (np.as_str(), colors.dim_text),
-            _ if state == PlayState::Stopped => {
-                ("Select a station and press Enter", colors.dim_text)
+            _ if state == PlayState::Stopped => (tr!("radio.select_station"), colors.dim_text),
+            _ => match self.status.state_text.as_str() {
+                "connecting" => (tr!("radio.connecting"), colors.dim_text),
+                "buffering" => (tr!("radio.buffering"), colors.dim_text),
+                other => (other, colors.dim_text),
             },
-            _ => (self.status.state_text.as_str(), colors.dim_text),
         };
         let line = ellipsize(backend, line, font, p.w.saturating_sub(12));
         backend.draw_text(&line, p.x + 6, p.y + 22, font, color)?;
@@ -173,10 +183,14 @@ impl RadioApp {
         // Volume bar + buttons.
         let bar = l.volume_bar;
         let volume = self.volume();
-        let vol_text = format!("Vol {volume}%");
-        backend.draw_text(&vol_text, p.x + 6, bar.y - 1, font, colors.dim_text)?;
+        let vol_text = tr!("radio.volume", pct = volume);
+        let label_w = (bar.x - p.x - 10).max(0) as u32;
+        let label_y = bar.y + (bar.h as i32 - backend.measure_text_height(font) as i32) / 2;
+        backend.draw_text_ellipsis(&vol_text, p.x + 6, label_y, font, colors.text, label_w)?;
+        let fill = legible(at.ui_theme.accent, panel, 3.0);
+        backend.fill_rect(bar.x, bar.y, bar.w, bar.h, lerp_color(panel, fill, 0.3))?;
+        backend.fill_rect(bar.x, bar.y, bar.w * u32::from(volume) / 100, bar.h, fill)?;
         let mut ctx = DrawContext::new(backend, &at.ui_theme);
-        ProgressBar::new(volume as f32 / 100.0).draw(&mut ctx, bar.x, bar.y, bar.w, bar.h)?;
         for (i, kind) in PanelButton::ALL.iter().enumerate() {
             let r = l.buttons[i];
             let mut button = UiButton::new(kind.label());
@@ -200,18 +214,18 @@ impl RadioApp {
         let font = at.font_hint;
         let h = l.list_header;
         backend.fill_rect(h.x, h.y, h.w, LIST_HEADER_H, colors.header_bg)?;
-        let title = format!("Stations ({})", self.stations.len());
+        let title = tr!("radio.stations", n = self.stations.len());
         backend.draw_text(&title, h.x + 4, h.y + 2, font, colors.header_text)?;
 
         let info_w = (l.list.w / 4).max(30);
         let genre_w = (l.list.w / 5).max(30);
-        // The favourite mark's column is as wide as the font draws "*"
-        // (a fixed 10 px let large fonts run it into the name).
-        let mark_w = (backend.measure_text("*", font) as i32 + 6).max(10);
+        // Star, then the mark of the station that is on.
+        let mark_w = (STAR_W + 12) as i32;
         let name_w = l
             .list
             .w
-            .saturating_sub(info_w + genre_w + 14 + mark_w as u32);
+            .saturating_sub(info_w + genre_w + 10 + mark_w as u32);
+        let text_h = backend.measure_text_height(font) as i32;
         for (row, idx) in (self.list_scroll..self.stations.len())
             .take(l.visible_rows())
             .enumerate()
@@ -225,13 +239,25 @@ impl RadioApp {
             } else {
                 (colors.list_text, colors.list_dim)
             };
-            let ty = r.y + 3;
-            if s.favorite {
-                backend.draw_text("*", r.x + 4, ty, font, colors.favorite)?;
+            let ty = r.y + (ROW_H as i32 - text_h) / 2;
+            let row_bg = if idx == self.selected {
+                over(colors.selected_bg, colors.bg)
+            } else {
+                colors.bg
+            };
+            let star = if s.favorite {
+                legible(colors.favorite, row_bg, 2.0)
+            } else {
+                lerp_color(row_bg, dim_color, 0.35)
+            };
+            draw_star(backend, r.x + 5, r.y + 4, star)?;
+            if self.status.is_active() && self.status.station.as_ref() == Some(&s.name) {
+                let (mx, my) = (r.x + STAR_W as i32 - 1, r.y + ROW_H as i32 / 2);
+                backend.fill_triangle(mx, my - 4, mx + 7, my, mx, my + 4, text_color)?;
             }
             let name = ellipsize(backend, &s.name, font, name_w);
-            backend.draw_text(&name, r.x + 4 + mark_w, ty, font, text_color)?;
-            let genre_x = r.x + 8 + mark_w + name_w as i32;
+            backend.draw_text(&name, r.x + mark_w, ty, font, text_color)?;
+            let genre_x = r.x + 4 + mark_w + name_w as i32;
             let genre = ellipsize(backend, &s.genre, font, genre_w);
             backend.draw_text(&genre, genre_x, ty, font, dim_color)?;
             let info = ellipsize(backend, &s.info, font, info_w);
@@ -240,6 +266,30 @@ impl RadioApp {
         }
         Ok(())
     }
+}
+
+/// A 9 px star with its top left corner at `(x, y)`.
+fn draw_star(
+    backend: &mut dyn SdiBackend,
+    x: i32,
+    y: i32,
+    color: Color,
+) -> oasis_types::error::Result<()> {
+    const PARTS: [(i32, i32, u32, u32); 9] = [
+        (4, 0, 1, 2),
+        (3, 2, 3, 1),
+        (0, 3, 9, 1),
+        (1, 4, 7, 1),
+        (2, 5, 5, 2),
+        (1, 7, 2, 1),
+        (6, 7, 2, 1),
+        (1, 8, 1, 1),
+        (7, 8, 1, 1),
+    ];
+    for (dx, dy, w, h) in PARTS {
+        backend.fill_rect(x + dx, y + dy, w, h, color)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

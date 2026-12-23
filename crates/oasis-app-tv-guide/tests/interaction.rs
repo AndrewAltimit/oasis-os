@@ -3,7 +3,7 @@
 //! errors and retry, empty channels, and schedules that cross midnight or
 //! have fractional episode durations.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-use oasis_app_core::testing::click_at;
+use oasis_app_core::testing::{AppHarness, click_at, fuzz_app};
 
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use oasis_app_tv_guide::schedule::{
     CachedSchedule, ScheduleSlot, format_time, schedule_at, schedule_range,
 };
 use oasis_app_tv_guide::{ChannelCatalog, TV_REQUEST_PATH, TvGuideApp, VideoEpisode};
-use oasis_types::input::Button;
+use oasis_types::input::{Button, Key};
 use oasis_vfs::{MemoryVfs, Vfs};
 
 const CW: u32 = 800;
@@ -128,9 +128,13 @@ fn navigate_tune_change_channel_and_back_out() {
         "tuned marker"
     );
 
-    // Confirm again on the playing channel: no duplicate request.
-    assert_eq!(press(&mut app, &vfs, Button::Confirm), AppAction::None);
-    assert!(tune_request(&mut app).is_none());
+    // Confirm on the playing channel switches the full-size view on and
+    // off: no duplicate request.
+    for expanded in [true, false] {
+        assert_eq!(press(&mut app, &vfs, Button::Confirm), AppAction::None);
+        assert!(tune_request(&mut app).is_none());
+        assert_eq!(app.guide.video_expanded, expanded);
+    }
 
     // Channel change while watching.
     press(&mut app, &vfs, Button::Up);
@@ -198,7 +202,7 @@ fn many_channels_page_with_selection() {
     assert_eq!(app.guide.current_page(), app.guide.total_pages());
     // Clicking the first visible row on the last page selects channel 7.
     let first_visible = app.guide.scroll_offset;
-    click_at(&mut app, 100, row_y(12, 0), CW, CH, &vfs);
+    click_at(&mut app, 40, row_y(12, 0), CW, CH, &vfs);
     assert_eq!(app.guide.selected_channel, first_visible);
 }
 
@@ -206,13 +210,13 @@ fn many_channels_page_with_selection() {
 fn click_selects_then_second_click_tunes() {
     let (mut app, vfs) = guide_with(&[0, 1, 2, 3, 4]);
     assert_eq!(
-        click_at(&mut app, 100, row_y(5, 3), CW, CH, &vfs),
+        click_at(&mut app, 40, row_y(5, 3), CW, CH, &vfs),
         AppAction::None
     );
     assert_eq!(app.guide.selected_channel, 3);
     assert!(app.guide.tuned_channel.is_none());
     assert_eq!(
-        click_at(&mut app, 100, row_y(5, 3), CW, CH, &vfs),
+        click_at(&mut app, 40, row_y(5, 3), CW, CH, &vfs),
         AppAction::RequestFullscreen
     );
     assert_eq!(app.guide.tuned_channel, Some(3));
@@ -469,4 +473,214 @@ fn sub_second_episode_does_not_hang_the_grid() {
         .recv_timeout(Duration::from_secs(10))
         .expect("schedule range hung on a sub-second episode");
     assert!(n > 0);
+}
+
+// ---------------------------------------------------------------------------
+// On screen
+// ---------------------------------------------------------------------------
+
+/// A guide in a 380x196 window (480x272 skins) at 14:00:00 UTC plus
+/// `past` seconds, with `episodes` on every channel but index 3.
+fn on_screen(past: u64, episodes: &[(&str, f64)]) -> AppHarness {
+    let vfs = MemoryVfs::new();
+    let mut app = TvGuideApp::new("/apps/TV Guide", &vfs);
+    let g = &mut app.guide;
+    g.current_time = TWO_PM + past;
+    g.fetch_attempted = true;
+    for i in [0, 1, 2, 4] {
+        let eps = episodes.iter().map(|(t, d)| episode("x", t, *d)).collect();
+        g.catalogs[i] = Some(catalog(g.channels[i].number, eps));
+        g.rebuild_cached_schedule(i);
+    }
+    app.refresh_text();
+    let mut h = AppHarness::with_vfs(Box::new(app), vfs);
+    h.set_size(380, 196);
+    h
+}
+
+/// 2026-03-14 14:00:00 UTC.
+const TWO_PM: u64 = 1_773_496_800;
+
+fn app(h: &mut AppHarness) -> &mut TvGuideApp {
+    h.app_as_mut::<TvGuideApp>()
+}
+
+#[test]
+fn labels_are_single_lines_the_font_can_draw() {
+    // Channel and programme labels used to be one string with a line
+    // break in it, which the bitmap font draws as a box.
+    let mut h = on_screen(600, &[("News", 2400.0), ("Tail Spin", 3000.0)]);
+    for skin in ["classic", "xp", "paper"] {
+        for (w, height) in [(380, 196), (800, 560)] {
+            h.set_theme(skin).set_size(w, height);
+            let calls = h.draw();
+            for call in calls.texts() {
+                assert!(!call.text.contains('\n'), "{skin}: {call:?}");
+            }
+            let text = h.screen_text();
+            assert!(text.contains("CH 2") && text.contains("RETRO"), "{text}");
+            assert!(text.contains("NEWS"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn short_programmes_fill_the_whole_grid() {
+    // Rows used to end after eight programmes.
+    let mut h = on_screen(0, &[("A", 420.0)]);
+    h.set_size(1000, 600);
+    // 150 minutes of 7-minute programmes on each of the four channels.
+    let text = h.screen_text();
+    let shown = text.lines().filter(|l| *l == "A").count();
+    assert!(shown >= 4 * 20, "{shown} programmes: {text}");
+}
+
+#[test]
+fn header_tells_what_is_on_and_for_how_long() {
+    let mut h = on_screen(0, &[("Long Show", 86_400.0)]);
+    let text = h.screen_text();
+    assert!(text.contains("LONG SHOW"), "{text}");
+    assert!(text.contains("10h 00m left  12:00 AM"), "{text}");
+}
+
+#[test]
+fn clicking_a_later_programme_shows_it_without_tuning() {
+    let mut h = on_screen(60, &[("One", 1800.0), ("Two", 1800.0)]);
+    let (first, second) = {
+        let g = &app(&mut h).guide;
+        let c = CachedSchedule::new(g.catalogs[0].as_ref().unwrap()).unwrap();
+        (c.at(TWO_PM + 60).unwrap(), c.at(TWO_PM + 3700).unwrap())
+    };
+    assert_ne!(first.start_time, second.start_time);
+    // The last column of the first row, twice: details only.
+    for _ in 0..2 {
+        assert_eq!(h.click(360, 60), AppAction::None);
+        assert!(app(&mut h).guide.tuned_channel.is_none());
+        let text = h.screen_text();
+        assert!(text.contains("\nin "), "{text}");
+    }
+    // The programme on now is watched. At one minute past, it is at the
+    // very start of the grid.
+    h.press(Button::Down);
+    h.press(Button::Up);
+    assert!(!h.screen_text().contains("\nin "), "{}", h.screen_text());
+    assert_eq!(h.click(62, 60), AppAction::RequestFullscreen);
+}
+
+#[test]
+fn time_moves_with_the_arrows_and_comes_back_to_now() {
+    let mut h = on_screen(60, &[("One", 1800.0)]);
+    let offset = |h: &mut AppHarness| app(h).guide.time_offset;
+    assert!(!h.screen_text().contains("NOW"));
+    h.click_text(">");
+    h.click_text(">");
+    assert_eq!(offset(&mut h), 2);
+    h.click_text("<");
+    assert_eq!(offset(&mut h), 1);
+    h.click_text("NOW");
+    assert_eq!(offset(&mut h), 0);
+    h.press(Button::Left);
+    h.press(Button::Square);
+    assert_eq!(offset(&mut h), 0);
+    h.press(Button::Right);
+    h.key(Key::Home);
+    assert_eq!(offset(&mut h), 0);
+}
+
+#[test]
+fn volume_by_keys_drag_and_mute() {
+    let mut h = on_screen(60, &[("One", 1800.0)]);
+    // Nothing is playing: nothing to turn up.
+    h.key(Key::Char('+'));
+    assert_eq!(app(&mut h).guide.volume, 25);
+    h.press(Button::Confirm);
+    h.key(Key::Char('+'));
+    assert_eq!(app(&mut h).guide.volume, 30);
+    assert!(app(&mut h).guide.volume_changed);
+
+    h.press(Button::Triangle);
+    assert_eq!(app(&mut h).guide.volume, 0);
+    assert!(h.screen_text().contains("MUTED"));
+    h.click_text("MUTED");
+    assert_eq!(app(&mut h).guide.volume, 30);
+    // Turning it down while muted goes on from the level before.
+    h.key(Key::Char('m'));
+    h.key(Key::Char('-'));
+    assert_eq!(app(&mut h).guide.volume, 25);
+
+    // Drag along the bar and past its end; other drags do nothing.
+    let y = 196 - 7;
+    h.click(300, y);
+    h.drag_to(2000, 5);
+    assert_eq!(app(&mut h).guide.volume, 100);
+    h.release();
+    h.drag_to(300, y);
+    assert_eq!(app(&mut h).guide.volume, 100);
+}
+
+#[test]
+fn full_size_video_zaps_and_closes_step_by_step() {
+    let mut h = on_screen(60, &[("One", 1800.0)]);
+    h.press(Button::Confirm);
+    h.press(Button::Confirm);
+    assert!(app(&mut h).guide.video_expanded, "watching: full size");
+    assert!(h.screen_text().contains("RETRO 2"));
+    let _ = h.take_request();
+
+    // Down switches channel at once, as a remote does.
+    h.press(Button::Down);
+    assert_eq!(app(&mut h).guide.tuned_channel, Some(1));
+    assert!(h.take_request().unwrap().1.starts_with("tune_url "));
+    assert!(h.screen_text().contains("TECH 5"));
+    // A channel with nothing on keeps the one being watched, by name too.
+    h.press(Button::Down);
+    h.press(Button::Down);
+    assert_eq!(app(&mut h).guide.tuned_channel, Some(2));
+    assert!(h.screen_text().contains("GAME 8"), "{}", h.screen_text());
+    let volume = app(&mut h).guide.volume;
+    h.press(Button::Right);
+    assert!(app(&mut h).guide.volume > volume);
+
+    h.press(Button::Cancel);
+    assert!(
+        app(&mut h).guide.tuned_channel.is_some(),
+        "back to the guide"
+    );
+    h.press(Button::Cancel);
+    assert!(app(&mut h).guide.tuned_channel.is_none(), "stopped");
+    assert_eq!(h.press(Button::Cancel), AppAction::Exit);
+}
+
+#[test]
+fn rows_say_why_they_are_empty_and_a_click_retries() {
+    let mut h = on_screen(60, &[("One", 1800.0)]);
+    assert!(h.screen_text().contains("Not available"));
+
+    let g = &mut app(&mut h).guide;
+    g.reset_for_retry();
+    assert_eq!(h.screen_text().matches("Loading...").count(), 5);
+
+    let g = &mut app(&mut h).guide;
+    g.fetch_attempted = true;
+    g.fetch_error = Some("no network".into());
+    let text = h.screen_text();
+    assert!(text.contains("Error: no network"), "{text}");
+    assert!(text.contains("Select: Try again"), "{text}");
+    h.click(200, 120);
+    assert!(!app(&mut h).guide.fetch_attempted, "a click tries again");
+}
+
+#[test]
+fn fuzz_random_input_and_sizes() {
+    let make = |_: &dyn Vfs| -> Box<dyn App> { Box::new(guide_with(&[0, 2, 3]).0) };
+    for seed in 1..=3 {
+        fuzz_app(&make, MemoryVfs::new(), seed, 2000);
+    }
+    let mut h = on_screen(60, &[("One", 1800.0), ("Blip", 0.4)]);
+    h.draw_all_sizes_and_themes();
+    h.press(Button::Confirm);
+    app(&mut h).guide.download_status = Some("Downloading... 42% (1234/5678 KB)".into());
+    h.draw_all_sizes_and_themes();
+    h.press(Button::Confirm);
+    h.draw_all_sizes_and_themes();
 }

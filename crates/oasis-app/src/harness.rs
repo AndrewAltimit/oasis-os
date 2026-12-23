@@ -106,6 +106,10 @@ pub struct AudioLog {
     pub tracks_unloaded: Vec<AudioTrackId>,
     /// The track currently playing, if any.
     pub playing: Option<AudioTrackId>,
+    /// Length reported for a playing track (0 = unknown).
+    pub duration_ms: u64,
+    /// Position reported: where the last seek went.
+    pub position_ms: u64,
     paused: bool,
     next_id: u64,
     live: HashMap<u64, bool>,
@@ -189,6 +193,7 @@ impl AudioBackend for RecordingAudio {
         let mut log = self.log.borrow_mut();
         log.playing = Some(track);
         log.paused = false;
+        log.position_ms = 0;
         Ok(())
     }
 
@@ -221,12 +226,17 @@ impl AudioBackend for RecordingAudio {
         log.playing.is_some() && !log.paused
     }
 
+    fn seek(&mut self, position_ms: u64) -> oasis_core::error::Result<()> {
+        self.log.borrow_mut().position_ms = position_ms;
+        Ok(())
+    }
+
     fn position_ms(&self) -> u64 {
-        0
+        self.log.borrow().position_ms
     }
 
     fn duration_ms(&self) -> u64 {
-        0
+        self.log.borrow().duration_ms
     }
 
     fn unload_track(&mut self, track: AudioTrackId) -> oasis_core::error::Result<()> {
@@ -925,6 +935,12 @@ impl Harness {
     /// Everything the audio output received.
     pub fn audio(&self) -> Ref<'_, AudioLog> {
         self.audio.borrow()
+    }
+
+    /// Length the audio output reports for playing tracks (0 = unknown, as
+    /// at boot).
+    pub fn set_track_length(&mut self, ms: u64) {
+        self.audio.borrow_mut().duration_ms = ms;
     }
 
     /// Simulate the playing track reaching its end: the fake output stops

@@ -48,28 +48,10 @@ pub fn draw(
     let footer_h = footer_height(at);
     let img_h = ch.saturating_sub(footer_h);
 
-    // Destroy any textures left over from previous images. `open_file`
-    // and `inherit_textures_from` stash old handles here because they
-    // don't have backend access; a runner that cycles through several
-    // photos in a tick can accumulate multiple entries.
-    for stale in app.stale_photo_textures.borrow_mut().drain(..) {
-        let _ = backend.destroy_texture(stale);
-    }
-
+    let texture = app.image_texture(backend);
     if let Some(img) = app.decoded_image() {
-        let tex = match app.cached_photo_texture.get() {
-            Some(t) => t,
-            None => match backend.load_texture(img.width, img.height, &img.rgba) {
-                Ok(t) => {
-                    app.cached_photo_texture.set(Some(t));
-                    t
-                },
-                Err(e) => {
-                    log::warn!("photo viewer: load_texture failed: {e}");
-                    draw_footer(app, cx, cy, cw, ch, footer_h, backend, at)?;
-                    return Ok(());
-                },
-            },
+        let Some(tex) = texture else {
+            return draw_footer(app, cx, cy, cw, ch, footer_h, backend, at);
         };
 
         // Zoomed in, the image overflows the area; the pan offset picks

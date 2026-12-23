@@ -46,11 +46,11 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 
 **Shell and apps**
 - 15 apps: File Manager, Browser, TV Guide, Internet Radio, Music Player, Photo Viewer, Paint, Games, Calculator, Text Editor, Terminal, Settings, Network, Package Manager, System Monitor
-- Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks) and Minefield, with keyboard, gamepad and mouse control and saved best results
+- Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks), Minefield and 2048, with keyboard, gamepad and mouse control and saved best results
 - File Manager with two panes, sorting, filtering and multi-select; System Monitor with CPU, memory and frame-time graphs
 - Terminal with ~95 commands plus 21 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
 - Window manager with drag/resize, edge snapping with previews, Alt+Tab, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
-- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags, shuffles, repeats and auto-advances
+- TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags and cover pictures, seeks, shuffles, repeats and plays on through a folder
 
 **Browser engine** ([feature catalogue](docs/browser-engine.md))
 - HTML/CSS with the full cascade, flex, table and Grid layout, 2D + 3D transforms, `@media` / `@container` / `@layer` / `@supports`, `var()`, transitions, Canvas 2D, SVG, forms, web fonts, reader mode, Gemini

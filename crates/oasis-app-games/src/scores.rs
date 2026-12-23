@@ -8,6 +8,8 @@ pub struct HighScores {
     pub snake: u32,
     /// Brickfall: most points.
     pub brickfall: u32,
+    /// 2048: most points.
+    pub twenty48: u32,
     /// Memory Match: fewest moves.
     pub memory_moves: u32,
     /// Sliding Puzzle: fewest moves.
@@ -35,6 +37,7 @@ impl HighScores {
         Self {
             snake: self.snake.max(other.snake),
             brickfall: self.brickfall.max(other.brickfall),
+            twenty48: self.twenty48.max(other.twenty48),
             memory_moves: fewest(self.memory_moves, other.memory_moves),
             puzzle_moves: fewest(self.puzzle_moves, other.puzzle_moves),
             minefield_secs,
@@ -46,6 +49,7 @@ impl HighScores {
         match (section, key) {
             ("[snake]", "high_score") => Some(&mut self.snake),
             ("[brickfall]", "high_score") => Some(&mut self.brickfall),
+            ("[2048]", "high_score") => Some(&mut self.twenty48),
             ("[memory]", "best_moves") => Some(&mut self.memory_moves),
             ("[puzzle]", "best_moves") => Some(&mut self.puzzle_moves),
             ("[minefield]", "best_small_secs") => Some(&mut self.minefield_secs[0]),
@@ -81,11 +85,12 @@ impl HighScores {
             "# OASIS_OS games high scores (0 = none yet)\n\n\
              [snake]\nhigh_score = {}\n\n\
              [brickfall]\nhigh_score = {}\n\n\
+             [2048]\nhigh_score = {}\n\n\
              [memory]\nbest_moves = {}\n\n\
              [puzzle]\nbest_moves = {}\n\n\
              [minefield]\nbest_small_secs = {small}\nbest_medium_secs = {medium}\n\
              best_large_secs = {large}\n",
-            self.snake, self.brickfall, self.memory_moves, self.puzzle_moves,
+            self.snake, self.brickfall, self.twenty48, self.memory_moves, self.puzzle_moves,
         )
     }
 }
@@ -97,6 +102,7 @@ mod tests {
     const FULL: HighScores = HighScores {
         snake: 42,
         brickfall: 9001,
+        twenty48: 5120,
         memory_moves: 11,
         puzzle_moves: 77,
         minefield_secs: [30, 0, 250],
@@ -137,6 +143,7 @@ mod tests {
         let other = HighScores {
             snake: 50,
             brickfall: 10,
+            twenty48: 6000,
             memory_moves: 9,
             puzzle_moves: 0,
             minefield_secs: [31, 80, 200],
@@ -144,6 +151,7 @@ mod tests {
         let want = HighScores {
             snake: 50,
             brickfall: 9001,
+            twenty48: 6000,
             memory_moves: 9,
             puzzle_moves: 77,
             minefield_secs: [30, 80, 200],

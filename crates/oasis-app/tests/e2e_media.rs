@@ -292,8 +292,8 @@ fn music_player_play_button_pauses_and_resumes_the_output() {
     assert!(h.text_drawn_contains("Now Playing"));
 
     let (cx, cy, cw, ch) = h.find_window("Music Player").unwrap().content;
-    // Second of the four buttons in the row at the bottom.
-    let button = (cx + cw as i32 * 3 / 8, cy + ch as i32 - 36);
+    // Second button in the row at the bottom.
+    let button = (cx + cw as i32 / 4, cy + ch as i32 - 36);
     h.click(button.0, button.1);
     h.settle();
     assert!(!h.state().audio_backend.is_playing(), "paused");
@@ -311,6 +311,54 @@ fn music_player_play_button_pauses_and_resumes_the_output() {
     h.settle();
     h.render_now();
     assert!(h.text_drawn_contains("Paused"), "{:?}", h.frame_text());
+}
+
+/// The Music Player used to go silent after the opened track, although the
+/// folder has more, and leaving "Now Playing" stopped the music. Seeking
+/// and the volume reach the output.
+#[test]
+fn music_player_goes_on_in_the_folder_and_keeps_playing_in_the_listing() {
+    use oasis_core::input::Key;
+    use oasis_core::vfs::Vfs;
+    let mut h = Harness::new("classic");
+    h.settle();
+    let data = h.vfs().read("/home/user/music/ambient_dawn.mp3").unwrap();
+    h.vfs_mut()
+        .write("/home/user/music/zz_second.mp3", &data)
+        .unwrap();
+    h.set_track_length(100_000);
+    h.open_app_with_file("Music Player", "/home/user/music/ambient_dawn.mp3");
+    h.settle();
+    h.key(Key::Char(']'));
+    h.settle();
+    assert_eq!(h.audio().position_ms, 10_000);
+    let volume = h.audio().volume;
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(h.audio().volume, volume - 5);
+
+    // The track ends: the next one of the folder plays and is shown.
+    let first = h.state().media_track.expect("playing");
+    h.finish_audio_track();
+    h.settle();
+    assert_ne!(h.state().media_track.expect("goes on"), first);
+    h.render_now();
+    assert!(
+        h.text_drawn_contains("zz_second.mp3"),
+        "{:?}",
+        h.frame_text()
+    );
+
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.state().audio_backend.is_playing(), "plays on");
+    h.render_now();
+    assert!(h.text_drawn_contains("zz_second.mp3"));
+    assert!(h.text_drawn_contains("0:00 / 1:40"), "{:?}", h.frame_text());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find_window("Music Player").is_none());
+    assert!(h.state().media_track.is_none(), "closing stops it");
 }
 
 /// Games by mouse in a real window: pick one from the menu, dig, close.

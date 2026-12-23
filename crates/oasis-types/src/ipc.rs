@@ -488,7 +488,8 @@ impl RepeatMode {
 ///
 /// The wire format is one request per line: `play_file <path>`, `play`,
 /// `pause`, `resume`, `stop`, `next`, `prev`, `vol <0-100>`,
-/// `repeat <off|all|one>`, `shuffle`.
+/// `repeat <off|all|one>`, `shuffle`, `queue <path>[<TAB><path>...]`,
+/// `seek <ms>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaRequest {
     /// Load and play the file at this VFS path (adds it to the playlist).
@@ -513,6 +514,10 @@ pub enum MediaRequest {
     Repeat(RepeatMode),
     /// Toggle shuffle.
     Shuffle,
+    /// Replace the playlist with these VFS paths. What plays goes on.
+    Queue(Vec<String>),
+    /// Continue the current track from this position, in milliseconds.
+    Seek(u64),
 }
 
 impl MediaRequest {
@@ -535,6 +540,13 @@ impl MediaRequest {
             "vol" => Self::Volume(arg.parse::<u8>().ok().filter(|v| *v <= 100)?),
             "repeat" => Self::Repeat(RepeatMode::parse(arg)?),
             "shuffle" => Self::Shuffle,
+            "queue" if !arg.is_empty() => Self::Queue(
+                arg.split('\t')
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+            ),
+            "seek" => Self::Seek(arg.parse().ok()?),
             _ => return None,
         };
         Some(req)
@@ -554,6 +566,8 @@ impl MediaRequest {
             Self::Volume(v) => format!("vol {v}"),
             Self::Repeat(mode) => format!("repeat {mode}"),
             Self::Shuffle => "shuffle".to_string(),
+            Self::Queue(paths) => format!("queue {}", paths.join("\t")),
+            Self::Seek(ms) => format!("seek {ms}"),
         }
     }
 }
@@ -726,6 +740,8 @@ mod tests {
             MediaRequest::Repeat(RepeatMode::All),
             MediaRequest::Repeat(RepeatMode::One),
             MediaRequest::Shuffle,
+            MediaRequest::Queue(vec!["/a b.mp3".into(), "/c.ogg".into()]),
+            MediaRequest::Seek(61_500),
         ];
         for req in all {
             assert_eq!(MediaRequest::parse(&req.to_line()), Some(req.clone()));

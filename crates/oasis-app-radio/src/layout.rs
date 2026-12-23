@@ -12,7 +12,9 @@ pub(crate) const PANEL_H: u32 = 58;
 /// Station list header height.
 pub(crate) const LIST_HEADER_H: u32 = 13;
 /// Station list row height.
-pub(crate) const ROW_H: u32 = 14;
+pub(crate) const ROW_H: u32 = 18;
+/// Width of the favourite star's column at the left end of a row.
+pub(crate) const STAR_W: u32 = 20;
 /// Footer (key hints) height.
 pub(crate) const FOOTER_H: u32 = 13;
 /// Panel button size.
@@ -21,7 +23,7 @@ const BTN_H: u32 = 16;
 /// Gap between panel buttons.
 const BTN_GAP: u32 = 4;
 /// Width of the "Vol NN%" label left of the volume bar.
-const VOL_LABEL_W: u32 = 52;
+const VOL_LABEL_W: u32 = 76;
 
 /// Axis-aligned rectangle in content-local coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +59,7 @@ impl PanelButton {
         match self {
             PanelButton::VolumeDown => "Vol-",
             PanelButton::VolumeUp => "Vol+",
-            PanelButton::Stop => "Stop",
+            PanelButton::Stop => oasis_i18n::tr!("radio.stop"),
         }
     }
 }
@@ -160,6 +162,11 @@ impl RadioLayout {
         (row < self.visible_rows()).then_some(row)
     }
 
+    /// Whether `x` is in the favourite column of the station list.
+    pub(crate) fn on_star(&self, x: i32) -> bool {
+        (self.list.x..self.list.x + STAR_W as i32).contains(&x)
+    }
+
     /// Panel button under `(x, y)`.
     pub(crate) fn button_at(&self, x: i32, y: i32) -> Option<PanelButton> {
         self.buttons
@@ -178,11 +185,14 @@ impl RadioLayout {
             w: bar.w,
             h: bar.h + 8,
         };
-        if !hit.contains(x, y) {
-            return None;
-        }
+        hit.contains(x, y).then(|| self.volume_for(x))
+    }
+
+    /// Volume (0-100) of the volume bar at `x`, past its ends too (a drag).
+    pub(crate) fn volume_for(&self, x: i32) -> u8 {
+        let bar = self.volume_bar;
         let frac = (x - bar.x) as f32 / (bar.w.max(2) - 1) as f32;
-        Some((frac.clamp(0.0, 1.0) * 100.0).round() as u8)
+        (frac.clamp(0.0, 1.0) * 100.0).round() as u8
     }
 }
 
