@@ -425,6 +425,11 @@ pub enum CssValue {
     Gradient(crate::values::LinearGradient),
     /// A parsed `radial-gradient(...)` value.
     RadialGradient(crate::values::RadialGradient),
+    /// A parsed `conic-gradient(...)` value.
+    ConicGradient(crate::values::ConicGradient),
+    /// The comma-separated values of a `background-*` list, when there
+    /// are several.
+    Layers(Vec<CssValue>),
     /// A `calc(...)` expression (raw expression string).
     Calc(String),
     /// A deferred `light-dark(light, dark)` color — resolved at

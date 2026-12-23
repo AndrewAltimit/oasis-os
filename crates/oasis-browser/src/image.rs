@@ -95,11 +95,7 @@ pub enum ImageFormat {
     Gif,
     Webp,
     /// SVG (XML-based, not a raster format). Detected by textual probe
-    /// rather than magic bytes. We don't have a full rasterizer so we
-    /// currently return a transparent-pixel placeholder sized from the
-    /// SVG's `viewBox`/`width`/`height` attributes — enough to preserve
-    /// layout and avoid the broken-image `×` glyph for CSS patterns like
-    /// Wikipedia's sprite sheets.
+    /// rather than magic bytes. Drawn by `svg::raster`.
     Svg,
     Unknown,
 }
@@ -191,7 +187,7 @@ pub fn decode_image_with_limits(data: &[u8], limits: ImageLimits) -> Option<Deco
         ImageFormat::Jpeg => decode_jpeg_safe(data, limits.max_dimension),
         ImageFormat::Gif => decode_gif_safe(data),
         ImageFormat::Webp => decode_webp_safe(data),
-        ImageFormat::Svg => decode_svg_placeholder(data),
+        ImageFormat::Svg => decode_svg_safe(data, limits),
         ImageFormat::Unknown => None,
     }?;
     Some(fit_to_limits(decoded, limits))
@@ -511,121 +507,76 @@ fn decode_webp(data: &[u8]) -> Option<DecodedImage> {
     }
 }
 
-/// Produce a transparent placeholder image sized from an SVG document's
-/// declared dimensions.
-///
-/// A real SVG rasterizer is out of scope for this module — full SVG
-/// support (filters, gradients, transforms, text) lives in `svg/` and
-/// renders through an `SdiBackend`, which isn't available during image
-/// decode. What we can do cheaply here is:
-///
-/// 1. Parse just enough of the SVG header to recover the intrinsic
-///    width/height (`width=`, `height=`, or `viewBox="x y w h"`).
-/// 2. Return a transparent RGBA buffer of that size.
-///
-/// The layout engine then reserves the correct space for the element
-/// and the broken-image `×` glyph stops appearing. This is substantially
-/// better than treating SVGs as unknown-format (which yields the broken
-/// placeholder) even though no visual SVG content is drawn.
-fn decode_svg_placeholder(data: &[u8]) -> Option<DecodedImage> {
-    let header_len = data.len().min(4096);
-    // The 4 KiB cut may split a multi-byte character; keep the valid
-    // prefix rather than rejecting the whole document.
-    let head = &data[..header_len];
-    let header = match std::str::from_utf8(head) {
-        Ok(s) => s,
-        Err(e) => std::str::from_utf8(&head[..e.valid_up_to()]).ok()?,
-    };
-    // Find the opening `<svg` tag.
-    let svg_start = header.find("<svg")?;
-    // Find the end of the opening tag so we don't pick up attrs from
-    // descendants (viewport-sized rects etc.). Scan for `>` outside of
-    // quoted attribute values — a raw `find('>')` would match `>` inside
-    // e.g. `data-foo="a>b"` and truncate the tag prematurely.
-    let tag_end = find_tag_end(&header[svg_start..])? + svg_start;
-    let tag = &header[svg_start..tag_end];
-
-    let width = extract_length_attr(tag, "width");
-    let height = extract_length_attr(tag, "height");
-    let viewbox = extract_viewbox(tag);
-
-    // Fall back to viewBox when explicit width/height are missing, then
-    // to a neutral 32×32 so degenerate cases still reserve some space.
-    let w = width
-        .or(viewbox.map(|(_, _, w, _)| w))
-        .unwrap_or(32.0)
-        .max(1.0)
-        .min(MAX_SOURCE_DIMENSION as f32) as u32;
-    let h = height
-        .or(viewbox.map(|(_, _, _, h)| h))
-        .unwrap_or(32.0)
-        .max(1.0)
-        .min(MAX_SOURCE_DIMENSION as f32) as u32;
-
-    // Transparent RGBA.
-    let pixels = vec![0u8; (w * h * 4) as usize];
-    Some(DecodedImage::new(w, h, pixels))
-}
-
-/// Find the byte offset of the `>` that closes the first tag in `s`,
-/// tracking quoted attribute values so `>` inside `"…"` or `'…'` is
-/// not mistaken for the tag terminator.
-fn find_tag_end(s: &str) -> Option<usize> {
-    let mut in_quote: Option<u8> = None;
-    for (i, b) in s.bytes().enumerate() {
-        match (in_quote, b) {
-            (None, b'"') => in_quote = Some(b'"'),
-            (None, b'\'') => in_quote = Some(b'\''),
-            (Some(q), c) if c == q => in_quote = None,
-            (None, b'>') => return Some(i),
-            _ => {},
-        }
+/// Draw an SVG document at its own size, or at twice that when it is
+/// small: icons are often shown larger, and that is not known here.
+fn decode_svg(data: &[u8], limits: ImageLimits) -> Option<DecodedImage> {
+    if data.len() > MAX_SVG_BYTES {
+        return None;
     }
-    None
-}
-
-/// Extract a numeric attribute value from an SVG opening tag.
-/// Handles both double- and single-quoted values and trims the `px`
-/// unit suffix, which is the only one commonly seen on `<svg>` tags.
-fn extract_length_attr(tag: &str, attr: &str) -> Option<f32> {
-    let needle_d = format!("{attr}=\"");
-    let needle_s = format!("{attr}='");
-    let (after, quote) = if let Some(idx) = tag.find(&needle_d) {
-        (&tag[idx + needle_d.len()..], '"')
-    } else {
-        let idx = tag.find(&needle_s)?;
-        (&tag[idx + needle_s.len()..], '\'')
+    let text = String::from_utf8_lossy(data);
+    let svg = crate::svg::raster::parse_document(&text)?;
+    // Without any size of its own, 32 x 32.
+    let has_size = {
+        let tag = text.split_once("<svg").map_or("", |(_, rest)| rest);
+        let tag = tag.split('>').next().unwrap_or("").to_ascii_lowercase();
+        ["width", "height", "viewbox"]
+            .iter()
+            .any(|a| tag.contains(a))
     };
-    let end = after.find(quote)?;
-    let raw = after[..end].trim();
-    let stripped = raw.strip_suffix("px").unwrap_or(raw).trim();
-    stripped.parse::<f32>().ok()
+    let (width, height) = if has_size {
+        (svg.width, svg.height)
+    } else {
+        (32.0, 32.0)
+    };
+    // (`max` first: it drops NaN.)
+    let side = |v: f32| v.max(1.0).min(MAX_SOURCE_DIMENSION as f32) as u32;
+    let (width, height) = (side(width), side(height));
+    let most = limits.max_dimension.max(1) as f32;
+    let (w, h) = (width as f32, height as f32);
+    let pixels = (limits.max_pixels.max(1) as f32 / (w * h)).sqrt();
+    let wanted = if width.max(height) <= 64 { 2.0 } else { 1.0 };
+    let scale = f32::min(wanted, pixels).min(most / w.max(h));
+    let scaled = |v: f32| ((v * scale) as u32).max(1);
+    let (w, h) = (scaled(w), scaled(h));
+    let pixels = crate::svg::raster::rasterize(&svg, w, h);
+    Some(DecodedImage::new(w, h, pixels).with_natural_size(width, height))
 }
 
-/// Extract `viewBox="min-x min-y width height"` from an SVG opening tag.
-fn extract_viewbox(tag: &str) -> Option<(f32, f32, f32, f32)> {
-    // Try both lowercase and the canonical camelCase spelling. The
-    // `viewBox` attribute is case-sensitive in XML but some producers
-    // emit it lowercase; accept both.
-    let needle = tag
-        .find("viewBox=\"")
-        .or_else(|| tag.find("viewbox=\""))
-        .or_else(|| tag.find("viewBox='"))
-        .or_else(|| tag.find("viewbox='"))?;
-    let attr_len = "viewBox=\"".len();
-    let after = &tag[needle + attr_len..];
-    let end = after.find(['"', '\''])?;
-    let raw = &after[..end];
-    let parts: Vec<f32> = raw
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<f32>().ok())
-        .collect();
-    if parts.len() >= 4 {
-        Some((parts[0], parts[1], parts[2], parts[3]))
-    } else {
-        None
-    }
+/// Longest SVG document drawn.
+const MAX_SVG_BYTES: usize = if cfg!(feature = "psp") {
+    128 * 1024
+} else {
+    4 * 1024 * 1024
+};
+
+/// Decode an SVG document, catching panics from malformed ones.
+fn decode_svg_safe(data: &[u8], limits: ImageLimits) -> Option<DecodedImage> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_svg(data, limits)))
+        .ok()
+        .flatten()
+}
+
+/// Longest `data:` URL of an image.
+pub(crate) const MAX_DATA_URL: usize = if cfg!(feature = "psp") {
+    512 * 1024
+} else {
+    8 * 1024 * 1024
+};
+
+/// What stands for the image at the `data:` URL `src` in the image caches:
+/// a digest, as the URLs are often long and are looked up for every paint.
+/// `None` for any other URL.
+pub(crate) fn data_url_key(src: &str) -> Option<String> {
+    use std::hash::Hasher;
+    let src = src.trim();
+    let is_data = src
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
+    is_data.then(|| {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(src.as_bytes());
+        format!("data:#{}-{:x}", src.len(), hasher.finish())
+    })
 }
 
 /// Scale an image to fit within max dimensions, preserving aspect ratio.
@@ -1260,7 +1211,7 @@ mod tests {
     fn decode_svg_uses_width_height_attrs() {
         let svg =
             b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"60\"><rect/></svg>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
+        let img = decode_image(svg).expect("SVG decodes");
         assert_eq!(img.width, 120);
         assert_eq!(img.height, 60);
         // All pixels transparent.
@@ -1271,42 +1222,42 @@ mod tests {
     #[test]
     fn decode_svg_falls_back_to_viewbox() {
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 128\"></svg>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
-        assert_eq!(img.width, 256);
-        assert_eq!(img.height, 128);
+        let img = decode_image(svg).expect("SVG decodes");
+        assert_eq!(img.natural_width, 256);
+        assert_eq!(img.natural_height, 128);
     }
 
     #[test]
     fn decode_svg_strips_px_suffix() {
         let svg =
             b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48px\" height=\"48px\"></svg>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
-        assert_eq!(img.width, 48);
-        assert_eq!(img.height, 48);
+        let img = decode_image(svg).expect("SVG decodes");
+        assert_eq!(img.natural_width, 48);
+        assert_eq!(img.natural_height, 48);
     }
 
     #[test]
     fn decode_svg_with_xml_prolog_and_viewbox() {
         let svg = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 22 22\"><circle cx=\"11\" cy=\"11\" r=\"10\"/></svg>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
-        assert_eq!(img.width, 22);
-        assert_eq!(img.height, 22);
+        let img = decode_image(svg).expect("SVG decodes");
+        assert_eq!(img.natural_width, 22);
+        assert_eq!(img.natural_height, 22);
     }
 
     #[test]
     fn decode_svg_single_quoted_attrs() {
         let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'/>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
-        assert_eq!(img.width, 80);
-        assert_eq!(img.height, 40);
+        let img = decode_image(svg).expect("SVG decodes");
+        assert_eq!(img.natural_width, 80);
+        assert_eq!(img.natural_height, 40);
     }
 
     #[test]
     fn decode_svg_falls_back_to_default_when_no_dimensions() {
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
-        let img = decode_image(svg).expect("SVG placeholder decodes");
+        let img = decode_image(svg).expect("SVG decodes");
         // Neutral 32x32 fallback.
-        assert_eq!(img.width, 32);
-        assert_eq!(img.height, 32);
+        assert_eq!(img.natural_width, 32);
+        assert_eq!(img.natural_height, 32);
     }
 }

@@ -101,6 +101,11 @@ impl Projection {
         same.then_some((m[2] as f32, m[5] as f32))
     }
 
+    /// Whether this is a scale and a move without a flip.
+    pub(crate) fn is_upright(&self) -> bool {
+        self.upright().is_some()
+    }
+
     /// Scale factors, when this is a scale and a move without a flip.
     fn upright(&self) -> Option<(f64, f64)> {
         let m = &self.0;

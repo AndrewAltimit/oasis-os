@@ -103,9 +103,10 @@ pub(crate) fn creates_stacking_context(layout_box: &LayoutBox) -> bool {
 /// offscreen render target — rather than just the cheap `PushLayer`
 /// opacity fast path.
 ///
-/// True when any of `mix-blend-mode`, `backdrop-filter`, `filter`,
-/// `isolation: isolate`, or `will-change: transform/opacity/filter` is
-/// active. Plain `opacity < 1.0` stays on the fast path.
+/// True when any of `mix-blend-mode`, `filter`, `isolation: isolate`, or
+/// `will-change: transform/opacity/filter` is active. Plain
+/// `opacity < 1.0` stays on the fast path, and `backdrop-filter` changes
+/// only what is under the element.
 pub(crate) fn creates_compositing_layer(layout_box: &LayoutBox) -> bool {
     let style = &layout_box.style;
 
@@ -113,10 +114,6 @@ pub(crate) fn creates_compositing_layer(layout_box: &LayoutBox) -> bool {
         style.mix_blend_mode,
         crate::css::values::types::BlendMode::Normal
     ) {
-        return true;
-    }
-
-    if !style.backdrop_filters.is_empty() {
         return true;
     }
 

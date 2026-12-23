@@ -906,6 +906,7 @@ dependencies = [
  "oasis-http",
  "oasis-js",
  "oasis-net",
+ "oasis-rasterize",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -999,6 +1000,13 @@ dependencies = [
 
 [[package]]
 name = "oasis-platform"
+version = "1.6.1"
+dependencies = [
+ "oasis-types",
+]
+
+[[package]]
+name = "oasis-rasterize"
 version = "1.6.1"
 dependencies = [
  "oasis-types",

@@ -31,7 +31,7 @@ pub(super) fn as_keyword(value: &CssValue) -> Option<&str> {
 /// - `Calc` expressions are evaluated with no containing width (percentages
 ///   resolve to 0).
 /// - Percentage and keyword values resolve to 0.
-pub(super) fn resolve_length(value: &CssValue, parent_font_size: f32) -> f32 {
+pub(crate) fn resolve_length(value: &CssValue, parent_font_size: f32) -> f32 {
     match value {
         CssValue::Length(n, LengthUnit::Px) => *n,
         CssValue::Length(n, LengthUnit::Em) => *n * parent_font_size,
@@ -244,7 +244,7 @@ pub(super) fn resolve_line_height(value: &CssValue, font_size: f32, parent_font_
 /// Parenthesised sub-expressions are supported.
 ///
 /// Returns `None` if parsing fails (the caller should use a fallback).
-pub(super) fn resolve_calc(
+pub(crate) fn resolve_calc(
     expr: &str,
     parent_font_size: f32,
     containing_width: Option<f32>,

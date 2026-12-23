@@ -4,16 +4,14 @@
 //! `!important` handling, and the [`parse_value_list`] free function.
 
 use super::super::shorthand::expand_shorthands;
-use super::super::shorthand::{
-    parse_background, parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient,
-};
+use super::super::shorthand::{parse_background, parse_gradient};
 use super::super::tokenizer::{CssToken, CssTokenizer};
 use super::CssParser;
 use super::types::PropertyId;
-use super::types::{CssValue, Declaration};
+use super::types::{CssValue, Declaration, LengthUnit};
 use crate::color::{named_color, parse_hex_color, try_parse_color, try_parse_light_dark};
 use crate::token_util::{
-    is_color_property, layers, parse_font_weight, parse_unit, tokens_to_css_text,
+    absolute_unit, is_color_property, layers, parse_font_weight, parse_unit, tokens_to_css_text,
 };
 
 impl CssParser {
@@ -214,12 +212,15 @@ fn parse_property_value(property: &str, tokens: &[CssToken]) -> CssValue {
     if prop_lower == "content" {
         return crate::content::parse_content(tokens);
     }
-    // The engine has one background layer: the first.
-    let tokens = if prop_lower.starts_with("background-") && prop_lower != "background-image" {
-        layers(tokens).next().unwrap_or(tokens)
-    } else {
-        tokens
-    };
+    if is_layered_property(&prop_lower) {
+        let mut each = layers(tokens).map(|layer| single_value(parse_value_list(layer)));
+        return match (each.next(), each.next()) {
+            (Some(first), Some(second)) => {
+                CssValue::Layers([first, second].into_iter().chain(each).collect())
+            },
+            (first, _) => first.unwrap_or_else(|| single_value(Vec::new())),
+        };
+    }
 
     // Grid track lists and placements need `repeat()` / `minmax()`
     // nesting and the `/` separator, which the generic value-list
@@ -228,17 +229,38 @@ fn parse_property_value(property: &str, tokens: &[CssToken]) -> CssValue {
         return CssValue::Keyword(tokens_to_css_text(tokens));
     }
 
-    // Collect individual parsed values (skip whitespace separators).
-    let values = parse_value_list(tokens);
+    // The corners are round: the vertical radii after a `/` are left out.
+    let tokens = match tokens.iter().position(|t| *t == CssToken::Slash) {
+        Some(slash) if prop_lower == "border-radius" => &tokens[..slash],
+        _ => tokens,
+    };
 
+    // Collect individual parsed values (skip whitespace separators).
+    single_value(parse_value_list(tokens))
+}
+
+/// The values of a declaration (or of a layer in it) as one.
+fn single_value(mut values: Vec<CssValue>) -> CssValue {
     match values.len() {
         0 => CssValue::Keyword(String::new()),
-        1 => match values.into_iter().next() {
-            Some(v) => v,
-            None => CssValue::Keyword(String::new()),
-        },
+        1 => values.swap_remove(0),
         _ => CssValue::Multiple(values),
     }
+}
+
+/// Properties with a value for each background layer or shadow.
+fn is_layered_property(prop: &str) -> bool {
+    matches!(
+        prop,
+        "background-image"
+            | "box-shadow"
+            | "background-position"
+            | "background-size"
+            | "background-repeat"
+            | "background-origin"
+            | "background-clip"
+            | "-webkit-background-clip"
+    )
 }
 
 /// Re-parse a declaration whose `var()` references have been substituted
@@ -302,6 +324,8 @@ pub(crate) fn parse_value_list(tokens: &[CssToken]) -> Vec<CssValue> {
             CssToken::Dimension(n, u) => {
                 if let Some(unit) = parse_unit(u) {
                     out.push(CssValue::Length(*n, unit));
+                } else if let Some(px) = absolute_unit(u) {
+                    out.push(CssValue::Length(*n * px, LengthUnit::Px));
                 } else {
                     out.push(CssValue::Keyword(format!("{}{}", n, u)));
                 }
@@ -392,24 +416,8 @@ pub(crate) fn parse_value_list(tokens: &[CssToken]) -> Vec<CssValue> {
                     out.push(CssValue::Calc(tokens_to_css_text(args)));
                 } else if let Some(c) = try_parse_color(inner) {
                     out.push(CssValue::Color(c));
-                } else if name.eq_ignore_ascii_case("linear-gradient") {
-                    if let Some(grad) = parse_linear_gradient(inner) {
-                        out.push(CssValue::Gradient(grad));
-                    } else {
-                        out.push(CssValue::Keyword(format!("{}()", name)));
-                    }
-                } else if name.eq_ignore_ascii_case("repeating-linear-gradient") {
-                    if let Some(grad) = parse_repeating_linear_gradient(inner) {
-                        out.push(CssValue::Gradient(grad));
-                    } else {
-                        out.push(CssValue::Keyword(format!("{}()", name)));
-                    }
-                } else if name.eq_ignore_ascii_case("radial-gradient") {
-                    if let Some(grad) = parse_radial_gradient(inner) {
-                        out.push(CssValue::RadialGradient(grad));
-                    } else {
-                        out.push(CssValue::Keyword(format!("{}()", name)));
-                    }
+                } else if let Some(gradient) = parse_gradient(name, inner) {
+                    out.push(gradient);
                 } else {
                     out.push(CssValue::Keyword(format!("{}()", name)));
                 }

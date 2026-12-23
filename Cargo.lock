@@ -1248,6 +1248,7 @@ dependencies = [
  "oasis-http",
  "oasis-js",
  "oasis-net",
+ "oasis-rasterize",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",

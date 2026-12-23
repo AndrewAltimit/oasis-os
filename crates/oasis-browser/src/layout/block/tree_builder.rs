@@ -8,7 +8,8 @@
 use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_descendant};
 use crate::css::values::types::{BlendMode, Isolation};
 use crate::css::values::{
-    BackgroundImage, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType, Position,
+    BackgroundImage, BorderRadius, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType,
+    Position,
 };
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
@@ -408,6 +409,8 @@ fn begin_box_for_node(
                 inline_style.position = Position::Static;
                 inline_style.background_color = Color::rgba(0, 0, 0, 0);
                 inline_style.background_image = BackgroundImage::None;
+                inline_style.more_backgrounds = None;
+                inline_style.border_radius = BorderRadius::default();
                 inline_style.outline_width = 0.0;
                 inline_style.box_shadow = Vec::new();
                 inline_style.opacity = 1.0;
@@ -683,7 +686,10 @@ fn collect_text_content(doc: &Document, node_id: NodeId) -> String {
 }
 
 /// Resolve an `<img src>` attribute against a base URL.
-fn resolve_img_src(base_url: Option<&str>, src: &str) -> String {
+pub(crate) fn resolve_img_src(base_url: Option<&str>, src: &str) -> String {
+    if let Some(key) = crate::image::data_url_key(src) {
+        return key;
+    }
     match base_url {
         Some(base) => {
             if let Some(base_parsed) = crate::loader::Url::parse(base) {
@@ -1041,8 +1047,7 @@ pub(crate) fn make_anonymous_block(
         style,
         text: None,
         dirty: true,
-        background_texture: None,
-        background_texture_size: None,
+        background_textures: Vec::new(),
         mask_image_data: None,
         cell_span: CellSpan::default(),
         sizing: SizingState::default(),

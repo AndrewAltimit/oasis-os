@@ -194,10 +194,9 @@ directly.
 - Input preprocessing: CR LF / CR become LF and NUL becomes U+FFFD.
   Character references: numeric ones map C1 controls through
   Windows-1252 (`&#150;` is `–`), `&#;` stays literal. Named references
-  come from a ~300-entry table (`entities.rs`: all of HTML 4 plus common
-  HTML5 names such as `&check;` and the ASCII punctuation names), not
-  the full HTML list. Without a `;` only the legacy Latin-1 names match,
-  as the longest prefix (`&copy2024` is `©2024`, `&mdash` stays
+  come from the full HTML list (`entities.rs`). Without a `;` only the
+  legacy Latin-1 names match, as the longest prefix (`&copy2024` is
+  `©2024`, `&notit;` is `¬it;`, `&mdash` stays
   literal), and in attributes not even those when an alphanumeric or
   `=` follows (`?a=1&copy=2`).
 - Hostile-input bounds: at most 256 attributes per tag (duplicates
@@ -441,8 +440,8 @@ directly.
   background / mask tiles per box (4096, larger tiles past that),
   repeating-gradient repetitions (one per pixel), `blur()` sigma (100 px,
   running-sum passes), SVG `<pattern>` nesting (2), path points (65 536,
-  coordinates clamped to ±1e7), even-odd triangulation (2048 points) and
-  stroke stepping (clipped to ±16 384 px). Image decoders reject
+  coordinates clamped to ±1e7), backdrop pixels read in a replay (four surfaces), draws clipped to a
+  shape, the rings of a shadow and stroke stepping (clipped to ±16 384 px). Image decoders reject
   oversized headers before allocating (BMP, GIF frames, WebP via
   `image::Limits`). `tests/pipeline_fuzz.rs` drives the
   whole parse → style → layout → paint pipeline with generated hostile
@@ -452,20 +451,41 @@ directly.
 
 The `background` shorthand sets every longhand: colour, image, position
 (1 to 4 values), `/ size`, repeat, origin and clip
-(`oasis-css/src/shorthand/background.rs`). Gradients are sized, placed and
-repeated like images (at most 512 tiles of one).
+(`oasis-css/src/shorthand/background.rs`), for up to 32 comma-separated
+layers, the first on top. The longhands take the same lists, repeated to
+the number of images. Gradients are sized, placed and repeated like images
+(at most 512 tiles of one).
 
-Gradient stops take any colour function and up to two positions in % or
-px; stops without one share the space between their neighbours, two at the
-same place make a hard edge, and the first and last colours go on to the
-edges. `repeating-linear-gradient()` repeats at any angle, and `transparent`
-fades the colour beside it. Radial gradients are centred and reach the
-farthest corner. Backgrounds record them as strips of two-colour blends
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their
+`repeating-` forms are painted. Stops take any colour function and up to
+two positions in % or a length (angles in a conic one); stops without one
+share the space between their neighbours, two at the same place make a hard
+edge, and the first and last colours go on to the edges. `to top left` runs
+along the magic corners, radial gradients take a shape, a size and `at
+<position>`, and `transparent` fades the colour beside it. Backgrounds
+record gradients as strips of two-colour blends
 (`paint/record/gradient.rs`), masks as pixels, from the same stops
-(`resolve_stops`).
+(`Sampler` in `paint/background.rs`).
 
-The background is painted under the border by default. See the backlog for
-multiple layers.
+The background is painted under the border by default.
+`background-clip: text` fills the glyphs with the colour and gradients of
+the box, a small cell at a time.
+
+## Rounded corners, clip shapes, shadows
+
+A backend can clip to one rectangle, so a shape is a list of them
+(`paint/region.rs`): bands of whole pixel rows. Rounded `overflow`, images,
+SVG and canvas under a `border-radius`, layered backgrounds and `clip-path`
+(`inset()` with `round`, `circle()`, `ellipse()`, `polygon()`) push such a
+region; what lies inside one of its rectangles is drawn as usual, what
+reaches over the edge once for each rectangle it touches. Solid borders
+follow their rounded corners, with the sides meeting on the diagonals.
+
+`box-shadow` (outer and `inset`, up to 16) is drawn as at most twelve rings
+that follow a Gaussian (`paint/shadow.rs`), never under the box itself.
+
+`backdrop-filter` reads back what is painted under the box, runs the filter
+chain on it and draws it in the box's shape before the box is painted.
 
 ## Page background
 
@@ -528,7 +548,7 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
   screen stays put.
 - **SVG** (`svg/`) — `<rect>`, `<circle>`, `<ellipse>`, `<line>`,
   `<polygon>`, `<polyline>`, `<path>` (all commands, Bezier flattening)
-  with fill-rule / linecap / linejoin; `<g>` transform composition and
+  with fill-rule / linecap / linejoin and subpaths; `<g>` transform composition and
   presentation-attribute inheritance; `<defs>` linear / radial gradients
   and patterns via `url(#id)`; `<text>` / `<tspan>` with `text-anchor`.
   Colours use the CSS parser; `currentColor` is the element's CSS
@@ -549,7 +569,10 @@ by the box of `<html>` (viewport wide, as tall as the page or its own
   render-target layers for `mix-blend-mode`, `isolation`, box-level
   `filter` and `mask-*` (CPU filter / mask / blend passes need
   render-target readback; PSP falls back to plain opacity).
-- **Images** — PNG / JPEG / GIF / BMP (+ WebP with `webp`). Images
+- **Images** — PNG / JPEG / GIF / BMP / SVG (+ WebP with `webp`), from
+  the network, the VFS or `data:` URLs (up to 8 MiB, 512 KiB on the PSP),
+  in `<img>`, `srcset` and CSS. SVG images are drawn by `svg/raster.rs`
+  with nine samples to a pixel (fewer in large ones). Images
   larger than `BrowserConfig::max_image_dimension` / `max_image_pixels`
   (desktop 4096 px / 2 Mpx, PSP 1024 px / 1 Mpx) are downscaled —
   JPEGs by DCT scaling during decode — and keep their natural layout

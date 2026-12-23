@@ -1,7 +1,6 @@
 //! CSS `mask-*` rasterization for compositor pop.
 //!
-//! Painted compositor layers can carry a mask source (URL, linear or
-//! radial gradient). On `PopCompositingLayer` the replay path reads the
+//! Painted compositor layers can carry a mask source (URL or gradient). On `PopCompositingLayer` the replay path reads the
 //! offscreen layer pixels, asks this module to rasterize the mask into
 //! a 0..=255 alpha grid, then combines the two via [`apply_mask`]
 //! according to the parsed `mask-mode` and `mask-composite` operators.
@@ -14,7 +13,7 @@ use crate::css::values::types::{
     BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, MaskComposite, MaskMode,
 };
 use crate::image::DecodedImage;
-use crate::paint::background::{resolve_stops, sample_gradient};
+use crate::paint::background::Sampler;
 
 /// Parameters for a CSS `mask-*` pass applied on `PopCompositingLayer`.
 ///
@@ -83,8 +82,8 @@ impl PartialEq for MaskParams {
 /// (destination-in / destination-out / destination-xor). URL-backed
 /// masks are sampled from the attached `Arc<DecodedImage>` via
 /// [`rasterize_url_mask`] (nearest-neighbor, stretched to layer
-/// bounds); gradient masks go through [`rasterize_linear_mask`] /
-/// [`rasterize_radial_mask`]. If a URL mask's texture hasn't been
+/// bounds); gradient masks go through
+/// [`rasterize_gradient_mask`]. If a URL mask's texture hasn't been
 /// resolved yet (still fetching / decoding) the function early-
 /// returns so the layer composites unchanged and a later frame can
 /// pick up the mask once the pixels land.
@@ -114,8 +113,7 @@ pub(super) fn apply_mask(buf: &mut [u8], w: u32, h: u32, mask: &MaskParams) {
             // mask up once the image lands in `decoded_images`.
             None => return,
         },
-        BackgroundImage::Gradient(grad) => rasterize_linear_mask(w, h, grad, mask.mode),
-        BackgroundImage::RadialGradient(grad) => rasterize_radial_mask(w, h, grad, mask.mode),
+        gradient => rasterize_gradient_mask(w, h, gradient, mask.mode),
     };
     // Combine per the `mask-composite` operator. The layer alpha `la`
     // starts as the already-painted layer's alpha; the mask alpha
@@ -157,134 +155,36 @@ pub(super) fn apply_mask(buf: &mut [u8], w: u32, h: u32, mask: &MaskParams) {
     }
 }
 
-/// Rasterize a linear-gradient mask into a per-pixel 0..=255 grid.
+/// Rasterize a gradient mask into a per-pixel 0..=255 grid.
 ///
-/// The mask value at each pixel is derived from the gradient stop at
-/// that pixel's parametric position along the gradient axis, converted
-/// to a single 0..=255 channel via `mask.mode`:
+/// The mask value at each pixel is the colour of the gradient there,
+/// converted to a single 0..=255 channel via `mask.mode`:
 ///
-/// - `MaskMode::Alpha` — use the stop color's alpha component.
+/// - `MaskMode::Alpha` — use the color's alpha component.
 /// - `MaskMode::Luminance` — use Rec.601 luminance of the RGB, scaled
-///   by the stop color's alpha.
+///   by the color's alpha.
 /// - `MaskMode::MatchSource` — alpha when the gradient has any
 ///   non-opaque stop, otherwise luminance.
-pub(super) fn rasterize_linear_mask(
+pub(super) fn rasterize_gradient_mask(
     w: u32,
     h: u32,
-    grad: &crate::css::values::types::LinearGradient,
+    gradient: &BackgroundImage,
     mode: MaskMode,
 ) -> Vec<u8> {
-    use crate::css::values::types::GradientDirection;
-    let mut out = vec![0u8; (w * h) as usize];
-    if grad.stops.is_empty() || w == 0 || h == 0 {
-        return out;
-    }
-    // Axis unit vector (in pixel space, y-down).
-    let angle_rad = match grad.direction {
-        GradientDirection::Angle(deg) => deg.to_radians(),
-        GradientDirection::ToTop => 0.0,
-        GradientDirection::ToRight => 90.0_f32.to_radians(),
-        GradientDirection::ToBottom => 180.0_f32.to_radians(),
-        GradientDirection::ToLeft => 270.0_f32.to_radians(),
+    let Some(sampler) = Sampler::new(gradient, w as f32, h as f32) else {
+        return vec![0u8; (w * h) as usize];
     };
-    // CSS gradient angle: 0deg = to top, positive = clockwise.
-    let dx = angle_rad.sin();
-    let dy = -angle_rad.cos();
-    // Project each corner onto the axis to find the gradient length.
-    let fw = w as f32;
-    let fh = h as f32;
-    let corners = [(0.0, 0.0), (fw, 0.0), (0.0, fh), (fw, fh)];
-    let mut min_proj = f32::INFINITY;
-    let mut max_proj = f32::NEG_INFINITY;
-    for (cx, cy) in corners {
-        let p = cx * dx + cy * dy;
-        if p < min_proj {
-            min_proj = p;
-        }
-        if p > max_proj {
-            max_proj = p;
-        }
-    }
-    let len = (max_proj - min_proj).max(1.0);
-    let stops = resolve_stops(&grad.stops, len);
-    let first = stops[0].position;
-    let period = stops[stops.len() - 1].position - first;
-    let match_alpha = grad.stops.iter().any(|s| s.color.a < 255);
     let use_alpha = match mode {
         MaskMode::Alpha => true,
         MaskMode::Luminance => false,
-        MaskMode::MatchSource => match_alpha,
+        MaskMode::MatchSource => sampler.stops.iter().any(|s| s.color.a < 255),
     };
+    let mut out = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
-        for x in 0..w {
-            let proj = x as f32 * dx + y as f32 * dy;
-            let raw = (proj - min_proj) / len;
-            let t = if grad.repeating && period > 0.0 {
-                first + (raw - first).rem_euclid(period)
-            } else {
-                raw
-            };
-            let color = sample_gradient(&stops, t, 1.0);
-            out[(y * w + x) as usize] = color_to_mask_channel(color, use_alpha);
-        }
-    }
-    out
-}
-
-/// Rasterize a radial-gradient mask into a per-pixel 0..=255 grid.
-///
-/// The radial center is fixed at the layer center (`RadialGradient`
-/// doesn't parse an explicit `at <position>` today — see the browser
-/// backlog). Radius defaults to CSS `farthest-corner`:
-///
-/// - **Circle**: radius is the distance from the center to the
-///   farthest corner — `sqrt((w/2)^2 + (h/2)^2)`. The box center
-///   is equidistant from all four corners so this is unambiguous.
-/// - **Ellipse**: the axis-aligned ellipse passing through all four
-///   corners has `rx = (w/2) * sqrt(2)`, `ry = (h/2) * sqrt(2)` —
-///   plug `(w/2, h/2)` into `(x/rx)^2 + (y/ry)^2 = 1` and the sum
-///   evaluates to `1/2 + 1/2 = 1` as required.
-///
-/// Earlier revisions used `closest-side` (`min(w, h) / 2` for
-/// circles, `w/2`, `h/2` for ellipses), which terminated the
-/// gradient before it reached the corners of non-square layers and
-/// left those regions filled with the final stop color.
-pub(super) fn rasterize_radial_mask(
-    w: u32,
-    h: u32,
-    grad: &crate::css::values::types::RadialGradient,
-    mode: MaskMode,
-) -> Vec<u8> {
-    let mut out = vec![0u8; (w * h) as usize];
-    if grad.stops.is_empty() || w == 0 || h == 0 {
-        return out;
-    }
-    let fw = w as f32;
-    let fh = h as f32;
-    let cx = fw * 0.5;
-    let cy = fh * 0.5;
-    let (rx, ry) = if grad.shape_circle {
-        let r = ((fw * fw + fh * fh).sqrt() * 0.5).max(1.0);
-        (r, r)
-    } else {
-        let sqrt2 = std::f32::consts::SQRT_2;
-        ((fw * 0.5 * sqrt2).max(1.0), (fh * 0.5 * sqrt2).max(1.0))
-    };
-    let stops = resolve_stops(&grad.stops, rx);
-    let match_alpha = grad.stops.iter().any(|s| s.color.a < 255);
-    let use_alpha = match mode {
-        MaskMode::Alpha => true,
-        MaskMode::Luminance => false,
-        MaskMode::MatchSource => match_alpha,
-    };
-    for y in 0..h {
-        for x in 0..w {
-            let nx = (x as f32 - cx) / rx;
-            let ny = (y as f32 - cy) / ry;
-            let t = (nx * nx + ny * ny).sqrt();
-            let color = sample_gradient(&stops, t, 1.0);
-            out[(y * w + x) as usize] = color_to_mask_channel(color, use_alpha);
-        }
+        out.extend((0..w).map(|x| {
+            let color = sampler.at(x as f32 + 0.5, y as f32 + 0.5);
+            color_to_mask_channel(color, use_alpha)
+        }));
     }
     out
 }
@@ -392,8 +292,8 @@ fn color_to_mask_channel(c: Color, use_alpha: bool) -> u8 {
 mod tests {
     use super::*;
     use crate::css::values::types::{
-        BackgroundImage as CssBgImage, GradientDirection, GradientStop, LinearGradient,
-        RadialGradient,
+        BackgroundImage as CssBgImage, GradientDirection, GradientLength, GradientStop,
+        LinearGradient, RadialGradient, RadialSize,
     };
 
     fn opaque_white_to_transparent() -> LinearGradient {
@@ -401,16 +301,8 @@ mod tests {
             direction: GradientDirection::ToBottom,
             repeating: false,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 0),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 0), 1.0),
             ],
         }
     }
@@ -418,16 +310,13 @@ mod tests {
     #[test]
     fn linear_mask_produces_monotonic_alpha_ramp() {
         let grad = opaque_white_to_transparent();
-        let buf = rasterize_linear_mask(4, 8, &grad, MaskMode::Alpha);
+        let buf = rasterize_gradient_mask(4, 8, &CssBgImage::Gradient(grad), MaskMode::Alpha);
         assert_eq!(buf.len(), 32);
-        // Column 0 should fade from 255 at the top toward 0 at the
-        // bottom. The bottom pixel doesn't reach exactly zero because
-        // the gradient axis spans the full rect while pixel samples
-        // hit the top-left corner of each cell — that's the same
-        // behaviour as CSS `background: linear-gradient(...)`.
+        // Column 0 fades from opaque at the top to clear at the bottom.
+        // Pixels are sampled in their middle: 1/16 and 15/16 of the way.
         let col = (0..8).map(|y| buf[(y * 4) as usize]).collect::<Vec<_>>();
-        assert_eq!(col[0], 255, "top row opaque");
-        assert!(col[7] < 64, "bottom row mostly transparent");
+        assert_eq!(col[0], 239, "top row nearly opaque");
+        assert_eq!(col[7], 16, "bottom row nearly transparent");
         for pair in col.windows(2) {
             assert!(pair[0] >= pair[1], "mask alpha must be monotonic");
         }
@@ -449,23 +338,15 @@ mod tests {
             direction: GradientDirection::ToTop,
             repeating: true,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 0),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 0), 1.0),
             ],
         };
         // Any row should produce a valid 0..=255 value — the old
         // `fract() + clamp` path could silently collapse negative
         // wraparound to 0 for some orientations, which this test
         // would catch as "every pixel is 0".
-        let buf = rasterize_linear_mask(1, 8, &grad, MaskMode::Alpha);
+        let buf = rasterize_gradient_mask(1, 8, &CssBgImage::Gradient(grad), MaskMode::Alpha);
         assert_eq!(buf.len(), 8);
         assert!(
             buf.iter().any(|&v| v > 0),
@@ -482,23 +363,23 @@ mod tests {
         // the t=1 locus and the gradient extends to the full box.
         let grad = RadialGradient {
             shape_circle: true,
+            size: RadialSize::FarthestCorner,
+            center: (GradientLength::fraction(0.5), GradientLength::fraction(0.5)),
+            repeating: false,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 0),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 0), 1.0),
             ],
         };
-        let buf = rasterize_radial_mask(16, 4, &grad, MaskMode::Alpha);
-        // Center pixel at (8, 2) is fully opaque.
+        let buf = rasterize_gradient_mask(
+            16,
+            4,
+            &CssBgImage::RadialGradient(Box::new(grad)),
+            MaskMode::Alpha,
+        );
+        // The middle of pixel (8, 2) is 0.71 of 8.25 from the center.
         let center = buf[(2 * 16 + 8) as usize];
-        assert_eq!(center, 255, "center should be fully opaque");
+        assert_eq!(center, 233, "center should be nearly opaque");
         // A corner pixel (0, 0) lands near t=1 so it's near-
         // transparent. With the old closest-side radius of 2, corner
         // distance was ~8.25 against radius 2 → clamped to 1 but the
@@ -507,7 +388,7 @@ mod tests {
         // corner is non-trivially opaque — i.e. the gradient
         // actually ramps across the width, not just near the center.
         let corner = buf[0];
-        assert!(corner < 16, "corner should be near transparent: {corner}");
+        assert!(corner < 24, "corner should be near transparent: {corner}");
         let midpoint = buf[(2 * 16 + 4) as usize];
         assert!(
             midpoint > 32 && midpoint < 224,
@@ -519,24 +400,24 @@ mod tests {
     fn radial_mask_center_brighter_than_edge() {
         let grad = RadialGradient {
             shape_circle: true,
+            size: RadialSize::FarthestCorner,
+            center: (GradientLength::fraction(0.5), GradientLength::fraction(0.5)),
+            repeating: false,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 0),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 0), 1.0),
             ],
         };
-        let buf = rasterize_radial_mask(8, 8, &grad, MaskMode::Alpha);
+        let buf = rasterize_gradient_mask(
+            8,
+            8,
+            &CssBgImage::RadialGradient(Box::new(grad)),
+            MaskMode::Alpha,
+        );
         let center = buf[(4 * 8 + 4) as usize];
         let corner = buf[0];
         assert!(center > corner);
-        assert_eq!(center, 255);
+        assert_eq!(center, 223);
     }
 
     #[test]
@@ -554,8 +435,8 @@ mod tests {
             repeat: BackgroundRepeat::NoRepeat,
         };
         apply_mask(&mut layer, 1, 8, &mask);
-        // Top row keeps full alpha (mask=255).
-        assert_eq!(layer[3], 255, "top-row alpha preserved");
+        // Top row nearly keeps its alpha.
+        assert_eq!(layer[3], 239, "top-row alpha preserved");
         // Alpha must decrease monotonically down the column.
         let alphas: Vec<u8> = (0..8).map(|y| layer[(y * 4 + 3) as usize]).collect();
         for pair in alphas.windows(2) {
@@ -581,7 +462,7 @@ mod tests {
         // Subtract = destination-out: opaque mask REMOVES the layer.
         // Top row should be cleared, bottom row mostly preserved.
         let alphas: Vec<u8> = (0..8).map(|y| layer[(y * 4 + 3) as usize]).collect();
-        assert_eq!(alphas[0], 0, "top alpha cleared: {alphas:?}");
+        assert_eq!(alphas[0], 16, "top alpha cleared: {alphas:?}");
         assert!(alphas[7] > 192, "bottom alpha mostly preserved: {alphas:?}");
         for pair in alphas.windows(2) {
             assert!(pair[0] <= pair[1], "alpha monotonic up: {alphas:?}");
@@ -706,20 +587,12 @@ mod tests {
             direction: GradientDirection::ToBottom,
             repeating: false,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(0, 0, 0, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(0, 0, 0, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 1.0),
             ],
         };
-        let buf = rasterize_linear_mask(1, 8, &grad, MaskMode::Luminance);
-        assert_eq!(buf[0], 0, "top row pitch black → mask 0");
+        let buf = rasterize_gradient_mask(1, 8, &CssBgImage::Gradient(grad), MaskMode::Luminance);
+        assert_eq!(buf[0], 16, "top row almost black → mask near 0");
         assert!(buf[7] > 192, "bottom row near-white → mask high");
         for pair in buf.windows(2) {
             assert!(pair[0] <= pair[1], "luminance monotonic: {buf:?}");
