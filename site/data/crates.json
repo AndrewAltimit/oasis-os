@@ -1,7 +1,7 @@
 {
  "generated_by": "scripts/gen-crate-map.py",
  "repo": "https://github.com/AndrewAltimit/oasis-os",
- "version": "1.6.0",
+ "version": "1.6.1",
  "layers": [
   {
    "id": "hosts",
@@ -1052,7 +1052,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 9224,
+   "loc": 9226,
    "files": 27,
    "deps": [
     {
@@ -1567,7 +1567,7 @@
    "description": "PSP backend for OASIS_OS: hardware-accelerated GU rendering, controller input",
    "target": "psp",
    "membership": "excluded",
-   "version": "1.6.0",
+   "version": "1.6.1",
    "lib": true,
    "crate_type": [],
    "bins": [
@@ -1622,7 +1622,7 @@
    "description": "PSP overlay plugin PRX: in-game overlay + background music for OASIS_OS",
    "target": "psp",
    "membership": "standalone",
-   "version": "1.6.0",
+   "version": "1.6.1",
    "lib": false,
    "crate_type": [],
    "bins": [
@@ -1640,7 +1640,7 @@
    "description": "PSP network recovery EBOOT: WiFi TCP file server for unbricking",
    "target": "psp",
    "membership": "standalone",
-   "version": "1.6.0",
+   "version": "1.6.1",
    "lib": false,
    "crate_type": [],
    "bins": [
