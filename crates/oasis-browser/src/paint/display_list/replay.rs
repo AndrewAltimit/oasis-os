@@ -291,7 +291,13 @@ impl DisplayList {
                 DisplayItem::PushClip { x, y, w, h } => {
                     st.flush(backend)?;
                     let sticky = st.sticky();
-                    let raw = (x + scroll_dx + sticky.0, y + scroll_dy + sticky.1, *w, *h);
+                    // (A `clip-path` can start at the least `i32`.)
+                    let raw = (
+                        x.saturating_add(scroll_dx + sticky.0),
+                        y.saturating_add(scroll_dy + sticky.1),
+                        *w,
+                        *h,
+                    );
                     st.push_clip(backend, raw)?;
                     continue;
                 },
@@ -459,11 +465,25 @@ impl<'a> ReplayState<'a> {
         supports_rt: bool,
         layer: PendingLayer<'a>,
     ) {
+        // Only the part in view, unless pixels out of view matter: a
+        // filter moves them, and a mask is as large as the layer. (With
+        // opacity on a page's main column that is its whole height, at the
+        // square of the window's scale.)
+        let whole = |filters: &[FilterFunction], mask: Option<&MaskParams>| {
+            !filters.is_empty() || mask.is_some()
+        };
+        let (mut x, mut y, mut w, mut h) = (layer.x, layer.y, layer.w, layer.h);
+        if !whole(layer.filters, layer.mask)
+            && !self.layer_stack.iter().any(|l| whole(l.filters, l.mask))
+            && let Some(clip) = self.clip_stack.last().copied().or(self.base_clip)
+        {
+            (x, y, w, h) = intersect_clip((x, y, w, h), clip);
+        }
         // Express the layer in the currently bound surface (the
         // framebuffer, or an enclosing layer's target), clipped to the
         // part that can reach it.
-        let (dst_x, dst_w) = bound_layer_axis(layer.x + self.compositor_dx, layer.w);
-        let (dst_y, dst_h) = bound_layer_axis(layer.y + self.compositor_dy, layer.h);
+        let (dst_x, dst_w) = bound_layer_axis(x + self.compositor_dx, w.max(1));
+        let (dst_y, dst_h) = bound_layer_axis(y + self.compositor_dy, h.max(1));
         let id = if supports_rt {
             match backend.create_render_target(dst_w, dst_h) {
                 Ok(id) if backend.bind_render_target(id).is_ok() => Some(id),
@@ -1615,6 +1635,77 @@ mod tests {
             _ => None,
         });
         assert_eq!(clip, Some((10, 10, 50, 50)), "clip in layer-local space");
+    }
+
+    /// A layer is as large as the part of it in view: an `opacity` on a
+    /// whole article took a target of the article's height, 9 times that
+    /// in a window drawn at 3x. Filters and masks need all of it.
+    #[test]
+    fn layer_targets_cover_the_part_in_view() {
+        use super::{ClipBox, FilterFunction};
+        use oasis_test_backend::{DrawCommand, RecordingBackend};
+
+        let target = |filters: Vec<FilterFunction>, clip: Option<ClipBox>| {
+            let mut dl = DisplayList::new();
+            if let Some((x, y, w, h)) = clip {
+                dl.push(DisplayItem::PushClip { x, y, w, h });
+            }
+            dl.push(DisplayItem::PushCompositingLayer {
+                bounds: layer_rect(10.0, -500.0, 300.0, 3000.0),
+                opacity: 0.5,
+                blend: CssBlendMode::Normal,
+                filters,
+                mask: None,
+            });
+            dl.push(DisplayItem::PopCompositingLayer);
+            if clip.is_some() {
+                dl.push(DisplayItem::PopClip);
+            }
+            let mut backend = RecordingBackend::new(480, 272);
+            dl.replay(&mut backend, 0, 0, Some((0, 30, 480, 242)))
+                .unwrap();
+            let created = backend.commands().iter().find_map(|c| match c {
+                DrawCommand::CreateRenderTarget { w, h, .. } => Some((*w, *h)),
+                _ => None,
+            });
+            created.expect("created")
+        };
+        assert_eq!(target(Vec::new(), None), (300, 242));
+        let inner = Some((20, 40, 50, 60));
+        assert_eq!(target(Vec::new(), inner), (50, 60));
+        let blur = vec![FilterFunction::Blur(4.0)];
+        assert_eq!(target(blur, None), (300, 3000));
+        // Out of view altogether.
+        let out = Some((400, 40, 50, 60));
+        assert_eq!(target(Vec::new(), out).0, 1);
+    }
+
+    /// Regression: a clip from the least `i32` (a huge `clip-path`) moved
+    /// by the scroll offset wrapped around and hid the page.
+    #[test]
+    fn unbounded_clips_survive_scrolling() {
+        use oasis_test_backend::{DrawCommand, RecordingBackend};
+
+        let mut dl = DisplayList::new();
+        dl.push(DisplayItem::PushClip {
+            x: i32::MIN,
+            y: i32::MIN,
+            w: u32::MAX,
+            h: u32::MAX,
+        });
+        dl.push(DisplayItem::PopClip);
+        let mut backend = RecordingBackend::new(480, 272);
+        dl.replay(&mut backend, -5, -40, Some((0, 30, 480, 242)))
+            .unwrap();
+        assert!(matches!(
+            backend.commands()[0],
+            DrawCommand::SetClip {
+                x: 0,
+                y: 30,
+                w: 480,
+                h: 242
+            }
+        ));
     }
 
     /// Regression: a layer left open (an unbalanced list, or a backend

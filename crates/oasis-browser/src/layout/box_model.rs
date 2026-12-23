@@ -336,12 +336,17 @@ impl HitWalk<'_> {
 }
 
 /// A single box in the layout tree.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct LayoutBox {
     pub box_type: BoxType,
     pub dimensions: Dimensions,
     pub children: Vec<LayoutBox>,
     pub node: Option<NodeId>,
+    /// The element or text node `style` is from, where the box has the
+    /// whole of it. Not always `node`: that of a text fragment is the
+    /// outermost inline element around it, whatever is in between, and
+    /// anonymous boxes have none.
+    pub style_node: Option<NodeId>,
     pub style: ComputedStyle,
     /// Text content for inline leaf boxes representing DOM text nodes.
     pub text: Option<String>,
@@ -393,6 +398,42 @@ pub struct Layering {
     /// Whether the box or one in it is `position: fixed` in the page, and
     /// may show where the boxes around it do not.
     pub fixed: bool,
+}
+
+/// Inline layout clones each inline-block with its subtree, so this must
+/// get to the DOM depth cap on the UI thread's stack. A derived `clone`
+/// keeps several boxes (some KB) per level on it; here the recursion only
+/// goes through [`clone_boxes`], which holds none.
+impl Clone for LayoutBox {
+    fn clone(&self) -> Self {
+        let mut b = self.clone_childless();
+        clone_descendants(self, &mut b);
+        b
+    }
+}
+
+/// Give `to`, a childless clone of `from`, clones of its descendants.
+fn clone_descendants(from: &LayoutBox, to: &mut LayoutBox) {
+    to.children = clone_boxes(&from.children);
+    if let Some(source) = &from.inline_source {
+        to.inline_source = Some(Box::new(clone_boxes(source)));
+    }
+    to.html.clone_from(&from.html);
+}
+
+fn clone_boxes(from: &[LayoutBox]) -> Vec<LayoutBox> {
+    #[inline(never)]
+    fn push_childless(out: &mut Vec<LayoutBox>, b: &LayoutBox) {
+        out.push(b.clone_childless());
+    }
+    let mut out = Vec::with_capacity(from.len());
+    for b in from {
+        push_childless(&mut out, b);
+        if let Some(to) = out.last_mut() {
+            clone_descendants(b, to);
+        }
+    }
+    out
 }
 
 /// Layout-time sizing state of a box that is not part of its style.
@@ -454,6 +495,29 @@ pub struct AutoHeight {
 }
 
 impl LayoutBox {
+    /// This box without its descendants.
+    pub(crate) fn clone_childless(&self) -> Self {
+        Self {
+            box_type: self.box_type.clone(),
+            dimensions: self.dimensions.clone(),
+            children: Vec::new(),
+            node: self.node,
+            style_node: self.style_node,
+            link: self.link,
+            layering: self.layering,
+            style: self.style.clone(),
+            text: self.text.clone(),
+            dirty: self.dirty,
+            background_texture: self.background_texture,
+            background_texture_size: self.background_texture_size,
+            mask_image_data: self.mask_image_data.as_ref().map(Arc::clone),
+            cell_span: self.cell_span,
+            sizing: self.sizing,
+            inline_source: None,
+            html: None,
+        }
+    }
+
     /// Create a new layout box with the given type, style, and DOM node.
     pub fn new(box_type: BoxType, style: ComputedStyle, node: Option<NodeId>) -> Self {
         Self {
@@ -461,6 +525,7 @@ impl LayoutBox {
             dimensions: Dimensions::default(),
             children: Vec::new(),
             node,
+            style_node: node,
             style,
             text: None,
             dirty: true,
@@ -938,6 +1003,8 @@ pub enum InlineFragment {
         node: Option<NodeId>,
         /// [`LayoutBox::link`] of the text.
         link: Option<NodeId>,
+        /// See [`LayoutBox::style_node`].
+        style_node: Option<NodeId>,
         /// When true, this fragment originated from a soft-hyphen split
         /// and a visible "-" should be appended when it ends a line.
         soft_hyphen: bool,
@@ -1125,6 +1192,7 @@ mod tests {
             style: style.clone(),
             node: None,
             link: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag1, || (0.0, 0.0)));
@@ -1138,6 +1206,7 @@ mod tests {
             style: style.clone(),
             node: None,
             link: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag2, || (0.0, 0.0)));
@@ -1152,6 +1221,7 @@ mod tests {
             style,
             node: None,
             link: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(!line.fits(&frag3, || (0.0, 0.0)));
@@ -1170,6 +1240,7 @@ mod tests {
             style,
             node: None,
             link: None,
+            style_node: None,
             soft_hyphen: false,
         };
         assert!(line.fits(&frag, || (0.0, 0.0)));

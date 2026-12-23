@@ -206,6 +206,7 @@ pub(super) fn intrinsic_widths(
 /// The grid container's `content.x`, `content.y`, and `content.width`
 /// must already be set by the caller. This function resolves track
 /// sizes, places children into grid cells, and positions them.
+#[inline(never)]
 pub fn layout_grid(container: &mut LayoutBox, _containing_width: f32, measurer: &dyn TextMeasurer) {
     let content_width = container.dimensions.content.width;
     let content_x = container.dimensions.content.x;

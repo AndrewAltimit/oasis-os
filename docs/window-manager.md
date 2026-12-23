@@ -55,7 +55,8 @@ Construction and configuration:
 let mut wm = WindowManager::with_theme(screen_w, screen_h, skin.theme.build_wm_theme());
 wm.set_screen_size(w, h);          // after a resolution change, then:
 wm.fit_to_screen(&mut sdi);        // refit maximized/snapped/tiled/kiosk windows,
-                                   // pull off-screen ones back into the work area
+                                   // pull off-screen ones back into the work area,
+                                   // below the top placement inset
 wm.set_theme(theme);               // after a skin switch
 // Rows the shell chrome keeps (oasis_core::apps::chrome_insets: status bar
 // + tab row, bottom bar): cascaded windows open between them.

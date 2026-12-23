@@ -25,22 +25,27 @@ use super::tiling::{TilingLayout, cycle_layout};
 use super::window::{Geometry, Window, WindowState, WindowType};
 
 /// `g` shrunk to fit `area` and, unless it already lies fully on the
-/// `sw` x `sh` screen, moved inside `area`.
-fn fit_geometry(g: Geometry, area: Geometry, sw: u32, sh: u32) -> Geometry {
+/// `sw` x `sh` screen, moved inside `area`. The first `top` rows, which
+/// the host's chrome covers, do not count as screen (unless they are most
+/// of it).
+fn fit_geometry(g: Geometry, area: Geometry, top: u32, sw: u32, sh: u32) -> Geometry {
+    let top = if top <= sh / 2 { top as i32 } else { 0 };
     let w = g.w.min(area.w);
     let h = g.h.min(area.h);
     let on_screen = g.x >= 0
-        && g.y >= 0
+        && g.y >= top
         && i64::from(g.x) + i64::from(w) <= i64::from(sw)
         && i64::from(g.y) + i64::from(h) <= i64::from(sh);
     if on_screen {
         return Geometry { w, h, ..g };
     }
+    let bottom = area.y + area.h as i32;
+    let min_y = area.y.max(top).min(bottom);
+    let h = h.min((bottom - min_y) as u32);
     let max_x = area.x + area.w.saturating_sub(w) as i32;
-    let max_y = area.y + area.h.saturating_sub(h) as i32;
     Geometry {
         x: g.x.clamp(area.x, max_x),
-        y: g.y.clamp(area.y, max_y),
+        y: g.y.clamp(min_y, bottom - h as i32),
         w,
         h,
     }
@@ -272,7 +277,9 @@ impl WindowManager {
     /// - tiled windows are re-tiled,
     /// - floating windows larger than the work area shrink to fit, and any
     ///   window no longer fully on screen is moved back inside the work
-    ///   area, so every titlebar and close button stays reachable.
+    ///   area, out from under the host's top chrome
+    ///   ([`Self::placement_insets`]), so every titlebar and close button
+    ///   stays reachable.
     ///
     /// Remembered geometries (restore-from-maximize, unsnap, untile,
     /// leave-kiosk) are fitted the same way, so restoring later also lands
@@ -282,6 +289,7 @@ impl WindowManager {
         self.drag = None;
         let area = self.work_area();
         let (sw, sh) = (self.screen_w, self.screen_h);
+        let (top, _) = self.placement_insets;
         let ids: Vec<_> = self.windows.iter().map(|w| w.id.clone()).collect();
         for id in &ids {
             let zone_geom = self
@@ -302,7 +310,7 @@ impl WindowManager {
             .into_iter()
             .flatten()
             {
-                *g = fit_geometry(*g, area, sw, sh);
+                *g = fit_geometry(*g, area, top, sw, sh);
             }
             let target = if w.fullscreen_kiosk {
                 Geometry {
@@ -316,7 +324,7 @@ impl WindowManager {
             } else if let Some(g) = zone_geom {
                 g
             } else {
-                fit_geometry(w.geometry(), area, sw, sh)
+                fit_geometry(w.geometry(), area, top, sw, sh)
             };
             w.set_geometry(target);
             self.update_sdi_positions(id, sdi);
@@ -790,6 +798,28 @@ mod tests {
         let (mut wm, mut sdi) = setup(&["a"]);
         let before = geom(&wm, "a");
         wm.set_screen_size(1024, 768);
+        wm.fit_to_screen(&mut sdi);
+        assert_eq!(geom(&wm, "a"), before);
+    }
+
+    /// The bars draw over windows: one they have grown over (the chrome
+    /// scale went up) moves below them, shortened if need be.
+    #[test]
+    fn fit_to_screen_moves_titlebars_out_from_under_the_top_chrome() {
+        let (mut wm, mut sdi) = setup(&["a", "tall", "max"]);
+        wm.move_window("a", 0, 26 - 150, &mut sdi).expect("move");
+        wm.resize_window("tall", 200, SH - 30, &mut sdi)
+            .expect("resize");
+        wm.maximize_window("max", &mut sdi).expect("maximize");
+        wm.set_placement_insets(48, 24);
+        wm.fit_to_screen(&mut sdi);
+        assert_eq!(geom(&wm, "a").1, 48);
+        let (_, y, _, h) = geom(&wm, "tall");
+        assert_eq!((y, y + h as i32), (48, SH as i32));
+        assert_eq!(geom(&wm, "max"), (0, 0, SW, SH), "the work area");
+        // Chrome over most of the screen: nowhere better to go.
+        let before = geom(&wm, "a");
+        wm.set_placement_insets(SH, 0);
         wm.fit_to_screen(&mut sdi);
         assert_eq!(geom(&wm, "a"), before);
     }

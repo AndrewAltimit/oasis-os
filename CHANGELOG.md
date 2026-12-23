@@ -30,7 +30,8 @@ software renderer, and a stricter PSP emulator test.
 - **oasis-browser:** `BrowserHistoryEntry` gains `initiator`. The partial-repaint API is gone
   (`replay_dirty*`, `BrowserWidget::mark_dirty`, `node_id` on display items), as is
   `DisplayItem::FillPolygon`; `PushTransform` / `PopTransform` are new, `PushSticky` holds an
-  index, `Blit` gains `texture_size`, `LayoutBox` gains `html`, and `layout_table` /
+  index, `Blit` gains `texture_size`, `LayoutBox` gains `html` and
+  `style_node`, and `layout_table` /
   `layout_inline` have new signatures.
 - **oasis-css values:** `transform`, `filter`, `backdrop-filter` and `clip-path` declarations keep
   their raw text; `TransformFunction` gains `TranslatePercent`.
@@ -99,6 +100,8 @@ software renderer, and a stricter PSP emulator test.
   (`tests/pipeline_fuzz.rs`).
 - `line-clamp`, blocks inside inline content, floats beside the line they start in, centred
   block images, and `rowspan="0"`.
+- Pages that nest `columns` or absolutely positioned boxes deeply no longer take exponential
+  time, and about 100 nested inline-blocks no longer overflow the stack and end the shell.
 - `position: sticky` honours all four insets, its containing block and nested scrollers.
 - Text and tables are laid out without copying them. In 7 alternating rounds against `main` on
   saved pages, layout took 13% less time on Hacker News, 12-14% less on Wikipedia, and 1-16%
@@ -116,7 +119,10 @@ software renderer, and a stricter PSP emulator test.
   body's margins.
 - `<pre>` and `<code>` backgrounds, and those of the built-in home page, are translucent; they
   were opaque and could hide text.
-- SVG `currentColor`. A color-only hover no longer blanks the rest of the page for a frame.
+- SVG `currentColor`. A color-only hover no longer blanks the rest of the page for a frame, and
+  it updates gradients, shadows and `::before`.
+- Opacity and blend layers use memory only for the part in view. A huge `clip-path` no longer
+  panics or hides a scrolled page.
 
 ### Browser: network and security
 
@@ -151,7 +157,7 @@ software renderer, and a stricter PSP emulator test.
   window shows about as much as at 480x272, larger. Text is rasterized at its final size, not
   enlarged; clicks are mapped back (`ScaledBackend`, `apps::content_scale`,
   `WmTheme::scaled`, `Skin::wm_theme`). Open windows keep their content size when the skin or
-  the resolution changes. Toasts and the fullscreen terminal keep their small text, and web
+  the resolution changes, and titlebars stay below the top bars. Toasts and the fullscreen terminal keep their small text, and web
   fonts in the browser may look soft.
 - WASM: open windows take the window chrome of a newly chosen skin.
 - Fixed: text shadows drew on top of icon labels, window titles and toasts; long translated

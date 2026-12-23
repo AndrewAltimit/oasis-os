@@ -67,7 +67,8 @@ small enough for a focused PR.
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in
   `paint/display_list/replay.rs`); a `mask-image` on such a layer is
-  positioned against the clipped rect.
+  positioned against the clipped rect. Layers without a filter or mask
+  cover only the part in view.
 
 ### Parsers
 

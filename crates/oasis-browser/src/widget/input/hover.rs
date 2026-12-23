@@ -120,7 +120,13 @@ impl BrowserWidget {
             if self.styles[nid].as_ref() != Some(&new_style) {
                 // Check if geometry-affecting properties changed.
                 if let Some(old_style) = &self.styles[nid] {
-                    if !styles_geometry_equal(old_style, &new_style) {
+                    // (The shapes of an `<svg>` are built with its color.)
+                    let svg = matches!(&node.kind, html::dom::NodeKind::Element(e)
+                        if e.tag == html::dom::TagName::Svg);
+                    if !styles_geometry_equal(old_style, &new_style)
+                        || !only_paint_style_differs(old_style, &new_style)
+                        || (svg && old_style.color != new_style.color)
+                    {
                         geometry_changed = true;
                     }
                     // Start CSS transitions for numeric properties that
@@ -161,10 +167,10 @@ impl BrowserWidget {
             styles: &[Option<ComputedStyle>],
         ) -> bool {
             let held_fixed = crate::paint::contains_fixed_boxes(b);
-            if let Some(node) = b.node.and_then(|id| doc.nodes.get(id)) {
+            if let Some(node) = b.style_node.and_then(|id| doc.nodes.get(id)) {
                 // A text box has the style of the element it is in.
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
-                let id = if element { b.node } else { node.parent };
+                let id = if element { b.style_node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
                     if element || crate::layout::block::leaves_no_box(new) {
                         copy_paint_style(&mut b.style, new);
@@ -177,7 +183,10 @@ impl BrowserWidget {
             }
             let mut moved = held_fixed != crate::paint::contains_fixed_boxes(b)
                 && b.children.iter().any(|c| c.layering.positioned);
-            for child in b.children.iter_mut().chain(b.html.as_deref_mut()) {
+            // (The next layout of this tree starts from the source.)
+            let source = b.inline_source.iter_mut().flat_map(|s| s.iter_mut());
+            let html = b.html.as_deref_mut();
+            for child in b.children.iter_mut().chain(html).chain(source) {
                 moved |= refresh(child, doc, styles);
             }
             moved
@@ -473,6 +482,14 @@ pub(super) fn start_transitions_for_change(
             try_start_property_transition(engine, nid, prop_name, old_style, new_style, trans);
         }
     }
+}
+
+/// Whether [`copy_paint_style`] carries over all that changed and shows.
+fn only_paint_style_differs(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+    let mut updated = old.clone();
+    copy_paint_style(&mut updated, new);
+    updated.cursor = new.cursor;
+    updated == *new
 }
 
 /// Copy the properties that change how a box looks but not where it is.

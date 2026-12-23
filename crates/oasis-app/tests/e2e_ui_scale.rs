@@ -235,6 +235,10 @@ fn open_windows_follow_a_scale_change() {
     let (_, w, hh) = logical(&h);
     request(&mut h, RESOLUTION_CHANGE_REQUEST_PATH, "1280x720");
     assert_eq!(logical(&h), (2, w, hh));
+    // The bars, which draw over windows, have grown too.
+    let (_, y, _, _) = h.window_chrome("Calculator").unwrap().titlebar.unwrap();
+    let (top, _) = h.state().wm.placement_insets();
+    assert!(y >= top as i32, "titlebar at {y} under {top}px of bars");
     request(&mut h, SKIN_CHANGE_REQUEST_PATH, "xp");
     assert_eq!(logical(&h), (1, w, hh), "xp is authored for 1024x768");
     request(&mut h, SKIN_CHANGE_REQUEST_PATH, "classic");

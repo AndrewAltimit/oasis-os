@@ -75,6 +75,28 @@ fn deeply_nested_inline_and_unclosed_tags() {
     assert!(took < DEADLINE, "took {took:?}");
 }
 
+/// Regression: inline layout clones every inline-block with all that is
+/// in it, and the derived `clone` ran out of the UI thread's stack at about
+/// 100 levels.
+#[test]
+fn deeply_nested_inline_blocks() {
+    for (open, close) in [
+        ("<span style='display:inline-block'>a <b>", "</b></span>"),
+        (
+            "<div style='line-clamp:1'><p>a<p>b</p><span style='display:inline-block'>",
+            "</span></div>",
+        ),
+    ] {
+        let html = format!(
+            "<html><body>{}Deep{}</body></html>",
+            open.repeat(300),
+            close.repeat(300)
+        );
+        let took = survive(html, UI_STACK);
+        assert!(took < DEADLINE, "took {took:?}");
+    }
+}
+
 #[test]
 fn giant_attribute_and_giant_text_run() {
     let mut html = String::from("<html><body><div title=\"");

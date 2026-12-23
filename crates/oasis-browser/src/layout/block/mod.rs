@@ -261,6 +261,32 @@ fn layout_block_in(
     }
 }
 
+thread_local! {
+    /// Clamped boxes being laid out inside each other on this thread.
+    static CLAMPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Most clamped boxes inside each other that are laid out a second time to
+/// end in an ellipsis. Each doubles the work for what is in it; one nested
+/// deeper does without the ellipsis.
+const MAX_NESTED_CLAMPS: u32 = 2;
+
+/// A clamped box, while it is laid out.
+struct Clamped;
+
+impl Clamped {
+    fn enter() -> Self {
+        CLAMPED.set(CLAMPED.get() + 1);
+        Self
+    }
+}
+
+impl Drop for Clamped {
+    fn drop(&mut self) {
+        CLAMPED.set(CLAMPED.get() - 1);
+    }
+}
+
 /// Lay out the children of a box that establishes a block formatting
 /// context, showing no more lines than its `line-clamp` allows.
 #[inline(never)]
@@ -271,12 +297,14 @@ pub(super) fn layout_own_flow(
 ) -> ContentExtent {
     let mut floats = FloatContext::new();
     floats.clamp = layout_box.style.clamped_lines().map(LineClamp::new);
+    let _clamped = floats.clamp.is_some().then(Clamped::enter);
     layout_block_children(layout_box, &mut floats, contained, measurer);
     if let Some(LineClamp {
         overflowed: true,
         ellipsized: false,
         ..
     }) = floats.clamp
+        && CLAMPED.get() <= MAX_NESTED_CLAMPS
     {
         // The last line shown ended its paragraph, and later blocks turned
         // out to hold more lines: again, now with an ellipsis there.
@@ -541,6 +569,7 @@ fn share_auto_margins(layout_box: &mut LayoutBox, containing_width: f32) {
 /// Delegates to [`layout_table`] which computes column widths, row heights,
 /// and positions cells. The results are copied back into the table's layout
 /// box and offset into the table's content coordinate space.
+#[inline(never)]
 fn layout_table_children(layout_box: &mut LayoutBox, measurer: &dyn TextMeasurer) {
     let content_width = layout_box.dimensions.content.width;
     // `layout_table` takes the table's own padding and border off the
@@ -596,6 +625,7 @@ pub(crate) fn place_out_of_flow(child: &mut LayoutBox, x: f32, y: f32) {
 /// stretch between two insets, and an `auto` width shrinks to fit
 /// otherwise.
 pub(crate) fn layout_absolute(b: &mut LayoutBox, cb: &Rect, measurer: &dyn TextMeasurer) {
+    let _pass = PassGuard::enter();
     let corner = b.dimensions.margin_box();
     resolve_edge_sizes(b, cb.width);
     zero_auto_margins(b);

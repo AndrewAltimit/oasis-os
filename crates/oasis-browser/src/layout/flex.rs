@@ -290,6 +290,7 @@ pub(super) fn auto_margin_offset((start, end): (bool, bool), free: f32) -> Optio
 /// are laid out through [`layout_item`], which bounds the repeats that
 /// content-sized heights need. Positioning then translates the laid-out
 /// subtree.
+#[inline(never)]
 pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: &dyn TextMeasurer) {
     let direction = container.style.flex_direction;
     let justify = container.style.justify_content;

@@ -285,6 +285,46 @@ fn hover_repaints_the_page_in_the_new_colours() {
     assert_eq!(shown(&s), [GREEN, BLUE, GREEN, CYAN]);
 }
 
+/// The repaint after a hover takes the styles into the existing layout
+/// boxes. That must look like laying the page out again: a word used to
+/// take the colour of the outermost inline element around it, and the
+/// text of a floated link its background and opacity once more.
+#[test]
+fn hover_repaint_matches_a_fresh_layout() {
+    let pages = [
+        // Words of an inner element, generated content.
+        "<style>a:hover{outline:1px solid #123} .r{color:#c00} a::before{content:'>';\
+         color:#00c}</style><a href=x>LINK</a><p><a href=y>foo <b class=r>BAR</b></a></p>\
+         <p><span>q <i class=r>w</i></span></p>",
+        // An item of a flex container is a box around the link.
+        "<style>nav{display:flex} nav a{background:#ddd;padding:4px} a:hover{background:#0a0}\
+         </style><nav><a href=x>LINK</a><a href=y>two</a></nav>",
+        "<style>a{float:left;background:rgba(9,9,9,.5);opacity:.5} a:hover{color:red}</style>\
+         <a href=x>LINK</a><a href=y>LINK</a>",
+        "<style>a{display:inline-block;background:rgba(9,9,9,.5)} a:hover{background:red}\
+         </style><a href=x>LINK</a>",
+        // What the boxes do not take over on their own.
+        "<style>a{display:block} a:hover{background:linear-gradient(red,blue)}</style>\
+         <a href=x>LINK</a>",
+        "<style>a::before{content:'>';color:#00c} a:hover::before{color:#c00}</style>\
+         <a href=x>LINK</a>",
+        "<style>a:hover{text-shadow:1px 1px 0 red}</style><a href=x>LINK</a>",
+        "<style>a:hover b{color:red}</style><a href=x>LINK <b>kid</b></a>",
+        "<style>a:hover{color:red}</style><a href=x>LINK \
+         <svg width=20 height=20 fill=currentColor><rect width=20 height=20 /></svg></a>",
+    ];
+    for page in pages {
+        let mut s = screen(&format!("<style>body{{margin:0}}</style>{page}"));
+        let before = s.backend.buffer().to_vec();
+        s.hover(6, 6);
+        let repainted = s.backend.buffer().to_vec();
+        assert!(before != repainted, "nothing hovered: {page}");
+        s.browser.layout_dirty = true;
+        s.paint();
+        assert!(repainted == s.backend.buffer(), "{page}");
+    }
+}
+
 const TRANSFORM_PAGE: &str = "<style>body{margin:0;font-size:16px} div{position:absolute}\
     .r{left:100px;top:40px;width:72px;height:32px;border:4px solid #f00;background:#0f0;\
     outline:2px solid #00f;transform:rotate(90deg)}\
