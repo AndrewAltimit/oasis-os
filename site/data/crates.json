@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 37215,
-   "files": 69,
+   "loc": 37508,
+   "files": 70,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -209,7 +209,7 @@
    "features": [
     "video-embed"
    ],
-   "loc": 3041,
+   "loc": 3067,
    "files": 5,
    "deps": [
     {
@@ -265,6 +265,13 @@
      "kind": "normal"
     },
     {
+     "name": "oasis-i18n",
+     "kind": "optional",
+     "features": [
+      "video-embed"
+     ]
+    },
+    {
      "name": "oasis-test-backend",
      "kind": "dev"
     },
@@ -290,8 +297,8 @@
     "skin-ttf",
     "tls-rustls"
    ],
-   "loc": 26713,
-   "files": 74,
+   "loc": 30480,
+   "files": 80,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -373,9 +380,13 @@
    "features": [
     "testing"
    ],
-   "loc": 3625,
-   "files": 9,
+   "loc": 3827,
+   "files": 10,
    "deps": [
+    {
+     "name": "oasis-i18n",
+     "kind": "normal"
+    },
     {
      "name": "oasis-skin",
      "kind": "normal"
@@ -409,7 +420,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4643,
+   "loc": 5315,
    "files": 11,
    "deps": [
     {
@@ -418,6 +429,14 @@
     },
     {
      "name": "oasis-audio",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-platform",
      "kind": "normal"
     },
     {
@@ -446,7 +465,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 1677,
+   "loc": 1803,
    "files": 4,
    "deps": [
     {
@@ -455,6 +474,10 @@
     },
     {
      "name": "oasis-audio",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -491,8 +514,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3710,
-   "files": 8,
+   "loc": 4926,
+   "files": 9,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -532,7 +555,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 5143,
+   "loc": 5416,
    "files": 10,
    "deps": [
     {
@@ -577,11 +600,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 7250,
+   "loc": 7707,
    "files": 19,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -618,11 +645,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3771,
-   "files": 10,
+   "loc": 4364,
+   "files": 11,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -659,8 +690,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 5661,
-   "files": 11,
+   "loc": 6304,
+   "files": 12,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -700,11 +731,15 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3192,
+   "loc": 3322,
    "files": 7,
    "deps": [
     {
      "name": "oasis-app-core",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-i18n",
      "kind": "normal"
     },
     {
@@ -741,7 +776,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3478,
+   "loc": 3609,
    "files": 11,
    "deps": [
     {
@@ -786,7 +821,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 2848,
+   "loc": 2867,
    "files": 10,
    "deps": [
     {
@@ -842,8 +877,8 @@
     "web-fonts",
     "webp"
    ],
-   "loc": 69343,
-   "files": 120,
+   "loc": 73550,
+   "files": 124,
    "deps": [
     {
      "name": "oasis-css",
@@ -859,6 +894,10 @@
     },
     {
      "name": "oasis-net",
+     "kind": "normal"
+    },
+    {
+     "name": "oasis-rasterize",
      "kind": "normal"
     },
     {
@@ -902,7 +941,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 11729,
+   "loc": 12020,
    "files": 22,
    "deps": []
   },
@@ -922,7 +961,7 @@
     "scripting",
     "web-fonts"
    ],
-   "loc": 32043,
+   "loc": 32935,
    "files": 48,
    "deps": [
     {
@@ -996,7 +1035,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 23572,
+   "loc": 23619,
    "files": 70,
    "deps": [
     {
@@ -1052,7 +1091,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 9226,
+   "loc": 9329,
    "files": 27,
    "deps": [
     {
@@ -1081,7 +1120,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3003,
+   "loc": 3017,
    "files": 10,
    "deps": [
     {
@@ -1106,7 +1145,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 19875,
+   "loc": 19899,
    "files": 45,
    "deps": [
     {
@@ -1131,9 +1170,13 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 13221,
+   "loc": 13462,
    "files": 26,
    "deps": [
+    {
+     "name": "oasis-i18n",
+     "kind": "normal"
+    },
     {
      "name": "oasis-sdi",
      "kind": "normal"
@@ -1163,7 +1206,7 @@
     "serialize",
     "ttf"
    ],
-   "loc": 15912,
+   "loc": 16072,
    "files": 34,
    "deps": [
     {
@@ -1208,8 +1251,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 6257,
-   "files": 14,
+   "loc": 6786,
+   "files": 15,
    "deps": [
     {
      "name": "oasis-types",
@@ -1232,7 +1275,7 @@
     "gl-native",
     "parallel"
    ],
-   "loc": 2528,
+   "loc": 2590,
    "files": 13,
    "deps": [
     {
@@ -1276,7 +1319,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4505,
+   "loc": 4535,
    "files": 8,
    "deps": [
     {
@@ -1297,8 +1340,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 1509,
-   "files": 3,
+   "loc": 1741,
+   "files": 4,
    "deps": [
     {
      "name": "oasis-types",
@@ -1374,7 +1417,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 927,
+   "loc": 1095,
    "files": 1,
    "deps": [
     {
@@ -1395,7 +1438,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 13171,
+   "loc": 13204,
    "files": 41,
    "deps": []
   },
@@ -1432,7 +1475,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 7198,
+   "loc": 7338,
    "files": 18,
    "deps": [
     {
@@ -1486,8 +1529,8 @@
    "features": [
     "wasm-youtube"
    ],
-   "loc": 9611,
-   "files": 26,
+   "loc": 12204,
+   "files": 31,
    "deps": [
     {
      "name": "oasis-apps",

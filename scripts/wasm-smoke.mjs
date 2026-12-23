@@ -339,6 +339,22 @@ const FLOWS = {
     await page.until("a press on the shell dismisses the card", () => page.cardGone());
     await page.boot("xp", { keepCard: true });
     check(await page.cardGone(), "the card came back after picking a skin");
+    // Its "things to try" open apps in the running shell, not on a new page.
+    await page.eval("document.getElementById('help-btn').click()");
+    for (const title of await page.eval(
+      "[...document.querySelectorAll('[data-app]')].map((a) => a.dataset.app)")) {
+      await page.eval(`document.querySelector('[data-app="${title}"]').click()`);
+      const shown = title === "Internet Radio" ? "Radio" : title;
+      await page.until(`"${title}" opens from the card`,
+        (s) => s.windows.find((w) => w.active && w.title === shown));
+    }
+    await page.until("trying something puts the card away", () => page.cardGone());
+    // ?app= takes the name under an icon as well as the app's own title.
+    for (const title of ["youtube", "Radio"]) {
+      await page.eval(`window.__oasis.launch_app("${title}")`);
+      await page.until(`"${title}" opens by its icon's name`,
+        (s) => s.windows.find((w) => w.active && w.title.toLowerCase() === title.toLowerCase()));
+    }
   },
 
   async "right and middle button"(page) {

@@ -64,8 +64,11 @@
 }
 .hero__ctas { margin-top: 2rem; display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
+.hero__try { margin-top: 1rem; font-size: 0.95rem; color: var(--muted); }
+.hero__try a { text-decoration: underline; text-underline-offset: 3px; }
+
 .hero__stats {
-  margin-top: 2.5rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 2rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--line); max-width: 30rem;
 }
 .hero__stats div { padding: 1rem 0 0; }
@@ -101,7 +104,7 @@
 .screen__rec { color: var(--accent); display: inline-flex; align-items: center; gap: 0.35rem; }
 .screen__rec::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: blink 1.6s steps(2, start) infinite; }
 .screen__video {
-  width: 100%; aspect-ratio: 1432 / 1080; object-fit: cover;
+  width: 100%; height: auto; aspect-ratio: 1024 / 768; object-fit: cover;
   border-radius: 8px; background: #000;
 }
 .hero__caption { margin-top: 1rem; font-size: 0.85rem; color: var(--faint); text-align: center; }
@@ -989,6 +992,8 @@
 .docs-links a:hover { text-decoration: none; border-color: var(--sky); }
 .docs-links strong { font-weight: 600; }
 .docs-links strong::after { content: " \2197"; color: var(--faint); font-weight: 400; }
+#whats-new .docs-links { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.docs-links--demo strong::after { content: " \2192"; color: var(--accent); }
 .docs-links span { font-size: 0.86rem; color: var(--muted); }
 
 /* ---------- Closing CTA band ---------- */
