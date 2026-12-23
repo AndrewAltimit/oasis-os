@@ -616,7 +616,7 @@ The `Vfs` trait (`oasis-vfs/src/lib.rs`) has `readdir`, `read`, `write`, `stat`,
 
 ### 11.2 VFS as IPC
 
-Hosts and apps also use well-known VFS paths as IPC: `oasis_types::ipc` is the one home for the path constants (`/var/audio`, `/var/radio`, `/var/wm`, `/var/tv`, `/var/plugin`, `/var/browser/request`, the Settings `/system/ipc/*` requests and `/system/state/*` mirrors, including `/system/state/net`) and the typed requests and states (`MediaRequest` (§14), `RadioRequest`, `TvRequest`, `TvStatus`, `WmRequest`, `PluginRequest`, `BrowserRequest`, `Notification`, `NetState`); apps hand host requests over through `App::drain_requests` (§4.3.2). Plugins use the same mechanism ([plugin-development.md](plugin-development.md)).
+Hosts and apps also use well-known VFS paths as IPC: `oasis_types::ipc` is the one home for the path constants (`/var/audio`, `/var/radio`, `/var/wm`, `/var/tv`, `/var/plugin`, `/var/browser/request`, the text clipboard `/var/clipboard`, the Settings `/system/ipc/*` requests and `/system/state/*` mirrors, including `/system/state/net`) and the typed requests and states (`MediaRequest` (§14), `RadioRequest`, `TvRequest`, `TvStatus`, `WmRequest`, `PluginRequest`, `BrowserRequest`, `Notification`, `NetState`); apps hand host requests over through `App::drain_requests` (§4.3.2). Plugins use the same mechanism ([plugin-development.md](plugin-development.md)).
 
 ### 11.3 Game Asset VFS
 

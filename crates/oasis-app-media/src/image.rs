@@ -1,10 +1,10 @@
 //! Minimal image decode for the Photo Viewer.
 //!
-//! Handles PNG and JPEG — the two formats that cover every sample and
-//! essentially every photo in practice. Larger images are downscaled at
-//! decode time so a 10-megapixel phone photo doesn't blow a 4 MB pixel
-//! budget on an embedded target. The other formats (GIF/BMP/WebP) fall
-//! through to text metadata like before.
+//! Handles PNG, JPEG (turned the way its EXIF orientation says) and
+//! uncompressed BMP, which is what Paint saves. Larger images are
+//! downscaled at decode time so a 10-megapixel phone photo doesn't blow a
+//! 4 MB pixel budget on an embedded target. The other formats (GIF/WebP)
+//! fall through to text metadata like before.
 
 /// Decoded RGBA pixel buffer, pre-scaled to fit inside a budget.
 #[derive(Debug, Clone)]
@@ -12,6 +12,9 @@ pub struct DecodedImage {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Size of the picture in the file, turned the same way, before any
+    /// downscaling.
+    pub source_size: (u32, u32),
 }
 
 /// Maximum dimension (width or height) we keep in memory. Anything
@@ -35,7 +38,7 @@ fn rgba_len(w: u32, h: u32) -> usize {
     (w as usize) * (h as usize) * 4
 }
 
-/// Decode a PNG or JPEG from bytes, returning `None` for unsupported
+/// Decode a PNG, JPEG or BMP from bytes, returning `None` for unsupported
 /// formats or corrupt data (never panics — we catch decode panics from
 /// the underlying crates).
 pub fn decode(data: &[u8]) -> Option<DecodedImage> {
@@ -44,6 +47,8 @@ pub fn decode(data: &[u8]) -> Option<DecodedImage> {
             decode_png(data)
         } else if data.len() >= 3 && data[..3] == [0xFF, 0xD8, 0xFF] {
             decode_jpeg(data)
+        } else if data.starts_with(b"BM") {
+            decode_bmp(data)
         } else {
             None
         }
@@ -54,7 +59,95 @@ pub fn decode(data: &[u8]) -> Option<DecodedImage> {
         return None;
     }
 
-    Some(fit_within(decoded, MAX_DIMENSION))
+    Some(oriented(
+        fit_within(decoded, MAX_DIMENSION),
+        exif_orientation(data).unwrap_or(1),
+    ))
+}
+
+fn decode_bmp(data: &[u8]) -> Option<DecodedImage> {
+    // The pixels must be in the file, so its size bounds the allocation.
+    let (w, h, pixels) = oasis_app_core::bmp::decode_bmp(data, u32::from(u16::MAX)).ok()?;
+    if !source_size_ok(w, h) {
+        return None;
+    }
+    let rgba = pixels.iter().flat_map(|c| [c.r, c.g, c.b, c.a]).collect();
+    Some(DecodedImage {
+        width: w,
+        height: h,
+        rgba,
+        source_size: (w, h),
+    })
+}
+
+/// The EXIF orientation tag (1-8) of a JPEG, if it has one: how to turn
+/// the stored pixels to see the picture upright.
+fn exif_orientation(data: &[u8]) -> Option<u16> {
+    // Walk the marker segments up to the APP1 / Exif one.
+    let mut at = 2;
+    let tiff = loop {
+        let header = data.get(at..at + 4)?;
+        if data[..2] != [0xFF, 0xD8] || header[0] != 0xFF || header[1] == 0xDA {
+            return None;
+        }
+        let len = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        let body = data.get(at + 4..at + 2 + len.max(2))?;
+        if let Some(tiff) = body.strip_prefix(b"Exif\0\0")
+            && header[1] == 0xE1
+        {
+            break tiff;
+        }
+        at += 2 + len.max(2);
+    };
+    let little = match tiff.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let u16_at = |off: usize| {
+        let b: [u8; 2] = tiff.get(off..off.checked_add(2)?)?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let ifd: [u8; 4] = tiff.get(4..8)?.try_into().ok()?;
+    let ifd = if little {
+        u32::from_le_bytes(ifd)
+    } else {
+        u32::from_be_bytes(ifd)
+    } as usize;
+    let entries = ifd.checked_add(2)?;
+    (0..usize::from(u16_at(ifd)?))
+        .map_while(|i| entries.checked_add(i * 12))
+        .find(|&entry| u16_at(entry) == Some(0x0112))
+        .and_then(|entry| u16_at(entry.checked_add(8)?))
+        .filter(|o| (1..=8).contains(o))
+}
+
+/// `img` turned upright from EXIF orientation `orientation`.
+fn oriented(img: DecodedImage, orientation: u16) -> DecodedImage {
+    let (mirrored, quarter_turns) = match orientation {
+        2 => (true, 0),
+        3 => (false, 2),
+        4 => (true, 2),
+        5 => (true, 3),
+        6 => (false, 1),
+        7 => (true, 1),
+        8 => (false, 3),
+        _ => (false, 0),
+    };
+    let mut img = img;
+    if mirrored {
+        for row in img.rgba.chunks_exact_mut(img.width as usize * 4) {
+            row.as_chunks_mut::<4>().0.reverse();
+        }
+    }
+    for _ in 0..quarter_turns {
+        img = rotate_cw(&img);
+    }
+    img
 }
 
 fn decode_png(data: &[u8]) -> Option<DecodedImage> {
@@ -107,6 +200,7 @@ fn decode_png(data: &[u8]) -> Option<DecodedImage> {
         width: w,
         height: h,
         rgba,
+        source_size: (w, h),
     })
 }
 
@@ -144,6 +238,7 @@ fn decode_jpeg(data: &[u8]) -> Option<DecodedImage> {
         width: w,
         height: h,
         rgba,
+        source_size: (w, h),
     })
 }
 
@@ -163,12 +258,13 @@ pub fn rotate_cw(img: &DecodedImage) -> DecodedImage {
         width: img.height,
         height: img.width,
         rgba: out,
+        source_size: (img.source_size.1, img.source_size.0),
     }
 }
 
-/// Downscale so neither dimension exceeds `max`. Uses nearest-neighbour —
-/// good enough for a photo viewer and avoids the extra dependency on a
-/// filter crate.
+/// Downscale so neither dimension exceeds `max`, averaging the source
+/// pixels behind each result (picking one of them made fine detail in
+/// large photos break up).
 fn fit_within(img: DecodedImage, max: u32) -> DecodedImage {
     let (w, h) = (img.width, img.height);
     if w <= max && h <= max {
@@ -177,23 +273,40 @@ fn fit_within(img: DecodedImage, max: u32) -> DecodedImage {
     let scale = (max as f32 / w.max(h) as f32).min(1.0);
     let nw = ((w as f32 * scale) as u32).max(1);
     let nh = ((h as f32 * scale) as u32).max(1);
+    // Source span behind result pixel `i` of `n`, never empty.
+    let span = |i: u32, n: u32, size: u32| {
+        let edge = |i: u32| (u64::from(i) * u64::from(size) / u64::from(n)) as usize;
+        edge(i)..edge(i + 1).max(edge(i) + 1)
+    };
     let mut out = Vec::with_capacity(rgba_len(nw, nh));
-    // Use u64 for the intermediate product: `y * h` wraps u32 for
-    // inputs above ~4 megapixels in a single dimension, which is well
-    // inside the `MAX_DIMENSION` cap but still worth being correct.
-    let (w64, h64, nw64, nh64) = (w as u64, h as u64, nw as u64, nh as u64);
     for y in 0..nh {
-        let src_y = (((y as u64) * h64) / nh64).min(h64 - 1) as u32;
+        let rows = span(y, nh, h);
         for x in 0..nw {
-            let src_x = (((x as u64) * w64) / nw64).min(w64 - 1) as u32;
-            let idx = ((src_y as u64 * w64 + src_x as u64) * 4) as usize;
-            out.extend_from_slice(&img.rgba[idx..idx + 4]);
+            let cols = span(x, nw, w);
+            // Colour weighted by alpha, so transparent pixels don't tint.
+            let (mut rgb, mut alpha, mut count) = ([0u64; 3], 0u64, 0u64);
+            for sy in rows.clone() {
+                let row = sy * w as usize * 4;
+                let px = &img.rgba[row + cols.start * 4..row + cols.end * 4];
+                for p in px.as_chunks::<4>().0 {
+                    let a = u64::from(p[3]);
+                    for (sum, &v) in rgb.iter_mut().zip(p) {
+                        *sum += u64::from(v) * a;
+                    }
+                    alpha += a;
+                    count += 1;
+                }
+            }
+            let color = rgb.map(|sum| sum.checked_div(alpha).unwrap_or(0) as u8);
+            out.extend_from_slice(&color);
+            out.push((alpha / count) as u8);
         }
     }
     DecodedImage {
         width: nw,
         height: nh,
         rgba: out,
+        source_size: img.source_size,
     }
 }
 
@@ -236,6 +349,7 @@ mod tests {
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+            source_size: (2, 1),
         };
         let r = rotate_cw(&img);
         assert_eq!((r.width, r.height), (1, 2));
@@ -245,6 +359,7 @@ mod tests {
             width: 2,
             height: 2,
             rgba: (0..16).collect(),
+            source_size: (2, 2),
         };
         let back = rotate_cw(&rotate_cw(&rotate_cw(&rotate_cw(&sq))));
         assert_eq!(back.rgba, sq.rgba);
@@ -320,6 +435,7 @@ mod tests {
             width: 10,
             height: 10,
             rgba: vec![0; 400],
+            source_size: (10, 10),
         };
         let out = fit_within(img, 100);
         assert_eq!(out.width, 10);
@@ -332,9 +448,124 @@ mod tests {
             width: 2000,
             height: 1000,
             rgba: vec![0; 2000 * 1000 * 4],
+            source_size: (2000, 1000),
         };
         let out = fit_within(img, 1024);
         assert_eq!(out.width, 1024);
         assert_eq!(out.height, 512);
+    }
+
+    /// A `w` x `h` image whose red channel numbers the pixels.
+    fn numbered(w: u32, h: u32) -> DecodedImage {
+        DecodedImage {
+            width: w,
+            height: h,
+            rgba: (0..(w * h) as u8).flat_map(|i| [i, 0, 0, 255]).collect(),
+            source_size: (w, h),
+        }
+    }
+
+    #[test]
+    fn exif_orientations_turn_the_picture_upright() {
+        // Stored 3x2: 0 1 2 / 3 4 5.
+        let expected: [(u16, u32, [u8; 6]); 8] = [
+            (1, 3, [0, 1, 2, 3, 4, 5]),
+            (2, 3, [2, 1, 0, 5, 4, 3]),
+            (3, 3, [5, 4, 3, 2, 1, 0]),
+            (4, 3, [3, 4, 5, 0, 1, 2]),
+            (5, 2, [0, 3, 1, 4, 2, 5]),
+            (6, 2, [3, 0, 4, 1, 5, 2]),
+            (7, 2, [5, 2, 4, 1, 3, 0]),
+            (8, 2, [2, 5, 1, 4, 0, 3]),
+        ];
+        for (orientation, width, pixels) in expected {
+            let img = oriented(numbered(3, 2), orientation);
+            assert_eq!(img.width, width, "{orientation}");
+            assert_eq!(img.source_size.0, width, "{orientation}");
+            let reds: Vec<u8> = img.rgba.iter().step_by(4).copied().collect();
+            assert_eq!(reds, pixels, "{orientation}");
+        }
+    }
+
+    /// SOI + a JFIF APP0 + an Exif APP1 with one orientation entry.
+    fn jpeg_with_orientation(little: bool, value: u16) -> Vec<u8> {
+        let n16 = |v: u16| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let n32 = |v: u32| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let mut tiff = if little {
+            b"II*\0".to_vec()
+        } else {
+            b"MM\0*".to_vec()
+        };
+        tiff.extend(n32(8));
+        tiff.extend(n16(1));
+        tiff.extend(n16(0x0112));
+        tiff.extend(n16(3));
+        tiff.extend(n32(1));
+        tiff.extend(n16(value));
+        tiff.extend([0, 0]);
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2];
+        out.extend([0xFF, 0xE1]);
+        out.extend((tiff.len() as u16 + 8).to_be_bytes());
+        out.extend(b"Exif\0\0");
+        out.extend(tiff);
+        out
+    }
+
+    #[test]
+    fn exif_orientation_is_read_in_both_byte_orders() {
+        for little in [true, false] {
+            let jpg = jpeg_with_orientation(little, 6);
+            assert_eq!(exif_orientation(&jpg), Some(6));
+            // Cut anywhere it is just absent.
+            for end in 0..jpg.len() - 2 {
+                assert_eq!(exif_orientation(&jpg[..end]), None, "{end}");
+            }
+        }
+        assert_eq!(exif_orientation(&jpeg_with_orientation(true, 9)), None);
+        assert_eq!(exif_orientation(&tiny_png()), None);
+    }
+
+    #[test]
+    fn decode_24_bit_bmp() {
+        let mut bmp = vec![0u8; 54];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[10] = 54;
+        bmp[18] = 1;
+        bmp[22] = 2;
+        bmp[28] = 24;
+        // Bottom row first, BGR, padded to 4 bytes.
+        bmp.extend([255, 0, 0, 0, 0, 0, 255, 0]);
+        let img = decode(&bmp).expect("bmp");
+        assert_eq!((img.width, img.height), (1, 2));
+        assert_eq!(img.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn downscaling_averages() {
+        // Alternating black and white columns become grey, not one or the
+        // other.
+        let img = DecodedImage {
+            width: 2000,
+            height: 2,
+            rgba: (0..4000)
+                .flat_map(|i| if i % 2 == 0 { [0, 0, 0, 255] } else { [255; 4] })
+                .collect(),
+            source_size: (2000, 2),
+        };
+        let out = fit_within(img, 1000);
+        assert!(out.rgba.chunks(4).all(|p| p == [127, 127, 127, 255]));
+        assert_eq!(out.source_size, (2000, 2));
     }
 }

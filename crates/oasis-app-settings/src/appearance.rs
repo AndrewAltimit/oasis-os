@@ -140,12 +140,13 @@ impl SettingsApp {
                     mark(2, 'B', c.b),
                 )
             } else {
-                format!("{label:<11} {}  {readout}", hex(c))
+                format!("{label:<10} {} {readout}", hex(c))
             };
             rows.push(Row::Item {
                 item: i,
                 label: text,
                 active: false,
+                swatch: Some(c),
             });
         }
 
@@ -167,6 +168,7 @@ impl SettingsApp {
                 item: n + i,
                 label,
                 active: false,
+                swatch: None,
             });
         }
 
@@ -191,7 +193,7 @@ impl SettingsApp {
             self.appearance.colors[partner],
         );
         let verdict = if ratio >= required { "AA" } else { "low" };
-        format!("vs {} {ratio:.1}:1 {verdict}", short_role(partner))
+        format!("vs {} {ratio:.1} {verdict}", short_role(partner))
     }
 
     /// Name used by "Save as custom skin": `custom-<base>` where `<base>` is

@@ -1004,3 +1004,73 @@ fn negate_after_a_scientific_number_flips_the_whole_number() {
     toggle_last_sign(&mut s);
     assert_eq!(s, "2*1.5e-12");
 }
+
+#[test]
+fn a_sign_binds_looser_than_a_power() {
+    assert_eq!(evaluate("-2^2"), Ok(-4.0));
+    assert_eq!(evaluate("(-2)^2"), Ok(4.0));
+    assert_eq!(evaluate("2^-1"), Ok(0.5));
+    assert_eq!(evaluate("10-2^2"), Ok(6.0));
+    assert_eq!(evaluate("-2^-2^2"), Ok(-0.0625));
+    assert_eq!(evaluate("+5-+3"), Ok(2.0));
+}
+
+#[test]
+fn percentages() {
+    assert_eq!(evaluate("50%"), Ok(0.5));
+    assert_eq!(evaluate("200+10%"), Ok(220.0));
+    assert_eq!(evaluate("200-10%-5"), Ok(175.0));
+    assert_eq!(evaluate("200*10%"), Ok(20.0));
+    assert_eq!(evaluate("10%*200"), Ok(20.0));
+    assert_eq!(evaluate("(200+10%)*2"), Ok(440.0));
+    // Followed by a number or parenthesis it still is modulo.
+    assert_eq!(evaluate("17%5"), Ok(2.0));
+    assert_eq!(evaluate("17%(2+3)"), Ok(2.0));
+}
+
+#[test]
+fn parentheses_multiply_what_they_touch() {
+    assert_eq!(evaluate("2(3+4)"), Ok(14.0));
+    assert_eq!(evaluate("(1+2)(3+4)"), Ok(21.0));
+    assert_eq!(evaluate("(1+2)3"), Ok(9.0));
+    assert_eq!(evaluate("1+2(3)^2"), Ok(19.0));
+    assert!(evaluate("2 3").is_err());
+}
+
+#[test]
+fn typing_percentages_and_open_parentheses() {
+    for (typed, shown) in [
+        ("200+10%=", "220"),
+        ("50%*3=", "1.5"),
+        ("100-10%-5=", "85"),
+        ("2*(3+4=", "14"),
+        ("17%5=", "2"),
+    ] {
+        let mut app = CalculatorApp::new("/apps/calc");
+        type_str(&mut app, typed);
+        assert_eq!(app.display, shown, "{typed}");
+    }
+    // The history shows (and recalls) the closed expression; a failed
+    // entry is left as it was typed.
+    let mut app = CalculatorApp::new("/apps/calc");
+    type_str(&mut app, "2*(3+4=");
+    assert_eq!(app.history[0].expression, "2*(3+4)");
+    type_str(&mut app, "(5+=");
+    assert_eq!(app.input_buffer, "(5+");
+}
+
+#[test]
+fn a_negative_result_is_squared_whole() {
+    let mut app = CalculatorApp::new("/apps/calc");
+    type_str(&mut app, "2-5=^2=");
+    assert_eq!(app.display, "9");
+    // What the history shows gives the same result when recalled.
+    let shown = app.history[1].expression.clone();
+    assert_eq!(evaluate(&shown), Ok(9.0), "{shown}");
+    // The same through Ans.
+    let mut app = CalculatorApp::new("/apps/calc");
+    type_str(&mut app, "2-5=1+");
+    app.insert_ans();
+    type_str(&mut app, "^2=");
+    assert_eq!(app.display, "10");
+}

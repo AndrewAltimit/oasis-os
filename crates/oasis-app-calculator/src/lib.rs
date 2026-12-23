@@ -69,6 +69,9 @@ pub struct CalculatorApp {
     /// `input_buffer`. While that prefix is intact, evaluation uses the
     /// exact value instead of re-parsing the rounded text.
     chained: Option<(usize, f64)>,
+    /// Where a result or memory value was last put into the entry, and its
+    /// text.
+    inserted: Option<(usize, String)>,
     /// Current error message (cleared on next input).
     error_message: Option<String>,
     /// Keypad cursor: index into [`keypad::KEYS`] (d-pad navigation).
@@ -102,6 +105,7 @@ impl CalculatorApp {
             memory: 0.0,
             last_result: None,
             chained: None,
+            inserted: None,
             error_message: None,
             cursor: keypad::index_of(CalcKey::Digit('5')).unwrap_or(0),
             cursor_visible: false,
@@ -158,18 +162,24 @@ impl CalculatorApp {
             if let Some(result) = self.last_result {
                 self.input_buffer = format_number(result);
                 self.chained = Some((self.input_buffer.len(), result));
+                self.inserted = Some((0, self.input_buffer.clone()));
             } else {
                 self.input_buffer.push('0');
             }
         }
 
+        if op == '^' {
+            self.wrap_inserted_negative();
+        }
+
         // Replace the trailing operator run with the new one: `5*-` + `+`
-        // is `5+`, not `5*+` (one pop left the `*` behind).
+        // is `5+`, not `5*+` (one pop left the `*` behind). A `%` stays: it
+        // may be a percentage the new operator goes on from (`50%*3`).
         while self
             .input_buffer
             .chars()
             .last()
-            .is_some_and(|c| "+-*/%^".contains(c))
+            .is_some_and(|c| "+-*/^".contains(c) || c == '%' && op == '%')
         {
             self.input_buffer.pop();
         }
@@ -182,12 +192,27 @@ impl CalculatorApp {
         self.refresh_lines();
     }
 
+    /// A negative result or memory value at the end of the entry is one
+    /// number: squaring it needs parentheses, as `-3^2` is -9.
+    fn wrap_inserted_negative(&mut self) {
+        let Some((start, text)) = self.inserted.take() else {
+            return;
+        };
+        if text.starts_with('-') && self.input_buffer.get(start..) == Some(text.as_str()) {
+            self.input_buffer.truncate(start);
+            self.input_buffer.push_str(&format!("({text})"));
+            if let Some((len, _)) = &mut self.chained {
+                *len = self.input_buffer.len();
+            }
+        }
+    }
+
     /// Type a `-`: a unary minus at the start of the entry or after an
     /// operator / `(`, otherwise the subtraction operator.
     pub fn push_minus(&mut self) {
         let unary = match self.input_buffer.chars().last() {
             None => self.last_result.is_none(),
-            Some(c) => "*/^%(".contains(c),
+            Some(c) => "*/^(".contains(c),
         };
         if unary {
             self.error_message = None;
@@ -221,14 +246,19 @@ impl CalculatorApp {
             return;
         }
 
+        // Close what was left open, as pocket calculators do.
+        let count = |c| self.input_buffer.matches(c).count();
+        let open = count('(').saturating_sub(count(')'));
+        let entry = format!("{}{}", self.input_buffer, ")".repeat(open));
+
         let outcome = match self.chained_operand() {
-            Some((len, value)) => evaluate_after(value, &self.input_buffer[len..]),
-            None => evaluate(&self.input_buffer),
+            Some((len, value)) => evaluate_after(value, &entry[len..]),
+            None => evaluate(&entry),
         };
         match outcome {
             Ok(result) => {
                 let entry = CalcHistoryEntry {
-                    expression: self.input_buffer.clone(),
+                    expression: entry,
                     result,
                 };
                 self.history.push(entry);
@@ -258,7 +288,8 @@ impl CalculatorApp {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_digit() || c == '.');
-        (prefix == format_number(value) && !extended).then_some((len, value))
+        let shown = prefix.strip_prefix('(').and_then(|p| p.strip_suffix(')'));
+        (shown.unwrap_or(prefix) == format_number(value) && !extended).then_some((len, value))
     }
 
     /// Clear the current input (C).
@@ -346,7 +377,9 @@ impl CalculatorApp {
         if self.input_buffer.ends_with(')') {
             self.input_buffer.push('*');
         }
-        self.input_buffer.push_str(&format_number(value));
+        let text = format_number(value);
+        self.inserted = Some((self.input_buffer.len(), text.clone()));
+        self.input_buffer.push_str(&text);
         self.display = self.input_buffer.clone();
         self.refresh_lines();
     }
@@ -578,7 +611,7 @@ fn toggle_last_sign(buf: &mut String) {
         && buf[..start - 1]
             .chars()
             .last()
-            .is_none_or(|c| "+-*/%^(".contains(c));
+            .is_none_or(|c| "+-*/^(".contains(c));
     if unary_minus_before {
         buf.remove(start - 1);
     } else {

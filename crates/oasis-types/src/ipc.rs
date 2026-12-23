@@ -23,6 +23,10 @@ pub const RADIO_REQUEST_PATH: &str = "/var/radio/request";
 /// Status published by the host's internet-radio controller.
 pub const RADIO_STATUS_PATH: &str = "/var/radio/status";
 
+/// Text clipboard shared by apps and terminal commands (plain text, no
+/// framing). Writers replace the file.
+pub const CLIPBOARD_PATH: &str = "/var/clipboard";
+
 /// Requests for the window manager, one [`WmRequest`] per line (producers
 /// append, the host applies every line it finds): `close [--force] <id>`,
 /// `focus <id>`, `minimize <id>`, `maximize <id>`, `open <app>[\t<file>]`.
@@ -81,6 +85,8 @@ pub const HIGH_CONTRAST_REQUEST_PATH: &str = "/system/ipc/high-contrast";
 
 /// Active skin name, published by the host.
 pub const SKIN_STATE_PATH: &str = "/system/state/skin";
+/// Names of the installed skins that are not built in, one per line.
+pub const CUSTOM_SKINS_STATE_PATH: &str = "/system/state/custom-skins";
 /// Current resolution (`"WxH"`), published by the host.
 pub const RESOLUTION_STATE_PATH: &str = "/system/state/resolution";
 /// Rendering backend name, published by the host.

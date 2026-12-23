@@ -22,7 +22,10 @@ impl TextEditorApp {
             return Some(AppAction::Exit);
         }
         // F10 opens the menu bar; an open menu takes every key.
-        if !matches!(self.mode, EditorMode::ConfirmDiscard | EditorMode::Saving) {
+        if !matches!(
+            self.mode,
+            EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace | EditorMode::Saving
+        ) {
             match self.menu.handle_key(*key, self.content_size.0) {
                 MenuKey::Ignored => {},
                 MenuKey::Handled => return Some(AppAction::None),
@@ -34,6 +37,7 @@ impl TextEditorApp {
             EditorMode::Find | EditorMode::Replace => self.key_search(key, mods),
             EditorMode::GoToLine | EditorMode::SaveAs => self.key_prompt(key),
             EditorMode::ConfirmDiscard => self.key_confirm(key, mods),
+            EditorMode::ConfirmReplace => self.key_replace_file(key, mods),
             EditorMode::Saving => None,
         }
     }
@@ -151,6 +155,10 @@ impl TextEditorApp {
         if command && let Key::Char(c) = key {
             return self.command_shortcut(c.to_ascii_lowercase(), mods.shift());
         }
+        if mods.alt() && matches!(key, Key::Char('c' | 'C')) {
+            self.toggle_match_case();
+            return Some(AppAction::None);
+        }
         match key {
             Key::Enter if self.mode == EditorMode::Replace && (command || mods.alt()) => {
                 self.run_replace_all();
@@ -191,6 +199,17 @@ impl TextEditorApp {
         Some(AppAction::None)
     }
 
+    fn key_replace_file(&mut self, key: &Key, mods: Modifiers) -> Option<AppAction> {
+        if !mods.has_command() {
+            match key {
+                Key::Enter | Key::Char('y' | 'Y') => self.confirm_replace(),
+                Key::Escape | Key::Char('n' | 'N') => self.decline_replace(),
+                _ => {},
+            }
+        }
+        Some(AppAction::None)
+    }
+
     fn commit_prompt(&mut self) {
         match self.mode {
             EditorMode::GoToLine => self.commit_go_to_line(),
@@ -216,7 +235,7 @@ impl TextEditorApp {
     fn run_replace_next(&mut self) {
         self.query_primed = false;
         let replaced = self.replace_next();
-        let still = self.selected_text().as_deref() == Some(self.find_query.as_str());
+        let still = self.selected_text().is_some_and(|t| self.is_match(&t));
         self.status_message = match (replaced, still) {
             (_, true) => None,
             (true, false) => Some("Replaced last match.".into()),
@@ -258,7 +277,7 @@ impl TextEditorApp {
                 }
             },
             EditorMode::SaveAs => self.prompt_input.push(ch),
-            EditorMode::Saving | EditorMode::ConfirmDiscard => {},
+            EditorMode::Saving | EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace => {},
         }
         self.rebuild_display_lines();
     }
@@ -301,7 +320,7 @@ impl TextEditorApp {
             EditorMode::GoToLine | EditorMode::SaveAs => {
                 self.prompt_input.pop();
             },
-            EditorMode::Saving | EditorMode::ConfirmDiscard => {},
+            EditorMode::Saving | EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace => {},
         }
         self.rebuild_display_lines();
     }
@@ -322,6 +341,14 @@ impl TextEditorApp {
             EditorMode::GoToLine | EditorMode::SaveAs => self.handle_prompt_input(button),
             EditorMode::Saving => self.handle_saving_input(button),
             EditorMode::ConfirmDiscard => self.handle_confirm_input(button),
+            EditorMode::ConfirmReplace => {
+                match button {
+                    Button::Confirm => self.confirm_replace(),
+                    Button::Cancel => self.decline_replace(),
+                    _ => {},
+                }
+                AppAction::None
+            },
         }
     }
 
@@ -348,8 +375,8 @@ impl TextEditorApp {
                 self.rebuild_display_lines();
             },
             Button::Triangle => self.enter_mode(EditorMode::Find),
-            Button::Select => self.undo(),
-            Button::Square => self.redo(),
+            Button::Select => self.menu.open_first(self.content_size.0),
+            Button::Square => self.undo(),
             Button::Start => {
                 self.mode = EditorMode::Saving;
                 self.status_message = Some("Save? Confirm=Yes Cancel=No".to_string());

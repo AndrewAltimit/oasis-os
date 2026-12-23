@@ -314,3 +314,14 @@ name_invalid = "\"{name}\" is not a valid name"
 name_chars = "Name cannot contain / or \\"
 name_long = "Name is longer than {n} characters"
 hint = "□=menu  Select=view"
+
+[unsaved]
+question = "Save changes to {name}?"
+discard = "Discard"
+hint = "OK: Save  □: Discard  X: Back"
+
+[paint]
+new_size = "New {w} x {h}"
+
+[editor]
+replace_file = "{name} exists. Replace it?  [Y]es / [Esc] No"

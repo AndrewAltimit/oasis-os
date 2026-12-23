@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use crate::colors::EditorColors;
 use crate::{EditorMode, FileType, TextEditorApp};
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{SdiBackend, bitmap_measure_text};
 
 /// Gap between the top of the text area and the first text row.
-const NP_PAD_TOP: i32 = 6;
+pub(crate) const NP_PAD_TOP: i32 = 6;
 /// Menu bar and status strip heights of the windowed Notepad layout.
-const NP_MENU_H: u32 = 18;
+pub(crate) const NP_MENU_H: u32 = 18;
 const NP_STATUS_H: u32 = 18;
 
 /// Left inset of the text from the text area's edge.
@@ -17,6 +18,9 @@ pub(crate) const NP_PAD_LEFT: i32 = 8;
 pub(crate) const NP_FONT_SIZE: u16 = 12;
 /// Room the caret keeps from the text area's right edge.
 const H_SCROLL_MARGIN: u32 = 16;
+
+/// Space between the line numbers and the text.
+const GUTTER_GAP: u32 = 8;
 
 /// Text whose backend width identifies the text-area font: when it
 /// changes (a skin swap to or from a TTF), [`Advances`] starts over.
@@ -121,6 +125,16 @@ impl TextEditorApp {
         }
     }
 
+    /// Width of the line-number column (0 when hidden) for digits
+    /// `digit_w` wide.
+    pub(crate) fn gutter_width(&self, digit_w: u32) -> u32 {
+        if !self.line_numbers {
+            return 0;
+        }
+        let digits = self.buffer.line_count().to_string().len().max(2) as u32;
+        digits * digit_w + GUTTER_GAP
+    }
+
     /// Short mode label for the status bar.
     fn mode_label(&self) -> &'static str {
         match self.mode {
@@ -132,6 +146,7 @@ impl TextEditorApp {
             EditorMode::SaveAs => "Save as",
             EditorMode::Saving => "Save?",
             EditorMode::ConfirmDiscard => "Unsaved",
+            EditorMode::ConfirmReplace => "Replace?",
         }
     }
 
@@ -170,6 +185,11 @@ impl TextEditorApp {
             EditorMode::SaveAs => return format!("Save as: {}_", self.prompt_input),
             EditorMode::ConfirmDiscard => {
                 return "Unsaved changes: [S]ave / [D]iscard / [Esc] Cancel".to_string();
+            },
+            EditorMode::ConfirmReplace => {
+                let path = self.replace_save.as_ref().map_or("", |s| &s.path);
+                let name = path.rsplit('/').next().unwrap_or(path);
+                return tr!("editor.replace_file", name = name);
             },
             _ => {},
         }
@@ -283,6 +303,7 @@ impl TextEditorApp {
         at: &ActiveTheme,
     ) -> oasis_types::error::Result<()> {
         let colors = EditorColors::from_theme(at);
+        let full_w = cw;
         let body_bg = colors.bg;
         let body_fg = colors.text;
         let selection_bg = colors.selection_bg;
@@ -310,6 +331,7 @@ impl TextEditorApp {
         {
             let mut advances = self.advances.borrow_mut();
             advances.learn(caret_line, &*backend);
+            advances.learn("0", &*backend);
             let (rows, _) = notepad_viewport(ch, at);
             let end = (self.content.scroll + rows).min(self.buffer.line_count());
             for line in self.content.scroll..end {
@@ -320,11 +342,26 @@ impl TextEditorApp {
             &caret_line[..caret_line.floor_char_boundary(self.cursor_col)],
             font_size,
         );
-        let pad_left = NP_PAD_LEFT - h_scroll(caret_px, cw) as i32;
-        backend.push_clip_rect(cx, area_y, cw, area_h)?;
+        let gutter = self.gutter_width(backend.measure_text("0", font_size));
+        let pad_left = NP_PAD_LEFT - h_scroll(caret_px, cw.saturating_sub(gutter)) as i32;
         // Same viewport `App::layout` recorded for scrolling and clicks.
         let (max_lines, line_h) = notepad_viewport(ch, at);
         let first = self.content.scroll;
+        if gutter > 0 {
+            backend.push_clip_rect(cx, area_y, cw, area_h)?;
+            let end = (first + max_lines).min(self.buffer.line_count());
+            let right = cx + NP_PAD_LEFT + (gutter - GUTTER_GAP) as i32;
+            for (row, line) in (first..end).enumerate() {
+                let number = (line + 1).to_string();
+                let x = right - backend.measure_text(&number, font_size) as i32;
+                let y = area_y + pad_top + row as i32 * line_h;
+                backend.draw_text(&number, x, y, font_size, colors.line_number)?;
+            }
+            backend.pop_clip_rect()?;
+        }
+        // The text (and its bands) start right of the line numbers.
+        let (cx, cw) = (cx + gutter as i32, cw.saturating_sub(gutter));
+        backend.push_clip_rect(cx, area_y, cw, area_h)?;
         let visible = self
             .buffer
             .line_count()
@@ -416,7 +453,8 @@ impl TextEditorApp {
         backend.pop_clip_rect()?;
         drawn?;
 
-        // Status bar.
+        // Status bar, over the full width again.
+        let (cx, cw) = (cx - gutter as i32, full_w);
         let status_y = cy + ch as i32 - status_h as i32;
         let status_fg = colors.status_text;
         backend.fill_rect(cx, status_y, cw, status_h, colors.status_bg)?;

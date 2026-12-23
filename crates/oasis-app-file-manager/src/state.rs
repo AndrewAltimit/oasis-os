@@ -30,6 +30,12 @@ pub struct FileManagerApp {
     pub pending_ops: Vec<FileOp>,
     /// Open modal prompt (delete confirmation / name entry), if any.
     pub dialog: Option<Dialog>,
+    /// Byte position of the caret in the dialog's name field.
+    pub(crate) name_caret: usize,
+    /// The name up to the caret is selected: typing replaces it.
+    pub(crate) name_selected: bool,
+    /// Entry a Shift+movement range of marks started from.
+    pub(crate) mark_anchor: Option<usize>,
     /// Copy / Cut clipboard for Paste.
     pub clipboard: Option<Clipboard>,
     /// One-line feedback for the last operation (shown in the hint /
@@ -93,6 +99,9 @@ impl FileManagerApp {
             active_panel: 0,
             pending_ops: Vec::new(),
             dialog: None,
+            name_caret: 0,
+            name_selected: false,
+            mark_anchor: None,
             clipboard: None,
             status: None,
             status_is_error: false,

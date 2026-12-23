@@ -241,6 +241,15 @@ impl FilePanel {
         }
     }
 
+    /// Mark exactly the entries at display lines `from..=to`.
+    pub(crate) fn mark_range(&mut self, from: usize, to: usize) {
+        self.marked = (from..=to)
+            .filter_map(|idx| self.entry(idx))
+            .filter(|e| e.kind != EntryKind::ParentDir)
+            .map(|e| e.name.clone())
+            .collect();
+    }
+
     /// Mark every listed entry, or none when all are marked already.
     pub(crate) fn toggle_mark_all(&mut self) {
         let all: BTreeSet<String> = self

@@ -9,6 +9,7 @@
 //! names below; syntax keys are prefixed `syntax_`, e.g. `syntax_keyword`).
 
 use oasis_skin::ActiveTheme;
+use oasis_skin::theme::readable_on;
 use oasis_types::backend::Color;
 use oasis_ui::menu_bar::MenuStyle;
 
@@ -36,6 +37,8 @@ pub struct EditorColors {
     pub current_line_bg: Color,
     /// Selected-text band.
     pub selection_bg: Color,
+    /// Line numbers (View > Line Numbers).
+    pub line_number: Color,
     /// Caret in Insert mode.
     pub caret: Color,
     /// Caret in Normal mode.
@@ -60,7 +63,9 @@ impl EditorColors {
         let bg = c("bg", at.app.bg);
         let text = c("text", at.app.text);
         let ansi = &at.ansi.colors;
-        let syn = |key: &str, default: Color| c(key, default);
+        // The ANSI palette is tuned for the terminal's background; keep
+        // its colours readable on this page too.
+        let syn = |key: &str, default: Color| c(key, readable_on(default, bg, 4.0));
         let syntax = SyntaxTheme {
             normal: text,
             keyword: syn("syntax_keyword", ansi[ANSI_BLUE]),
@@ -88,6 +93,7 @@ impl EditorColors {
             // subtle and syntax colors keep their contrast on any skin.
             current_line_bg: c("current_line_bg", bg.lerp(at.app.selected_bg, 0.25)),
             selection_bg: c("selection_bg", bg.lerp(at.app.selected_bg, 0.6)),
+            line_number: c("line_number", at.app.dim_text),
             caret: c("caret", at.app.selection_accent_color),
             caret_normal: c("caret_normal", at.app.dim_text),
             status_bg: c("status_bg", at.app.title_bar_bg),

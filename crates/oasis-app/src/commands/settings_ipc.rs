@@ -5,10 +5,10 @@
 
 use oasis_backend_sdl::shader_bridge::SdlShaderBridge;
 use oasis_core::ipc::{
-    BACKEND_STATE_PATH, FONT_SCALE_STATE_PATH, LOCALE_STATE_PATH, REDUCED_MOTION_STATE_PATH,
-    RESOLUTION_CHANGE_REQUEST_PATH, RESOLUTION_STATE_PATH, SKIN_APPLY_THEME_REQUEST_PATH,
-    SKIN_CHANGE_REQUEST_PATH, SKIN_SAVE_CUSTOM_REQUEST_PATH, SKIN_STATE_PATH, VOLUME_STATE_PATH,
-    parse_resolution,
+    BACKEND_STATE_PATH, CUSTOM_SKINS_STATE_PATH, FONT_SCALE_STATE_PATH, LOCALE_STATE_PATH,
+    REDUCED_MOTION_STATE_PATH, RESOLUTION_CHANGE_REQUEST_PATH, RESOLUTION_STATE_PATH,
+    SKIN_APPLY_THEME_REQUEST_PATH, SKIN_CHANGE_REQUEST_PATH, SKIN_SAVE_CUSTOM_REQUEST_PATH,
+    SKIN_STATE_PATH, VOLUME_STATE_PATH, parse_resolution,
 };
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::SkinTheme;
@@ -18,6 +18,22 @@ use super::skin::{apply_resolution_change, apply_skin_object, apply_skin_swap};
 use super::take_request;
 use crate::app_state::AppState;
 use crate::shell_backend::ShellBackend;
+
+/// Installed skins that are not built in (saved from Settings, or dropped
+/// into the skins folder), sorted.
+fn custom_skins(state: &AppState) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(&state.custom_skin_root) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = dir
+        .flatten()
+        .filter(|e| e.path().join("skin.toml").is_file())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !oasis_core::skin::builtin::is_builtin(n))
+        .collect();
+    names.sort();
+    names
+}
 
 /// Publish the current runtime state (skin, resolution, backend) to VFS so
 /// the Settings app and any other UI can read it on demand. Called on
@@ -33,7 +49,8 @@ pub fn publish_runtime_state(state: &AppState, backend_name: &str, vfs: &mut Mem
     let _ = vfs.mkdir("/system/ipc");
     let prefs = crate::user_prefs::current(state);
     let (w, h) = (state.active_theme.screen_w, state.active_theme.screen_h);
-    let entries: [(&str, String); 7] = [
+    let entries: [(&str, String); 8] = [
+        (CUSTOM_SKINS_STATE_PATH, custom_skins(state).join("\n")),
         (SKIN_STATE_PATH, state.skin.manifest.name.clone()),
         (RESOLUTION_STATE_PATH, format!("{w}x{h}")),
         (BACKEND_STATE_PATH, backend_name.to_string()),
@@ -109,7 +126,15 @@ pub fn poll_settings_ipc(
 
     let mut changed = false;
     if let Some(name) = skin_request {
-        apply_skin_swap(&name, state, sdi, vfs);
+        // A listed custom skin lives in the custom skin folder.
+        let custom = custom_skins(state).contains(&name);
+        let dir = state.custom_skin_root.join(&name);
+        let target = if custom {
+            dir.to_string_lossy().into_owned()
+        } else {
+            name.clone()
+        };
+        apply_skin_swap(&target, state, sdi, vfs);
         // Persist only a swap that actually took.
         if state.skin.manifest.name == name {
             crate::user_prefs::update(state, vfs, |p| p.skin = Some(name));

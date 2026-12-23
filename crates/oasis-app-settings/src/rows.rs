@@ -5,6 +5,8 @@
 //! [`Row::to_line`] gives the plain-text rendition behind
 //! [`oasis_app_core::App::lines`].
 
+use oasis_types::backend::Color;
+
 /// One row of the Settings body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Row {
@@ -14,11 +16,13 @@ pub(crate) enum Row {
     Heading(String),
     /// Non-interactive information text.
     Text(String),
-    /// Selectable list entry; `active` marks the currently applied value.
+    /// Selectable list entry; `active` marks the currently applied value,
+    /// `swatch` shows the colour the entry is about.
     Item {
         item: usize,
         label: String,
         active: bool,
+        swatch: Option<Color>,
     },
     /// Numeric control drawn as an oasis-ui `Slider`.
     Slider {
@@ -136,6 +140,7 @@ mod tests {
             item: 0,
             label: "classic".to_string(),
             active: true,
+            swatch: None,
         };
         assert!(i.to_line().ends_with(" *"));
         assert_eq!(t.item(), Some(1));

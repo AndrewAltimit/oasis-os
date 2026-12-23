@@ -314,3 +314,14 @@ name_invalid = "\"{name}\" n'est pas un nom valide"
 name_chars = "Le nom ne peut contenir / ni \\"
 name_long = "Le nom dépasse {n} caractères"
 hint = "□=menu  Select=vue"
+
+[unsaved]
+question = "Enregistrer {name} ?"
+discard = "Ignorer"
+hint = "OK: Enregistrer  □: Ignorer  X: Retour"
+
+[paint]
+new_size = "Nouveau {w} x {h}"
+
+[editor]
+replace_file = "{name} existe. Remplacer ?  [Y] Oui / [Esc] Non"

@@ -55,6 +55,8 @@ pub struct BrowsingApp {
     content_size: (u32, u32),
     /// Size of the image area (the content above the footer) in that frame.
     photo_area: (u32, u32),
+    /// The button held on a zoomed photo.
+    photo_press: Option<PhotoPress>,
     /// Image rotation in degrees (0, 90, 180, 270).
     rotation: u16,
     /// Whether slideshow mode is active.
@@ -151,6 +153,7 @@ impl BrowsingApp {
             pan: (0, 0),
             content_size: (0, 0),
             photo_area: (0, 0),
+            photo_press: None,
             rotation: 0,
             slideshow: false,
             slideshow_timer: 0,
@@ -609,6 +612,7 @@ impl BrowsingApp {
         if let Some(i) = self.playlist.iter().position(|p| p == path) {
             self.playlist_index = i;
         }
+        self.photo_press = None;
         // Clear any previous view-specific state. A new image is decoded
         // upright, so its rotation starts over.
         self.decoded_image = None;
@@ -680,6 +684,19 @@ pub const MEDIA_POSITION_PATH: &str = oasis_types::ipc::AUDIO_POSITION_PATH;
 /// VFS path where the audio host publishes its state (the document
 /// `music status` prints: `State: paused`, `Path: <file>`, ...).
 pub const MEDIA_STATUS_PATH: &str = oasis_types::ipc::AUDIO_STATUS_PATH;
+
+/// A press on a zoomed photo: moving drags the picture, releasing without
+/// having moved is the click.
+#[derive(Debug, Clone, Copy)]
+struct PhotoPress {
+    at: (i32, i32),
+    /// [`BrowsingApp::pan`] when the button went down.
+    pan: (i32, i32),
+    dragged: bool,
+}
+
+/// Pointer travel (px) that turns a press into a drag.
+const DRAG_SLOP: i32 = 3;
 
 /// Files Left / Right step through in the Photo Viewer.
 const IMAGE_EXTENSIONS: [&str; 5] = [".png", ".jpg", ".jpeg", ".bmp", ".gif"];
@@ -772,11 +789,20 @@ impl App for BrowsingApp {
     /// Listing: a click selects an entry, a second click on it (a
     /// double-click) opens it like Confirm. Music: the transport buttons.
     /// Photo: the left / right edge goes to the previous / next image, the
-    /// middle zooms in on the clicked point.
+    /// middle zooms in on the clicked point; a zoomed photo can be dragged.
     fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
+        self.photo_press = None;
         if self.content.viewing_file.is_some() {
             match self.viewer_mode {
                 ViewerMode::Audio => self.click_transport(lx, ly, vfs),
+                // Zoomed in, wait: this may become a drag.
+                ViewerMode::Image if self.zoom_level > 1 => {
+                    self.photo_press = Some(PhotoPress {
+                        at: (lx, ly),
+                        pan: self.pan,
+                        dragged: false,
+                    });
+                },
                 ViewerMode::Image => self.click_photo(lx, ly, vfs),
                 ViewerMode::Generic => {},
             }
@@ -801,6 +827,33 @@ impl App for BrowsingApp {
             self.content.cursor = 0;
         }
         AppAction::None
+    }
+
+    /// Dragging a zoomed photo moves it.
+    fn handle_drag(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> bool {
+        let Some(press) = &mut self.photo_press else {
+            return false;
+        };
+        let (dx, dy) = (lx - press.at.0, ly - press.at.1);
+        press.dragged |= dx.abs().max(dy.abs()) > DRAG_SLOP;
+        if !press.dragged {
+            return false;
+        }
+        let before = self.pan;
+        self.pan = (press.pan.0 + dx, press.pan.1 + dy);
+        self.clamp_pan();
+        self.pan != before
+    }
+
+    fn handle_drag_end(&mut self, vfs: &dyn Vfs) -> bool {
+        let Some(press) = self.photo_press.take() else {
+            return false;
+        };
+        if press.dragged || self.content.viewing_file.is_none() {
+            return false;
+        }
+        self.click_photo(press.at.0, press.at.1, vfs);
+        true
     }
 
     /// The wheel zooms a photo and moves the listing selection.
