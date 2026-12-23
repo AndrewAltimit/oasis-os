@@ -32,6 +32,7 @@ use oasis_core::apps::content_scale::draw_scaled;
 use oasis_core::backend::SdiBackend;
 use oasis_core::bottombar::BottomBar;
 use oasis_core::browser::BrowserConfig;
+use oasis_core::clipboard::{self, ClipboardSync};
 use oasis_core::config::OasisConfig;
 use oasis_core::cursor::CursorState;
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState};
@@ -290,6 +291,7 @@ pub struct Shell<B: ShellBackend> {
     pub backend: B,
     pub shader_bridge: Option<SdlShaderBridge>,
     key_filter: KeyTwinFilter,
+    clipboard: ClipboardSync,
     sysmon_probe: oasis_apps::system_monitor::probe::HostProbe,
     settings_mirror: user_prefs::DiskMirror,
     disk_sample_rx: Option<mpsc::Receiver<(String, Vec<u8>)>>,
@@ -677,6 +679,7 @@ impl<B: ShellBackend> Shell<B> {
             backend,
             shader_bridge,
             key_filter: KeyTwinFilter::default(),
+            clipboard: ClipboardSync::default(),
             // Publishes CPU / memory / battery / uptime to /var/sysmon/status
             // for the System Monitor app.
             sysmon_probe: oasis_apps::system_monitor::probe::HostProbe::new(
@@ -749,6 +752,16 @@ impl<B: ShellBackend> Shell<B> {
             self.settings_mirror.sync(vfs);
             let since_start = now.saturating_duration_since(self.clock_origin);
             terminal_input::poll_cron(state, vfs, &mut self.cron, since_start);
+        }
+
+        // Text copied in another program: it was the focused one meanwhile.
+        // (Asking on every frame would be a round trip to the X server.)
+        if events.iter().any(|event| match event {
+            InputEvent::FocusGained => true,
+            InputEvent::Key { key, mods } => clipboard::is_paste_key(*key, *mods),
+            _ => false,
+        }) {
+            self.clipboard.pull(self.backend.clipboard(), vfs);
         }
 
         for event in events {
@@ -837,6 +850,8 @@ impl<B: ShellBackend> Shell<B> {
         for (_, runner) in &mut state.content.open_runners {
             runner.apply_vfs_ops(vfs);
         }
+        self.clipboard
+            .push(vfs, !events.is_empty(), self.backend.clipboard());
 
         // Advance time-driven app state (game loops, slideshows) by wall
         // time, every iteration — elided frames included — so it runs at

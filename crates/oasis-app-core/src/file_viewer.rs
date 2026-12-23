@@ -332,7 +332,7 @@ pub fn view_generic_file(path: &str, data: &[u8]) -> Vec<String> {
     }
 
     lines.push(String::new());
-    lines.push("Cancel=back".to_string());
+    lines.push(oasis_i18n::tr!("ui.hint_back").to_string());
     lines
 }
 

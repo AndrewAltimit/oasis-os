@@ -127,6 +127,8 @@ pub mod font;
 pub(crate) mod image_atlas;
 mod widget;
 
+pub use widget::file_url;
+
 #[cfg(feature = "javascript")]
 mod js_dom;
 
@@ -161,7 +163,9 @@ pub mod internals {
     pub use crate::css::parser::{
         Declaration as ParsedDeclaration, MediaViewport, Stylesheet, parse_inline_style,
     };
-    pub use crate::css::values::{ComputedStyle, Display, TextDecoration, TextDecorationLine};
+    pub use crate::css::values::{
+        ComputedStyle, Display, SharedStyle, TextDecoration, TextDecorationLine,
+    };
     pub use crate::html::dom::{Document, NodeKind, TagName};
     pub use crate::html::tokenizer::{
         Tokenizer, set_tokenize_progress_hook, set_tokenize_yield_hook,
@@ -293,7 +297,7 @@ pub struct BrowserWidget {
     document: Option<html::dom::Document>,
 
     /// Computed styles indexed by `NodeId`.
-    styles: Vec<Option<css::values::ComputedStyle>>,
+    styles: Vec<Option<css::values::SharedStyle>>,
 
     /// Layout tree root for the current page.
     layout_root: Option<layout::box_model::LayoutBox>,

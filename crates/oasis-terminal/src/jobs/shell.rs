@@ -4,6 +4,7 @@
 use oasis_types::error::{OasisError, Result};
 
 use super::{JobState, MAX_PENDING_JOBS, parse_job_spec};
+use crate::cmd_helpers::error_text;
 use crate::interpreter::{CommandOutput, CommandRegistry, Environment};
 
 // The interpreter is synchronous, so a background job is a *deferred*
@@ -82,7 +83,7 @@ impl CommandRegistry {
                 self.last_exit_code.get()
             },
             Err(e) => {
-                outputs.push(CommandOutput::Text(format!("error: {e}")));
+                outputs.push(CommandOutput::Text(format!("error: {}", error_text(&e))));
                 1
             },
         };

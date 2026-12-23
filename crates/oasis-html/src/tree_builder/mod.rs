@@ -198,8 +198,8 @@ pub const MAX_DOM_DEPTH: usize = MAX_NESTING_DEPTH + 1;
 /// exhaustion from pathologically large documents.
 ///
 /// The PSP has an 8 MB heap for the document, its styles, its layout boxes
-/// and, on a page with scripts, copies of the first two. Pages of 1000 nodes
-/// ran out of it, which ends the whole shell; there a long page stops early.
+/// and, on a page with scripts, copies of the first two. Pages of 1200 nodes
+/// run out of it, which ends the whole shell; there a long page stops early.
 const MAX_DOM_NODES: usize = if cfg!(target_os = "psp") {
     700
 } else {

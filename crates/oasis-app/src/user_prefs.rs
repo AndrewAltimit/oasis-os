@@ -164,9 +164,10 @@ pub fn poll_prefs_ipc(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut Mem
     if let Some(req) = take_request(vfs, s::LOCALE_CHANGE_REQUEST_PATH) {
         match Locale::from_code(&req) {
             Some(locale) => {
-                update(state, vfs, |p| p.locale = locale.code().to_string());
+                update(state, vfs, |p| p.locale = Some(locale));
                 let effective = i18n::set_ui_locale(locale);
                 rebuild_start_menu(state);
+                state.wm.retranslate_titles(sdi);
                 state.ui.bottom_bar.update_info(state_time(state).as_ref());
                 if effective != locale {
                     state.toasts.show(

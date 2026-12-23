@@ -148,20 +148,20 @@ impl FormManager {
         })
     }
 
+    /// The element with keyboard focus.
+    pub(crate) fn focused_field(&self) -> Option<&FormElement> {
+        let name = self.focused_element.as_deref()?;
+        let form = self.forms.get(self.focused_form?)?;
+        form.elements().get(form.index_of(name)?)
+    }
+
     /// Whether the focused element takes typed text (text input or
     /// textarea), as opposed to a checkbox, radio, select or button.
     pub fn focused_accepts_text(&self) -> bool {
-        let (Some(fi), Some(name)) = (self.focused_form, self.focused_element.as_deref()) else {
-            return false;
-        };
-        self.forms.get(fi).is_some_and(|f| {
-            f.elements().iter().any(|e| {
-                matches!(
-                    e,
-                    FormElement::TextInput { .. } | FormElement::TextArea { .. }
-                ) && e.name() == Some(name)
-            })
-        })
+        matches!(
+            self.focused_field(),
+            Some(FormElement::TextInput { .. } | FormElement::TextArea { .. })
+        )
     }
 
     /// Toggle the checkbox with the given `name` *and* `value` (several

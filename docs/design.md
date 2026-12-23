@@ -172,11 +172,11 @@ Lookups of a missing object return the typed `SdiError::NotFound`. An object's a
 
 The command interpreter is a registry-based dispatch system in the `oasis-terminal` crate, which depends only on `oasis-types`, `oasis-vfs`, `oasis-platform` and `oasis-net`. Commands implement a `Command` trait with an `execute()` method returning structured output (`CommandOutput`). The interpreter includes full shell features: variable expansion (`$VAR`, `${VAR}`), command substitution (`$(...)`), glob expansion, aliases, history (`!!`, `!n`), piping, redirects, and command chaining (`&&`, `||`, `;`). Inline control flow and `run` scripts share one parser (`script/`) with nested `if`/`elif`/`else`, `while`/`until`, `for` and `case` blocks; a trailing `&` queues a background job managed with `jobs`/`fg`/`bg`/`kill`; background and `cron` jobs run detached from the session (`CommandRegistry::run_detached`), so they cannot change its `$?` or working directory. Hosts drive interactive terminals through a `ShellSession` (`session.rs`) that adds readline-style editing, tab completion (commands, `$VARS`, VFS paths), Ctrl+R history search and history persisted to `/home/user/.oasis_history`.
 
-- **Builtins.** The 21 shell builtins (`help`, `run`, `xargs`, `history`, `set`, `alias`, `function`, `jobs`, `kill`, ...) live in one table, `BUILTINS` in `builtins.rs`, which the executor dispatches from before the command map; `help`, `which` and completion read the same table. A builtin always wins over a registered command of the same name.
+- **Builtins.** The 33 shell builtins (`help`, `run`, `xargs`, `history`, `set`, `alias`, `function`, `jobs`, `kill`, ...) live in one table, `BUILTINS` in `builtins.rs`, which the executor dispatches from before the command map; `help`, `which` and completion read the same table. A builtin always wins over a registered command of the same name.
 - **Exit status.** `CommandOutput::Status { code, output }` lets a command print and fail without an `Err`; the executor records the code for `&&`, `||`, `$?` and `if`.
 - **Layering.** Commands that need higher layers are registered by `oasis-core`: `skin` (it needs `oasis-skin`), agent/MCP, browser, plugin, script (`cron`, `startup`), file transfer and update. `oasis_core::terminal::register_builtins` is the entry point every host calls; `oasis-apps` adds `tv` (`oasis_apps::register_commands`), and the desktop shell adds `mcp-server` when built with the `mcp` feature.
 
-Counted from the source: 75 commands in `oasis-terminal`, 19 in `oasis-core`, 1 (`tv`) in `oasis-apps` and 1 in `oasis-app` (feature `mcp`) -- 95 on the default desktop build -- plus the 21 builtins. The catalogue is [terminal-commands.md](terminal-commands.md) and the how-to is [adding-commands.md](adding-commands.md).
+Counted from the source: 80 commands in `oasis-terminal`, 19 in `oasis-core`, 1 (`tv`) in `oasis-apps` and 1 in `oasis-app` (feature `mcp`) -- 100 on the default desktop build -- plus the 33 builtins. The catalogue is [terminal-commands.md](terminal-commands.md) and the how-to is [adding-commands.md](adding-commands.md).
 
 ### 4.3 Input Pipeline
 
@@ -338,7 +338,7 @@ Every backend follows one contract (rustdoc on `SdiCore`, `SdiClipTransform` and
 - `InputBackend::poll_events() -> Vec<InputEvent>` (events in §4.3).
 - `NetworkBackend` (`listen`, `listen_loopback`, `accept`, `connect`, optional `tls_provider`) hands out boxed non-blocking `NetworkStream`s; `OasisError::is_would_block()` is the one way to tell "no data yet" from a failure.
 - `AudioBackend` covers track playback plus a streaming path (`load_streaming`, `feed_data`, `streaming_can_accept`, `finalize_streaming`, `feed_pcm_f32`); see [audio-engine.md](audio-engine.md).
-- `ClipboardBackend` handles copy/paste, with an in-memory fallback.
+- `ClipboardBackend` handles copy/paste, with an in-memory fallback. Apps do not use it: they read and write `/var/clipboard`, which the host keeps equal to the system clipboard (`oasis_core::clipboard::ClipboardSync`).
 
 | Operation | PSP (sceNetInet) | Desktop / Pi (std::net) | UE5 (debug only) |
 |-----------|-----------------|------------------|-------------------|

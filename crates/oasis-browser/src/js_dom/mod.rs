@@ -55,7 +55,7 @@ use std::sync::Arc;
 use oasis_js::rquickjs::{Ctx, Result as JsResult};
 use oasis_net::tls::TlsProvider;
 
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 #[cfg(test)]
 use crate::html::dom::ElementData;
 use crate::html::dom::{Document, NodeId, NodeKind, TagName};
@@ -64,7 +64,7 @@ use crate::html::dom::{Document, NodeId, NodeKind, TagName};
 pub type SharedDoc = Rc<RefCell<Document>>;
 
 /// Shared, interior-mutable computed styles for `getComputedStyle()`.
-pub type SharedStyles = Rc<RefCell<Vec<Option<ComputedStyle>>>>;
+pub type SharedStyles = Rc<RefCell<Vec<Option<SharedStyle>>>>;
 
 /// Shared, interior-mutable per-origin `localStorage` / `sessionStorage`
 /// backing store that persists across page navigations within the same
@@ -262,21 +262,14 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
     out
 }
 
-/// Whether a page without scripts still needs an engine: for an inline event
-/// handler attribute, or for the site-compat shims.
-pub fn has_script_hooks(doc: &Document) -> bool {
+/// Whether an element of the page gets an event handler without a script:
+/// it has an inline one ([`register_inline_handlers`], if the CSP allows
+/// it) or a site shim wires one.
+pub(crate) fn has_handlers(doc: &Document) -> bool {
     active_elements(doc).into_iter().any(|id| {
-        let NodeKind::Element(elem) = &doc.nodes[id].kind else {
-            return false;
-        };
-        INLINE_HANDLERS
-            .iter()
-            .any(|(attr, _)| elem.get_attribute(attr).is_some())
-            || elem.get_attribute("class").is_some_and(|classes| {
-                classes
-                    .split_ascii_whitespace()
-                    .any(|c| compat_shims::WIRED_CLASSES.contains(&c))
-            })
+        matches!(&doc.nodes[id].kind, NodeKind::Element(elem)
+            if compat_shims::wire_handlers(elem)
+                || INLINE_HANDLERS.iter().any(|(attr, _)| elem.get_attribute(attr).is_some()))
     })
 }
 

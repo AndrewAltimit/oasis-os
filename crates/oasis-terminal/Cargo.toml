@@ -13,6 +13,7 @@ oasis-types = { workspace = true }
 oasis-vfs = { workspace = true }
 oasis-platform = { workspace = true }
 oasis-net = { workspace = true }
+web-time = { workspace = true }
 
 [dev-dependencies]
 proptest.workspace = true

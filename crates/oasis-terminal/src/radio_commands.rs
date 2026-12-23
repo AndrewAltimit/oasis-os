@@ -5,150 +5,132 @@
 //! and writes requests to `/var/radio/request`.
 
 use oasis_types::error::OasisError;
-#[cfg(test)]
 use oasis_types::error::Result;
-use oasis_types::ipc::{RADIO_REQUEST_PATH, RADIO_STATUS_PATH};
+use oasis_types::ipc::{RADIO_REQUEST_PATH, RADIO_STATUS_PATH, RadioRequest, StationRef};
 
-use crate::CommandOutput;
+use crate::{CommandOutput, Environment};
+const USAGE: &str = "radio [status|stations|play <name|index>|stop|vol [0-100]|\
+                     fav <index>|genre [name]|info]";
+
+/// The status document the host publishes. Station lines are indented.
+fn status(env: &Environment<'_>) -> Result<String> {
+    let data = env.vfs.read(RADIO_STATUS_PATH).unwrap_or_default();
+    let text = String::from_utf8_lossy(&data).into_owned();
+    if text.trim().is_empty() {
+        return Err(OasisError::Command(
+            "radio: not available on this host".into(),
+        ));
+    }
+    Ok(text)
+}
+
+/// The status lines `keep` accepts.
+fn status_lines(env: &Environment<'_>, keep: impl Fn(&str) -> bool) -> Result<CommandOutput> {
+    let text = status(env)?;
+    let lines: Vec<&str> = text.lines().filter(|l| keep(l)).collect();
+    Ok(CommandOutput::Text(lines.join("\n")))
+}
+
+fn request(
+    env: &mut Environment<'_>,
+    request: &RadioRequest,
+    message: String,
+) -> Result<CommandOutput> {
+    env.vfs
+        .write(RADIO_REQUEST_PATH, request.to_line().as_bytes())?;
+    Ok(CommandOutput::Text(message))
+}
+
+/// The genre in a station line, `  0  Name (genre) *`.
+fn genre_of(line: &str) -> Option<&str> {
+    let (_, rest) = line.rsplit_once('(')?;
+    Some(rest.split(')').next().unwrap_or(rest))
+}
+
 define_command!(
     RadioCmd,
     "radio",
     "Control internet radio",
-    "radio [status|stations|tune <name|index>|stop|vol [0-100]|fav <index>|genre [name]|info]",
+    USAGE,
     "audio",
     |args, env| {
         let subcmd = args.first().copied().unwrap_or("status");
+        // Station and genre names have spaces in them.
+        let rest = args.get(1..).unwrap_or(&[]).join(" ");
+        let is_station = |l: &str| l.starts_with(' ');
 
         match subcmd {
-            "status" => {
-                if env.vfs.exists(RADIO_STATUS_PATH) {
-                    let data = env.vfs.read(RADIO_STATUS_PATH)?;
-                    let text = String::from_utf8_lossy(&data).into_owned();
-                    if text.trim().is_empty() {
-                        Ok(CommandOutput::Text(
-                            "(no radio status available)".to_string(),
-                        ))
-                    } else {
-                        Ok(CommandOutput::Text(text))
-                    }
-                } else {
-                    Ok(CommandOutput::Text(
-                        "(radio subsystem not initialized)".to_string(),
-                    ))
+            "status" => status_lines(env, |l| !is_station(l)),
+            "stations" | "list" => status_lines(env, is_station),
+            "tune" | "play" => {
+                if rest.is_empty() {
+                    return Err(OasisError::Command(
+                        format!("usage: radio {subcmd} <name|index>").into(),
+                    ));
                 }
+                let station = match rest.parse() {
+                    Ok(index) => StationRef::Index(index),
+                    Err(_) => StationRef::Name(rest.clone()),
+                };
+                request(
+                    env,
+                    &RadioRequest::Tune(station),
+                    format!("Tuning to {rest}"),
+                )
             },
-            "stations" => {
-                if env.vfs.exists(RADIO_STATUS_PATH) {
-                    let data = env.vfs.read(RADIO_STATUS_PATH)?;
-                    let text = String::from_utf8_lossy(&data);
-                    let count = text
-                        .lines()
-                        .find(|l| l.starts_with("Stations:"))
-                        .unwrap_or("Stations: unknown");
-                    Ok(CommandOutput::Text(count.to_string()))
-                } else {
-                    Ok(CommandOutput::Text(
-                        "(radio subsystem not initialized)".to_string(),
-                    ))
-                }
-            },
-            "tune" => {
-                let target = args.get(1).copied().unwrap_or("");
-                if target.is_empty() {
-                    return Err(OasisError::Command("usage: radio tune <name|index>".into()));
-                }
-                let request = format!("tune {target}");
-                env.vfs.write(RADIO_REQUEST_PATH, request.as_bytes())?;
-                Ok(CommandOutput::Text(format!(
-                    "Radio tune request queued: {target}"
-                )))
-            },
-            "stop" => {
-                env.vfs.write(RADIO_REQUEST_PATH, b"stop")?;
-                Ok(CommandOutput::Text("Radio stop request queued".to_string()))
-            },
+            "stop" => request(env, &RadioRequest::Stop, "Stopping the radio".to_string()),
+            "vol" if rest.is_empty() => status_lines(env, |l| l.starts_with("Volume:")),
             "vol" => {
-                let vol_str = args.get(1).copied().unwrap_or("");
-                if vol_str.is_empty() {
-                    if env.vfs.exists(RADIO_STATUS_PATH) {
-                        let data = env.vfs.read(RADIO_STATUS_PATH)?;
-                        let text = String::from_utf8_lossy(&data);
-                        let vol_line = text
-                            .lines()
-                            .find(|l| l.starts_with("Volume:"))
-                            .unwrap_or("Volume: unknown");
-                        return Ok(CommandOutput::Text(vol_line.to_string()));
-                    }
-                    return Ok(CommandOutput::Text("Volume: unknown".to_string()));
-                }
-                let _vol: u8 = vol_str.parse().map_err(|_| {
-                    OasisError::Command(format!("invalid volume: {vol_str}").into())
+                let volume = rest.parse().ok().filter(|v| *v <= 100).ok_or_else(|| {
+                    OasisError::Command(format!("invalid volume: {rest} (0-100)").into())
                 })?;
-                let request = format!("vol {vol_str}");
-                env.vfs.write(RADIO_REQUEST_PATH, request.as_bytes())?;
-                Ok(CommandOutput::Text(format!(
-                    "Volume request queued: {vol_str}%"
-                )))
+                request(
+                    env,
+                    &RadioRequest::Volume(volume),
+                    format!("Radio volume: {volume}%"),
+                )
             },
             "fav" => {
-                let idx_str = args.get(1).copied().unwrap_or("");
-                if idx_str.is_empty() {
+                if rest.is_empty() {
                     return Err(OasisError::Command("usage: radio fav <index>".into()));
                 }
-                let _idx: usize = idx_str
+                let index = rest
                     .parse()
-                    .map_err(|_| OasisError::Command(format!("invalid index: {idx_str}").into()))?;
-                let request = format!("fav {idx_str}");
-                env.vfs.write(RADIO_REQUEST_PATH, request.as_bytes())?;
-                Ok(CommandOutput::Text(format!(
-                    "Favorite toggle request queued: station {idx_str}"
-                )))
+                    .map_err(|_| OasisError::Command(format!("invalid index: {rest}").into()))?;
+                request(
+                    env,
+                    &RadioRequest::Favorite(index),
+                    format!("Toggling station {index} as a favorite"),
+                )
+            },
+            "genre" if rest.is_empty() => {
+                let text = status(env)?;
+                let mut genres: Vec<&str> = text
+                    .lines()
+                    .filter(|l| is_station(l))
+                    .filter_map(genre_of)
+                    .collect();
+                genres.sort_unstable();
+                genres.dedup();
+                Ok(CommandOutput::Text(genres.join("\n")))
             },
             "genre" => {
-                let genre = args.get(1).copied().unwrap_or("");
-                let request = if genre.is_empty() {
-                    "genre".to_string()
-                } else {
-                    format!("genre {genre}")
-                };
-                env.vfs.write(RADIO_REQUEST_PATH, request.as_bytes())?;
-                if genre.is_empty() {
-                    Ok(CommandOutput::Text("Genre list request queued".to_string()))
-                } else {
-                    Ok(CommandOutput::Text(format!(
-                        "Genre filter request queued: {genre}"
-                    )))
-                }
+                let filter = RadioRequest::Genre(Some(rest.clone()));
+                request(env, &filter, format!("Showing {rest} stations in the app"))
             },
-            "info" => {
-                if env.vfs.exists(RADIO_STATUS_PATH) {
-                    let data = env.vfs.read(RADIO_STATUS_PATH)?;
-                    let text = String::from_utf8_lossy(&data);
-                    let mut info_lines = Vec::new();
-                    for line in text.lines() {
-                        if line.starts_with("Station:")
-                            || line.starts_with("Now Playing:")
-                            || line.starts_with("Buffer:")
-                            || line.starts_with("Source:")
-                            || line.starts_with("Collection:")
-                        {
-                            info_lines.push(line.to_string());
-                        }
-                    }
-                    if info_lines.is_empty() {
-                        Ok(CommandOutput::Text("(no stream info)".to_string()))
-                    } else {
-                        Ok(CommandOutput::Text(info_lines.join("\n")))
-                    }
-                } else {
-                    Ok(CommandOutput::Text(
-                        "(radio subsystem not initialized)".to_string(),
-                    ))
-                }
-            },
+            "info" => status_lines(env, |l| {
+                [
+                    "Station:",
+                    "Now Playing:",
+                    "Buffer:",
+                    "Source:",
+                    "Collection:",
+                ]
+                .iter()
+                .any(|key| l.starts_with(key))
+            }),
             _ => Err(OasisError::Command(
-                format!("unknown subcommand: {subcmd}\nusage: radio [play|stop|list|status|fav]")
-                    .into(),
+                format!("unknown subcommand: {subcmd}\nusage: {USAGE}").into(),
             )),
         }
     }
@@ -187,137 +169,60 @@ mod tests {
         reg.execute(line, &mut env)
     }
 
-    #[test]
-    fn radio_status_no_subsystem() {
-        let mut reg = CommandRegistry::new();
-        register_radio_commands(&mut reg);
-        let mut vfs = MemoryVfs::new();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio status").unwrap());
-        assert!(s.contains("not initialized"));
-    }
+    const STATUS: &[u8] = b"State: stopped\nVolume: 80%\nStation: --\nNow Playing: --\n\
+Stations: 3\n  0  Groove Salad (ambient) *\n  1  Jazz FM (jazz)\n  2  Drone Zone (ambient)";
 
     #[test]
-    fn radio_status_default() {
+    fn requests_reach_the_host_whole() {
         let (reg, mut vfs) = setup();
-        vfs.write(RADIO_STATUS_PATH, b"State: stopped\nVolume: 80%")
-            .unwrap();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio").unwrap());
-        assert!(s.contains("stopped"));
-        assert!(s.contains("80%"));
+        for (line, request) in [
+            ("radio tune 0", "tune 0"),
+            // Only the first word of a name used to be sent.
+            ("radio play Groove Salad", "tune Groove Salad"),
+            ("radio stop", "stop"),
+            ("radio vol 42", "vol 42"),
+            ("radio fav 2", "fav 2"),
+            ("radio genre deep house", "genre deep house"),
+        ] {
+            assert_text!(exec(&reg, &mut vfs, line).unwrap());
+            let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
+            assert_eq!(String::from_utf8(data).unwrap(), request, "{line}");
+        }
+        for bad in [
+            "radio tune",
+            "radio vol abc",
+            "radio vol 101",
+            "radio fav",
+            "radio fav x",
+            "radio foo",
+        ] {
+            assert!(exec(&reg, &mut vfs, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
-    fn radio_tune_queues_request() {
+    fn the_status_document_answers_the_questions() {
         let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio tune 0").unwrap());
-        assert!(s.contains("tune"));
-        let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
-        assert_eq!(data, b"tune 0");
-    }
-
-    #[test]
-    fn radio_tune_no_arg() {
-        let (reg, mut vfs) = setup();
-        assert!(exec(&reg, &mut vfs, "radio tune").is_err());
-    }
-
-    #[test]
-    fn radio_stop_queues_request() {
-        let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio stop").unwrap());
-        assert!(s.contains("stop"));
-        let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
-        assert_eq!(data, b"stop");
-    }
-
-    #[test]
-    fn radio_vol_set() {
-        let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio vol 42").unwrap());
-        assert!(s.contains("42%"));
-        let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
-        assert_eq!(data, b"vol 42");
-    }
-
-    #[test]
-    fn radio_vol_invalid() {
-        let (reg, mut vfs) = setup();
-        assert!(exec(&reg, &mut vfs, "radio vol abc").is_err());
-    }
-
-    #[test]
-    fn radio_vol_show_current() {
-        let (reg, mut vfs) = setup();
-        vfs.write(RADIO_STATUS_PATH, b"State: playing\nVolume: 65%")
-            .unwrap();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio vol").unwrap());
-        assert!(s.contains("65%"));
-    }
-
-    #[test]
-    fn radio_fav_queues_request() {
-        let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio fav 2").unwrap());
-        assert!(s.contains("2"));
-        let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
-        assert_eq!(data, b"fav 2");
-    }
-
-    #[test]
-    fn radio_fav_no_arg() {
-        let (reg, mut vfs) = setup();
-        assert!(exec(&reg, &mut vfs, "radio fav").is_err());
-    }
-
-    #[test]
-    fn radio_genre_filter() {
-        let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio genre ambient").unwrap());
-        assert!(s.contains("ambient"));
-        let data = vfs.read(RADIO_REQUEST_PATH).unwrap();
-        assert_eq!(data, b"genre ambient");
-    }
-
-    #[test]
-    fn radio_genre_list() {
-        let (reg, mut vfs) = setup();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio genre").unwrap());
-        assert!(s.contains("Genre list"));
-    }
-
-    #[test]
-    fn radio_info_with_status() {
-        let (reg, mut vfs) = setup();
-        vfs.write(
-            RADIO_STATUS_PATH,
-            b"State: playing\nStation: Test FM\nNow Playing: Artist - Song\nBuffer: 32 KB",
-        )
-        .unwrap();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio info").unwrap());
-        assert!(s.contains("Test FM"));
-        assert!(s.contains("Artist - Song"));
-    }
-
-    #[test]
-    fn radio_info_no_subsystem() {
-        let mut reg = CommandRegistry::new();
-        register_radio_commands(&mut reg);
-        let mut vfs = MemoryVfs::new();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio info").unwrap());
-        assert!(s.contains("not initialized"));
-    }
-
-    #[test]
-    fn radio_stations_with_status() {
-        let (reg, mut vfs) = setup();
-        vfs.write(RADIO_STATUS_PATH, b"Stations: 8").unwrap();
-        let s = assert_text!(exec(&reg, &mut vfs, "radio stations").unwrap());
-        assert!(s.contains("8"));
-    }
-
-    #[test]
-    fn radio_unknown_subcommand() {
-        let (reg, mut vfs) = setup();
-        assert!(exec(&reg, &mut vfs, "radio badcmd").is_err());
+        assert!(exec(&reg, &mut vfs, "radio").is_err(), "no host, no radio");
+        vfs.write(RADIO_STATUS_PATH, STATUS).unwrap();
+        for (line, want) in [
+            (
+                "radio",
+                "State: stopped\nVolume: 80%\nStation: --\nNow Playing: --\nStations: 3",
+            ),
+            (
+                "radio list",
+                "  0  Groove Salad (ambient) *\n  1  Jazz FM (jazz)\n  2  Drone Zone (ambient)",
+            ),
+            ("radio vol", "Volume: 80%"),
+            ("radio genre", "ambient\njazz"),
+            ("radio info", "Station: --\nNow Playing: --"),
+        ] {
+            assert_eq!(
+                assert_text!(exec(&reg, &mut vfs, line).unwrap()),
+                want,
+                "{line}"
+            );
+        }
     }
 }

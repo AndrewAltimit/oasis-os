@@ -22,6 +22,7 @@ use std::borrow::Cow;
 use oasis_types::error::{OasisError, Result};
 
 use crate::expansion::expansion_too_long;
+use crate::nesting::{Nesting, closing_offset};
 use crate::registry::CommandRegistry;
 use crate::types::{Environment, MAX_EXPANDED_LEN};
 
@@ -106,7 +107,7 @@ fn single_quoted(text: &str) -> String {
 /// The rewritten operator for a here-document with this body.
 fn encode(body: &str, literal: bool) -> String {
     let word = single_quoted(body);
-    if literal || !body.contains(['$', '\\']) {
+    if literal || !body.contains(['$', '\\', '`']) {
         format!("<<<{word}")
     } else {
         format!("<<{EXPAND_MARK}{word}")
@@ -139,6 +140,12 @@ pub(crate) fn inline_heredocs(src: &str) -> std::result::Result<Cow<'_, str>, He
             },
             b'#' if i == 0 || b[i - 1].is_ascii_whitespace() || b[i - 1] == b';' => {
                 i += src[i..].find('\n').unwrap_or(src.len() - i);
+            },
+            // `<<` in arithmetic is a shift.
+            b'(' if src[i..].starts_with("((") => {
+                i += 1;
+                i += closing_offset(Nesting::in_substitution(true), &src[i..])
+                    .unwrap_or(src.len() - i);
             },
             b'<' if src[i..].starts_with("<<<") => i += 3,
             b'<' if src[i..].starts_with("<<") && b.get(i + 2) != Some(&(EXPAND_MARK as u8)) => {
@@ -240,7 +247,10 @@ pub(crate) fn unquote(word: &str) -> String {
 /// `value` as literal text of a here-document body that is expanded later
 /// (a background job's frozen parameters).
 fn escape_body(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('$', "\\$")
+    value
+        .replace('\\', "\\\\")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
 }
 
 impl CommandRegistry {
@@ -252,7 +262,7 @@ impl CommandRegistry {
         let chars: Vec<char> = body.chars().collect();
         let mut i = 0;
         while i < chars.len() {
-            if chars[i] == '$'
+            if matches!(chars[i], '$' | '`')
                 && let Some(end) = crate::expansion::dollar_end(&chars, i)
             {
                 // One expansion, valued as inside double quotes.
@@ -265,7 +275,7 @@ impl CommandRegistry {
                 continue;
             }
             match chars[i] {
-                '\\' if matches!(chars.get(i + 1), Some('$' | '\\')) => {
+                '\\' if matches!(chars.get(i + 1), Some('$' | '\\' | '`')) => {
                     out.push(chars[i + 1]);
                     i += 2;
                 },
@@ -295,7 +305,7 @@ impl CommandRegistry {
             {
                 out.push_str(&escape_body(&self.var_value(&name, cwd)));
                 i = end;
-            } else if body[i] == '$'
+            } else if matches!(body[i], '$' | '`')
                 && let Some(end) = crate::expansion::dollar_end(&body, i)
             {
                 // `$(...)` and `${...}` operator forms run with the job.

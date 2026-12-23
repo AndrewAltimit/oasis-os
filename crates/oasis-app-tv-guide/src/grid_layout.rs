@@ -301,6 +301,16 @@ pub(crate) fn current_unix_time() -> u64 {
     }
 }
 
+/// What the user's time zone is ahead of UTC by now. A frozen clock shows
+/// the time it was given.
+pub(crate) fn current_utc_offset_secs() -> i32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    if fixed_unix_time().is_some() {
+        return 0;
+    }
+    oasis_platform::local_offset_secs(current_unix_time())
+}
+
 /// Parse `OASIS_FIXED_TIME` into a Unix timestamp, if it is set and valid.
 #[cfg(not(target_arch = "wasm32"))]
 fn fixed_unix_time() -> Option<u64> {

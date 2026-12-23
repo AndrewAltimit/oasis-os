@@ -50,8 +50,9 @@ impl OasisWasm {
                 log::warn!("app VFS request write failed ({}): {e}", req.path);
             }
         }
-        // `wm` / `open` commands (terminal, scripts).
+        // `wm` / `open` / `browse` commands (terminal, scripts).
         self.poll_wm_ipc();
+        self.poll_browse_ipc();
 
         // Let open apps apply queued VFS mutations (file manager
         // deletes / renames / copies, paint's binary BMP saves).
@@ -443,6 +444,20 @@ impl OasisWasm {
             // otherwise soft-hide so its document state survives until
             // it returns to the front.
             let active_window_id: Option<String> = self.wm.active_window().map(|s| s.to_string());
+            // Nor under an open menu or list.
+            let menus: Vec<(i32, i32, u32, u32)> = ["popup_bg", "sm_bg"]
+                .iter()
+                .filter_map(|name| self.sdi.get(name).ok().filter(|o| o.visible))
+                .map(|o| (o.x, o.y, o.w, o.h))
+                .collect();
+            let under_menu = |x: i32, y: i32, w: u32, h: u32| {
+                menus.iter().any(|&(mx, my, mw, mh)| {
+                    x < mx + mw as i32
+                        && mx < x + w as i32
+                        && y < my + mh as i32
+                        && my < y + h as i32
+                })
+            };
             #[cfg(feature = "wasm-youtube")]
             let youtube_active_url = self.youtube_active_url.clone();
             let wants_vector_icons =
@@ -474,7 +489,7 @@ impl OasisWasm {
                                 let status_bar_h = bw.config.status_bar_height * ui_scale;
                                 let content_y = cy + url_bar_h as i32;
                                 let content_h = ch.saturating_sub(url_bar_h + status_bar_h);
-                                if is_topmost {
+                                if is_topmost && !under_menu(cx, content_y, cw, content_h) {
                                     iframe_ref.show(u, cx, content_y, cw, content_h);
                                 } else {
                                     iframe_ref.soft_hide();
@@ -507,7 +522,7 @@ impl OasisWasm {
                             let title_h = active_theme.app.title_bar_height * ui_scale;
                             let inner_y = cy + title_h as i32;
                             let inner_h = ch.saturating_sub(title_h);
-                            if is_topmost {
+                            if is_topmost && !under_menu(cx, inner_y, cw, inner_h) {
                                 iframe_ref.show(url, cx, inner_y, cw, inner_h);
                             } else {
                                 iframe_ref.soft_hide();
@@ -528,8 +543,12 @@ impl OasisWasm {
                 console_log!("draw_with_clips error: {e}");
             }
         } else {
-            // Not in desktop mode or no windows — hide iframe.
-            self.iframe.hide();
+            // No window on screen; a minimized one keeps its page.
+            if self.wm.window_count() == 0 {
+                self.iframe.hide();
+            } else {
+                self.iframe.soft_hide();
+            }
             if self.mode == Mode::Dashboard
                 && (self.active_theme.icon.style == "vector"
                     || !self.active_theme.background_layers.is_empty())

@@ -5,6 +5,9 @@ pub(crate) mod images;
 pub(crate) mod input;
 pub(crate) mod paint;
 pub(crate) mod pipeline;
+mod request;
+
+pub use request::file_url;
 
 #[cfg(test)]
 mod input_tests;

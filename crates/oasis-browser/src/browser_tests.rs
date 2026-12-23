@@ -3477,24 +3477,27 @@ fn js_budget_comes_from_browser_config() {
     assert_eq!(engine.max_exec_ms(), 80);
 }
 
+/// Only a page with something to run gets a script engine; the one of the
+/// page before goes with it.
 #[cfg(feature = "javascript")]
 #[test]
-fn pages_without_scripts_get_no_js_engine_or_style_copy() {
+fn a_page_without_scripts_starts_no_engine() {
     let mut browser = make_browser();
-    browser.set_window(0, 0, 480, 272);
-    let mut load = |body: &str| {
-        browser.load_html(&format!("<html><body>{body}</body></html>"), "test://js");
-        (
-            browser.js_engine.is_some(),
-            !browser.js_styles.borrow().is_empty(),
-        )
-    };
-    assert_eq!(load("<p onclick=\"go()\">x</p>"), (true, true));
-    assert_eq!(load("<p>x</p>"), (false, false));
-    assert_eq!(load("<p>x</p><script>1</script>"), (true, true));
-    assert_eq!(load("<p>x</p><script defer>1</script>"), (true, true));
-    // Never fetched, so there is nothing to run.
-    assert_eq!(load("<script src=\"a.js\"></script>"), (false, false));
+    for (body, runs) in [
+        ("<script>var a = 1;</script>", true),
+        ("<p>plain</p>", false),
+        ("<p onclick='go()'>handler</p>", true),
+        ("<script src='app.js'></script>", false),
+        ("<script defer>var a = 1;</script>", true),
+        ("<script type='application/ld+json'>{}</script>", false),
+        ("<template><p onclick='go()'>inert</p></template>", false),
+        ("<body onload='go()'>", true),
+        ("<ul class='flat tabmenu'><li><a>new</a></ul>", true),
+    ] {
+        browser.load_html(body, "test://engine");
+        assert_eq!(browser.js_engine.is_some(), runs, "{body}");
+        assert_eq!(browser.js_doc.is_some(), runs, "{body}");
+    }
 }
 
 #[cfg(feature = "javascript")]

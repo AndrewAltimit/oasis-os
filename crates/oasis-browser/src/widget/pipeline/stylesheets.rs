@@ -38,6 +38,7 @@ impl BrowserWidget {
                 let italic = style.font_style == crate::css::values::FontStyle::Italic;
                 let weight = style.font_weight.0;
                 if let Some(font_id) = reg.resolve_font(&style.font_family.families, weight, italic)
+                    && style.web_font_id != Some(font_id.as_raw())
                 {
                     style.web_font_id = Some(font_id.as_raw());
                 }
@@ -456,7 +457,9 @@ impl BrowserWidget {
         self.pending_external_css_apply = true;
         self.apply_external_stylesheets_if_pending();
         #[cfg(feature = "javascript")]
-        self.share_styles_with_js(&self.styles);
+        {
+            *self.js_styles.borrow_mut() = self.styles.clone();
+        }
     }
 
     /// Interleave cached inline `<style>` sheets and fetched external

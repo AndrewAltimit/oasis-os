@@ -6,9 +6,10 @@
 use super::block::{clamp_size, content_limit, is_out_of_flow};
 use super::float::FIT_EPSILON;
 use super::sticky::{ScrollView, StickyFrame};
-use crate::css::values::types::PointerEvents;
+use crate::css::values::types::{PointerEvents, TransformStyle};
 use crate::css::values::{
-    BorderStyle, ComputedStyle, Dimension, Display, Float, Overflow, Position, Visibility,
+    BorderStyle, ComputedStyle, Dimension, Display, Float, Overflow, Position, SharedStyle,
+    Visibility,
 };
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
@@ -359,7 +360,7 @@ pub struct LayoutBox {
     /// outermost inline element around it, whatever is in between, and
     /// anonymous boxes have none.
     pub style_node: Option<NodeId>,
-    pub style: ComputedStyle,
+    pub style: SharedStyle,
     /// Text content for inline leaf boxes representing DOM text nodes.
     pub text: Option<String>,
     /// Whether this box or any descendant needs relayout.
@@ -461,6 +462,12 @@ pub struct Layering {
     /// Whether the box or one in it is `position: fixed` in the page, and
     /// may show where the boxes around it do not.
     pub fixed: bool,
+    /// The rows of the page the box and all in it show in, from the first
+    /// up to the last. `None` when that takes more than layout to know
+    /// (transforms, sticky and fixed boxes, absolutely positioned ones that
+    /// scroll with a box further out), or was not looked at
+    /// ([`LayoutBox::measure_rows`]).
+    pub rows: Option<(f32, f32)>,
     /// Whether an absolutely positioned box in it has its containing block
     /// outside, and may show where this box clips.
     pub escapes: bool,
@@ -593,14 +600,14 @@ impl LayoutBox {
     }
 
     /// Create a new layout box with the given type, style, and DOM node.
-    pub fn new(box_type: BoxType, style: ComputedStyle, node: Option<NodeId>) -> Self {
+    pub fn new(box_type: BoxType, style: impl Into<SharedStyle>, node: Option<NodeId>) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
             children: Vec::new(),
             node,
             style_node: node,
-            style,
+            style: style.into(),
             text: None,
             dirty: true,
             background_textures: Vec::new(),
@@ -679,6 +686,38 @@ impl LayoutBox {
             edges(&mut d.margin);
             stack.extend(b.children.iter_mut());
         }
+    }
+
+    /// Note the [`Layering::rows`] of this box and those in it, for the
+    /// recorder to pass over what is not in view, and hit testing what is
+    /// not at the point. Like the rest of
+    /// [`Layering`] this depends on styles that do not affect layout, so a
+    /// restyle has to call it too.
+    pub(crate) fn measure_rows(&mut self) {
+        let style = &self.style;
+        let stays = !matches!(style.position, Position::Sticky | Position::Fixed)
+            && !self.layering.escapes
+            && style.transforms.is_empty()
+            && style.perspective.is_none()
+            && style.transform_style == TransformStyle::Flat;
+        let clips = self.clips_overflow() && !self.layering.fixed;
+        // (The recorder takes a box to be as tall as its margin box, from
+        // the top of its content on.)
+        let d = &self.dimensions;
+        let border = d.border_box();
+        let bottom = (d.content.y + d.margin_box().height).max(border.y + border.height);
+        let mut rows = stays.then_some((border.y, bottom));
+        for child in &mut self.children {
+            child.measure_rows();
+            if clips {
+                continue;
+            }
+            rows = match (rows, child.layering.rows) {
+                (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+                _ => None,
+            };
+        }
+        self.layering.rows = rows;
     }
 
     /// Returns true if this box is a block-level box.
@@ -953,7 +992,14 @@ impl LayoutBox {
         let mut content = None;
         for floats in [true, false] {
             for child in self.children.iter().rev() {
-                if (child.style.float != Float::None) != floats
+                // (A pixel more: the rows of boxes in it are sums, too.)
+                let y = match child.style.position {
+                    Position::Absolute => walk.containing.0.1,
+                    _ => point.1,
+                };
+                let elsewhere = |(top, bottom)| y < top - 1.0 || y > bottom + 1.0;
+                if child.layering.rows.is_some_and(elsewhere)
+                    || (child.style.float != Float::None) != floats
                     || (content.is_some() && !child.layering.positioned)
                 {
                     continue;
@@ -1168,7 +1214,7 @@ pub enum InlineFragment {
         text: String,
         x: f32,
         width: f32,
-        style: ComputedStyle,
+        style: SharedStyle,
         node: Option<NodeId>,
         /// [`LayoutBox::link`] of the text.
         link: Option<NodeId>,
@@ -1265,6 +1311,7 @@ impl InlineFragment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::css::values::ComputedStyle;
 
     #[test]
     fn rect_contains_point() {
@@ -1396,7 +1443,7 @@ mod tests {
             text: "Hello".into(),
             x: 0.0,
             width: 40.0,
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,
@@ -1412,7 +1459,7 @@ mod tests {
             text: "World".into(),
             x: 0.0,
             width: 40.0,
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,
@@ -1429,7 +1476,7 @@ mod tests {
             text: "!".into(),
             x: 0.0,
             width: 30.0,
-            style,
+            style: style.into(),
             node: None,
             link: None,
             style_node: None,
@@ -1450,7 +1497,7 @@ mod tests {
             text: "VeryLongWord".into(),
             x: 0.0,
             width: 200.0,
-            style,
+            style: style.into(),
             node: None,
             link: None,
             style_node: None,

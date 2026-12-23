@@ -22,7 +22,6 @@ draw_text "PSP-3000", 202, 64, 12, Color { r: 85, g: 85, b: 85, a: 255 }
 fill_rect 25, 110, 272, 320, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 24, 109, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 297, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 24, 430, 274, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 24, 109, 1, 322, Color { r: 204, g: 204, b: 204, a: 255 }
 draw_text "[product ", 116, 266, 8, Color { r: 153, g: 153, b: 153, a: 255 }
 draw_text "photo]", 170, 266, 8, Color { r: 153, g: 153, b: 153, a: 255 }
@@ -58,9 +57,6 @@ fill_rect 569, 110, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 570, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 571, 112, 1, 293, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 570, 405, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 456, 406, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 569, 406, 1, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 457, 407, 112, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 455, 110, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 454, 112, 1, 293, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 455, 405, 1, 2, Color { r: 204, g: 204, b: 204, a: 255 }
@@ -70,4 +66,4 @@ draw_text "Tuesday, ", 471, 192, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "21", 471, 213, 14, Color { r: 0, g: 118, b: 0, a: 255 }
 draw_text "In ", 471, 241, 8, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Ships ", 471, 261, 8, Color { r: 17, g: 17, b: 17, a: 255 }
-# totals fill_rect=30 draw_text=41 other=0
+# totals fill_rect=26 draw_text=41 other=0

@@ -61,9 +61,6 @@ fill_rect 584, 94, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 585, 95, 1, 632, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 584, 727, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 583, 728, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 27, 729, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 582, 729, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 28, 730, 554, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 26, 93, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 25, 94, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 24, 95, 1, 632, Color { r: 208, g: 215, b: 222, a: 255 }
@@ -381,4 +378,4 @@ fill_rect 774, 562, 1, 24, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 692, 585, 83, 1, Color { r: 204, g: 204, b: 204, a: 255 }
 fill_rect 692, 562, 1, 24, Color { r: 204, g: 204, b: 204, a: 255 }
 draw_text "0.5%", 697, 568, 12, Color { r: 36, g: 41, b: 47, a: 255 }
-# totals fill_rect=160 draw_text=220 other=2
+# totals fill_rect=157 draw_text=220 other=2

@@ -9,10 +9,12 @@ mod apply;
 mod computed;
 mod grid;
 pub(crate) mod resolve;
+mod shared;
 pub mod types;
 
 // Re-export everything so the public API is unchanged.
 pub use computed::{ComputedStyle, MAX_TAB_SIZE};
+pub use shared::SharedStyle;
 #[allow(unused_imports)]
 pub use types::{
     AlignContent, AlignItems, AlignSelf, Animation, AnimationDirection, AnimationFillMode,

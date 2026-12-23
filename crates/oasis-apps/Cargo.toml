@@ -13,7 +13,7 @@ documentation = "https://docs.rs/oasis-apps"
 #   Invidious, playback in the host's iframe overlay).
 [features]
 default = []
-video-embed = ["dep:serde", "dep:serde_json"]
+video-embed = ["dep:oasis-i18n", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 oasis-core = { workspace = true }
@@ -28,6 +28,7 @@ oasis-app-radio = { workspace = true }
 oasis-app-settings = { workspace = true }
 oasis-app-file-manager = { workspace = true }
 oasis-app-system-monitor = { workspace = true }
+oasis-i18n = { workspace = true, optional = true }
 oasis-types = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

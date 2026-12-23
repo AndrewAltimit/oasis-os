@@ -33,6 +33,16 @@ impl WindowManager {
         true
     }
 
+    /// Draw the titles again after the language changed.
+    pub fn retranslate_titles(&mut self, sdi: &mut SdiRegistry) {
+        for window in &self.windows {
+            // (A running animation lays its window out every tick.)
+            if !self.anim.is_animating(&window.id) {
+                self.layout_window_sdi(window, sdi);
+            }
+        }
+    }
+
     /// Create a new window and register its SDI objects.
     pub fn create_window(
         &mut self,

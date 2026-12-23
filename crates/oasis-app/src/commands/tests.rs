@@ -360,7 +360,7 @@ fn unknown_skin_in_a_chain_is_reported_inline() {
     assert_eq!(result.map(|s| s.manifest.name).as_deref(), Some("xp"));
     let lines = &state.terminal.output_lines;
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[0].starts_with("Skin error:"), "{lines:?}");
+    assert!(lines[0].starts_with("skin: "), "{lines:?}");
     assert_eq!(lines[1], "after");
 }
 

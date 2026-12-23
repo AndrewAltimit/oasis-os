@@ -118,7 +118,7 @@ impl BrowserWidget {
             if !matches!(node.kind, html::dom::NodeKind::Element(_)) {
                 continue;
             }
-            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_ref());
+            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_deref());
             let mut new_style = css::cascade::compute_style(
                 doc,
                 nid,
@@ -132,7 +132,7 @@ impl BrowserWidget {
             if let Some(old) = &self.styles[nid] {
                 counters_changed |= !css::content::keep_counters(&mut new_style, old);
             }
-            if self.styles[nid].as_ref() != Some(&new_style) {
+            if self.styles[nid].as_deref() != Some(&new_style) {
                 // Check if geometry-affecting properties changed.
                 if let Some(old_style) = &self.styles[nid] {
                     // (The shapes of an `<svg>` are built with its color.)
@@ -156,7 +156,7 @@ impl BrowserWidget {
                 } else {
                     geometry_changed = true;
                 }
-                self.styles[nid] = Some(new_style);
+                self.styles[nid] = Some(new_style.into());
                 any_changed = true;
             }
         }
@@ -180,7 +180,8 @@ impl BrowserWidget {
         fn refresh(
             b: &mut LayoutBox,
             doc: &html::dom::Document,
-            styles: &[Option<ComputedStyle>],
+            styles: &[Option<SharedStyle>],
+            repaint: &mut Repaint,
         ) -> bool {
             let held_fixed = crate::paint::contains_fixed_boxes(b);
             if let Some(node) = b.style_node.and_then(|id| doc.nodes.get(id)) {
@@ -188,16 +189,15 @@ impl BrowserWidget {
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
                 let id = if element { b.style_node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
-                    if element || crate::layout::block::leaves_no_box(new) {
-                        copy_paint_style(&mut b.style, new);
-                        if !element {
-                            crate::layout::block::strip_decorations(&mut b.style);
-                        }
+                    let part = if element {
+                        Part::Box
+                    } else if crate::layout::block::leaves_no_box(new) {
+                        Part::InlineText
                     } else {
                         // (The element's own box draws the rest.)
-                        b.style.color = new.color;
-                        b.style.text_decoration = new.text_decoration;
-                    }
+                        Part::Text
+                    };
+                    repaint.update(&mut b.style, new, part);
                 }
             }
             let mut moved = held_fixed != crate::paint::contains_fixed_boxes(b)
@@ -206,13 +206,14 @@ impl BrowserWidget {
             let source = b.inline_source.iter_mut().flat_map(|s| s.iter_mut());
             let html = b.html.as_deref_mut();
             for child in b.children.iter_mut().chain(html).chain(source) {
-                moved |= refresh(child, doc, styles);
+                moved |= refresh(child, doc, styles, repaint);
             }
             moved
         }
         if let (Some(doc), Some(root)) = (&self.document, &mut self.layout_root) {
-            self.layout_dirty |= refresh(root, doc, &self.styles);
+            self.layout_dirty |= refresh(root, doc, &self.styles, &mut Repaint::default());
             crate::layout::positioning::assign_layering(root);
+            root.measure_rows();
         }
         self.full_repaint_needed = true;
     }
@@ -277,7 +278,7 @@ impl BrowserWidget {
         if let Some(doc) = &self.document {
             self.styles =
                 css::cascade::style_tree(doc, &all_sheets, &self.cached_inline_styles, &ctx);
-            self.share_styles_with_js(&self.styles);
+            *self.js_styles.borrow_mut() = self.styles.clone();
             // Rebuild href_map (NodeId -> href) from the mutated DOM so
             // anchor fragment lookups see newly-inserted <a> elements.
             // Note: link_map (the Vec<LinkRegion> used by click hit-testing)
@@ -503,6 +504,68 @@ pub(super) fn start_transitions_for_change(
         } else {
             try_start_property_transition(engine, nid, prop_name, old_style, new_style, trans);
         }
+    }
+}
+
+/// Which of its element's paint-only properties a box shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// All: the box of the element.
+    Box,
+    /// Those that are not decorations: text of an inline element.
+    InlineText,
+    /// Those of text: text of any other element.
+    Text,
+}
+
+/// Brings the paint-only properties of the boxes' styles up to date, one
+/// box after the other. The boxes of one element (each word of its text is
+/// one) go on sharing a style.
+#[derive(Default)]
+struct Repaint {
+    /// The last update: the style a box had, the one of its element, what
+    /// it shows of that, and what the box got.
+    last: Option<(SharedStyle, SharedStyle, Part, SharedStyle)>,
+}
+
+impl Repaint {
+    fn update(&mut self, style: &mut SharedStyle, new: &SharedStyle, part: Part) {
+        if SharedStyle::ptr_eq(style, new)
+            || part == Part::Text
+                && style.color == new.color
+                && style.text_decoration == new.text_decoration
+        {
+            return;
+        }
+        if let Some((old, from, of, result)) = &self.last
+            && *of == part
+            && SharedStyle::ptr_eq(old, style)
+            && SharedStyle::ptr_eq(from, new)
+        {
+            *style = result.clone();
+            return;
+        }
+        let mut updated = ComputedStyle::clone(style);
+        match part {
+            Part::Box => copy_paint_style(&mut updated, new),
+            Part::InlineText => {
+                copy_paint_style(&mut updated, new);
+                crate::layout::block::strip_decorations(&mut updated);
+            },
+            Part::Text => {
+                updated.color = new.color;
+                updated.text_decoration = new.text_decoration;
+            },
+        }
+        let result = if updated == **style {
+            style.clone()
+        } else if updated == **new {
+            new.clone()
+        } else {
+            updated.into()
+        };
+        let old = std::mem::replace(style, result.clone());
+        self.last = Some((old, new.clone(), part, result));
     }
 }
 

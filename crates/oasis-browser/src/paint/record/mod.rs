@@ -1053,7 +1053,9 @@ fn defer_or_record<'a>(
     } else {
         Around::of(ctx)
     };
-    if clipped_out(child, &around, ctx, offset_x, offset_y) {
+    if out_of_view(child, around.scroll.1, ctx, offset_y)
+        || clipped_out(child, &around, ctx, offset_x, offset_y)
+    {
         return;
     }
     let Some((z, isolated)) = super::stack_level(child, super::sorts_items(parent)) else {
@@ -1077,6 +1079,22 @@ fn defer_or_record<'a>(
             preserved_3d: ctx.preserved_3d,
         },
     );
+}
+
+/// Whether neither `child` nor anything in it is on a row being recorded:
+/// [`record_box`] would find each of them to be off screen.
+fn out_of_view(child: &LayoutBox, scroll_y: f32, ctx: &RecordContext, offset_y: i32) -> bool {
+    let Some((top, bottom)) = child.layering.rows else {
+        return false;
+    };
+    if ctx.projection.is_some() || ctx.preserved_3d.is_some() {
+        return false;
+    }
+    let shift = offset_y as f32 - scroll_y - ctx.viewport_pos.1 as f32;
+    let buffer = (ctx.viewport_height - ctx.view.size.1).max(0.0);
+    // (The sums round differently from those for each box.)
+    let slack = 1.0 + (top.abs() + bottom.abs() + shift.abs()) * 1e-6;
+    bottom + shift < -buffer - slack || top + shift > ctx.viewport_height + slack
 }
 
 /// Whether `child` is entirely outside the active clip, with all in it.

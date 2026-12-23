@@ -26,7 +26,6 @@ use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
 use crate::paint::projected::{Projected, Projection, intersect};
 use crate::paint::region::{self, ClipBox, Region};
-use crate::paint::shadow;
 
 /// Span of surface coordinates (from 0) an oversized offscreen layer
 /// is clipped to. Covers a 4K framebuffer or a maximal parent layer.
@@ -473,6 +472,31 @@ impl<'a> ReplayState<'a> {
         self.clip_stack.last().map(|c| c.bounds).or(self.base_clip)
     }
 
+    /// Whether no row of `item` is inside the clip. A list is recorded with
+    /// a buffer zone of content that scrolling has not reached yet.
+    fn is_above_or_below(&self, item: &DisplayItem, by: (i32, i32)) -> bool {
+        // (A filter can move what is outside of the clip into it, and
+        // transforms anything.)
+        if !self.transforms.is_empty() || !self.layer_stack.is_empty() {
+            return false;
+        }
+        let (Some(clip), Some(b)) = (self.clip(), item.bounds()) else {
+            return false;
+        };
+        // (Accents and descenders reach out of the line of a font.)
+        let pad = match item {
+            DisplayItem::DrawText { font_size, .. } => i32::from(*font_size),
+            // (These can draw outside of their box.)
+            DisplayItem::Svg { .. } | DisplayItem::Canvas { .. } => return false,
+            _ => 1,
+        };
+        let top = (b.y as i32).saturating_add(by.1).saturating_sub(pad);
+        let bottom = ((b.y + b.height) as i32)
+            .saturating_add(by.1)
+            .saturating_add(pad);
+        bottom < clip.1 || top > clip.1.saturating_add_unsigned(clip.3)
+    }
+
     /// Draw one item, `by` from where it was recorded, inside the open
     /// clips and transforms. With a `cell`, only what is inside that, and
     /// in its colour.
@@ -484,6 +508,9 @@ impl<'a> ReplayState<'a> {
         cell: Option<(ClipBox, Color)>,
         fonts: &mut Fonts<'_>,
     ) -> Result<()> {
+        if self.is_above_or_below(item, by) {
+            return Ok(());
+        }
         let shaped = self.clip_stack.last().is_some_and(|c| c.region.is_some());
         if self.transforms.is_empty() && !shaped && cell.is_none() {
             // Inside an offscreen layer items draw at target-local
@@ -950,10 +977,9 @@ impl<'a> ReplayState<'a> {
             DisplayItem::Shadow {
                 x,
                 y,
-                w,
-                h,
-                radius,
                 shadow,
+                parts,
+                ..
             } => {
                 flush_text_batch(backend, &mut self.text_batch, self.text_batch_key)?;
                 // (The clip is in screen space, as `dx` and `dy` are but for
@@ -965,13 +991,19 @@ impl<'a> ReplayState<'a> {
                     .map(|c| (c.0 + by.0, c.1 + by.1, c.2, c.3));
                 let base = layer_color(shadow.color, opacity, &self.filter_stack);
                 let batch = &mut self.rect_batch;
-                shadow::rects((x + dx, y + dy, *w, *h), *radius, shadow, |r, part| {
+                for &(r, part) in parts.iter() {
+                    let r = (
+                        r.0.saturating_add(x + dx),
+                        r.1.saturating_add(y + dy),
+                        r.2,
+                        r.3,
+                    );
                     let (x, y, w, h) = seen.map_or(r, |seen| intersect_clip(seen, r));
                     let color = base.with_alpha((f32::from(base.a) * part).round() as u8);
                     if w > 0 && h > 0 && color.a > 0 {
                         batch.push(BatchRect { x, y, w, h, color });
                     }
-                });
+                }
                 return Ok(());
             },
             DisplayItem::DrawText {

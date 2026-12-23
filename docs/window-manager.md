@@ -65,6 +65,11 @@ wm.set_snap_enabled(true);         // drag-to-edge snapping (on by default)
 wm.set_motion_enabled(!skin.features.reduced_motion); // animations (off by default)
 ```
 
+A window's title is English: hosts look windows up by it. What is drawn
+(titlebar, taskbar, switcher) is `oasis_i18n::translate_window_title` of it, so
+an app name, also in "Example - Browser", is in the current language. After a
+language change call `wm.retranslate_titles(sdi)`.
+
 Lifecycle (all take `&mut SdiRegistry`):
 
 | Method | Effect |
@@ -152,8 +157,7 @@ and `snap_zone_geometry(zone)` expose the same logic programmatically.
 
 `keyboard_snap_window(id, KeyboardSnapDirection, sdi)` and
 `cycle_tiling(sdi) -> Option<TilingLayout>` implement the shortcuts; the
-desktop host (`crates/oasis-app/src/input/`: `mod.rs` `handle_wm_shortcut`
-and `overlay.rs` `shell_shortcut`) maps keys to them before routing keys to
+hosts (`WindowManager::handle_shortcut` and `oasis_core::shell_chrome`) map keys to them before routing keys to
 the focused app:
 
 | Shortcut | Action |
@@ -194,10 +198,14 @@ These live in `oasis-core`, so every host can use them:
   maximize, snap, close; only what applies). `apply_window_action` carries an
   action out, except `Close`, which it leaves to the host so the app is asked.
 - `popup::PopupList` draws all of these and takes hover, click, wheel and
-  d-pad input. The desktop shell also uses it for the menu of dashboard icons.
+  d-pad input. The hosts also use it for the menu of dashboard icons.
 
-In the desktop shell a right click (`InputEvent::ContextClick`) on a titlebar
-or taskbar button opens the window menu. With every window minimized the
+`shell_chrome` holds what both hosts decide alike: which key is which shortcut
+(`shell_shortcut`), what a right click opens (`context_menu`) and what a
+click on a taskbar button does.
+
+A right click (`InputEvent::ContextClick`), or a long press in the browser, on
+a titlebar or taskbar button opens the window menu. With every window minimized the
 dashboard is back, its taskbar still there; Escape then warns before quitting.
 
 The taskbar gives every window a button while they fit at their minimum

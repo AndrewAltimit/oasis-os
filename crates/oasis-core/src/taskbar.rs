@@ -349,8 +349,8 @@ impl Taskbar {
             // Button text: built-in app titles in the active locale,
             // truncated to fit.
             let max_text_w = btn_w - BUTTON_PAD * 2;
-            let title = oasis_i18n::translate_app_title(&win.title);
-            let label = truncate_title(title, font, max_text_w);
+            let title = oasis_i18n::translate_window_title(&win.title);
+            let label = truncate_title(&title, font, max_text_w);
             let cut = matches!(label, std::borrow::Cow::Owned(_)) || label != title;
             ensure_text(
                 sdi,
@@ -470,7 +470,7 @@ impl Taskbar {
         let hovered = self.hover_index.and_then(|i| self.buttons.get(i));
         let tip = hovered.filter(|btn| btn.cut).and_then(|btn| {
             let win = windows.iter().find(|w| w.id == btn.window_id)?;
-            Some((btn.x, oasis_i18n::translate_app_title(&win.title)))
+            Some((btn.x, oasis_i18n::translate_window_title(&win.title)))
         });
         let Some((x, title)) = tip else {
             hide_objects(sdi, &EXTRA_OBJECTS[2..]);
@@ -485,7 +485,7 @@ impl Taskbar {
         let pad = i32::from(font) / 2;
         let screen_w = at.screen_w as i32;
         let room = (screen_w - 2 * pad - 4).max(0) as u32;
-        let text = crate::text_fit::ellipsize(title, room, font);
+        let text = crate::text_fit::ellipsize(&title, room, font);
         let w = text_px(&text, font) + 2 * pad;
         let h = i32::from(font) + 2 * pad;
         let x = x.min(screen_w - w - 2).max(0);

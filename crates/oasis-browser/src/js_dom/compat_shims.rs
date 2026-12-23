@@ -1,5 +1,7 @@
 //! Site-compatibility shims for inline `onclick` helpers.
 
+use crate::html::dom::ElementData;
+
 /// Install compatibility shims for common site-specific helpers that
 /// inline `onclick="..."` handlers call. Registered after `engine.eval_all()`
 /// so that a page's own `togglecomment`/`hidecomment` definitions (if they
@@ -19,10 +21,17 @@ pub(crate) fn install_site_compat_shims(engine: &oasis_js::JsEngine) {
     let _ = engine.eval(COMPAT_SHIMS_JS);
 }
 
-/// Classes of the elements the shims attach listeners to by themselves, in
-/// pages with no script or handler of their own (`compat_shims.js`: the
-/// selectors of its `wire*` functions).
-pub(crate) const WIRED_CLASSES: &[&str] = &["midcol", "thing", "tabmenu"];
+/// Whether the shims would wire a click handler of their own on this page:
+/// they look for descendants of elements with one of these classes. (The
+/// rest of what they do is for inline handlers to call.)
+pub(super) fn wire_handlers(elem: &ElementData) -> bool {
+    const CONTAINERS: [&str; 3] = ["midcol", "thing", "tabmenu"];
+    elem.get_attribute("class").is_some_and(|classes| {
+        classes
+            .split_ascii_whitespace()
+            .any(|class| CONTAINERS.contains(&class))
+    })
+}
 
 /// JavaScript source of the site-compat shims (see
 /// [`install_site_compat_shims`]).

@@ -312,11 +312,10 @@ draw_text "Customer ", 24, 542, 18, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "Customer ", 25, 542, 18, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "reviews", 78, 542, 18, Color { r: 17, g: 17, b: 17, a: 255 }
 draw_text "reviews", 79, 542, 18, Color { r: 17, g: 17, b: 17, a: 255 }
-fill_rect 24, 694, 752, 1, Color { r: 238, g: 238, b: 238, a: 255 }
 draw_text "Andrew ", 24, 592, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text "Andrew ", 25, 592, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text "L.", 66, 592, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text "L.", 67, 592, 13, Color { r: 0, g: 102, b: 192, a: 255 }
 draw_text " ", 84, 592, 13, Color { r: 85, g: 85, b: 85, a: 255 }
 draw_text "★★★★★", 90, 592, 13, Color { r: 255, g: 164, b: 28, a: 255 }
-# totals fill_rect=205 draw_text=115 other=0
+# totals fill_rect=204 draw_text=115 other=0

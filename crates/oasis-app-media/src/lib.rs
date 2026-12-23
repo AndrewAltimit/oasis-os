@@ -483,7 +483,7 @@ impl BrowsingApp {
             Err(e) => {
                 self.content.lines = vec![
                     format!("Error reading file: {e}"),
-                    "Cancel=back".to_string(),
+                    tr!("ui.hint_back").to_string(),
                 ];
                 return;
             },

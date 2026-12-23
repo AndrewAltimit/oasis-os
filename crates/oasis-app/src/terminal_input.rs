@@ -10,10 +10,12 @@
 //!
 //! [`scroll`] is the one mouse-wheel path for both terminal views.
 
+use oasis_core::clipboard;
 use oasis_core::input::{InputEvent, Key, Modifiers};
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::terminal::{CONTINUATION_PROMPT, Environment, PROMPT, SessionEvent};
 use oasis_core::terminal_sdi;
+use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::MemoryVfs;
 
 use crate::app_state::{AppState, Mode};
@@ -71,7 +73,26 @@ pub fn handle_key(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) -> bool {
+    if clipboard::is_paste_key(key, mods) {
+        for event in clipboard::paste_into_terminal(vfs) {
+            handle_event(&event, state, sdi, vfs);
+        }
+        return true;
+    }
     let term = &mut state.terminal;
+    if clipboard::is_terminal_copy_key(key, mods) {
+        let text = clipboard::terminal_copy(term.session.buffer(), &term.output_lines);
+        let message = match text {
+            Some(text) => {
+                clipboard::copy(&text, vfs);
+                clipboard::copied_message(&text)
+            },
+            None => "Nothing to copy".to_string(),
+        };
+        let ttl = state.active_theme.toast.ttl;
+        state.toasts.show(message, ToastLevel::Info, ttl);
+        return true;
+    }
     let Some(event) = term
         .session
         .handle_key(key, mods, &term.cmd_reg, &term.cwd, vfs)

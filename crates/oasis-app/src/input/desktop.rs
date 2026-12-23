@@ -8,7 +8,6 @@ use oasis_core::wm::manager::WmEvent;
 
 use crate::app_state::{AppState, Mode};
 use crate::launch::{BROWSER_WIN, TERMINAL_WIN};
-use crate::ui_sound::UiSound;
 use crate::windows::{CloseHow, close_app_window, exit_kiosk};
 
 use crate::{icon_drag, terminal_input};
@@ -48,7 +47,10 @@ pub fn handle_desktop_input(
         | InputEvent::ButtonPress(_)
             if state.wm.active_window() == Some(TERMINAL_WIN)
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::TextInput(_) | InputEvent::Backspace => desktop_text(event, state, vfs),
+        InputEvent::TextInput(_)
+        | InputEvent::Backspace
+        | InputEvent::Tab
+        | InputEvent::ShiftTab => desktop_text(event, state, vfs),
         InputEvent::MouseWheel { delta } => desktop_wheel(*delta, state, vfs),
         InputEvent::ButtonPress(btn) => desktop_button(*btn, state, sdi, vfs),
         // L/R triggers switch virtual desktops, or windows while there is
@@ -115,24 +117,6 @@ fn desktop_click(
         _ => {},
     }
     InputResult::Continue
-}
-
-/// A click on the taskbar button of window `win_id`: minimize the active
-/// window, restore a minimized one, raise any other.
-pub(super) fn taskbar_click(win_id: &str, state: &mut AppState, sdi: &mut SdiRegistry) {
-    state.ui_sounds.push(UiSound::Click);
-    if state.wm.active_window() == Some(win_id) {
-        let _ = state.wm.minimize_window(win_id, sdi);
-    } else if state
-        .wm
-        .get_window(win_id)
-        .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
-    {
-        let _ = state.wm.restore_window(win_id, sdi);
-        let _ = state.wm.focus_window(win_id, sdi);
-    } else {
-        let _ = state.wm.focus_window(win_id, sdi);
-    }
 }
 
 /// A click inside window `id`'s content area at window-local `(lx, ly)`.
@@ -307,7 +291,7 @@ fn desktop_cancel(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryV
     close_app_window(state, sdi, vfs, &active_id, CloseHow::UserChrome);
 }
 
-/// Typed text / Backspace for the focused browser or app window (the
+/// Typed text / Backspace (and for the browser Tab) for the focused browser or app window (the
 /// windowed terminal is handled before this).
 fn desktop_text(event: &InputEvent, state: &mut AppState, vfs: &mut MemoryVfs) {
     match state.wm.active_window() {

@@ -73,11 +73,11 @@ const LESSONS: &[(&str, &str)] = &[
     (
         "Files",
         "FILE OPERATIONS\n\n\
-         cat <file>         - Display file contents\n\
+         cat <file>...      - Display file contents\n\
          write <file> text  - Write text to a file\n\
          append <file> text - Append text to a file\n\
          mkdir [-p] <dir>   - Create a directory (and parents)\n\
-         cp <src> <dst>     - Copy a file\n\
+         cp [-r] <src> <dst> - Copy files (-r: directories)\n\
          mv <src> <dst>     - Move/rename a file\n\
          rm [-rf] <path>    - Delete a file or directory (-r: tree)\n\
          stat <path>        - Show file details\n\n\
@@ -97,14 +97,15 @@ const LESSONS: &[(&str, &str)] = &[
     (
         "Variables & Aliases",
         "VARIABLES & ALIASES\n\n\
-         set VAR=value    - Set a variable\n\
+         VAR=value        - Set a variable\n\
          echo $VAR        - Use a variable\n\
          unset VAR        - Remove a variable\n\
          env              - List all variables\n\
          alias ll=ls      - Create an alias\n\
          unalias ll       - Remove an alias\n\n\
          Built-in variables: $CWD, $USER, $SHELL, $HOME\n\n\
-         Try it: type 'set NAME=OASIS && echo Hello $NAME'",
+         $((2 + 3))       - Arithmetic\n\n\
+         Try it: type 'NAME=OASIS; echo Hello $NAME'",
     ),
     (
         "Scripting",
@@ -134,6 +135,8 @@ const LESSONS: &[(&str, &str)] = &[
         "TIPS & TRICKS\n\n\
          help             - List all commands by category\n\
          help <cmd>       - Show detailed help for a command\n\
+         help <word>      - Find commands by what they do\n\
+         help syntax      - The shell language on one page\n\
          which <cmd>      - Check if a command exists\n\
          history          - Show command history\n\
          !!               - Repeat last command\n\
@@ -258,15 +261,17 @@ define_command!(
 
 /// Default MOTD when no /etc/motd file exists.
 fn default_motd() -> String {
-    "\
-     ___   _   ___ ___ ___    ___  ___\n\
-    / _ \\ / \\ / __|_ _/ __|  / _ \\/ __|\n\
-   | (_) / _ \\\\__ \\| |\\__ \\ | (_) \\__ \\\n\
-    \\___/_/ \\_|___/___|___/  \\___/|___/\n\
-\n\
-  Welcome to OASIS OS!\n\
-  Type 'help' for commands, 'tutorial' to get started.\n"
-        .into()
+    // (No `\` line continuations: they swallow the art's indentation.)
+    [
+        r"  ___   _   ___ ___ ___    ___  ___",
+        r" / _ \ / \ / __|_ _/ __|  / _ \/ __|",
+        r"| (_) / _ \\__ \| |\__ \ | (_) \__ \",
+        r" \___/_/ \_|___/___|___/  \___/|___/",
+        "",
+        "Welcome to OASIS OS!",
+        "Type 'help' for commands, 'tutorial' to get started.",
+    ]
+    .join("\n")
 }
 
 register_commands!(register_doc_commands, [ManCmd, TutorialCmd, MotdCmd]);
@@ -284,12 +289,22 @@ pub fn populate_man_pages(vfs: &mut dyn oasis_vfs::Vfs) {
         (
             "ls",
             "NAME\n    ls - list directory contents\n\n\
-             SYNOPSIS\n    ls [-al] [path...]\n\n\
-             DESCRIPTION\n    List files and directories at the given path.\n\
-             If no path is given, lists the current directory.\n\n\
-             OPTIONS\n    -a  Include names starting with '.'\n\
-             -l  Long listing: kind and size\n\n\
-             EXAMPLES\n    ls /home\n    ls -la\n",
+             SYNOPSIS\n\
+             \x20   ls [-aAdhlrRS1] [path...]\n\n\
+             DESCRIPTION\n\
+             \x20   List files and directories (the current directory by default).\n\n\
+             OPTIONS\n\
+             \x20   -a  Include names starting with '.'\n\
+             \x20   -l  Kind and size of each entry\n\
+             \x20   -h  With -l: sizes like 1.5K\n\
+             \x20   -d  Name directories instead of listing them\n\
+             \x20   -R  List subdirectories too\n\
+             \x20   -S  Largest first\n\
+             \x20   -r  Reverse the order\n\n\
+             EXAMPLES\n\
+             \x20   ls /home\n\
+             \x20   ls -la\n\
+             \x20   ls -d */\n",
         ),
         (
             "cd",
@@ -303,45 +318,115 @@ pub fn populate_man_pages(vfs: &mut dyn oasis_vfs::Vfs) {
         (
             "cat",
             "NAME\n    cat - display file contents\n\n\
-             SYNOPSIS\n    cat <file>\n\n\
-             DESCRIPTION\n    Read and display the contents of a file.\n\n\
-             EXAMPLES\n    cat /etc/motd\n    cat /home/notes.txt\n",
+             SYNOPSIS\n\
+             \x20   cat [-n] [file...]\n\n\
+             DESCRIPTION\n\
+             \x20   Print the files one after another. Without a file, or for '-',\n\
+             \x20   print what is piped in.\n\n\
+             OPTIONS\n\
+             \x20   -n  Number the lines\n\n\
+             EXAMPLES\n\
+             \x20   cat /etc/motd\n\
+             \x20   cat a.txt b.txt > both.txt\n",
         ),
         (
             "echo",
             "NAME\n    echo - display a line of text\n\n\
-             SYNOPSIS\n    echo [text...]\n\n\
-             DESCRIPTION\n    Write arguments to standard output.\n\
-             Supports variable expansion ($VAR).\n\n\
-             EXAMPLES\n    echo Hello World\n    echo $CWD\n",
+             SYNOPSIS\n\
+             \x20   echo [-neE] [text...]\n\n\
+             DESCRIPTION\n\
+             \x20   Print the arguments separated by spaces.\n\
+             \x20   Variables ($VAR) are replaced except in 'single quotes'.\n\n\
+             OPTIONS\n\
+             \x20   -e  Turn \\n, \\t and other escapes into characters\n\
+             \x20   -n  Accepted (output carries no final newline anyway)\n\n\
+             EXAMPLES\n\
+             \x20   echo Hello World\n\
+             \x20   echo \"Working in $CWD\"\n",
         ),
         (
             "grep",
-            "NAME\n    grep - search text patterns\n\n\
-             SYNOPSIS\n    grep [-cinqv] <pattern> [file]\n\n\
-             DESCRIPTION\n    Search for lines matching a pattern.\n\n\
-             OPTIONS\n    -i  Case insensitive\n    -n  Show line numbers\n\
-             -v  Invert match\n    -c  Count matches\n\
-             -q  Quiet: exit status only\n\n\
-             EXAMPLES\n    grep error /var/log/audit.log\n\
-             cat file.txt | grep -i hello\n",
+            "NAME\n    grep - search text for a regular expression\n\n\
+             SYNOPSIS\n\
+             \x20   grep [options] <pattern> [file...]\n\n\
+             DESCRIPTION\n\
+             \x20   Print the lines that match. Searches what is piped in when\n\
+             \x20   no file is given. Exits 1 when nothing matches.\n\
+             \x20   In a pattern . is any character, * repeats, ^ and $ are the\n\
+             \x20   ends of the line, [a-z] is a set and \\| separates choices.\n\n\
+             OPTIONS\n\
+             \x20   -i  Ignore case          -v  Lines that do not match\n\
+             \x20   -n  Show line numbers    -c  Count the lines\n\
+             \x20   -l  File names only      -o  Matching parts only\n\
+             \x20   -w  Whole words          -x  Whole lines\n\
+             \x20   -r  Search directories   -q  Exit status only\n\
+             \x20   -E  Extended syntax: + ? | ( ) without backslashes\n\
+             \x20   -F  Plain text, no special characters\n\
+             \x20   -A N, -B N, -C N  Lines of context after, before, around\n\n\
+             EXAMPLES\n\
+             \x20   grep -i error /var/log/audit.log\n\
+             \x20   grep -rn TODO .\n\
+             \x20   ls | grep -E '\\.(png|bmp)$'\n",
+        ),
+        (
+            "sed",
+            "NAME\n    sed - edit text line by line\n\n\
+             SYNOPSIS\n\
+             \x20   sed [-nEi] <script> [file...]\n\n\
+             DESCRIPTION\n\
+             \x20   Apply the script to every line and print the result.\n\
+             \x20   Commands: s/old/new/ (flags g, i, p, a number), d delete,\n\
+             \x20   p print, q quit, = line number, y/abc/xyz/, a, i, c TEXT.\n\
+             \x20   Before a command: a line number, $ (last), /regex/ or a range\n\
+             \x20   a,b; ! negates. In new, & is the match and \\1 the first \\(..\\).\n\n\
+             OPTIONS\n\
+             \x20   -n  Print only what p prints\n\
+             \x20   -E  Extended regular expressions\n\
+             \x20   -i  Change the files themselves\n\n\
+             EXAMPLES\n\
+             \x20   sed 's/cat/dog/g' notes.txt\n\
+             \x20   sed -n '2,5p' notes.txt\n\
+             \x20   sed '/^#/d' settings.conf\n",
+        ),
+        (
+            "find",
+            "NAME\n    find - find files\n\n\
+             SYNOPSIS\n\
+             \x20   find [path...] [conditions]\n\
+             \x20   find [path] <text>\n\n\
+             DESCRIPTION\n\
+             \x20   Print every file and directory below the paths for which all\n\
+             \x20   conditions hold. The second form looks for names holding text.\n\n\
+             OPTIONS\n\
+             \x20   -name GLOB, -iname GLOB  Name (-iname: ignoring case)\n\
+             \x20   -type f, -type d         Files or directories only\n\
+             \x20   -empty                   Empty files and directories\n\
+             \x20   -maxdepth N, -mindepth N How deep to look\n\
+             \x20   ! before a condition     Negates it\n\n\
+             EXAMPLES\n\
+             \x20   find . -name '*.txt'\n\
+             \x20   find /home -type d\n\
+             \x20   find . -empty | xargs rm\n",
         ),
         (
             "help",
             "NAME\n    help - display command help\n\n\
-             SYNOPSIS\n    help [command]\n\n\
+             SYNOPSIS\n    help [command | category | word | syntax]\n\n\
              DESCRIPTION\n    Without arguments, list all commands by category.\n\
-             With a command name, show detailed usage.\n\n\
-             EXAMPLES\n    help\n    help grep\n",
+             With a command name, show detailed usage; with a category,\n\
+             list its commands; with any other word, list the commands\n\
+             that mention it. 'help syntax' sums up the shell language.\n\n\
+             EXAMPLES\n    help\n    help grep\n    help syntax\n",
         ),
         (
             "run",
             "NAME\n    run - execute a script file\n\n\
-             SYNOPSIS\n    run <path>\n\n\
+             SYNOPSIS\n    run <path> [args...]\n\n\
              DESCRIPTION\n    Execute commands from a script file.\n\
              Lines starting with '#' are comments.\n\
-             Supports if/then/else/fi, while/do/done,\n\
-             and for/in/do/done control flow.\n\n\
+             $1, $2, ... are its arguments ($@ all, $# how many).\n\
+             'source' runs a script in the current shell instead of\n\
+             reporting its errors by line. See 'help syntax'.\n\n\
              EXAMPLES\n    run /home/setup.sh\n",
         ),
         (

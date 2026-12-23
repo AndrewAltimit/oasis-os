@@ -30,7 +30,7 @@ We use an **arena-based DOM** (`Vec<Node>`) with index-based relationships.
 - **Simple lifetime model.** All nodes live as long as the `Document`. No cycles,
   no weak references, no `RefCell` borrow panics.
 - **Easy serialization.** The flat structure maps directly to indices in the
-  styles array (`Vec<Option<ComputedStyle>>`), avoiding the need for a HashMap.
+  styles array (`Vec<Option<SharedStyle>>`), avoiding the need for a HashMap.
 - **Predictable allocation.** A single `Vec::with_capacity` at parse time avoids
   many small allocations.
 
@@ -54,6 +54,6 @@ We use an **arena-based DOM** (`Vec<Node>`) with index-based relationships.
   (256), and script insertion (`appendChild`, `insertBefore`, `innerHTML`)
   refuses to place a node below `MAX_DOM_DEPTH`, because cascade, layout and
   paint recurse per level.
-- CSS styles are stored as `Vec<Option<ComputedStyle>>` indexed by `NodeId`.
+- CSS styles are stored as `Vec<Option<SharedStyle>>` indexed by `NodeId`.
 - Layout boxes store `Option<NodeId>` to link back to DOM nodes.
 - No garbage collection or cycle detection needed.
