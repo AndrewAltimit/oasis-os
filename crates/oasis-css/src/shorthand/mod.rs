@@ -13,6 +13,7 @@ mod gradient;
 mod list;
 
 use background::expand_background;
+pub(crate) use background::parse_background;
 #[cfg(test)]
 use border::is_border_style;
 use border::{expand_border, expand_border_side};
@@ -72,7 +73,7 @@ pub(crate) fn expand_shorthands(decls: Vec<Declaration>) -> Vec<Declaration> {
                     ));
                 },
                 "background" => {
-                    out.extend(expand_background(&decl.value, decl.important));
+                    out.extend(expand_background(decl.value, decl.important));
                 },
                 "list-style" => {
                     out.extend(expand_list_style(&decl.value, decl.important));
@@ -816,96 +817,159 @@ mod tests {
         assert_eq!(result[3].value, b); // left
     }
 
+    #[test]
+    fn inset_sets_each_side() {
+        for (text, left) in [("1px 2px 3px 4px", 4.0), ("1px 2px", 2.0), ("5px", 5.0)] {
+            let decls = crate::parser::parse_inline_style(&format!("inset: {text}"));
+            assert_eq!(decls.len(), 4);
+            assert_eq!(*of(&decls, "left"), px(left));
+        }
+    }
+
     // -- background shorthand -------------------------------------
 
-    #[test]
-    fn background_color() {
-        let c = CssValue::Color(CssColor::new(255, 255, 0, 255));
-        let result = expand("background", c.clone());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], decl("background-color", c));
+    /// `property: value` of what `background: <text>` sets.
+    fn background(text: &str) -> Vec<Declaration> {
+        crate::parser::parse_inline_style(&format!("background: {text}"))
+    }
+
+    fn of<'d>(decls: &'d [Declaration], property: &str) -> &'d CssValue {
+        let d = decls.iter().find(|d| d.property == property);
+        &d.unwrap_or_else(|| panic!("no {property}")).value
     }
 
     #[test]
-    fn background_url() {
-        let url = CssValue::Url("img.png".into());
-        let result = expand("background", url.clone());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], decl("background-image", url));
+    fn background_resets_what_it_does_not_name() {
+        let reset = decl("background", kw("initial"));
+        let red = CssValue::Color(CssColor::new(255, 0, 0, 255));
+        let red = decl("background-color", red);
+        assert_eq!(background("red"), [reset.clone(), red]);
+        let none = decl("background-image", kw("none"));
+        assert_eq!(background("none"), [reset, none]);
+
+        let mut s = crate::values::ComputedStyle::default();
+        let initial = format!("{s:?}");
+        let all = "url(a.png) left / 5px no-repeat content-box red";
+        for d in background(all) {
+            s.apply_declaration(&d.property, &d.value, 16.0);
+        }
+        assert_ne!(format!("{s:?}"), initial);
+        for d in background("none") {
+            s.apply_declaration(&d.property, &d.value, 16.0);
+        }
+        assert_eq!(format!("{s:?}"), initial);
     }
 
     #[test]
-    fn background_named_color_keyword() {
-        let result = expand("background", kw("red"));
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].property, "background-color");
-        assert!(matches!(result[0].value, CssValue::Color(_)));
+    fn background_reads_position_and_size() {
+        let px = |n| CssValue::Length(n, crate::parser::LengthUnit::Px);
+        let d = background("url(a.png) no-repeat right 10px top/20px auto fixed content-box #fff");
+        assert_eq!(*of(&d, "background-image"), CssValue::Url("a.png".into()));
+        assert_eq!(*of(&d, "background-repeat"), kw("no-repeat"));
+        let position = CssValue::Multiple(vec![kw("right"), px(10.0), kw("top")]);
+        assert_eq!(*of(&d, "background-position"), position);
+        let size = CssValue::Multiple(vec![px(20.0), kw("auto")]);
+        assert_eq!(*of(&d, "background-size"), size);
+        assert_eq!(*of(&d, "background-origin"), kw("content-box"));
+        assert_eq!(*of(&d, "background-clip"), kw("content-box"));
+        let d = background("rgb(1, 2, 3) url(a.png)");
+        assert_eq!(*of(&d, "background-image"), CssValue::Url("a.png".into()));
+        let d = background("center / cover url(a.png) padding-box border-box");
+        assert_eq!(*of(&d, "background-position"), kw("center"));
+        assert_eq!(*of(&d, "background-size"), kw("cover"));
+        assert_eq!(*of(&d, "background-origin"), kw("padding-box"));
+        assert_eq!(*of(&d, "background-clip"), kw("border-box"));
+    }
+
+    /// Of several layers the picture is painted, as its own layer says.
+    #[test]
+    fn background_layers_keep_the_picture() {
+        let d = background(
+            "linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5)) repeat-x, \
+             url(a.png) center/cover no-repeat, #123",
+        );
+        assert_eq!(*of(&d, "background-image"), CssValue::Url("a.png".into()));
+        assert_eq!(*of(&d, "background-size"), kw("cover"));
+        assert_eq!(*of(&d, "background-repeat"), kw("no-repeat"));
+        let color = CssValue::Color(CssColor::new(0x11, 0x22, 0x33, 255));
+        assert_eq!(*of(&d, "background-color"), color);
+    }
+
+    /// Stops may be functional colours, and have positions.
+    #[test]
+    fn gradient_stops() {
+        let stops = |text: &str| match of(&background(text), "background-image") {
+            CssValue::Gradient(g) => {
+                let stop = |s: &crate::values::GradientStop| (s.color.r, s.color.a, s.position);
+                g.stops.iter().map(stop).collect::<Vec<_>>()
+            },
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            stops("linear-gradient(to right, rgba(9, 0, 0, 0) 20%, red 60%, #0f0)"),
+            [(9, 0, 0.2), (255, 255, 0.6), (0, 255, 1.0)]
+        );
+        assert_eq!(
+            stops("linear-gradient(hsl(0, 100%, 50%), transparent)"),
+            [(255, 255, 0.0), (0, 0, 1.0)]
+        );
+        // Stops without a position are evenly spaced between those with.
+        let text = "radial-gradient(circle, #100 40px, #200, #300, #400 10% 80%, #500, #600)";
+        let CssValue::RadialGradient(g) = of(&background(text), "background-image").clone() else {
+            panic!("no gradient");
+        };
+        let seen: Vec<_> = g
+            .stops
+            .iter()
+            .map(|s| {
+                (
+                    s.color.r / 0x11,
+                    (s.position * 1000.0).round(),
+                    s.px.round(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (1, 0.0, 40.0),
+                (2, 33.0, 27.0),
+                (3, 67.0, 13.0),
+                (4, 100.0, 0.0),
+                (4, 800.0, 0.0),
+                (5, 900.0, 0.0),
+                (6, 1000.0, 0.0)
+            ]
+        );
+    }
+
+    /// An invalid value drops the declaration, so an earlier one stays.
+    #[test]
+    fn invalid_background_sets_nothing() {
+        for text in [
+            "fancy",
+            "",
+            "red blue",
+            "red, url(a.png)",
+            "url(a.png) url(b.png)",
+            "/ cover",
+            "center /",
+            "center / cover / cover",
+            "url(a.png),",
+            "0 0 0 0 0",
+            "5",
+            "-webkit-gradient(linear, red, blue)",
+        ] {
+            assert_eq!(background(text), Vec::new(), "{text}");
+        }
     }
 
     #[test]
-    fn background_transparent() {
-        let result = expand("background", kw("transparent"));
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].property, "background-color");
-        assert_eq!(result[0].value, CssValue::Color(CssColor::new(0, 0, 0, 0)));
-    }
-
-    #[test]
-    fn background_none() {
-        let result = expand("background", kw("none"));
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].property, "background-color");
-        assert_eq!(result[0].value, CssValue::Color(CssColor::new(0, 0, 0, 0)));
-    }
-
-    #[test]
-    fn background_unknown_keyword_passthrough() {
-        let result = expand("background", kw("fancy"));
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].property, "background");
-        assert_eq!(result[0].value, kw("fancy"));
-    }
-
-    #[test]
-    fn background_var() {
-        let v = CssValue::Var("--bg".into(), None);
-        let result = expand("background", v.clone());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], decl("background-color", v));
-    }
-
-    #[test]
-    fn background_multiple_with_color_and_url() {
-        let val = CssValue::Multiple(vec![
-            CssValue::Color(CssColor::new(0, 0, 0, 255)),
-            CssValue::Url("bg.png".into()),
-        ]);
-        let result = expand("background", val);
-        assert_eq!(result.len(), 2);
-        // Iteration order: color first, then url.
-        assert_eq!(result[0].property, "background-color");
-        assert_eq!(result[1].property, "background-image");
-    }
-
-    #[test]
-    fn background_multiple_no_recognizable() {
-        let val = CssValue::Multiple(vec![kw("no-repeat"), kw("center")]);
-        let result = expand("background", val.clone());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], decl("background", val));
-    }
-
-    #[test]
-    fn background_gradient() {
-        use crate::values::LinearGradient;
-        let grad = CssValue::Gradient(LinearGradient {
-            direction: crate::values::GradientDirection::ToBottom,
-            stops: vec![],
-            repeating: false,
-        });
-        let result = expand("background", grad.clone());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], decl("background-image", grad));
+    fn background_with_var_and_css_wide_keywords() {
+        let d = background("var(--x) no-repeat");
+        assert_eq!((d.len(), d[0].property.as_str()), (1, "background"));
+        let d = background("inherit");
+        assert!(d.len() == 7 && d.iter().all(|d| d.value == kw("inherit")));
     }
 
     // -- list-style shorthand -------------------------------------
@@ -1258,11 +1322,7 @@ mod tests {
     }
 
     #[test]
-    fn gradient_with_percentage_stops_returns_none() {
-        // Named colors with position tokens in the same group
-        // cause try_parse_color to fail (it requires exactly
-        // one non-whitespace token for ident colors). This
-        // documents the current limitation.
+    fn gradient_with_percentage_stops() {
         let tokens = vec![
             CssToken::Ident("to".into()),
             CssToken::Ident("top".into()),
@@ -1273,7 +1333,11 @@ mod tests {
             CssToken::Ident("blue".into()),
             CssToken::Percentage(75.0),
         ];
-        assert!(parse_linear_gradient(&tokens).is_none());
+        let grad = parse_linear_gradient(&tokens).unwrap();
+        assert_eq!(
+            [grad.stops[0].position, grad.stops[1].position],
+            [0.25, 0.75]
+        );
     }
 
     #[test]

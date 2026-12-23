@@ -11,6 +11,10 @@ use crate::html::dom::NodeId;
 use crate::layout::box_model::Rect;
 use crate::paint::display_list::DisplayItem;
 
+mod generated;
+mod links;
+mod positioned;
+
 const W: u32 = 300;
 const H: u32 = 260;
 
@@ -188,6 +192,7 @@ fn scrolled_replay_matches_a_fresh_recording() {
             "transforms",
             format!("{TRANSFORM_PAGE}<p style='height:2000px'>"),
         ),
+        ("fixed", positioned::FIXED_PAGE.to_string()),
         ("article", fixture("wikipedia_article.html")),
     ] {
         for from in [0, 90, 230, 420, 640] {

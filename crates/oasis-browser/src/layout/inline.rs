@@ -5,8 +5,8 @@
 //! width is exhausted.
 
 use super::block::{
-    TextMeasurer, clamp_size, content_limit, layout_block, layout_out_of_flow,
-    layout_shrink_to_fit, place_float,
+    TextMeasurer, clamp_size, content_limit, is_out_of_flow, layout_block, layout_shrink_to_fit,
+    place_float, place_out_of_flow, resolve_edge_sizes,
 };
 use super::box_model::*;
 use super::float::{ClearSide, FloatContext, LineClamp};
@@ -425,6 +425,7 @@ fn ellipsize_line(line: &mut LineBox, style: &ComputedStyle, measurer: &dyn Text
             ..ComputedStyle::inherit(style)
         },
         node: None,
+        link: None,
         style_node: None,
         soft_hyphen: false,
     });
@@ -608,6 +609,12 @@ impl<'a> LineBreaker<'a> {
             self.place(*b);
             return;
         }
+        if !is_float(&b) && matches!(b.style.display, Display::Inline | Display::InlineBlock) {
+            // Where the inline box it would be starts.
+            place_out_of_flow(&mut b, self.left + self.line.used_width(), self.y);
+            self.out_of_flow.push(*b);
+            return;
+        }
         // (A float may not rise above an earlier one.)
         let beside = is_float(&b) && !self.pending.iter().any(is_float) && {
             let trail = self
@@ -634,7 +641,16 @@ impl<'a> LineBreaker<'a> {
             self.has_floats = true;
             self.fit_band(self.band_height);
         } else {
-            layout_out_of_flow(&mut b, self.left, self.y, self.width, self.measurer);
+            place_out_of_flow(&mut b, self.left, self.y);
+            if !is_out_of_flow(&b) {
+                // A block in a box that the inline content dissolved (a
+                // stray table cell), so not moved out by the tree builder.
+                resolve_edge_sizes(&mut b, self.width);
+                let d = &mut b.dimensions;
+                d.content.x += d.margin.left + d.border.left + d.padding.left;
+                d.content.y += d.margin.top + d.border.top + d.padding.top;
+                layout_block(&mut b, self.width, self.measurer);
+            }
         }
         self.out_of_flow.push(b);
     }
@@ -792,6 +808,7 @@ fn push_replaced_fragment(
         height: h,
         style: child.style.clone(),
         node: child.node,
+        link: child.link,
     });
 }
 
@@ -808,11 +825,13 @@ fn text_fragments_for_inline(
     // properly measured word fragments for line breaking.
     if let Some(ref text) = layout_box.text {
         let mut fragments = make_text_fragments(text, style, layout_box.node, measurer);
-        if layout_box.style_node != layout_box.node {
-            for fragment in &mut fragments {
-                if let InlineFragment::Text { style_node, .. } = fragment {
-                    *style_node = layout_box.style_node;
-                }
+        for fragment in &mut fragments {
+            if let InlineFragment::Text {
+                link, style_node, ..
+            } = fragment
+            {
+                *link = layout_box.link;
+                *style_node = layout_box.style_node;
             }
         }
         return fragments;
@@ -866,6 +885,7 @@ fn empty_inline_placeholder(layout_box: &LayoutBox) -> Vec<InlineFragment> {
         width: 0.0,
         style: layout_box.style.clone(),
         node: layout_box.node,
+        link: layout_box.link,
         style_node: layout_box.style_node,
         soft_hyphen: false,
     }]
@@ -1062,6 +1082,7 @@ pub fn make_text_fragments(
             width,
             style: style.clone(),
             node,
+            link: None,
             style_node: node,
             soft_hyphen,
         });
@@ -1197,6 +1218,7 @@ fn break_word_fragment(
         text,
         style,
         node,
+        link,
         style_node,
         ..
     } = fragment
@@ -1247,6 +1269,7 @@ fn break_word_fragment(
                 width: piece_width,
                 style: style.clone(),
                 node: *node,
+                link: *link,
                 style_node: *style_node,
                 soft_hyphen: false,
             });
@@ -1480,10 +1503,12 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     width,
                     style,
                     node,
+                    link,
                     style_node,
                     ..
                 } => {
                     let mut lb = LayoutBox::new(BoxType::Inline, style, node);
+                    lb.link = link;
                     lb.style_node = style_node;
                     lb.text = Some(text);
                     lb.dimensions.content.x = x;
@@ -1513,11 +1538,13 @@ fn lines_to_children(lines: Vec<LineBox>, line_positions: &[f32]) -> Vec<LayoutB
                     height,
                     style,
                     node,
+                    link,
                 } => {
                     let margin = inline_margins(&style);
                     let outer_h = height + margin.vertical();
                     let va_offset = align_vertically(style.vertical_align, outer_h, line_height);
                     let mut lb = LayoutBox::new(BoxType::Replaced(replaced), style, node);
+                    lb.link = link;
                     lb.dimensions.margin = margin;
                     lb.dimensions.content.x = x + margin.left;
                     lb.dimensions.content.y = line_y + va_offset + margin.top;
@@ -1585,6 +1612,7 @@ mod tests {
             width: 0.0,
             style: style.clone(),
             node: None,
+            link: None,
             style_node: None,
             soft_hyphen: false,
         };
@@ -1911,6 +1939,7 @@ mod tests {
             width: 999.0, // will be recomputed by break_word_fragment
             style: style.clone(),
             node: None,
+            link: None,
             style_node: None,
             soft_hyphen: false,
         };

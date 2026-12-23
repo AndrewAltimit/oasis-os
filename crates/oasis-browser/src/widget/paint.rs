@@ -349,9 +349,10 @@ impl BrowserWidget {
         // Paint link highlight if a link is selected.
         if self.selected_link >= 0 {
             let idx = self.selected_link as usize;
-            if idx < self.link_map.len() {
-                let link = self.link_map[idx].clone();
-                paint::paint_link_highlight(&link, backend, Color::rgb(255, 200, 0))?;
+            if let Some(node) = self.link_map.get(idx).map(|link| link.node) {
+                for link in self.link_map.iter().filter(|link| link.node == node) {
+                    paint::paint_link_highlight(link, backend, Color::rgb(255, 200, 0))?;
+                }
             }
         }
 

@@ -75,6 +75,63 @@ pub(crate) fn parse_unit(unit: &str) -> Option<LengthUnit> {
 }
 
 // -------------------------------------------------------------------
+// Splitting
+// -------------------------------------------------------------------
+
+/// Split `tokens` at the ones `is_separator` picks outside of
+/// parentheses. With `words`, runs of separators count as one, those at
+/// the ends as none, and a `/` or a function is a part of its own.
+pub(crate) fn split_top_level(
+    tokens: &[CssToken],
+    is_separator: impl Fn(&CssToken) -> bool,
+    words: bool,
+) -> Vec<&[CssToken]> {
+    let mut parts = Vec::new();
+    let (mut start, mut depth) = (0, 0u32);
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            CssToken::Function(_) | CssToken::OpenParen => {
+                if words && depth == 0 && start < i {
+                    parts.push(&tokens[start..i]);
+                    start = i;
+                }
+                depth += 1;
+            },
+            CssToken::CloseParen => {
+                depth = depth.saturating_sub(1);
+                if words && depth == 0 {
+                    parts.push(&tokens[start..=i]);
+                    start = i + 1;
+                }
+            },
+            t if depth == 0 && is_separator(t) => {
+                if !words || start < i {
+                    parts.push(&tokens[start..i]);
+                }
+                start = i + 1;
+            },
+            CssToken::Slash if words && depth == 0 => {
+                if start < i {
+                    parts.push(&tokens[start..i]);
+                }
+                parts.push(&tokens[i..=i]);
+                start = i + 1;
+            },
+            _ => {},
+        }
+    }
+    if !words || start < tokens.len() {
+        parts.push(&tokens[start..]);
+    }
+    parts
+}
+
+/// The comma-separated layers of a value.
+pub(crate) fn layers(tokens: &[CssToken]) -> impl Iterator<Item = &[CssToken]> {
+    split_top_level(tokens, |t| *t == CssToken::Comma, false).into_iter()
+}
+
+// -------------------------------------------------------------------
 // CSS text reconstruction
 // -------------------------------------------------------------------
 

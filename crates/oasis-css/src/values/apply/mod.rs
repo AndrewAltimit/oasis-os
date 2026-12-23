@@ -33,6 +33,7 @@ use super::types::{
     TimingFunction, TouchAction, TransformStyle, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     WordBreak,
 };
+use crate::content::parse_counter_list;
 use crate::parser::CssValue;
 
 mod container;
@@ -45,9 +46,9 @@ mod tests;
 use container::{parse_container_name_list, parse_container_shorthand, will_change_promotes};
 use parsers::{
     parse_animation_direction, parse_animation_fill_mode, parse_animation_play_state,
-    parse_background_box, parse_blend_mode, parse_clip_path, parse_counter_directive, parse_filter,
-    parse_font_family_value, parse_grid_template_areas, parse_iteration_count, parse_justify_self,
-    parse_overscroll, parse_perspective_origin, parse_time, parse_timing_function, parse_transform,
+    parse_background_box, parse_blend_mode, parse_clip_path, parse_filter, parse_font_family_value,
+    parse_grid_template_areas, parse_iteration_count, parse_justify_self, parse_overscroll,
+    parse_perspective_origin, parse_time, parse_timing_function, parse_transform,
     parse_transform_origin, string_or_keyword,
 };
 
@@ -646,19 +647,7 @@ impl ComputedStyle {
             // -- List ---------------------------------------------------
             "list-style-type" => {
                 if let Some(kw) = as_keyword(value) {
-                    self.list_style_type = match kw {
-                        "none" => ListStyleType::None,
-                        "disc" => ListStyleType::Disc,
-                        "circle" => ListStyleType::Circle,
-                        "square" => ListStyleType::Square,
-                        "decimal" => ListStyleType::Decimal,
-                        "decimal-leading-zero" => ListStyleType::DecimalLeadingZero,
-                        "lower-alpha" | "lower-latin" => ListStyleType::LowerAlpha,
-                        "upper-alpha" | "upper-latin" => ListStyleType::UpperAlpha,
-                        "lower-roman" => ListStyleType::LowerRoman,
-                        "upper-roman" => ListStyleType::UpperRoman,
-                        other => ListStyleType::Custom(other.to_string()),
-                    };
+                    self.list_style_type = ListStyleType::from_keyword(kw);
                 }
             },
             "list-style-position" => {
@@ -1100,15 +1089,28 @@ impl ComputedStyle {
                 self.background_position = Self::resolve_bg_position(value, parent_font_size);
             },
             "background-repeat" => {
-                if let Some(kw) = as_keyword(value) {
-                    self.background_repeat = match kw {
-                        "repeat" => BackgroundRepeat::Repeat,
-                        "no-repeat" => BackgroundRepeat::NoRepeat,
-                        "repeat-x" => BackgroundRepeat::RepeatX,
-                        "repeat-y" => BackgroundRepeat::RepeatY,
-                        _ => return,
-                    };
-                }
+                let axis = |v: &CssValue| match as_keyword(v)? {
+                    // (`round` and `space` repeat as they are.)
+                    "repeat" | "round" | "space" => Some((true, true)),
+                    "no-repeat" => Some((false, false)),
+                    "repeat-x" => Some((true, false)),
+                    "repeat-y" => Some((false, true)),
+                    _ => None,
+                };
+                let both = match value {
+                    CssValue::Multiple(vs) => match &vs[..] {
+                        [x, y] => axis(x).zip(axis(y)).map(|(x, y)| (x.0, y.1)),
+                        _ => None,
+                    },
+                    one => axis(one),
+                };
+                self.background_repeat = match both {
+                    Some((true, true)) => BackgroundRepeat::Repeat,
+                    Some((true, false)) => BackgroundRepeat::RepeatX,
+                    Some((false, true)) => BackgroundRepeat::RepeatY,
+                    Some((false, false)) => BackgroundRepeat::NoRepeat,
+                    None => return,
+                };
             },
 
             // -- Text overflow ------------------------------------------
@@ -1415,6 +1417,19 @@ impl ComputedStyle {
                 },
                 _ => {},
             },
+            "counter-reset" | "counter-increment" | "counter-set" => {
+                let step = i32::from(property == "counter-increment");
+                let list = parse_counter_list(value, step);
+                if list.is_empty() && self.counters.is_none() {
+                    return;
+                }
+                let counters = self.counters_mut();
+                match property {
+                    "counter-reset" => counters.reset = list,
+                    "counter-increment" => counters.increment = list,
+                    _ => counters.set = list,
+                }
+            },
 
             // -- Outline ------------------------------------------------
             "outline-width" => {
@@ -1469,14 +1484,6 @@ impl ComputedStyle {
             // -- Filter ----------------------------------------------------
             "filter" => {
                 self.filters = parse_filter(value);
-            },
-
-            // -- Counters --------------------------------------------------
-            "counter-reset" => {
-                self.counter_reset = parse_counter_directive(value);
-            },
-            "counter-increment" => {
-                self.counter_increment = parse_counter_directive(value);
             },
 
             // -- Will-change -----------------------------------------------
@@ -2067,15 +2074,6 @@ impl ComputedStyle {
                 if let Some(t) = ty {
                     self.container_type = t;
                 }
-            },
-
-            // -- Inset shorthand --------------------------------------
-            "inset" => {
-                let dim = resolve_dimension(value, parent_font_size);
-                self.top = dim;
-                self.right = dim;
-                self.bottom = dim;
-                self.left = dim;
             },
 
             // Unknown properties are silently ignored (per CSS spec).

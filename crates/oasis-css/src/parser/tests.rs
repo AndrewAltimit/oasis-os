@@ -183,10 +183,9 @@ fn shorthand_border() {
 #[test]
 fn shorthand_background_color() {
     let decls = first_decls("div { background: #fff; }");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "background-color");
+    assert_eq!(decls[1].property, "background-color");
     assert_eq!(
-        decls[0].value,
+        decls[1].value,
         CssValue::Color(CssColor::new(255, 255, 255, 255))
     );
 }
@@ -793,8 +792,9 @@ fn shorthand_property() {
 #[test]
 fn color_hex_values() {
     let sheet = parse("p { color: #fff; background: #aabbcc; border-color: #12345678; }");
-    // border-color is expanded into 4 longhand properties.
-    assert_eq!(sheet.rules[0].declarations.len(), 6);
+    // border-color is expanded into 4 longhand properties, background
+    // into a reset and the colour.
+    assert_eq!(sheet.rules[0].declarations.len(), 7);
 }
 
 #[test]

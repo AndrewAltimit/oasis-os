@@ -92,7 +92,7 @@ pub fn relayout_tree(
 
     // Apply CSS positioning (relative/absolute/fixed) as a post-pass.
     let viewport_rect = Rect::new(0.0, 0.0, viewport_width, viewport_height);
-    apply_positioning(root, viewport_rect);
+    apply_positioning(root, viewport_rect, measurer);
 
     // `<html>` is as wide as the viewport and as tall as the body with its
     // margins, unless it has a height.
@@ -181,6 +181,10 @@ fn build_box_for_node(
                 push_box(&mut child_boxes, after);
             }
 
+            if matches!(lb.box_type, BoxType::Inline) && is_anchor(doc, node_id) {
+                mark_link(&mut child_boxes, node_id);
+            }
+
             lb.children = match lb.box_type {
                 BoxType::Flex | BoxType::Grid => wrap_flex_items(doc, child_boxes, &lb.style),
                 // (The box around it takes its blocks out.)
@@ -189,6 +193,20 @@ fn build_box_for_node(
             };
             push_box(out, lb);
         },
+    }
+}
+
+fn is_anchor(doc: &Document, node: NodeId) -> bool {
+    matches!(&doc.get(node).kind, NodeKind::Element(e) if e.tag == TagName::A)
+}
+
+/// Note in the boxes of an inline `<a>` that they are its content.
+fn mark_link(boxes: &mut [LayoutBox], link: NodeId) {
+    for b in boxes {
+        b.link.get_or_insert(link);
+        if matches!(b.box_type, BoxType::Inline) {
+            mark_link(&mut b.children, link);
+        }
     }
 }
 
@@ -376,7 +394,7 @@ fn begin_box_for_node(
             }
             let style = find_inherited_style(doc, node_id, styles);
             let mut inline_style = style;
-            if inline_style.display != Display::Inline || inline_style.float != Float::None {
+            if !leaves_no_box(&inline_style) {
                 // The parent is a box of its own: its text is in that
                 // box's normal flow, and neither floats nor is
                 // positioned a second time. (An inline parent leaves no
@@ -413,12 +431,22 @@ fn begin_box_for_node(
     }
 }
 
+/// Whether an element with this style is inline: laid out as what is on
+/// its lines, which has a copy of the style.
+pub(crate) fn leaves_no_box(style: &ComputedStyle) -> bool {
+    style.display == Display::Inline && !blockified(style)
+}
+
+fn blockified(style: &ComputedStyle) -> bool {
+    style.float != Float::None || matches!(style.position, Position::Absolute | Position::Fixed)
+}
+
 /// Determine the box type for an element node based on its tag and
 /// computed style.
 fn box_type_for_element(_elem: &ElementData, style: &ComputedStyle) -> BoxType {
     match style.display {
-        // Floating blockifies (CSS 2.1 §9.7).
-        Display::Inline | Display::InlineBlock if style.float != Float::None => BoxType::Block,
+        // Floating and absolute positioning blockify (CSS 2.1 §9.7).
+        Display::Inline | Display::InlineBlock if blockified(style) => BoxType::Block,
         Display::Block => BoxType::Block,
         Display::Inline => BoxType::Inline,
         Display::InlineBlock => BoxType::InlineBlock,
@@ -469,7 +497,7 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
         Display::Block | Display::Table | Display::Flex | Display::Grid | Display::ListItem => {
             BoxType::Block
         },
-        _ if ps.float != Float::None => BoxType::Block,
+        _ if blockified(ps) => BoxType::Block,
         _ => BoxType::Inline,
     };
     let mut pseudo = (**ps).clone();
@@ -479,8 +507,19 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
     pseudo.after_style = None;
     pseudo.content = Some(content_text.clone());
     let mut pb = LayoutBox::new(box_type, pseudo, None);
-    if !content_text.is_empty() {
+    if content_text.is_empty() {
+        return Some(pb);
+    }
+    if matches!(pb.box_type, BoxType::Inline) {
         pb.text = Some(content_text.clone());
+    } else {
+        // (Only inline boxes hold text themselves.)
+        let mut style = ComputedStyle::inherit(&pb.style);
+        copy_inline_formatting(&mut style, &pb.style);
+        style.display = Display::Inline;
+        let mut text = LayoutBox::new(BoxType::Inline, style, None);
+        text.text = Some(content_text.clone());
+        pb.children.push(text);
     }
     Some(pb)
 }
@@ -772,8 +811,7 @@ fn split_inlines(doc: &Document, children: Vec<LayoutBox>) -> Vec<LayoutBox> {
 fn split_inline(doc: &Document, mut inline: LayoutBox, out: &mut Vec<LayoutBox>) {
     let node = inline.node;
     let relative = inline.style.position == Position::Relative;
-    let is_link = node
-        .is_some_and(|n| matches!(&doc.get(n).kind, NodeKind::Element(e) if e.tag == TagName::A));
+    let is_link = node.is_some_and(|n| is_anchor(doc, n));
     let mut parts: Vec<(bool, Vec<LayoutBox>)> = Vec::new();
     for mut c in std::mem::take(&mut inline.children) {
         let block = c.is_in_flow_block();
@@ -956,10 +994,16 @@ fn blockified_flex_item(doc: &Document, mut child: LayoutBox) -> LayoutBox {
     let mut inner = ComputedStyle::inherit(&child.style);
     copy_inline_formatting(&mut inner, &child.style);
     child.style = inner;
-    let style_node = child.style_node.take();
-    let content = split_inlines(doc, vec![child]);
+    let (node, style_node) = (child.node, child.style_node.take());
+    let mut content = split_inlines(doc, vec![child]);
+    for part in &mut content {
+        if part.is_inline_level() && part.node == node {
+            part.node = None;
+        }
+    }
     let mut item = make_anonymous_block(wrap_anonymous(content, &item_style), &item_style);
     item.style = item_style;
+    item.node = node;
     item.style_node = style_node;
     item
 }
@@ -1003,6 +1047,8 @@ pub(crate) fn make_anonymous_block(
         cell_span: CellSpan::default(),
         sizing: SizingState::default(),
         inline_source: None,
+        link: None,
+        layering: Layering::default(),
         html: None,
     }
 }

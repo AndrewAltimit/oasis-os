@@ -237,20 +237,20 @@ draw_text "Rust ", 57, 420, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "1.91.0 ", 87, 420, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "or ", 129, 420, 8, Color { r: 36, g: 41, b: 47, a: 255 }
 draw_text "newer.", 147, 420, 8, Color { r: 36, g: 41, b: 47, a: 255 }
-fill_rect 58, 447, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 58, 446, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 58, 507, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 58, 445, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 58, 508, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 62, 441, 486, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 62, 512, 486, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 59, 444, 492, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 59, 509, 492, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 61, 442, 488, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 61, 511, 488, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 60, 443, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 60, 510, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
-fill_rect 58, 448, 494, 59, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 446, 496, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 445, 496, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 508, 496, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 444, 496, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 509, 496, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 61, 440, 488, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 61, 513, 488, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 58, 443, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 58, 510, 494, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 60, 441, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 60, 512, 490, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 59, 442, 492, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 59, 511, 492, 1, Color { r: 246, g: 248, b: 250, a: 255 }
+fill_rect 57, 447, 496, 61, Color { r: 246, g: 248, b: 250, a: 255 }
 fill_rect 57, 440, 496, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 552, 440, 1, 74, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 57, 513, 496, 1, Color { r: 128, g: 128, b: 128, a: 51 }

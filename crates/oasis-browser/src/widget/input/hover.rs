@@ -6,22 +6,11 @@ use super::*;
 impl BrowserWidget {
     /// Handle a cursor move at window-relative coordinates.
     ///
-    /// Hit-tests link regions to determine the hover target. If the
+    /// Hit-tests links to determine the hover target. If the
     /// hovered node changes, re-runs the CSS cascade so `:hover` rules
     /// take effect.
     pub(super) fn handle_cursor_move(&mut self, x: i32, y: i32) {
-        let mut new_hover: Option<NodeId> = None;
-        for link in &self.link_map {
-            let lx = link.rect.x;
-            let ly = link.rect.y;
-            let lw = link.rect.width;
-            let lh = link.rect.height;
-            if (x as f32) >= lx && (x as f32) < lx + lw && (y as f32) >= ly && (y as f32) < ly + lh
-            {
-                new_hover = Some(link.node);
-                break;
-            }
-        }
+        let new_hover = self.link_at(x, y).map(|(node, _)| node);
 
         if new_hover != self.hover_node {
             // Throttle hover restyles to at most 20/sec.
@@ -107,6 +96,7 @@ impl BrowserWidget {
 
         let mut any_changed = false;
         let mut geometry_changed = false;
+        let mut counters_changed = false;
         let mut tag_cache = FxHashMap::<String, String>::default();
         for &nid in &affected {
             let node = &doc.nodes[nid];
@@ -114,7 +104,7 @@ impl BrowserWidget {
                 continue;
             }
             let parent_style = node.parent.and_then(|pid| self.styles[pid].as_ref());
-            let new_style = css::cascade::compute_style(
+            let mut new_style = css::cascade::compute_style(
                 doc,
                 nid,
                 parent_style,
@@ -124,6 +114,9 @@ impl BrowserWidget {
                 &ctx,
                 &mut tag_cache,
             );
+            if let Some(old) = &self.styles[nid] {
+                counters_changed |= !css::content::keep_counters(&mut new_style, old);
+            }
             if self.styles[nid].as_ref() != Some(&new_style) {
                 // Check if geometry-affecting properties changed.
                 if let Some(old_style) = &self.styles[nid] {
@@ -152,6 +145,10 @@ impl BrowserWidget {
             }
         }
 
+        if counters_changed {
+            css::content::resolve_counters(doc, &mut self.styles);
+            geometry_changed = true;
+        }
         if any_changed && geometry_changed {
             // Geometry changed: need full relayout.
             self.layout_dirty = true;
@@ -163,14 +160,19 @@ impl BrowserWidget {
     /// Bring the layout tree's copies of the paint-only properties up to
     /// date with the styles and repaint, without laying out again.
     pub(crate) fn refresh_paint_styles(&mut self) {
-        fn refresh(b: &mut LayoutBox, doc: &html::dom::Document, styles: &[Option<ComputedStyle>]) {
+        /// Whether positioned boxes got another containing block.
+        fn refresh(
+            b: &mut LayoutBox,
+            doc: &html::dom::Document,
+            styles: &[Option<ComputedStyle>],
+        ) -> bool {
+            let held_fixed = crate::paint::contains_fixed_boxes(b);
             if let Some(node) = b.style_node.and_then(|id| doc.nodes.get(id)) {
                 // A text box has the style of the element it is in.
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
                 let id = if element { b.style_node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
-                    let in_line = new.display == Display::Inline && new.float == Float::None;
-                    if element || in_line {
+                    if element || crate::layout::block::leaves_no_box(new) {
                         copy_paint_style(&mut b.style, new);
                     } else {
                         // (The element's own box draws the rest.)
@@ -179,15 +181,19 @@ impl BrowserWidget {
                     }
                 }
             }
+            let mut moved = held_fixed != crate::paint::contains_fixed_boxes(b)
+                && b.children.iter().any(|c| c.layering.positioned);
             // (The next layout of this tree starts from the source.)
             let source = b.inline_source.iter_mut().flat_map(|s| s.iter_mut());
             let html = b.html.as_deref_mut();
             for child in b.children.iter_mut().chain(html).chain(source) {
-                refresh(child, doc, styles);
+                moved |= refresh(child, doc, styles);
             }
+            moved
         }
         if let (Some(doc), Some(root)) = (&self.document, &mut self.layout_root) {
-            refresh(root, doc, &self.styles);
+            self.layout_dirty |= refresh(root, doc, &self.styles);
+            crate::layout::positioning::assign_layering(root);
         }
         self.full_repaint_needed = true;
     }

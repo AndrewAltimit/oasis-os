@@ -177,6 +177,9 @@ pub struct ComputedStyle {
     pub content: Option<String>,
     pub before_content: Option<String>,
     pub after_content: Option<String>,
+    /// `counter-reset`, `-increment` and `-set`, and the counters in the
+    /// content of a pseudo-element. (Shared: text boxes copy the style.)
+    pub counters: Option<std::sync::Arc<crate::content::CounterProps>>,
 
     pub before_style: Option<Box<ComputedStyle>>,
     pub after_style: Option<Box<ComputedStyle>>,
@@ -226,10 +229,6 @@ pub struct ComputedStyle {
 
     // -- Filters -------------------------------------------------------
     pub filters: Vec<FilterFunction>,
-
-    // -- Counters -------------------------------------------------------
-    pub counter_reset: Vec<(String, i32)>,
-    pub counter_increment: Vec<(String, i32)>,
 
     // -- Will-change ---------------------------------------------------
     /// `will-change` declared a hint that promotes this element to its
@@ -526,6 +525,7 @@ impl Default for ComputedStyle {
             content: None,
             before_content: None,
             after_content: None,
+            counters: None,
 
             before_style: None,
             after_style: None,
@@ -569,9 +569,6 @@ impl Default for ComputedStyle {
             transform_origin: None,
 
             filters: Vec::new(),
-
-            counter_reset: Vec::new(),
-            counter_increment: Vec::new(),
 
             will_change_promotes_layer: false,
 

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::block::{
-    TextMeasurer, clamp_size, is_out_of_flow, layout_out_of_flow, resolve_edge_sizes,
+    TextMeasurer, clamp_size, is_out_of_flow, place_out_of_flow, resolve_edge_sizes,
 };
 use super::box_model::*;
 use super::flex::{
@@ -222,7 +222,7 @@ pub fn layout_grid(container: &mut LayoutBox, _containing_width: f32, measurer: 
     let plan = plan_grid(container, Some(content_width), definite_height);
     for child in &mut container.children {
         if is_out_of_flow(child) {
-            layout_out_of_flow(child, content_x, content_y, content_width, measurer);
+            place_out_of_flow(child, content_x, content_y);
         } else {
             resolve_edge_sizes(child, content_width);
             clear_auto_margins(child);

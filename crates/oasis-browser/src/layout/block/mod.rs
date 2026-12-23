@@ -56,7 +56,7 @@ mod tests;
 
 // Re-export public API so external paths don't change.
 pub use tree_builder::{build_layout_tree, relayout_tree};
-pub(crate) use tree_builder::{image_size, make_anonymous_block};
+pub(crate) use tree_builder::{image_size, leaves_no_box, make_anonymous_block};
 
 use super::box_model::*;
 use super::flex::layout_flex;
@@ -610,46 +610,101 @@ pub(crate) fn is_out_of_flow(layout_box: &LayoutBox) -> bool {
     )
 }
 
-/// Lay out an absolutely positioned box at its static position, the
+/// Note the static position of an absolutely positioned box, with the
 /// margin-box corner `(x, y)`: where it stays unless `top` / `left` / ...
-/// move it (`layout::positioning`). An `auto` width shrinks to fit
-/// unless `left` and `right` stretch the box.
-#[inline(never)]
-pub(crate) fn layout_out_of_flow(
-    child: &mut LayoutBox,
-    x: f32,
-    y: f32,
-    containing_width: f32,
-    measurer: &dyn TextMeasurer,
-) {
+/// move it. The box itself is laid out once its containing block is
+/// known ([`layout_absolute`]).
+pub(crate) fn place_out_of_flow(child: &mut LayoutBox, x: f32, y: f32) {
+    child.dimensions = Dimensions::default();
+    child.dimensions.content.x = x;
+    child.dimensions.content.y = y;
+}
+
+/// Lay out an absolutely positioned box, at its static position, for its
+/// containing block `cb` (CSS 2.1 sections 10.3.7 and 10.6.4): `auto` sizes
+/// stretch between two insets, and an `auto` width shrinks to fit
+/// otherwise.
+pub(crate) fn layout_absolute(b: &mut LayoutBox, cb: &Rect, measurer: &dyn TextMeasurer) {
     let _pass = PassGuard::enter();
-    let before = child.dimensions.clone();
-    resolve_edge_sizes(child, containing_width);
-    child.sizing.forced_height = None;
-    let stretched = child.style.left != Dimension::Auto && child.style.right != Dimension::Auto;
-    child.sizing.forced_width = (child.style.width == Dimension::Auto
-        && !stretched
-        && !matches!(child.box_type, BoxType::Replaced(_)))
-    .then(|| fit_content_in(child, containing_width, measurer));
-    // A flex or grid container may be laid out twice in a pass, at its
-    // content height and at a given one. This box is the same in both:
-    // doing it twice at every level would double the work per level.
-    let constraint = ItemConstraint {
-        containing_width,
-        width: child.sizing.forced_width.unwrap_or(-1.0),
-        height: None,
+    let corner = b.dimensions.margin_box();
+    resolve_edge_sizes(b, cb.width);
+    zero_auto_margins(b);
+    let d = &mut b.dimensions;
+    d.content.x = corner.x + d.margin.left + d.border.left + d.padding.left;
+    d.content.y = corner.y + d.margin.top + d.border.top + d.padding.top;
+    let inner = (
+        d.border.horizontal() + d.padding.horizontal(),
+        d.border.vertical() + d.padding.vertical(),
+    );
+    let outer = (
+        inner.0 + d.margin.horizontal(),
+        inner.1 + d.margin.vertical(),
+    );
+
+    let inset = |d: Dimension, basis: f32| match d {
+        Dimension::Px(v) => Some(v),
+        Dimension::Percent(p) => Some(basis * p / 100.0),
+        _ => None,
     };
-    let key = Some((intrinsic::current_pass(), constraint));
-    if child.sizing.laid_out == key {
-        child.dimensions = before;
-        super::flex::place_item(child, x, y);
-        return;
+    let s = &b.style;
+    let (left, right) = (inset(s.left, cb.width), inset(s.right, cb.width));
+    let (top, bottom) = (inset(s.top, cb.height), inset(s.bottom, cb.height));
+    let replaced = matches!(&b.box_type, BoxType::Replaced(r)
+        if !matches!(r, ReplacedContent::HorizontalRule));
+
+    b.sizing.forced_height = match (b.style.height, top, bottom) {
+        (Dimension::Percent(_), ..) => {
+            content_limit(b.style.height, Some(cb.height), inner.1, &b.style)
+        },
+        (Dimension::Auto, Some(top), Some(bottom)) if !replaced => {
+            Some((cb.height - top - bottom - outer.1).max(0.0))
+        },
+        _ => None,
+    };
+    b.sizing.forced_width = None;
+    if b.style.width == Dimension::Auto && !replaced {
+        b.sizing.forced_width = Some(match (left, right) {
+            (Some(left), Some(right)) => (cb.width - left - right - outer.0).max(0.0),
+            _ => {
+                let left = left.or(right).unwrap_or(corner.x - cb.x);
+                fit_content_in(b, (cb.width - left).max(0.0), measurer)
+            },
+        });
     }
-    child.sizing.laid_out = key;
-    let d = &mut child.dimensions;
-    d.content.x = x + d.margin.left + d.border.left + d.padding.left;
-    d.content.y = y + d.margin.top + d.border.top + d.padding.top;
-    layout_contained(child, containing_width, measurer);
+    let height = Some(cb.height);
+    layout_block_in(b, cb.width, height, Flow::Contained, measurer);
+
+    // What is left between two insets goes to the auto margins.
+    let (width, height) = (
+        b.dimensions.border_box().width,
+        b.dimensions.border_box().height,
+    );
+    let share = |free: f32, start: &mut f32, end: &mut f32, auto: (bool, bool)| match auto {
+        (true, true) => {
+            *start = free.max(0.0) / 2.0;
+            *end = free - *start;
+        },
+        (true, false) => *start = free - *end,
+        (false, true) => *end = free - *start,
+        (false, false) => {},
+    };
+    let (s, m) = (&b.style, &mut b.dimensions.margin);
+    let before = (m.left, m.top);
+    if let (Some(left), Some(right)) = (left, right) {
+        let auto = (s.margin_left_auto, s.margin_right_auto);
+        let free = cb.width - left - right - width;
+        share(free, &mut m.left, &mut m.right, auto);
+    }
+    if let (Some(top), Some(bottom)) = (top, bottom) {
+        let auto = (s.margin_top_auto, s.margin_bottom_auto);
+        let free = cb.height - top - bottom - height;
+        share(free, &mut m.top, &mut m.bottom, auto);
+    }
+    // (The margin box stays where it is.)
+    let moved = (m.left - before.0, m.top - before.1);
+    if moved != (0.0, 0.0) {
+        offset_descendant(b, moved.0, moved.1);
+    }
 }
 
 /// Returns true if a box establishes a new block formatting context
@@ -728,7 +783,7 @@ pub(crate) fn layout_block_children(
         }
         if is_out_of_flow(child) && child.is_block_level() {
             let y = cursor_y + prev_margin_bottom.max(0.0);
-            layout_out_of_flow(child, content_x, y, content_width, measurer);
+            place_out_of_flow(child, content_x, y);
             continue;
         }
 

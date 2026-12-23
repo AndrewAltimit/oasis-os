@@ -35,7 +35,11 @@ mod tests;
 mod transforms;
 
 pub(crate) use clip_path::{intersect_rects, resolve_clip_path_rect};
-pub(crate) use stacking::{creates_compositing_layer, creates_stacking_context, is_positioned};
+#[cfg(test)]
+pub(crate) use stacking::creates_stacking_context;
+pub(crate) use stacking::{
+    contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
+};
 pub(crate) use transforms::{element_matrix, resolve_perspective_origin};
 
 use std::collections::HashMap;

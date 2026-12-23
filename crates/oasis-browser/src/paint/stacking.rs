@@ -8,12 +8,15 @@
 //! these to drive paint ordering and layer promotion.
 
 use crate::css::values::Position;
-use crate::layout::box_model::LayoutBox;
+use crate::css::values::types::TransformStyle;
+use crate::layout::box_model::{BoxType, LayoutBox};
 
 /// Returns `true` if a layout box creates a new stacking context.
 ///
 /// Per CSS 2.1, a stacking context is created by:
 /// - Positioned elements (non-static) with an explicit z-index (not `auto`)
+/// - Fixed and sticky elements
+/// - Elements with a perspective, `preserve-3d` or a clip path
 /// - Elements with opacity < 1.0
 /// - Elements with CSS transforms
 /// - Elements with CSS filters
@@ -29,13 +32,26 @@ pub(crate) fn creates_stacking_context(layout_box: &LayoutBox) -> bool {
         return true;
     }
 
+    if matches!(style.position, Position::Fixed | Position::Sticky) {
+        return true;
+    }
+
     // Opacity < 1.0 creates a stacking context.
     if style.opacity < 1.0 {
         return true;
     }
 
     // Non-empty transforms create a stacking context.
-    if !style.transforms.is_empty() {
+    // (They do not apply to inline boxes.)
+    if !matches!(layout_box.box_type, BoxType::Inline)
+        && (!style.transforms.is_empty()
+            || style.perspective.is_some()
+            || style.transform_style == TransformStyle::Preserve3d)
+    {
+        return true;
+    }
+
+    if style.clip_path.is_some() {
         return true;
     }
 
@@ -130,7 +146,37 @@ pub(crate) fn creates_compositing_layer(layout_box: &LayoutBox) -> bool {
     false
 }
 
-/// Returns `true` if a layout box is positioned (position != static).
-pub(crate) fn is_positioned(layout_box: &LayoutBox) -> bool {
-    !matches!(layout_box.style.position, Position::Static)
+/// Whether the children of `parent` are flex or grid items, which
+/// `z-index` applies to without being positioned.
+pub(crate) fn sorts_items(parent: &LayoutBox) -> bool {
+    matches!(parent.box_type, BoxType::Flex | BoxType::Grid)
+}
+
+/// How the stacking context around `b` paints it: its level, and whether
+/// it is a stacking context of its own. `None` when the parent paints it
+/// with its other content. `item` says whether the parent
+/// [`sorts_items`].
+pub(crate) fn stack_level(b: &LayoutBox, item: bool) -> Option<(i32, bool)> {
+    let style = &b.style;
+    let positioned = style.position != Position::Static;
+    if (positioned || item) && !style.z_index_auto {
+        return Some((style.z_index, true));
+    }
+    if creates_stacking_context(b) {
+        return Some((0, true));
+    }
+    positioned.then_some((0, false))
+}
+
+/// Whether `b` is the containing block of the fixed and absolute boxes in
+/// it although it is not positioned.
+pub(crate) fn contains_fixed_boxes(b: &LayoutBox) -> bool {
+    let style = &b.style;
+    !matches!(b.box_type, BoxType::Inline)
+        && (!style.transforms.is_empty()
+            || style.perspective.is_some()
+            || style.transform_style == TransformStyle::Preserve3d
+            || !style.filters.is_empty()
+            || !style.backdrop_filters.is_empty()
+            || style.will_change_promotes_layer)
 }

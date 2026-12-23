@@ -127,16 +127,16 @@ draw_text "and ", 361, 169, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "iteration ", 385, 169, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "is ", 445, 169, 8, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "cache-friendly.", 463, 169, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-fill_rect 266, 199, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 266, 198, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 266, 312, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 269, 195, 312, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 269, 315, 312, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 267, 197, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 267, 313, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 267, 196, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 267, 314, 316, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 266, 200, 318, 112, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 265, 198, 320, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 265, 197, 320, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 265, 313, 320, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 268, 194, 314, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 268, 316, 314, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 266, 196, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 266, 314, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 266, 195, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 266, 315, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 265, 199, 320, 114, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 265, 194, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 584, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 265, 316, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }

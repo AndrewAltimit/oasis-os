@@ -33,19 +33,29 @@ small enough for a focused PR.
   `preserve-3d`: clicks use the element's own transform chain only
   (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
 - **`clip-path` clips to the bounding box** of its shape.
-- **`position: fixed` boxes scroll with the page**: they are laid out
-  against the viewport but recorded like any other box.
-- **Images inside `<a>` get no link region**; only the link's text does.
-- **`z-index` works within the parent only.** A positioned box is sorted
-  among its siblings, not in its nearest stacking context, so
-  `<section><div style="position:relative;z-index:5">` is painted below a
-  later sibling of the section with `z-index: 1`.
-- **`counter()` in `::before` content draws nothing** when the counter
-  comes from `counter-reset` / `counter-increment`.
-- **The `background` shorthand keeps only the colour and the image.**
-  `no-repeat`, a position or a size in it is dropped, so the image tiles;
-  the longhands work (`oasis-css/src/shorthand/mod.rs`).
-- **`background-attachment` is not parsed**: backgrounds always scroll.
+- **Absolutely positioned boxes do not escape `overflow`.** One whose
+  containing block is outside a static `overflow: hidden` / `auto`
+  ancestor is still clipped by it and scrolls with it (only boxes fixed
+  to the page escape). A fixed box held by a transformed ancestor is
+  clipped by the boxes in between too.
+- **The static position of an absolutely positioned inline element**
+  ignores `text-align`.
+- **One background layer.** Of a `background` with several layers the
+  first `url()` is painted, else the first gradient, else the first
+  layer, over the colour; `conic-gradient()` is not painted.
+  `background-attachment: fixed` is accepted and scrolls;
+  `background-clip: text` paints the border box; `round` and `space`
+  repeat without adjusting. `data:` images do not load. An image under a
+  rounded border keeps its square corners.
+- **Gradient details.** Radial gradients ignore a size and `at
+  <position>`, and `repeating-radial-gradient()` is not painted. Linear
+  ones take `to top left` for `to top`. A stop position is a percentage
+  or in px (other units count as none), and hints between two colours are
+  skipped.
+- **Generated content** knows strings, `attr()`, `counter()` and
+  `counters()`: not `url()` or the quote keywords, nor the implicit
+  `list-item` counter. A name defined by `@counter-style` counts in
+  decimal there.
 - **`backdrop-filter` is not sampled.** It only isolates the element into
   a compositing layer; the backdrop is never read or filtered.
 - **Formatting contexts beside floats look at one line only.** The band

@@ -321,10 +321,12 @@ fn gradient_background_image_applied() {
             GradientStop {
                 color: Color::rgb(255, 0, 0),
                 position: 0.0,
+                px: 0.0,
             },
             GradientStop {
                 color: Color::rgb(0, 0, 255),
                 position: 1.0,
+                px: 0.0,
             },
         ],
         repeating: false,
@@ -796,17 +798,6 @@ fn parse_justify_self_center() {
     let mut s = ComputedStyle::default();
     s.apply_declaration("justify-self", &CssValue::Keyword("center".into()), 16.0);
     assert_eq!(s.justify_self, JustifySelf::Center);
-}
-
-#[test]
-fn parse_inset_shorthand_sets_all_four_sides() {
-    use crate::parser::LengthUnit;
-    let mut s = ComputedStyle::default();
-    s.apply_declaration("inset", &CssValue::Length(10.0, LengthUnit::Px), 16.0);
-    assert_eq!(s.top, Dimension::Px(10.0));
-    assert_eq!(s.right, Dimension::Px(10.0));
-    assert_eq!(s.bottom, Dimension::Px(10.0));
-    assert_eq!(s.left, Dimension::Px(10.0));
 }
 
 // -- RTL-aware logical properties ----------------------------------

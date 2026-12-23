@@ -285,7 +285,7 @@ fill_rect 342, 413, 106, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 341, 396, 108, 16, Color { r: 245, g: 245, b: 245, a: 255 }
 draw_text ".cargo/config.toml", 341, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text ":", 449, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 78, 429, 704, 75, Color { r: 128, g: 128, b: 128, a: 25 }
+fill_rect 77, 428, 706, 77, Color { r: 128, g: 128, b: 128, a: 25 }
 fill_rect 77, 428, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 782, 428, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 77, 504, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }

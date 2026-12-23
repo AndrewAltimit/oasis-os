@@ -2,19 +2,16 @@
 
 use super::*;
 
-pub(super) fn record_inline_content(
+pub(super) fn record_inline_text(
     layout_box: &LayoutBox,
     dl: &mut DisplayList,
     offset_x: i32,
     offset_y: i32,
-    ctx: &mut RecordContext,
-    link_map: &HashMap<NodeId, String>,
+    ctx: &RecordContext,
 ) {
     // The inline box's background was already recorded by
     // `record_box` (`record_background`); recording it again here
     // double-blended translucent inline backgrounds.
-
-    // Text content.
     if let Some(ref text) = layout_box.text {
         let content = &layout_box.dimensions.content;
         record_text(
@@ -27,10 +24,6 @@ pub(super) fn record_inline_content(
             offset_y,
             ctx,
         );
-    }
-
-    for child in &layout_box.children {
-        record_box(child, dl, offset_x, offset_y, ctx, link_map);
     }
 }
 

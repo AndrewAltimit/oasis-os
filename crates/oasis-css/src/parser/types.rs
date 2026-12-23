@@ -435,6 +435,8 @@ pub enum CssValue {
     /// cascade substitutes custom properties at computed-value time and
     /// re-parses the result with the property's normal parser.
     Unresolved(String),
+    /// A `content` list with `attr()` or counters in it.
+    Content(Vec<crate::content::ContentPart>),
 }
 
 /// Supported CSS length units.

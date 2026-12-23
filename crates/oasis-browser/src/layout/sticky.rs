@@ -6,12 +6,17 @@
 //! nearest scroll container around it), but no further than its
 //! containing block reaches. The recorder and hit testing both walk the
 //! box tree with a [`StickyFrame`] to know the two rectangles.
+//!
+//! `position: fixed` boxes shift too: by all the scrolling between them
+//! and their containing block, so that they stay where layout put them in
+//! the viewport.
 
 use std::collections::HashMap;
 
 use super::box_model::{BoxType, LayoutBox, Rect};
 use crate::css::values::{Dimension, Position};
 use crate::html::dom::NodeId;
+use crate::paint::contains_fixed_boxes;
 
 /// The page's viewport and the scroll offsets inside it.
 #[derive(Clone, Copy)]
@@ -78,6 +83,8 @@ pub(crate) struct StickyBox {
     /// the same scrollport.
     parent: Option<usize>,
     same_port: bool,
+    /// Fixed to the page instead: it moves as far as the page scrolls.
+    fixed: bool,
 }
 
 impl StickyBox {
@@ -91,6 +98,9 @@ impl StickyBox {
     /// Shift of `boxes[index]` within its scrollport, and on screen.
     fn shifts(boxes: &[Self], index: usize, page: (f32, f32)) -> ((f32, f32), (f32, f32)) {
         let b = &boxes[index];
+        if b.fixed {
+            return ((0.0, 0.0), page);
+        }
         let (in_port, total) = match b.parent {
             Some(parent) => Self::shifts(boxes, parent, page),
             None => Default::default(),
@@ -125,6 +135,11 @@ pub(crate) struct StickyFrame {
     base: (f32, f32),
     /// Whether there is one.
     in_sticky: bool,
+    /// How far shifts and scrolling moved the boxes here, since the
+    /// containing block of fixed boxes.
+    moved: (f32, f32),
+    /// Whether that is the page.
+    in_page: bool,
 }
 
 impl StickyFrame {
@@ -139,16 +154,32 @@ impl StickyFrame {
             page: view.scroll,
             base: (0.0, 0.0),
             in_sticky: false,
+            moved: {
+                let (x, y) = view.offset_of(root);
+                (-x, -y)
+            },
+            in_page: !contains_fixed_boxes(root),
         }
     }
 
-    /// The shift of `b` itself (zero unless it is sticky).
+    /// Whether `b` stays put when the page scrolls.
+    pub(crate) fn fixes_to_page(&self, b: &LayoutBox) -> bool {
+        self.in_page && b.style.position == Position::Fixed
+    }
+
+    /// The shift of `b` itself (zero unless it is sticky or fixed).
     pub(crate) fn shift(&self, b: &LayoutBox) -> (f32, f32) {
-        if b.style.position != Position::Sticky {
-            return (0.0, 0.0);
+        match b.style.position {
+            Position::Sticky => {
+                let (x, y) = self.axes(b);
+                own_shift(&x, &y, self.nested.unwrap_or(self.page), self.base)
+            },
+            Position::Fixed => {
+                let scroll = if self.in_page { self.page } else { (0.0, 0.0) };
+                (scroll.0 - self.moved.0, scroll.1 - self.moved.1)
+            },
+            _ => (0.0, 0.0),
         }
-        let (x, y) = self.axes(b);
-        own_shift(&x, &y, self.nested.unwrap_or(self.page), self.base)
     }
 
     /// `b` for the display list, below the recorded sticky box `parent`.
@@ -160,6 +191,7 @@ impl StickyFrame {
             scroll: self.nested,
             parent,
             same_port: self.in_sticky,
+            fixed: self.fixes_to_page(b),
         }
     }
 
@@ -175,22 +207,36 @@ impl StickyFrame {
         ) {
             inner.containing = b.dimensions.content;
         }
+        let own = self.shift(b);
+        inner.moved = (self.moved.0 + own.0, self.moved.1 + own.1);
         if b.style.position == Position::Sticky {
-            let own = self.shift(b);
             inner.base = (self.base.0 + own.0, self.base.1 + own.1);
             inner.in_sticky = true;
+        } else if self.fixes_to_page(b) {
+            // Its scrollport is the viewport, which never scrolls in it.
+            inner.origin = (0.0, 0.0);
+            inner.size = view.size;
+            inner.nested = Some((0.0, 0.0));
+            inner.base = (0.0, 0.0);
+            inner.in_sticky = false;
         }
         if b.clips_overflow() {
             let port = b.dimensions.content;
             inner.origin = (port.x, port.y);
             inner.size = (port.width, port.height);
-            inner.nested = Some(view.offset_of(b));
+            let scrolled = view.offset_of(b);
+            inner.nested = Some(scrolled);
+            inner.moved = (inner.moved.0 - scrolled.0, inner.moved.1 - scrolled.1);
             inner.base = (0.0, 0.0);
             inner.in_sticky = false;
             // A scroll container holds its boxes in all it scrolls over.
             for c in &b.children {
                 inner.containing = inner.containing.union(&c.dimensions.margin_box());
             }
+        }
+        if contains_fixed_boxes(b) {
+            inner.moved = (0.0, 0.0);
+            inner.in_page = false;
         }
         inner
     }
