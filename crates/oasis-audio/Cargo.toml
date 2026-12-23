@@ -15,6 +15,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 log = { workspace = true }
+# Shuffle seed: the std clock panics on wasm32-unknown-unknown.
+web-time = { workspace = true }
 
 # Ogg Vorbis decoding (pure Rust via symphonia)
 symphonia = { workspace = true, features = [

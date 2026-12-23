@@ -1,8 +1,14 @@
 # Changelog
 
-Notable changes to OASIS_OS. GitHub releases (tags `v1.1.0` ... `v1.5.0`)
+Notable changes to OASIS_OS. GitHub releases (tags `v1.1.0` ... `v1.6.1`)
 carry generated notes listing every merged PR; this file summarizes the
 larger changes by area. Breaking API changes are marked **(breaking)**.
+
+## 1.6.1
+
+- **Web demo boots again:** the WASM build panicked at startup ("unreachable executed") because
+  the music playlist seeded its shuffle order from `std::time::SystemTime`, which is not
+  available in the browser. It now uses `web_time`.
 
 ## Unreleased -- overhaul 4
 
