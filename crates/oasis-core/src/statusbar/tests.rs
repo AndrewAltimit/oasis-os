@@ -115,10 +115,9 @@ fn without_a_top_bar_the_indicators_sit_by_the_clock() {
     assert!(sdi.get("bar_top").unwrap().visible);
     at.statusbar_height = 0;
     let bottom = crate::bottombar::BottomBar::new();
-    for _ in 0..2 {
-        bar.update_sdi(&mut sdi, &at, &feat);
-        bottom.update_sdi(&mut sdi, &at, &feat);
-    }
+    // Right from the first frame, before there was a clock to sit by.
+    bar.update_sdi(&mut sdi, &at, &feat);
+    bottom.update_sdi(&mut sdi, &at, &feat);
     for name in ["bar_top", "bar_top_line", "bar_clock", "bar_version"] {
         assert!(!sdi.get(name).is_ok_and(|o| o.visible), "{name}");
     }

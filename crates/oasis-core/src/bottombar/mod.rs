@@ -24,6 +24,7 @@ use crate::sdi::helpers::{
     BezelStyle, ensure_border, ensure_chrome_bezel, ensure_text, hide_bezel, hide_objects,
 };
 use crate::skin::SkinFeatures;
+use crate::statusbar::{clock_left, shift_tray};
 use classic::{PAGE_DOT_NAMES, PAGE_DOT_PITCH};
 use tabs::{BPIPE_NAMES, BTAB_NAMES};
 
@@ -280,6 +281,7 @@ impl BottomBar {
             hide_objects(sdi, &["bar_bottom_clock"]);
             return at.screen_w as i32;
         }
+        let before = clock_left(sdi, at);
         let cx = at.screen_w as i32 - text_px(&self.clock_display, at.font_small) - 8;
         // Skins with shaped bar art can nudge the clock into a shelf that
         // sits below the bar's midline (clock_offset_y).
@@ -292,7 +294,7 @@ impl BottomBar {
             &self.clock_display,
             at.bar.clock_color,
         );
-        crate::statusbar::tray_left(sdi, at).map_or(cx, |tray| tray.min(cx))
+        shift_tray(sdi, at, cx - before).map_or(cx, |tray| tray.min(cx))
     }
 
     /// Hide all bottom bar SDI objects.

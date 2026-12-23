@@ -88,19 +88,30 @@ const BAR_OBJECTS: [&str; 7] = [
 /// Gap between the tray indicators and the bottom bar's clock.
 const TRAY_GAP: i32 = 8;
 
-/// Left edge of the indicators a skin without a top bar shows in the bottom
-/// bar (`None` when there are none), from the objects the last
-/// [`StatusBar::update_sdi`] placed.
-pub(crate) fn tray_left(sdi: &SdiRegistry, at: &ActiveTheme) -> Option<i32> {
+/// Where the bottom bar's clock starts (the screen's edge without one).
+pub(crate) fn clock_left(sdi: &SdiRegistry, at: &ActiveTheme) -> i32 {
+    sdi.get("bar_bottom_clock")
+        .ok()
+        .filter(|c| c.visible)
+        .map_or(at.screen_w as i32, |c| c.x)
+}
+
+/// Move the indicators a skin without a top bar shows in the bottom bar by
+/// `dx`, and return their left edge (`None` when there are none). The status
+/// bar placed them by the clock of the frame before; `dx` is how far the
+/// clock moved since.
+pub(crate) fn shift_tray(sdi: &mut SdiRegistry, at: &ActiveTheme, dx: i32) -> Option<i32> {
     if at.statusbar_height > 0 {
         return None;
     }
     GLYPH_SLOTS
         .iter()
         .chain(&["bar_battery"])
-        .filter_map(|name| sdi.get(name).ok())
-        .filter(|obj| obj.visible)
-        .map(|obj| obj.x)
+        .filter_map(|name| {
+            let obj = sdi.get_mut(name).ok().filter(|obj| obj.visible)?;
+            obj.x += dx;
+            Some(obj.x)
+        })
         .min()
 }
 
@@ -422,12 +433,7 @@ impl StatusBar {
         let label_w = text_px(&self.glyph_display, font);
         // Laid out from 0 to learn the width, then moved into place.
         let glyphs_w = layout_glyph_slots(sdi, at, 0, self.wifi_glyph, self.power_glyph);
-        let clock_x = sdi
-            .get("bar_bottom_clock")
-            .ok()
-            .filter(|c| c.visible)
-            .map_or(at.screen_w as i32, |c| c.x);
-        let x = clock_x - TRAY_GAP - label_w - glyphs_w;
+        let x = clock_left(sdi, at) - TRAY_GAP - label_w - glyphs_w;
         for slot in GLYPH_SLOTS {
             if let Ok(obj) = sdi.get_mut(slot) {
                 obj.x += x;
