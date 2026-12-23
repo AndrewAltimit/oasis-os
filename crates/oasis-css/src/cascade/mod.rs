@@ -50,7 +50,7 @@ use rustc_hash::FxHashMap;
 use rayon::prelude::*;
 
 use super::parser::{Declaration, Stylesheet};
-use super::values::{ComputedStyle, Float, Position};
+use super::values::{ComputedStyle, Float, Position, SharedStyle};
 use apply::{apply_matched, apply_matched_custom};
 use oasis_html::dom::{Document, NodeId, NodeKind};
 
@@ -69,7 +69,7 @@ pub use index::SelectorIndex;
 /// sound — only the per-element cell requires unsafe interior mutation.
 #[cfg(feature = "parallel-style")]
 struct ParallelStyles {
-    inner: Vec<UnsafeCell<Option<ComputedStyle>>>,
+    inner: Vec<UnsafeCell<Option<SharedStyle>>>,
 }
 
 #[cfg(feature = "parallel-style")]
@@ -81,7 +81,7 @@ unsafe impl Sync for ParallelStyles {}
 
 #[cfg(feature = "parallel-style")]
 impl ParallelStyles {
-    fn new(styles: Vec<Option<ComputedStyle>>) -> Self {
+    fn new(styles: Vec<Option<SharedStyle>>) -> Self {
         Self {
             inner: styles.into_iter().map(UnsafeCell::new).collect(),
         }
@@ -93,17 +93,17 @@ impl ParallelStyles {
         // We access the Vec immutably (Index, not IndexMut) and only
         // mutate the individual UnsafeCell.
         unsafe {
-            *self.inner[idx].get() = Some(style);
+            *self.inner[idx].get() = Some(style.into());
         }
     }
 
     fn get(&self, idx: usize) -> Option<&ComputedStyle> {
         // SAFETY: The parent node's style is fully written before any
         // child subtree begins processing, so this read is race-free.
-        unsafe { (*self.inner[idx].get()).as_ref() }
+        unsafe { (*self.inner[idx].get()).as_deref() }
     }
 
-    fn into_inner(self) -> Vec<Option<ComputedStyle>> {
+    fn into_inner(self) -> Vec<Option<SharedStyle>> {
         self.inner.into_iter().map(UnsafeCell::into_inner).collect()
     }
 }
@@ -297,7 +297,7 @@ pub fn style_tree(
     stylesheets: &[&Stylesheet],
     inline_styles: &[(NodeId, Vec<Declaration>)],
     ctx: &CascadeContext<'_>,
-) -> Vec<Option<ComputedStyle>> {
+) -> Vec<Option<SharedStyle>> {
     cascade_progress(100, stylesheets.len() as u64); // marker: enter style_tree
     // Reset the root font size before this cascade pass. The `<html>`
     // element update below will publish the real value; this clears any
@@ -326,7 +326,7 @@ pub fn style_tree(
     // --- Parallel path (feature = "parallel-style") ---
     #[cfg(feature = "parallel-style")]
     {
-        let styles_vec: Vec<Option<ComputedStyle>> = vec![None; doc.nodes.len()];
+        let styles_vec: Vec<Option<SharedStyle>> = vec![None; doc.nodes.len()];
         let par_styles = ParallelStyles::new(styles_vec);
 
         style_subtree_parallel(
@@ -347,7 +347,7 @@ pub fn style_tree(
     #[cfg(not(feature = "parallel-style"))]
     {
         cascade_progress(0, 0); // marker: about to allocate styles vec
-        let mut styles: Vec<Option<ComputedStyle>> = vec![None; doc.nodes.len()];
+        let mut styles: Vec<Option<SharedStyle>> = vec![None; doc.nodes.len()];
         cascade_progress(1, 0); // marker: styles vec allocated
 
         // Cache for lowercased tag names to avoid repeated allocations
@@ -391,7 +391,7 @@ fn style_subtree(
     stylesheets: &[&Stylesheet],
     index: &SelectorIndex,
     inline_map: &FxHashMap<NodeId, &[Declaration]>,
-    styles: &mut [Option<ComputedStyle>],
+    styles: &mut [Option<SharedStyle>],
     ctx: &CascadeContext<'_>,
     tag_cache: &mut FxHashMap<String, String>,
     elements_styled: &mut u64,
@@ -448,7 +448,7 @@ fn style_element(
     stylesheets: &[&Stylesheet],
     index: &SelectorIndex,
     inline_map: &FxHashMap<NodeId, &[Declaration]>,
-    styles: &mut [Option<ComputedStyle>],
+    styles: &mut [Option<SharedStyle>],
     ctx: &CascadeContext<'_>,
     tag_cache: &mut FxHashMap<String, String>,
     elements_styled: &mut u64,
@@ -456,7 +456,7 @@ fn style_element(
 ) {
     let node = &doc.nodes[node_id];
     if let NodeKind::Element(elem) = &node.kind {
-        let parent_style = node.parent.and_then(|pid| styles[pid].as_ref());
+        let parent_style = node.parent.and_then(|pid| styles[pid].as_deref());
         let style = compute_style(
             doc,
             node_id,
@@ -475,7 +475,7 @@ fn style_element(
         if matches!(elem.tag, oasis_html::dom::TagName::Html) {
             crate::values::types::set_root_font_size(style.font_size);
         }
-        styles[node_id] = Some(style);
+        styles[node_id] = Some(style.into());
         *elements_styled += 1;
         // Cooperative yield + sparse progress logging so PSP's
         // cmd_server thread keeps getting CPU during the cascade.

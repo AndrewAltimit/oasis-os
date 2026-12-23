@@ -38,6 +38,7 @@ impl BrowserWidget {
                 let italic = style.font_style == crate::css::values::FontStyle::Italic;
                 let weight = style.font_weight.0;
                 if let Some(font_id) = reg.resolve_font(&style.font_family.families, weight, italic)
+                    && style.web_font_id != Some(font_id.as_raw())
                 {
                     style.web_font_id = Some(font_id.as_raw());
                 }

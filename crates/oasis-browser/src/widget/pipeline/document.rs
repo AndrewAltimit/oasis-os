@@ -407,7 +407,7 @@ impl BrowserWidget {
         &mut self,
         ua_sheet: &css::parser::Stylesheet,
         author_sheets: &[css::parser::Stylesheet],
-        styles: &[Option<css::values::ComputedStyle>],
+        styles: &[Option<css::values::SharedStyle>],
     ) {
         self.animation_engine = css::animation::AnimationEngine::new();
         // Cloned once per page, not once per animated node.

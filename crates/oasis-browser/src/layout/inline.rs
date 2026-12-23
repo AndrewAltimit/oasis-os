@@ -15,8 +15,8 @@ use super::text::{
     replace_unrenderable, split_into_words,
 };
 use crate::css::values::{
-    Clear, ComputedStyle, Display, Float, OverflowWrap, TextAlign, TextDirection, TextWrap,
-    VerticalAlign, WhiteSpace, WordBreak,
+    Clear, ComputedStyle, Display, Float, OverflowWrap, SharedStyle, TextAlign, TextDirection,
+    TextWrap, VerticalAlign, WhiteSpace, WordBreak,
 };
 use crate::html::dom::NodeId;
 
@@ -420,10 +420,10 @@ fn ellipsize_line(line: &mut LineBox, style: &ComputedStyle, measurer: &dyn Text
         text: ELLIPSIS.to_string(),
         x: 0.0,
         width: ellipsis_w,
-        style: ComputedStyle {
+        style: SharedStyle::from(ComputedStyle {
             display: Display::Inline,
             ..ComputedStyle::inherit(style)
-        },
+        }),
         node: None,
         link: None,
         style_node: None,
@@ -1070,7 +1070,7 @@ fn control_label_size(label: &str, style: &ComputedStyle) -> (f32, f32) {
 /// the text content.
 pub fn make_text_fragments(
     text: &str,
-    style: &ComputedStyle,
+    style: &SharedStyle,
     node: Option<NodeId>,
     measurer: &dyn TextMeasurer,
 ) -> Vec<InlineFragment> {
@@ -1610,7 +1610,7 @@ mod tests {
             text,
             x: 0.0,
             width: 0.0,
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,
@@ -1638,7 +1638,7 @@ mod tests {
         let m = FixedMeasurer;
         let style = inline_style();
         // "hello world" = 11 chars (with space) * 8 = 88px
-        let frags = make_text_fragments("hello world", &style, None, &m);
+        let frags = make_text_fragments("hello world", &style.clone().into(), None, &m);
 
         let mut parent = anon_parent(480.0);
         // Simulate inline layout by creating line boxes manually.
@@ -1685,7 +1685,7 @@ mod tests {
         // Create fragments that exceed 100px width.
         // "hello " = 6*8=48, "world" = 5*8=40 => total 88
         // "more" = 4*8=32 => 88+32=120 > 100
-        let frags = make_text_fragments("hello world more", &style, None, &m);
+        let frags = make_text_fragments("hello world more", &style.clone().into(), None, &m);
 
         let mut line1 = LineBox::new(100.0);
         let mut line2 = LineBox::new(100.0);
@@ -1712,7 +1712,7 @@ mod tests {
     fn text_align_left() {
         let m = FixedMeasurer;
         let style = inline_style();
-        let frags = make_text_fragments("hello", &style, None, &m);
+        let frags = make_text_fragments("hello", &style.clone().into(), None, &m);
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
@@ -1738,7 +1738,7 @@ mod tests {
         let m = FixedMeasurer;
         let style = inline_style();
         // "hello" = 5*8 = 40px
-        let frags = make_text_fragments("hello", &style, None, &m);
+        let frags = make_text_fragments("hello", &style.clone().into(), None, &m);
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
@@ -1765,7 +1765,7 @@ mod tests {
         let m = FixedMeasurer;
         let style = inline_style();
         // Proportional "hello"@16 = 31*2 = 62px
-        let frags = make_text_fragments("hello", &style, None, &m);
+        let frags = make_text_fragments("hello", &style.clone().into(), None, &m);
 
         let mut line = LineBox::new(200.0);
         for f in &frags {
@@ -1798,7 +1798,7 @@ mod tests {
         // Create a long text that would normally wrap.
         let frags = make_text_fragments(
             "this is a very long line that should not wrap",
-            &style,
+            &style.clone().into(),
             None,
             &m,
         );
@@ -1937,7 +1937,7 @@ mod tests {
             text: "abcd".to_string(),
             x: 0.0,
             width: 999.0, // will be recomputed by break_word_fragment
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,

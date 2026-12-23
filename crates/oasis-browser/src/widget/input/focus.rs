@@ -154,7 +154,7 @@ impl BrowserWidget {
             if !matches!(node.kind, html::dom::NodeKind::Element(_)) {
                 continue;
             }
-            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_ref());
+            let parent_style = node.parent.and_then(|pid| self.styles[pid].as_deref());
             let mut new_style = css::cascade::compute_style(
                 doc,
                 nid,
@@ -168,8 +168,8 @@ impl BrowserWidget {
             if let Some(old) = &self.styles[nid] {
                 counters_changed |= !css::content::keep_counters(&mut new_style, old);
             }
-            if self.styles[nid].as_ref() != Some(&new_style) {
-                self.styles[nid] = Some(new_style);
+            if self.styles[nid].as_deref() != Some(&new_style) {
+                self.styles[nid] = Some(new_style.into());
                 any_changed = true;
             }
         }

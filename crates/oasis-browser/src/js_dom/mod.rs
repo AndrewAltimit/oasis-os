@@ -55,7 +55,7 @@ use std::sync::Arc;
 use oasis_js::rquickjs::{Ctx, Result as JsResult};
 use oasis_net::tls::TlsProvider;
 
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 #[cfg(test)]
 use crate::html::dom::ElementData;
 use crate::html::dom::{Document, NodeId, NodeKind, TagName};
@@ -64,7 +64,7 @@ use crate::html::dom::{Document, NodeId, NodeKind, TagName};
 pub type SharedDoc = Rc<RefCell<Document>>;
 
 /// Shared, interior-mutable computed styles for `getComputedStyle()`.
-pub type SharedStyles = Rc<RefCell<Vec<Option<ComputedStyle>>>>;
+pub type SharedStyles = Rc<RefCell<Vec<Option<SharedStyle>>>>;
 
 /// Shared, interior-mutable per-origin `localStorage` / `sessionStorage`
 /// backing store that persists across page navigations within the same

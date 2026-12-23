@@ -56,7 +56,7 @@ fn prepare_for_layout(
     css: &str,
 ) -> (
     oasis_browser::internals::Document,
-    Vec<Option<oasis_browser::internals::ComputedStyle>>,
+    Vec<Option<oasis_browser::internals::SharedStyle>>,
 ) {
     let mut tokenizer = Tokenizer::new(html);
     let tokens = tokenizer.tokenize();

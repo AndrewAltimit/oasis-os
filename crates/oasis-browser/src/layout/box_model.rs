@@ -7,9 +7,7 @@ use super::block::{clamp_size, content_limit, is_out_of_flow};
 use super::float::FIT_EPSILON;
 use super::sticky::{ScrollView, StickyFrame};
 use crate::css::values::types::PointerEvents;
-use crate::css::values::{
-    ComputedStyle, Dimension, Display, Float, Overflow, Position, Visibility,
-};
+use crate::css::values::{Dimension, Display, Float, Overflow, Position, SharedStyle, Visibility};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
 use oasis_types::backend::TextureId;
@@ -347,7 +345,7 @@ pub struct LayoutBox {
     /// outermost inline element around it, whatever is in between, and
     /// anonymous boxes have none.
     pub style_node: Option<NodeId>,
-    pub style: ComputedStyle,
+    pub style: SharedStyle,
     /// Text content for inline leaf boxes representing DOM text nodes.
     pub text: Option<String>,
     /// Whether this box or any descendant needs relayout.
@@ -517,14 +515,14 @@ impl LayoutBox {
     }
 
     /// Create a new layout box with the given type, style, and DOM node.
-    pub fn new(box_type: BoxType, style: ComputedStyle, node: Option<NodeId>) -> Self {
+    pub fn new(box_type: BoxType, style: impl Into<SharedStyle>, node: Option<NodeId>) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
             children: Vec::new(),
             node,
             style_node: node,
-            style,
+            style: style.into(),
             text: None,
             dirty: true,
             background_textures: Vec::new(),
@@ -996,7 +994,7 @@ pub enum InlineFragment {
         text: String,
         x: f32,
         width: f32,
-        style: ComputedStyle,
+        style: SharedStyle,
         node: Option<NodeId>,
         /// [`LayoutBox::link`] of the text.
         link: Option<NodeId>,
@@ -1014,7 +1012,7 @@ pub enum InlineFragment {
         x: f32,
         width: f32,
         height: f32,
-        style: ComputedStyle,
+        style: SharedStyle,
         node: Option<NodeId>,
         link: Option<NodeId>,
     },
@@ -1055,6 +1053,7 @@ impl InlineFragment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::css::values::ComputedStyle;
 
     #[test]
     fn rect_contains_point() {
@@ -1186,7 +1185,7 @@ mod tests {
             text: "Hello".into(),
             x: 0.0,
             width: 40.0,
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,
@@ -1200,7 +1199,7 @@ mod tests {
             text: "World".into(),
             x: 0.0,
             width: 40.0,
-            style: style.clone(),
+            style: style.clone().into(),
             node: None,
             link: None,
             style_node: None,
@@ -1215,7 +1214,7 @@ mod tests {
             text: "!".into(),
             x: 0.0,
             width: 30.0,
-            style,
+            style: style.into(),
             node: None,
             link: None,
             style_node: None,
@@ -1234,7 +1233,7 @@ mod tests {
             text: "VeryLongWord".into(),
             x: 0.0,
             width: 200.0,
-            style,
+            style: style.into(),
             node: None,
             link: None,
             style_node: None,

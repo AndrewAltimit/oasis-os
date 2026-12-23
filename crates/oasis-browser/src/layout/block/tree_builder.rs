@@ -9,7 +9,7 @@ use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_desce
 use crate::css::values::types::{BlendMode, Isolation};
 use crate::css::values::{
     BackgroundImage, BorderRadius, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType,
-    Position,
+    Position, SharedStyle,
 };
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
@@ -29,7 +29,7 @@ use std::collections::HashMap;
 /// empty map when image data is not available.
 pub fn build_layout_tree(
     doc: &Document,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
     measurer: &dyn TextMeasurer,
     viewport_width: f32,
     viewport_height: f32,
@@ -40,9 +40,12 @@ pub fn build_layout_tree(
     let style = styles
         .get(start_node)
         .and_then(|s| s.clone())
-        .unwrap_or_else(|| ComputedStyle {
-            display: Display::Block,
-            ..ComputedStyle::default()
+        .unwrap_or_else(|| {
+            let style = ComputedStyle {
+                display: Display::Block,
+                ..ComputedStyle::default()
+            };
+            style.into()
         });
 
     let mut root = LayoutBox::new(BoxType::Block, style, Some(start_node));
@@ -116,7 +119,7 @@ pub fn relayout_tree(
 pub(super) fn build_children(
     doc: &Document,
     children: &[NodeId],
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
 ) -> Vec<LayoutBox> {
@@ -155,7 +158,7 @@ pub(super) fn build_children(
 fn build_box_for_node(
     doc: &Document,
     node_id: NodeId,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
     block_siblings: bool,
@@ -243,7 +246,7 @@ enum BoxStart {
 fn begin_box_for_node(
     doc: &Document,
     node_id: NodeId,
-    styles: &[Option<ComputedStyle>],
+    styles: &[Option<SharedStyle>],
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
     block_siblings: bool,
@@ -771,14 +774,14 @@ fn in_table_structure(doc: &Document, parent: Option<NodeId>) -> bool {
 fn find_inherited_style(
     doc: &Document,
     node_id: NodeId,
-    styles: &[Option<ComputedStyle>],
-) -> ComputedStyle {
+    styles: &[Option<SharedStyle>],
+) -> SharedStyle {
     if let Some(parent_id) = doc.get(node_id).parent
         && let Some(Some(style)) = styles.get(parent_id)
     {
         return style.clone();
     }
-    ComputedStyle::default()
+    SharedStyle::default()
 }
 
 // -------------------------------------------------------------------
@@ -999,7 +1002,7 @@ fn blockified_flex_item(doc: &Document, mut child: LayoutBox) -> LayoutBox {
     item_style.display = Display::Block;
     let mut inner = ComputedStyle::inherit(&child.style);
     copy_inline_formatting(&mut inner, &child.style);
-    child.style = inner;
+    child.style = inner.into();
     let (node, style_node) = (child.node, child.style_node.take());
     let mut content = split_inlines(doc, vec![child]);
     for part in &mut content {
@@ -1044,7 +1047,7 @@ pub(crate) fn make_anonymous_block(
         children,
         node: None,
         style_node: None,
-        style,
+        style: style.into(),
         text: None,
         dirty: true,
         background_textures: Vec::new(),
