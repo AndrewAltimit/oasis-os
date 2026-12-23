@@ -1590,3 +1590,10 @@ fn box_shadows() {
         assert!(shadows(bad).is_empty(), "{bad}");
     }
 }
+
+#[test]
+fn huge_font_sizes_are_cut_down() {
+    let mut s = ComputedStyle::default();
+    s.apply_declaration("font-size", &CssValue::Length(1e9, LengthUnit::Px), 16.0);
+    assert_eq!(s.font_size, 2000.0);
+}

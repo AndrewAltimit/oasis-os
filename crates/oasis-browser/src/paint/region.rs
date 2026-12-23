@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use oasis_types::rasterize::midpoint_row_extents;
 
-use crate::css::values::{ClipPath, ClipRadius};
+use crate::css::values::{BorderRadius, ClipPath, ClipRadius};
 use crate::layout::box_model::Rect;
 
 /// `(x, y, w, h)` in whole pixels.
@@ -131,7 +131,7 @@ pub(crate) fn rounded((x, y, w, h): ClipBox, corners: &Corners) -> Vec<ClipBox> 
     let mut out = Rows::default();
     for (dy, n) in rows {
         let (left, right) = row_insets(&insets, h, dy);
-        out.add(y + dy, n, &[(x + left, x + w - right)]);
+        out.add(y + dy, n, &[(x + left.min(w), x + w - right.min(w))]);
     }
     out.out
 }
@@ -217,6 +217,34 @@ pub(crate) fn border_sides(
     sides.map(|rows| rows.out)
 }
 
+/// Whether `(x, y)`, in the box `area`, is not cut off by its corners.
+pub(crate) fn inside_corners(area: &Rect, radius: &BorderRadius, x: f32, y: f32) -> bool {
+    if radius.is_zero() {
+        return true;
+    }
+    let [tl, tr, br, bl] = radius.corners(area.width, area.height);
+    let (left, top) = (x - area.x, y - area.y);
+    let (right, bottom) = (area.width - left, area.height - top);
+    [
+        (tl, left, top),
+        (tr, right, top),
+        (br, right, bottom),
+        (bl, left, bottom),
+    ]
+    .into_iter()
+    .all(|((rx, ry), dx, dy)| {
+        dx >= rx || dy >= ry || (1.0 - dx / rx).powi(2) + (1.0 - dy / ry).powi(2) <= 1.0
+    })
+}
+
+/// Whether a shape covers the point.
+pub(crate) fn contains(region: &[ClipBox], x: f32, y: f32) -> bool {
+    let within = |at: f32, from: i32, len: u32| at >= from as f32 && at < from as f32 + len as f32;
+    region
+        .iter()
+        .any(|r| within(x, r.0, r.2) && within(y, r.1, r.3))
+}
+
 /// The shape of a `clip-path` on an element with the given border box.
 pub(crate) fn clip_path(shape: &ClipPath, border_box: &Rect) -> Vec<ClipBox> {
     let Rect {
@@ -227,7 +255,7 @@ pub(crate) fn clip_path(shape: &ClipPath, border_box: &Rect) -> Vec<ClipBox> {
     } = *border_box;
     let whole = |x: f32, y: f32, w: f32, h: f32| {
         let side = |v: f32| v.clamp(0.0, 1e6) as u32;
-        (x.floor() as i32, y.floor() as i32, side(w), side(h))
+        (pixel(x.floor()), pixel(y.floor()), side(w), side(h))
     };
     match shape {
         ClipPath::Inset {
@@ -245,7 +273,7 @@ pub(crate) fn clip_path(shape: &ClipPath, border_box: &Rect) -> Vec<ClipBox> {
             }
             // (Percentages are of the border box.)
             let percent = |r: f32| if r < 0.0 { bw.min(bh) * -r / 100.0 } else { r };
-            let radius = crate::css::values::BorderRadius {
+            let radius = BorderRadius {
                 top_left: percent(radius.top_left),
                 top_right: percent(radius.top_right),
                 bottom_right: percent(radius.bottom_right),
@@ -293,6 +321,11 @@ pub(crate) fn clip_path(shape: &ClipPath, border_box: &Rect) -> Vec<ClipBox> {
     }
 }
 
+/// `v` in whole pixels, with room to add to it.
+pub(crate) fn pixel(v: f32) -> i32 {
+    v.clamp(-5e8, 5e8).round() as i32
+}
+
 /// Rows from `top` to `bottom`, and the middle of each.
 fn sampled_rows(top: f32, bottom: f32, most: i32) -> impl Iterator<Item = (i32, i32, f32)> {
     let far = 1e6;
@@ -314,7 +347,7 @@ fn ellipse((cx, cy): (f32, f32), (rx, ry): (f32, f32)) -> Vec<ClipBox> {
         for (y, h, middle) in sampled_rows(cy - ry, cy + ry, MAX_ROWS) {
             let up = (middle - cy) / ry;
             let half = rx * (1.0 - up * up).max(0.0).sqrt();
-            let span = ((cx - half).round() as i32, (cx + half).round() as i32);
+            let span = (pixel(cx - half), pixel(cx + half));
             out.add(y, h, &[span]);
         }
     }
@@ -353,7 +386,7 @@ pub(crate) fn polygon(points: &[(f32, f32)], even_odd: bool) -> Vec<ClipBox> {
             } else {
                 winding != 0
             };
-            let (from, to) = (pair[0].0.round() as i32, pair[1].0.round() as i32);
+            let (from, to) = (pixel(pair[0].0), pixel(pair[1].0));
             if !inside || to <= from {
                 continue;
             }

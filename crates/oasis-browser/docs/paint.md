@@ -99,8 +99,8 @@ Per box the recorder also:
 - culls boxes outside the (scroll-buffered) viewport unless their
   descendants may overflow into it. Layout notes the rows a box and all
   in it can show on (`Layering::rows`, `LayoutBox::measure_rows`; none for
-  sticky, fixed and transformed content), so a subtree above or below is
-  passed over without a walk. Hit testing uses the same rows;
+  sticky, fixed and transformed content), with shadows, outlines and blurs,
+  so a subtree above or below is passed over without a walk. Hit testing uses the same rows;
 - opens a `PushSticky` group for `position: sticky`, and a
   `PushTransform` group for any transform but a plain translation;
 - pushes a clip for `overflow: hidden | scroll | auto` and for
@@ -109,7 +109,12 @@ Per box the recorder also:
   box's nested scroll offset to its descendants;
 - opens an opacity layer, or a compositing layer for
   `mix-blend-mode`, `isolation`, box-level `filter`, `mask-*` and
-  `will-change`.
+  `will-change`, as large as all that is painted in it
+  (`LayoutBox::painted_extent`).
+
+The walk recurses to the depth of the document (256), on a main thread with
+1 MB of stack on Windows. `record_box` therefore leaves everything that
+needs much stack to functions that are not inlined.
 
 `visibility: hidden` skips the box's own painting but not its
 children. SVG and canvas are ordinary items, so they stack under later
@@ -181,7 +186,10 @@ Replay walks the items in order and keeps:
   render targets (PSP) or readback a compositing layer degrades to plain
   opacity, and its box-level `filter` to the per-color approximation
   (`filters.rs`) applied to every item color inside the layer. Recorded
-  colors are never pre-filtered, so a filter is applied exactly once;
+  colors are never pre-filtered, so a filter is applied exactly once.
+  The target covers the part in view and as much around it as a blur
+  reaches; past `MAX_FILTER_SURFACES` in a frame a filter is applied to
+  the colors, too;
 - a sticky stack that recomputes each sticky group's offset for the
   replay scroll position, so scrolling can replay a cached list.
 

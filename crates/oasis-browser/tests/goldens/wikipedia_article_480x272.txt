@@ -82,50 +82,34 @@ draw_text "3 ", 13, 230, 8, Color { r: 6, g: 69, b: 173, a: 255 }
 draw_text "Examples", 25, 230, 8, Color { r: 6, g: 69, b: 173, a: 255 }
 draw_text "History", 8, 260, 12, Color { r: 32, g: 33, b: 34, a: 255 }
 draw_text "History", 9, 260, 12, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 317, 53, 154, 90, Color { r: 248, g: 249, b: 250, a: 255 }
-fill_rect 318, 54, 152, 13, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 53, 154, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 470, 53, 1, 14, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 317, 53, 1, 14, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Operating ", 321, 57, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Operating ", 322, 57, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "system", 381, 57, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "system", 382, 57, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 318, 68, 62, 13, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 67, 63, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 317, 67, 1, 14, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Developer", 321, 72, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Developer", 322, 72, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 380, 67, 91, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 470, 67, 1, 14, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 380, 67, 1, 14, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Various", 384, 72, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 318, 83, 62, 23, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 82, 63, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 317, 82, 1, 24, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Written", 321, 86, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Written", 322, 86, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "in", 321, 96, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "in", 322, 96, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 380, 82, 91, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 470, 82, 1, 24, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 380, 82, 1, 24, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "C, ", 384, 86, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "C++,", 402, 86, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "assembly", 384, 96, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 318, 108, 62, 34, Color { r: 204, g: 204, b: 255, a: 255 }
-fill_rect 317, 107, 63, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 317, 142, 63, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 317, 107, 1, 36, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Kernel", 321, 116, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "Kernel", 322, 116, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "type", 321, 127, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "type", 322, 127, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-fill_rect 380, 107, 91, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 470, 107, 1, 36, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 380, 142, 91, 1, Color { r: 204, g: 204, b: 204, a: 255 }
-fill_rect 380, 107, 1, 36, Color { r: 204, g: 204, b: 204, a: 255 }
-draw_text "Monolithic,", 384, 111, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "microkernel,", 384, 121, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-draw_text "hybrid", 384, 132, 7, Color { r: 32, g: 33, b: 34, a: 255 }
-# totals fill_rect=31 draw_text=98 other=0
+fill_rect 317, 54, 153, 102, Color { r: 248, g: 249, b: 250, a: 255 }
+fill_rect 316, 53, 155, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 470, 53, 1, 104, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 316, 156, 155, 1, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 316, 53, 1, 104, Color { r: 162, g: 169, b: 177, a: 255 }
+fill_rect 323, 60, 142, 13, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Operating ", 326, 63, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Operating ", 327, 63, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "system", 386, 63, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "system", 387, 63, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 323, 75, 61, 13, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Developer", 326, 78, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Developer", 327, 78, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Various", 389, 78, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 323, 90, 61, 23, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Written", 326, 93, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Written", 327, 93, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "in", 326, 104, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "in", 327, 104, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "C, ", 389, 93, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "C++,", 407, 93, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "assembly", 389, 104, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+fill_rect 323, 116, 61, 34, Color { r: 204, g: 204, b: 255, a: 255 }
+draw_text "Kernel", 326, 125, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Kernel", 327, 125, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "type", 326, 135, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "type", 327, 135, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "Monolithic,", 389, 119, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "microkernel,", 389, 130, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+draw_text "hybrid", 389, 140, 7, Color { r: 32, g: 33, b: 34, a: 255 }
+# totals fill_rect=15 draw_text=98 other=0

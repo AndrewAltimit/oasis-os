@@ -149,20 +149,37 @@ pub(crate) fn sorts_items(parent: &LayoutBox) -> bool {
     matches!(parent.box_type, BoxType::Flex | BoxType::Grid)
 }
 
+/// Where a stacking context paints a box: by `z-index`, and in that by
+/// step. Its content in normal flow comes before all those of level 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Level(pub i32, pub Step);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Step {
+    Flow,
+    /// Floats that [hang out](crate::layout::box_model::Layering::hangs)
+    /// of their parent.
+    Float,
+    Positioned,
+}
+
 /// How the stacking context around `b` paints it: its level, and whether
 /// it is a stacking context of its own. `None` when the parent paints it
 /// with its other content. `item` says whether the parent
 /// [`sorts_items`].
-pub(crate) fn stack_level(b: &LayoutBox, item: bool) -> Option<(i32, bool)> {
+pub(crate) fn stack_level(b: &LayoutBox, item: bool) -> Option<(Level, bool)> {
     let style = &b.style;
     let positioned = style.position != Position::Static;
     if (positioned || item) && !style.z_index_auto {
-        return Some((style.z_index, true));
+        return Some((Level(style.z_index, Step::Positioned), true));
     }
     if creates_stacking_context(b) {
-        return Some((0, true));
+        return Some((Level(0, Step::Positioned), true));
     }
-    positioned.then_some((0, false))
+    if positioned {
+        return Some((Level(0, Step::Positioned), false));
+    }
+    (b.layering.hangs && !item).then_some((Level(0, Step::Float), false))
 }
 
 /// Whether `b` is the containing block of the fixed and absolute boxes in

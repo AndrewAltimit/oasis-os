@@ -86,6 +86,180 @@ fn passing_over_boxes_out_of_view_changes_nothing() {
     }
 }
 
+/// The dots of a side 33 million pixels long were drawn one by one: 16
+/// million fills a frame. Those in view are where they were.
+#[test]
+fn only_the_dots_in_view_are_drawn() {
+    let dots = |height: &str| {
+        let mut s = screen(&format!(
+            "<style>body{{margin:0}}</style><p style='margin:0;width:20px;height:{height};\
+             border-left:2px dotted red'></p>"
+        ));
+        s.scroll_to(3);
+        s
+    };
+    let (long, short) = (dots("1e9px"), dots("2000px"));
+    let column = |s: &Screen| (0..H - 60).map(|y| s.at(1, y)).collect::<Vec<_>>();
+    assert_eq!(column(&long), column(&short));
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|y| long.at(1, y)[1]),
+        [255, 0, 0, 255, 255]
+    );
+}
+
+/// Shadows, and what hangs out of a layer, show although the box itself is
+/// above the view.
+#[test]
+fn what_sticks_out_of_a_box_above_the_view_shows() {
+    let mut s = screen(
+        "<style>body{margin:0} div{height:20px}</style>\
+         <div style='width:200px;box-shadow:0 40px #00f;margin-bottom:-20px'></div>\
+         <div style='width:200px;height:0;will-change:transform;mix-blend-mode:multiply'>\
+         <div style='margin-left:250px;height:60px;width:20px;background:#0f0'></div></div>\
+         <div style='height:3000px'></div>",
+    );
+    assert_eq!(s.at(260, 55), [0, 255, 0]);
+    s.browser.scroll.scroll_to(45);
+    s.browser.full_repaint_needed = true;
+    s.paint();
+    assert_eq!((s.at(100, 5), s.at(260, 5)), ([0, 0, 255], [0, 255, 0]));
+}
+
+/// A layer around a box that is fixed to the page reaches as far as the
+/// list is scrolled.
+#[test]
+fn layer_around_a_fixed_box_keeps_it_when_scrolled() {
+    let mut s = screen(
+        "<style>body{margin:0}</style><div style='height:30px;mix-blend-mode:multiply'>\
+         <i style='position:fixed;top:0;left:0;width:20px;height:100%;background:#00f'></i>\
+         </div><div style='height:3000px'></div>",
+    );
+    let bottom = H - 60;
+    assert_eq!(s.at(5, bottom), [0, 0, 255]);
+    for y in [60, 120, 30] {
+        s.scroll_to(y);
+        assert_eq!(
+            (s.at(5, 2), s.at(5, bottom)),
+            ([0, 0, 255], [0, 0, 255]),
+            "{y}"
+        );
+    }
+}
+
+/// `inset` and `outset` borders are lit from the top left, and a `double`
+/// one too thin for two lines is one line of its width.
+#[test]
+fn borders_are_lit_from_the_top_left() {
+    let s = screen(
+        "<style>body{margin:0} p{margin:0;height:20px;width:40px}</style>\
+         <p style='border:4px inset #0f0'></p><p style='border:4px outset #0f0'></p>\
+         <p style='border:1px double #f00'></p>",
+    );
+    let light = [0, 255, 0];
+    let (top, bottom) = (s.at(20, 1), s.at(20, 26));
+    assert_eq!((s.at(1, 14), s.at(46, 14)), (top, bottom));
+    assert!(bottom == light && top[1] < 200, "{top:?} {bottom:?}");
+    assert_eq!((s.at(20, 29), s.at(20, 54)), (light, top));
+    assert_eq!((s.at(20, 56), s.at(20, 57)), ([255, 0, 0], [255; 3]));
+}
+
+/// Sizes and offsets past what a pixel position holds overflowed.
+#[test]
+fn hostile_lengths_do_not_overflow() {
+    for style in [
+        "box-shadow:1e30px 1e30px 1px 1e30px red;outline:1e30px solid red",
+        "outline:1px dashed red;outline-offset:1e30px;height:1e30px",
+        "transform:translate(1e30px,-1e30px);border:1e30px dotted red",
+        "text-shadow:1e30px -1e30px 1px red;margin:1e30px;filter:blur(1e30px)",
+        "background:linear-gradient(red -1e30px,blue 1e30px);border-radius:1e30px",
+        "font-size:1e30px;letter-spacing:1e30px;clip-path:circle(1e30px at 1e30px 0)",
+    ] {
+        let mut s = screen(&format!(
+            "<div style='{style}'>text<p style='{style}'>x</div>"
+        ));
+        s.scroll_to(40);
+    }
+}
+
+/// Blurs one in another made each layer as much larger as all of them
+/// reach, and there is a limit to what a frame may filter.
+#[test]
+fn stacks_of_filters_are_limited() {
+    let filtered = |n: usize| {
+        let page = "<div style='height:300px;filter:blur(3px)'>".repeat(n);
+        let mut s = screen(&page);
+        let mut backend = oasis_test_backend::RecordingBackend::new(W, H);
+        s.browser.paint(&mut backend).unwrap();
+        let layers = backend.commands().iter().filter_map(|c| match c {
+            oasis_test_backend::DrawCommand::CreateRenderTarget { w, h, .. } => Some(w * h),
+            _ => None,
+        });
+        layers.max().unwrap()
+    };
+    assert!(filtered(200) <= (W + 600) * (H + 600));
+    let inverted = "<div style='filter:invert(1);height:300px'>".repeat(41);
+    let s = screen(&(inverted + "<p style='background:#f00;height:50px'>"));
+    assert_eq!(s.at(100, 40), CYAN, "in other colours without a layer, too");
+}
+
+/// A float that reaches below its parent is over the backgrounds of the
+/// blocks after that, painted and hit, but not over positioned ones. (The
+/// link of `<div><a style="float:left">` was hidden, and dead.)
+#[test]
+fn hanging_floats_are_over_later_blocks() {
+    let s = screen(
+        "<style>body{margin:0} p{margin:0;height:30px;background:#0ff}\
+         a{float:left;width:50px;height:20px;background:#ff0}</style>\
+         <div><a href='#x'></a></div><p>text</p>\
+         <div><a href='#y'></a></div><p style='position:relative'>text</p>\
+         <div><a href='#z'></a></div>text",
+    );
+    let link = |y: i32| s.browser.link_at(45, y + 28).map(|(_, href)| href);
+    assert_eq!((s.at(45, 18), link(18)), ([255, 255, 0], Some("#x")));
+    assert_eq!((s.at(45, 48), link(48)), (CYAN, None));
+    assert_eq!((s.at(45, 78), link(78)), ([255, 255, 0], Some("#z")));
+}
+
+/// Events have the element around a text as their target, also an inline
+/// one inside another.
+#[test]
+fn the_node_at_a_text_is_its_element() {
+    let s = screen("<style>body{margin:0}</style><p><b>bold <i id=x>italic</i></b></p>");
+    let root = s.browser.layout_root.as_ref().unwrap();
+    fn text<'b>(b: &'b LayoutBox, t: &str) -> Option<&'b LayoutBox> {
+        let own = b.text.as_ref().is_some_and(|own| own.contains(t));
+        own.then_some(b)
+            .or_else(|| b.children.iter().find_map(|c| text(c, t)))
+    }
+    let at = text(root, "italic").unwrap().dimensions.content;
+    let hit = s.browser.node_at(at.x as i32 + 2, at.y as i32 + 30);
+    let doc = s.browser.document.as_ref().unwrap();
+    assert_eq!(hit, doc.get_element_by_id("x"));
+}
+
+/// Recording went to 4 KB of stack for each level of the document: one as
+/// deep as they get took the 1 MB a main thread has on Windows, and the
+/// shell with it. (Unoptimized, a level takes several times as much.)
+#[test]
+fn deep_pages_leave_stack_to_spare() {
+    let kb = if cfg!(debug_assertions) {
+        8 * 1024
+    } else {
+        850
+    };
+    for tag in [
+        "<div>",
+        "<table><td>",
+        "<div style='opacity:.9;position:relative'>",
+    ] {
+        let page = tag.repeat(300) + "x";
+        let shown = std::thread::Builder::new()
+            .stack_size(kb * 1024)
+            .spawn(move || screen(&page).at(1, 1));
+        shown.unwrap().join().unwrap();
+    }
+}
+
 #[test]
 fn boxes_out_of_view_are_passed_over() {
     let html = "<p>one line</p>".repeat(3000);

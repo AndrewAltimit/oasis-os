@@ -194,7 +194,7 @@ fn layout_fragments(
         // whole line is split, starting on a line of its own.
         let split_word = break_word && width_of(unit) > breaker.width;
         if break_all || split_word {
-            if !break_all && !breaker.line.is_empty() {
+            if !break_all && !breaker.line.takes_anything() {
                 breaker.break_line();
             }
             for fragment in rest.by_ref().take(count) {
@@ -693,7 +693,7 @@ impl<'a> LineBreaker<'a> {
         if height > self.band_height {
             self.fit_band(height);
         }
-        if !self.line.is_empty() {
+        if !self.line.takes_anything() {
             return;
         }
         let (lead, trail) = unit_spaces(unit, self.measurer);

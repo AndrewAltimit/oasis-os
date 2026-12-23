@@ -276,13 +276,14 @@ pub(crate) fn line_height(font_size: u16) -> i32 {
 /// width and height inside of it.
 pub(crate) fn text_area(style: &ComputedStyle, w: i32, h: i32) -> (i32, i32, i32, i32) {
     use crate::css::values::BorderStyle;
+    use crate::layout::box_model::MAX_LAYOUT_PX;
     let edge = |pad: f32, border: f32, kind: BorderStyle| {
         let border = if kind == BorderStyle::None {
             0.0
         } else {
             border
         };
-        (pad + border) as i32
+        (pad + border).min(MAX_LAYOUT_PX) as i32
     };
     let s = style;
     let left = edge(s.padding_left, s.border_left_width, s.border_left_style).max(3);
@@ -311,6 +312,16 @@ pub(crate) fn scroll_to_show(now: i32, at: i32, len: i32, size: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Paddings past what an `i32` holds overflowed.
+    #[test]
+    fn huge_paddings_leave_no_room_for_text() {
+        let mut style = ComputedStyle::default();
+        (style.padding_left, style.padding_right) = (1e30, 1e30);
+        (style.padding_top, style.padding_bottom) = (1e30, 1e30);
+        let (.., w, h) = text_area(&style, 100, 20);
+        assert_eq!((w, h), (0, 0));
+    }
 
     const NONE: Modifiers = Modifiers::NONE;
     const SHIFT: Modifiers = Modifiers::SHIFT;

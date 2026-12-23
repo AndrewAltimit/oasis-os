@@ -739,6 +739,21 @@ fn collect_presentational_attrs(
         }
     }
 
+    // align attribute on table -> where the table itself goes
+    if elem.tag == TagName::Table
+        && let Some(val) = elem.get_attribute("align")
+    {
+        let align = val.to_ascii_lowercase();
+        match align.as_str() {
+            "left" | "right" => push("float", CssValue::Keyword(align)),
+            "center" => {
+                push("margin-left", CssValue::Keyword("auto".into()));
+                push("margin-right", CssValue::Keyword("auto".into()));
+            },
+            _ => {},
+        }
+    }
+
     // nowrap attribute -> white-space: nowrap (on td, th)
     if matches!(elem.tag, TagName::Td | TagName::Th) && elem.get_attribute("nowrap").is_some() {
         push("white-space", CssValue::Keyword("nowrap".into()));
@@ -770,7 +785,7 @@ fn collect_presentational_attrs(
     // cellpadding attribute on table propagates to descendant cells as
     // padding. We look up the nearest ancestor `<table>` from each td/th
     // and apply its cellpadding to the cell. This overrides the UA
-    // default `td { padding: 2px 4px }` for legacy layouts that rely
+    // default `td { padding: 1px }` for legacy layouts that rely
     // on `cellpadding="0"` (Google's search-form table is the canonical
     // example).
     if matches!(elem.tag, TagName::Td | TagName::Th)
@@ -798,20 +813,24 @@ fn collect_presentational_attrs(
         }
     }
 
-    // border attribute on table
-    if elem.tag == TagName::Table
-        && let Some(val) = elem.get_attribute("border")
-        && let Ok(n) = val.parse::<f32>()
-        && n > 0.0
-    {
+    // border attribute on table -> a border around it, and one of 1px
+    // around each of its cells.
+    let frame = match elem.tag {
+        TagName::Table => table_border(elem).map(|n| (n, "outset")),
+        TagName::Td | TagName::Th => ancestor_table(doc, node_id)
+            .and_then(table_border)
+            .map(|_| (1.0, "inset")),
+        _ => None,
+    };
+    if let Some((n, style)) = frame {
         push("border-top-width", CssValue::Length(n, LengthUnit::Px));
         push("border-right-width", CssValue::Length(n, LengthUnit::Px));
         push("border-bottom-width", CssValue::Length(n, LengthUnit::Px));
         push("border-left-width", CssValue::Length(n, LengthUnit::Px));
-        push("border-top-style", CssValue::Keyword("solid".into()));
-        push("border-right-style", CssValue::Keyword("solid".into()));
-        push("border-bottom-style", CssValue::Keyword("solid".into()));
-        push("border-left-style", CssValue::Keyword("solid".into()));
+        push("border-top-style", CssValue::Keyword(style.into()));
+        push("border-right-style", CssValue::Keyword(style.into()));
+        push("border-bottom-style", CssValue::Keyword(style.into()));
+        push("border-left-style", CssValue::Keyword(style.into()));
     }
 
     // size attribute on input -> width (approximate)
@@ -824,27 +843,31 @@ fn collect_presentational_attrs(
     }
 }
 
-/// Walk up the DOM from `start` looking for the nearest `<table>`
-/// ancestor; if found and it has a `cellpadding="N"` attribute with
-/// a non-negative integer value, return that padding in pixels.
-///
-/// Used to propagate the table's cellpadding to descendant cells so
-/// `cellpadding="0"` actually collapses the UA default cell padding.
-fn ancestor_table_cellpadding(doc: &Document, start: NodeId) -> Option<f32> {
+/// The nearest `<table>` around `start`.
+fn ancestor_table(doc: &Document, start: NodeId) -> Option<&ElementData> {
     use oasis_html::dom::TagName;
-    let mut cur = doc.nodes[start].parent;
-    while let Some(pid) = cur {
-        if let NodeKind::Element(ref e) = doc.nodes[pid].kind
-            && e.tag == TagName::Table
-        {
-            return e
-                .get_attribute("cellpadding")
-                .and_then(|v| v.parse::<f32>().ok())
-                .filter(|v| *v >= 0.0);
+    std::iter::successors(doc.nodes[start].parent, |&id| doc.nodes[id].parent).find_map(|id| {
+        match &doc.nodes[id].kind {
+            NodeKind::Element(e) if e.tag == TagName::Table => Some(e),
+            _ => None,
         }
-        cur = doc.nodes[pid].parent;
-    }
-    None
+    })
+}
+
+/// The `cellpadding="N"` of the table around the cell `start`, in pixels.
+/// It takes the place of the default padding of the cell.
+fn ancestor_table_cellpadding(doc: &Document, start: NodeId) -> Option<f32> {
+    ancestor_table(doc, start)?
+        .get_attribute("cellpadding")
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| *v >= 0.0)
+}
+
+/// Width of the border that the `border` attribute gives `table`. (Without
+/// a number it is 1.)
+fn table_border(table: &ElementData) -> Option<f32> {
+    let value = table.get_attribute("border")?;
+    Some(value.trim().parse::<f32>().unwrap_or(1.0)).filter(|n| *n > 0.0)
 }
 
 /// Parse an HTML colour attribute value (`"#fff"`, `"#ffffff"`, `"red"`):

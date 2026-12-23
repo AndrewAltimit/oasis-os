@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::apply::MAX_FONT_SIZE;
 use super::computed::ComputedStyle;
 use super::types::{
     BackgroundImage, BackgroundPosition, BackgroundSize, BorderRadius, ClipLength, ClipPath,
@@ -37,6 +38,7 @@ impl ComputedStyle {
         ] {
             *v *= z;
         }
+        self.font_size = self.font_size.min(MAX_FONT_SIZE);
         for v in [
             &mut self.border_top_width,
             &mut self.border_right_width,

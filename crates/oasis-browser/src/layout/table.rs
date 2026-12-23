@@ -620,8 +620,31 @@ pub(crate) fn intrinsic_widths(
     let spacing = spacing * (tl.num_cols as f32 + 1.0);
     IntrinsicWidths {
         min: tl.col_min.iter().sum::<f32>() + spacing,
-        max: tl.col_widths.iter().sum::<f32>() + spacing,
+        max: preferred_width(&tl) + spacing,
     }
+}
+
+/// How wide the columns together would like to be: so wide that those with
+/// a percentage have room for their content in it, and the others in what
+/// is left.
+fn preferred_width<B>(tl: &TableLayout<B>) -> f32 {
+    let percent = collect_percent_constraints(tl);
+    let mut most = tl.col_widths.iter().sum::<f32>();
+    let (mut taken, mut others) = (0.0, 0.0);
+    for (width, percent) in tl.col_widths.iter().zip(percent) {
+        match percent {
+            Some(p) => {
+                most = most.max(width * 100.0 / p);
+                taken += p;
+            },
+            None => others += width,
+        }
+    }
+    if taken > 0.0 && others > 0.0 {
+        // (With nothing left for them they never have enough.)
+        most = most.max(others * 100.0 / (100.0_f32 - taken).max(1.0));
+    }
+    most
 }
 
 // -------------------------------------------------------------------
@@ -1243,7 +1266,10 @@ fn compute_row_offsets<B>(tl: &TableLayout<B>) -> Vec<f32> {
 fn make_empty_table(style: &ComputedStyle) -> LayoutBox {
     let mut table_box = LayoutBox::new(BoxType::TableWrapper, style.clone(), None);
     table_box.dimensions.content.width = 0.0;
-    table_box.dimensions.content.height = 0.0;
+    table_box.dimensions.content.height = match style.height {
+        Dimension::Px(height) => height,
+        _ => 0.0,
+    };
     table_box
 }
 

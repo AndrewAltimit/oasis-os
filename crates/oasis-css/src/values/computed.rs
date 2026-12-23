@@ -761,6 +761,7 @@ impl ComputedStyle {
             "background-color" => color_to_css(self.background_color),
             "display" => match self.display {
                 Display::Block => "block",
+                Display::FlowRoot => "flow-root",
                 Display::Inline => "inline",
                 Display::InlineBlock => "inline-block",
                 Display::Flex => "flex",

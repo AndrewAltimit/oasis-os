@@ -816,7 +816,8 @@ pub(crate) fn establishes_bfc(style: &ComputedStyle) -> bool {
         || matches!(style.position, Position::Absolute | Position::Fixed)
         || matches!(
             style.display,
-            Display::InlineBlock
+            Display::FlowRoot
+                | Display::InlineBlock
                 | Display::Table
                 | Display::TableCell
                 | Display::Flex

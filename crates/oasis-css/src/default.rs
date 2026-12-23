@@ -211,7 +211,8 @@ a {
 table {
     display: table;
     box-sizing: border-box;
-    border-collapse: collapse;
+    border-spacing: 2px;
+    border-color: #808080;
 }
 caption {
     display: table-caption;
@@ -227,22 +228,8 @@ tr { display: table-row; vertical-align: inherit; }
 td, th {
     display: table-cell;
     vertical-align: inherit;
-    padding-top: 2px;
-    padding-bottom: 2px;
-    padding-left: 4px;
-    padding-right: 4px;
-    border-top-width: 1px;
-    border-right-width: 1px;
-    border-bottom-width: 1px;
-    border-left-width: 1px;
-    border-top-style: solid;
-    border-right-style: solid;
-    border-bottom-style: solid;
-    border-left-style: solid;
-    border-top-color: #ccc;
-    border-right-color: #ccc;
-    border-bottom-color: #ccc;
-    border-left-color: #ccc;
+    padding: 1px;
+    border-color: #808080;
 }
 th {
     font-weight: bold;

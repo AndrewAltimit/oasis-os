@@ -29,7 +29,7 @@ pub(crate) mod projected;
 pub(crate) mod record;
 pub(crate) mod region;
 mod replaced;
-mod shadow;
+pub(crate) mod shadow;
 mod stacking;
 #[cfg(test)]
 mod tests;
@@ -39,7 +39,7 @@ pub(crate) use region::intersect_rects;
 #[cfg(test)]
 pub(crate) use stacking::creates_stacking_context;
 pub(crate) use stacking::{
-    contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
+    Level, Step, contains_fixed_boxes, creates_compositing_layer, sorts_items, stack_level,
 };
 pub(crate) use transforms::{element_matrix, resolve_perspective_origin};
 

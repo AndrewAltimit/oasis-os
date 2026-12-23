@@ -18,7 +18,9 @@ pub fn lerp_color_ratio(a: Color, b: Color, num: u32, den: u32) -> Color {
     if den == 0 {
         return a;
     }
-    let num = num.min(den);
+    // (The sums below have 8 bits less for the ratio than a `u32`.)
+    let shift = (u32::BITS - den.leading_zeros()).saturating_sub(23);
+    let (num, den) = (num.min(den) >> shift, den >> shift);
     let inv = den - num;
     Color::rgba(
         ((a.r as u32 * inv + b.r as u32 * num + den / 2) / den) as u8,
@@ -358,6 +360,15 @@ mod tests {
         assert_eq!(mid.r, 100);
         assert_eq!(mid.g, 50);
         assert_eq!(mid.b, 25);
+    }
+
+    /// The sums overflowed for gradients over 16 million pixels long.
+    #[test]
+    fn lerp_ratio_with_a_huge_denominator() {
+        let half = lerp_color_ratio(Color::BLACK, Color::WHITE, u32::MAX / 2, u32::MAX);
+        assert_eq!(half, Color::rgb(127, 127, 127));
+        let end = lerp_color_ratio(Color::BLACK, Color::WHITE, u32::MAX, u32::MAX);
+        assert_eq!(end, Color::WHITE);
     }
 
     #[test]

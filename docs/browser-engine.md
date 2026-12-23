@@ -342,9 +342,10 @@ directly.
   floats along its whole height, or drops below them. `clear` applies to
   blocks, floats and
   `<br>`; only a formatting context root (or a `clear`ing `::after`)
-  contains its floats. A float never starts above an earlier one (CSS 2.1
+  contains its floats, `display: flow-root` among them. A float never starts above an earlier one (CSS 2.1
   §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
-  blocks that extend under them. A float in the middle of a line of text
+  blocks that extend under them; one that reaches below its parent does
+  so for the whole stacking context (`Layering::hangs`). A float in the middle of a line of text
   sits beside that line when it fits next to what is already on it, and
   below it otherwise.
 - **Blocks in inline content** (CSS 2.1 §9.2.1.1): a `<div>` or `<table>`
@@ -414,7 +415,9 @@ directly.
   anonymous blocks that take no padding of their own). Whitespace-only
   text directly inside a table, row group or row is not rendered, even
   when the table sits in inline content. Without a width a table is as
-  wide as its columns. `display: table`, `table-row`, `table-cell`,
+  wide as its columns, or wide enough that its percentage columns fit what
+  is in them. As in other browsers tables have no lines unless the page
+  asks for them, 2px between the cells and 1px inside. `display: table`, `table-row`, `table-cell`,
   `table-row-group` (and header / footer) and `table-caption` work on any
   element, and missing parts are made up (CSS 2.1 §17.2.1): cells without
   a table get one, other content in a table becomes a cell. Rows and row
@@ -427,7 +430,8 @@ directly.
   `valign`, `nowrap`, `cellspacing`, `cellpadding` (table-level,
   propagated to descendant cells via an ancestor walk),
   `width`/`height` on `td`/`th`/`img`/`input`, `border` on
-  `<table>`, `size` on `<input>` (→ width), `<br clear="left|
+  `<table>` (`outset`, with 1px `inset` cells), `align` on `<table>`
+  (floats it, or centres it), `size` on `<input>` (→ width), `<br clear="left|
   right|all">` (→ CSS `clear`). `<center>` centres both inline
   content (via `text-align`) and block children (via
   `margin-left/right: auto`).
@@ -458,7 +462,8 @@ directly.
 - **Links** are regions of everything on their lines: text, images,
   inline SVG, inline-blocks and blocks, also when the `<a>` is inside
   another inline element (`LayoutBox::link`). Clicks and hovering ask the
-  hit test what is topmost, so a box over a link covers it. Keyboard
+  hit test what is topmost, so a box over a link covers it. What
+  `border-radius` and `clip-path` cut off is not hit. Keyboard
   selection and Tab stop once per link.
 - Soft hyphen (U+00AD) line breaking with visible hyphens.
 - Bidi text direction detection (Hebrew / Arabic / Syriac).
