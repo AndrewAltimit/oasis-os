@@ -711,6 +711,10 @@ to page scripts include:
   Page Up / Page Down and Home / End scroll while nothing is being
   typed. Escape (Cancel) discards a URL-bar edit or leaves a focused
   text field; otherwise the shell closes the browser window.
+- Clipboard: Ctrl+A selects the URL bar's text; Ctrl+C / Ctrl+X / Ctrl+V
+  copy, cut and paste in the URL bar and in form fields
+  (`BrowserWidget::copy` / `paste`; passwords are never copied). The
+  host connects them to the system clipboard.
 - The shell titles the window `<page title> - Browser` (following
   `document.title`) and re-themes the chrome of an open browser on a
   skin swap (`apply_chrome_theme`).

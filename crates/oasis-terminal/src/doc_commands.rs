@@ -261,15 +261,17 @@ define_command!(
 
 /// Default MOTD when no /etc/motd file exists.
 fn default_motd() -> String {
-    "\
-     ___   _   ___ ___ ___    ___  ___\n\
-    / _ \\ / \\ / __|_ _/ __|  / _ \\/ __|\n\
-   | (_) / _ \\\\__ \\| |\\__ \\ | (_) \\__ \\\n\
-    \\___/_/ \\_|___/___|___/  \\___/|___/\n\
-\n\
-  Welcome to OASIS OS!\n\
-  Type 'help' for commands, 'tutorial' to get started.\n"
-        .into()
+    // (No `\` line continuations: they swallow the art's indentation.)
+    [
+        r"  ___   _   ___ ___ ___    ___  ___",
+        r" / _ \ / \ / __|_ _/ __|  / _ \/ __|",
+        r"| (_) / _ \\__ \| |\__ \ | (_) \__ \",
+        r" \___/_/ \_|___/___|___/  \___/|___/",
+        "",
+        "Welcome to OASIS OS!",
+        "Type 'help' for commands, 'tutorial' to get started.",
+    ]
+    .join("\n")
 }
 
 register_commands!(register_doc_commands, [ManCmd, TutorialCmd, MotdCmd]);

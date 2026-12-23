@@ -110,11 +110,14 @@ at 1024 bytes (`listener.rs`); the client buffer caps at 16 KiB
    enters the authenticating state (`client.rs`).
 2. `send(line)` writes `<line>\n` to the stream, retrying short writes and
    `WouldBlock` (up to 5 s) so a command is never cut.
-3. `poll()` returns any complete lines received since the last call. While
+3. `poll()` returns any complete lines received since the last call, as the
+   server wrote them (indentation and blank lines kept) but without the `> `
+   prompt that precedes each answer. While
    authenticating it answers `AUTH_REQUIRED <nonce>` and consumes
    `AUTH_OK` / `AUTH_FAIL`, updating `ClientState`. The auth handshake has a
    30 s deadline (`client.rs`) -- if neither response arrives, `poll()`
-   returns `Authentication timed out.` and closes the connection.
+   returns `Authentication timed out.` and closes the connection. A client
+   without a PSK that meets `AUTH_REQUIRED` says so and disconnects.
 
 ## PSK authentication
 

@@ -11,9 +11,14 @@
 //!   several producers per frame (apps, the `music` / `wm` / `open`
 //!   commands): requests are appended, never written over one another.
 
+use oasis_apps::titles;
 use oasis_core::apps::{AppRequest, AppRunner};
+use oasis_core::browser::file_url;
 use oasis_core::error::Result;
-use oasis_core::ipc::{AUDIO_REQUEST_PATH, WM_REQUEST_PATH, WM_STATUS_PATH, WmRequest};
+use oasis_core::ipc::{
+    AUDIO_REQUEST_PATH, BROWSER_REQUEST_PATH, BrowserRequest, WM_REQUEST_PATH, WM_STATUS_PATH,
+    WmRequest,
+};
 use oasis_core::vfs::{MemoryVfs, Vfs};
 use oasis_core::wm::manager::WindowManager;
 
@@ -131,10 +136,38 @@ impl crate::OasisWasm {
         publish_wm_status(&mut self.vfs, &self.wm);
     }
 
+    /// Service the `browse` command.
+    pub(crate) fn poll_browse_ipc(&mut self) {
+        let Ok(data) = self.vfs.read(BROWSER_REQUEST_PATH) else {
+            return;
+        };
+        if data.is_empty() {
+            return;
+        }
+        let _ = self.vfs.write(BROWSER_REQUEST_PATH, b"");
+        let line = String::from_utf8_lossy(&data);
+        match BrowserRequest::parse(&line) {
+            Some(request) => self.browse(&request),
+            None => log::warn!("unknown browse request {line:?}"),
+        }
+    }
+
+    /// Open or raise the browser window and apply `request`.
+    fn browse(&mut self, request: &BrowserRequest) {
+        self.launch_app(titles::BROWSER);
+        if let Some(bw) = self.browser.as_mut() {
+            bw.apply_request(request, &self.vfs);
+        }
+    }
+
     fn apply_wm_request(&mut self, req: WmRequest) {
         let id = match req {
             WmRequest::Open { app, file } => {
                 match file {
+                    // The host's own window, not in the registry.
+                    Some(file) if app.eq_ignore_ascii_case(titles::BROWSER) => {
+                        self.browse(&BrowserRequest::Open(file_url(&file)));
+                    },
                     Some(file) => match self.apps.find(&app).map(|r| r.title.clone()) {
                         Some(title) => {
                             if !self.launch_app_window_for_file(&title, &file) {
@@ -155,7 +188,8 @@ impl crate::OasisWasm {
             | WmRequest::Maximize(ref id) => id.clone(),
         };
         if self.wm.get_window(&id).is_none() {
-            log::warn!("wm request for unknown window {id:?}");
+            self.output_lines
+                .push(format!("wm: no window '{id}' (see wm list)"));
             return;
         }
         let result = match req {

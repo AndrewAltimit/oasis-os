@@ -10,10 +10,12 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{
-    Element, EventTarget, HtmlCanvasElement, HtmlInputElement, KeyboardEvent, MouseEvent,
-    PointerEvent, WheelEvent,
+    ClipboardEvent, Element, EventTarget, HtmlCanvasElement, HtmlInputElement, KeyboardEvent,
+    MouseEvent, PointerEvent, WheelEvent,
 };
 
+use crate::clipboard::Pasted;
+use oasis_core::clipboard::is_paste_key;
 use oasis_types::backend::InputBackend;
 use oasis_types::input::{InputEvent, Key, Modifiers};
 
@@ -36,6 +38,8 @@ pub struct WasmInputBackend {
     tapped: Rc<Cell<bool>>,
     /// Whether the shell takes text (as of the last frame).
     wants_text: Rc<Cell<bool>>,
+    /// Text of the last `paste` event.
+    pasted: Pasted,
     // Store closures to prevent them from being dropped.
     _closures: Vec<Listener>,
 }
@@ -97,6 +101,10 @@ impl WasmInputBackend {
                 } else {
                     mods_from_dom(ke.shift_key(), ke.ctrl_key(), ke.alt_key(), ke.meta_key())
                 };
+                // The browser answers these with a `paste` event.
+                if key_from_dom(&key_str, &code).is_some_and(|k| is_paste_key(k, mods)) {
+                    return;
+                }
                 let input = keydown_events(&key_str, &code, mods);
                 // Text handled here must not reach the soft-keyboard field too.
                 let typed = on_field && !input.is_empty();
@@ -107,6 +115,29 @@ impl WasmInputBackend {
                     ke.prevent_default();
                 }
                 ev.borrow_mut().extend(input);
+            },
+        );
+
+        // Pasting: the shell gets the text, then the key that pastes it.
+        let pasted = Pasted::default();
+        let ev = Rc::clone(&events);
+        let (text, field) = (Rc::clone(&pasted), soft_keyboard.clone());
+        listen(
+            &mut closures,
+            win_target,
+            &["paste"],
+            move |e: ClipboardEvent| {
+                if !is_target(&e, field.as_ref()) && targets_page_control(&e) {
+                    return;
+                }
+                e.prevent_default();
+                *text.borrow_mut() = e
+                    .clipboard_data()
+                    .and_then(|d| d.get_data("text/plain").ok());
+                ev.borrow_mut().push(InputEvent::Key {
+                    key: Key::Char('v'),
+                    mods: Modifiers::CTRL,
+                });
             },
         );
 
@@ -257,8 +288,14 @@ impl WasmInputBackend {
             soft_keyboard,
             tapped,
             wants_text,
+            pasted,
             _closures: closures,
         }
+    }
+
+    /// The text of the `paste` event since the last call, if any.
+    pub fn take_pasted(&mut self) -> Option<String> {
+        self.pasted.take()
     }
 
     /// Whether a mouse is currently over the canvas. Returns `false` while

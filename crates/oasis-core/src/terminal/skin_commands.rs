@@ -6,6 +6,7 @@ use oasis_skin::builtin;
 use oasis_skin::theme::contrast_ratio;
 use oasis_skin::{ActiveTheme, SkinVariant, VARIANT_REQUEST_PREFIX, resolve_skin};
 use oasis_types::backend::Color;
+use oasis_types::ipc::SKIN_STATE_PATH;
 
 use oasis_terminal::{CommandOutput, resolve_path};
 
@@ -16,35 +17,34 @@ fn fmt_hex(c: Color) -> String {
 
 oasis_terminal::register_commands!(register_skin_commands, [SkinCmd]);
 
-/// Resolve a skin for linting: built-in name, explicit path, or
-/// `./skins/{name}/`. Unlike `resolve_skin`, does NOT fall back to classic —
-/// a lint of a missing skin must be an error, not a lint of the fallback.
-fn load_for_lint(target: &str) -> Option<oasis_types::error::Result<oasis_skin::Skin>> {
-    oasis_skin::lookup_skin(target)
+/// Load the skin to lint or inspect: a built-in name, an explicit path or
+/// `./skins/{name}/`. Unlike `resolve_skin` this does not fall back to
+/// classic: the report would be about the wrong skin.
+fn load_for_lint(target: &str) -> oasis_types::error::Result<oasis_skin::Skin> {
+    let problem = match oasis_skin::lookup_skin(target) {
+        Some(Ok(skin)) => return Ok(skin),
+        Some(Err(e)) => format!("skin '{target}' failed to parse: {e}"),
+        None => format!("skin '{target}' not found (built-in name, path, or skins/ subdir)"),
+    };
+    Err(oasis_types::error::OasisError::Command(problem.into()))
 }
 
 /// Run `Skin::validate` on a named skin and format the report.
-fn lint_skin(target: &str) -> String {
-    match load_for_lint(target) {
-        None => format!("skin '{target}' not found (built-in name, path, or skins/ subdir)"),
-        Some(Err(e)) => format!("skin '{target}' failed to parse: {e}"),
-        Some(Ok(skin)) => {
-            let warnings = skin.validate();
-            if warnings.is_empty() {
-                format!(
-                    "{target}: clean ({} layout objects, {} assets)",
-                    skin.layout.objects.len(),
-                    skin.assets.len()
-                )
-            } else {
-                let mut out = format!("{target}: {} warning(s)\n", warnings.len());
-                for w in &warnings {
-                    out.push_str(&format!("  {w}\n"));
-                }
-                out
-            }
-        },
+fn lint_skin(target: &str) -> oasis_types::error::Result<String> {
+    let skin = load_for_lint(target)?;
+    let warnings = skin.validate();
+    if warnings.is_empty() {
+        return Ok(format!(
+            "{target}: clean ({} layout objects, {} assets)",
+            skin.layout.objects.len(),
+            skin.assets.len()
+        ));
     }
+    let mut out = format!("{target}: {} warning(s)\n", warnings.len());
+    for w in &warnings {
+        out.push_str(&format!("  {w}\n"));
+    }
+    Ok(out)
 }
 
 /// Render a plain-text "contact sheet" for a resolved skin: the nine resolved
@@ -56,14 +56,8 @@ fn lint_skin(target: &str) -> String {
 /// same on desktop, PSP, and WASM. Skin resolution matches `skin lint`: a
 /// built-in name, a directory path, or a `skins/<name>/` subdir — with no
 /// silent fallback to `classic`, so inspecting a missing skin is an error.
-fn inspect_skin(target: &str) -> String {
-    let skin = match load_for_lint(target) {
-        None => {
-            return format!("skin '{target}' not found (built-in name, path, or skins/ subdir)");
-        },
-        Some(Err(e)) => return format!("skin '{target}' failed to parse: {e}"),
-        Some(Ok(skin)) => skin,
-    };
+fn inspect_skin(target: &str) -> oasis_types::error::Result<String> {
+    let skin = load_for_lint(target)?;
     let theme = &skin.theme;
     let mut out = String::new();
 
@@ -155,7 +149,7 @@ fn inspect_skin(target: &str) -> String {
     }
     out.push('\n');
 
-    out
+    Ok(out)
 }
 
 // Terminal command for listing, showing, linting, switching, exporting, or
@@ -171,19 +165,19 @@ oasis_terminal::define_command!(
         match args.first().copied() {
             Some("lint") => {
                 let Some(target) = args.get(1).copied() else {
-                    return Ok(CommandOutput::Text(
-                        "usage: skin lint <name|path>".to_string(),
+                    return Err(oasis_types::error::OasisError::Command(
+                        "usage: skin lint <name|path>".into(),
                     ));
                 };
-                Ok(CommandOutput::Text(lint_skin(target)))
+                Ok(CommandOutput::Text(lint_skin(target)?))
             },
             Some("inspect") => {
                 let Some(target) = args.get(1).copied() else {
-                    return Ok(CommandOutput::Text(
-                        "usage: skin inspect <name|path>".to_string(),
+                    return Err(oasis_types::error::OasisError::Command(
+                        "usage: skin inspect <name|path>".into(),
                     ));
                 };
-                Ok(CommandOutput::Text(inspect_skin(target)))
+                Ok(CommandOutput::Text(inspect_skin(target)?))
             },
             None | Some("list") => {
                 let mut lines = String::from("Built-in skins:\n");
@@ -204,9 +198,15 @@ oasis_terminal::define_command!(
 
                 Ok(CommandOutput::Text(lines))
             },
-            Some("current") => Ok(CommandOutput::Text(
-                "Use 'skin <name>' to switch skins.".to_string(),
-            )),
+            // The host publishes the active skin's name.
+            Some("current") => match env.vfs.read(SKIN_STATE_PATH) {
+                Ok(name) => Ok(CommandOutput::Text(
+                    String::from_utf8_lossy(&name).trim().to_string(),
+                )),
+                Err(_) => Err(oasis_types::error::OasisError::Command(
+                    "skin: this host does not say which skin is active".into(),
+                )),
+            },
             Some("export") => {
                 let Some(name) = args.get(1).copied() else {
                     return Err(oasis_types::error::OasisError::Command(
@@ -293,6 +293,25 @@ mod tests {
     }
 
     #[test]
+    fn skin_current_names_the_active_skin() {
+        let mut vfs = MemoryVfs::new();
+        assert!(
+            SkinCmd
+                .execute(&["current"], &mut make_env(&mut vfs))
+                .is_err()
+        );
+        vfs.mkdir("/system").unwrap();
+        vfs.mkdir("/system/state").unwrap();
+        vfs.write(SKIN_STATE_PATH, b"xp").unwrap();
+        let s = assert_text!(
+            SkinCmd
+                .execute(&["current"], &mut make_env(&mut vfs))
+                .unwrap()
+        );
+        assert_eq!(s, "xp");
+    }
+
+    #[test]
     fn skin_no_args_is_list() {
         let cmd = SkinCmd;
         let mut vfs = MemoryVfs::new();
@@ -315,7 +334,10 @@ mod tests {
         let cmd = SkinCmd;
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
-        let s = assert_text!(cmd.execute(&["lint", "no-such-skin"], &mut env).unwrap());
+        let s = cmd
+            .execute(&["lint", "no-such-skin"], &mut env)
+            .unwrap_err()
+            .to_string();
         assert!(s.contains("not found"), "unexpected lint output: {s}");
     }
 
@@ -324,7 +346,7 @@ mod tests {
         let cmd = SkinCmd;
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
-        let s = assert_text!(cmd.execute(&["lint"], &mut env).unwrap());
+        let s = cmd.execute(&["lint"], &mut env).unwrap_err().to_string();
         assert!(s.contains("usage"));
     }
 
@@ -409,7 +431,10 @@ mod tests {
         let cmd = SkinCmd;
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
-        let s = assert_text!(cmd.execute(&["inspect", "no-such-skin"], &mut env).unwrap());
+        let s = cmd
+            .execute(&["inspect", "no-such-skin"], &mut env)
+            .unwrap_err()
+            .to_string();
         assert!(s.contains("not found"), "unexpected inspect output: {s}");
     }
 
@@ -418,7 +443,7 @@ mod tests {
         let cmd = SkinCmd;
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
-        let s = assert_text!(cmd.execute(&["inspect"], &mut env).unwrap());
+        let s = cmd.execute(&["inspect"], &mut env).unwrap_err().to_string();
         assert!(s.contains("usage"), "unexpected inspect output: {s}");
     }
 

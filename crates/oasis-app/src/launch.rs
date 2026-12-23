@@ -234,9 +234,15 @@ pub fn open_by_title(
     file: Option<&str>,
     opts: LaunchOpts,
 ) -> Result<String, String> {
-    let (exact, opens_files) = if title.eq_ignore_ascii_case(BROWSER_TITLE) {
-        (BROWSER_TITLE.to_string(), false)
-    } else {
+    // The host's own window, not in the registry. Its files are pages.
+    if title.eq_ignore_ascii_case(BROWSER_TITLE) {
+        launch_title(state, sdi, vfs, BROWSER_TITLE, opts);
+        if let (Some(file), Some(bw)) = (file, state.content.browser.as_mut()) {
+            bw.navigate_vfs(&oasis_core::browser::file_url(file), vfs);
+        }
+        return Ok(BROWSER_TITLE.to_string());
+    }
+    let (exact, opens_files) = {
         let Some(reg) = state.content.apps.find(title) else {
             return Err(format!(
                 "unknown app '{title}'. Available: {}",

@@ -318,3 +318,18 @@ fn help_finds_topics() {
     assert_eq!(sh.run("echo --help"), "--help");
     assert_eq!(sh.run("which ls nope; echo $?").lines().last(), Some("1"));
 }
+
+#[test]
+fn du_takes_flags_and_several_paths() {
+    let mut sh = Shell::new();
+    let s = sh.run("du -sh sub a.txt");
+    let lines: Vec<&str> = s.lines().map(str::trim).collect();
+    assert_eq!(lines, ["9B  /w/sub (total)", "8B  /w/a.txt"]);
+}
+
+/// Line continuations in the source used to eat the art's indentation.
+#[test]
+fn the_default_motd_keeps_its_shape() {
+    let mut sh = Shell::new();
+    assert!(sh.run("motd").starts_with("  ___   _ "));
+}

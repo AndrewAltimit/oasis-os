@@ -1061,3 +1061,20 @@ fn terminal_multi_line_commands() {
         Some("free")
     );
 }
+
+/// A mistyped window id used to be reported only in the log, and the
+/// station list never reached the terminal.
+#[test]
+fn the_terminal_hears_back_from_the_host() {
+    let mut h = Harness::new("classic");
+    h.key(Key::F(1));
+    h.settle();
+    h.terminal("wm focus nosuch");
+    h.terminal("radio stations");
+    let out = &h.state().terminal.output_lines;
+    assert!(
+        out.iter().any(|l| l.contains("no window 'nosuch'")),
+        "{out:?}"
+    );
+    assert!(out.iter().any(|l| l.starts_with("  0  ")), "{out:?}");
+}

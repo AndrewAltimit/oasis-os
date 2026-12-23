@@ -65,7 +65,9 @@ pub fn apply_skin_swap(name: &str, state: &mut AppState, sdi: &mut SdiRegistry, 
     match resolve_skin_request(name, &state.skin) {
         Ok(new_skin) => apply_skin_object(new_skin, state, sdi, vfs),
         Err(e) => {
-            state.terminal.print(format!("Skin error: {e}"));
+            state
+                .terminal
+                .print(format!("skin: {}", oasis_core::terminal::error_text(&e)));
         },
     }
 }

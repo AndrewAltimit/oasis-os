@@ -181,6 +181,8 @@ and face buttons keep working on controllers.
 | Ctrl+W, Ctrl+Backspace, Alt+Backspace | Delete the word before the cursor |
 | Ctrl+K / Ctrl+U | Kill to end / start of line |
 | Ctrl+Y | Paste the last killed text |
+| Ctrl+V, Ctrl+Shift+V, Shift+Insert | Paste the system clipboard: every line but the last runs, the last waits at the prompt (at most 16 KiB; tabs become spaces) |
+| Ctrl+Shift+C, Ctrl+Insert | Copy the line being typed, or on an empty line the output of the last command |
 | Ctrl+T | Swap the two characters before the cursor |
 | Up / Down (d-pad Up / Down), Ctrl+P / Ctrl+N | Previous / next history entry (Down past the newest restores the draft) |
 | Ctrl+R | Reverse incremental history search; Ctrl+R again = older match, Backspace edits the query, Enter runs the match, Esc / Ctrl+G cancel |
@@ -356,7 +358,7 @@ shell prints command errors in red (SGR 31).
 | `write` | `write <file> <text...>` | Write text to a file. |
 | `append` | `append <file> <text...>` | Append text to a file. |
 | `tree` | `tree [path]` | Display directory tree. |
-| `du` | `du [path]` | Show disk usage. |
+| `du` | `du [-hs] [path...]` | Show disk usage; `-s` only the total of each path. |
 | `stat` | `stat <path>` | Show file metadata. |
 | `xxd` | `xxd [-l N] <file>` | Hex dump a file. |
 | `checksum` | `checksum <file>` | Compute simple checksum. |
@@ -423,14 +425,14 @@ VFS metadata only — there is no real Unix permission model behind these.
 | `sdi` | `sdi [list\|get <name>]` | Inspect SDI scene objects: `list` prints every object (z-ordered, hidden ones marked); `get` prints all fields of one object (position, size, z, visibility, colors, text, texture, radius, gradient, stroke, shadow). Resolved by the host via `CommandSignal::SdiInspect`. |
 | `theme` | `theme [show\|colors]` | Show the current theme (skin name, resolution, base colors), from `/var/theme/current`, which the shell keeps up to date. |
 | `notify` | `notify [--level info\|success\|warning\|error] <message>` | Show a notification: queues `/var/notify/message`, which the shell shows as a toast. |
-| `screenshot` | `screenshot [path]` | Save the next presented frame to a VFS path (default `/tmp/screenshot.bmp`; PNG when the path ends in `.png`, else BMP). Queues `/var/screenshot/request`; the shell prints the result. |
-| `open` | `open <app> [file]` | Open (or raise) the window of any registered app by title, case-insensitive, including apps without a dashboard tile (`open system monitor`); a trailing file is opened in it (`open Photo Viewer /home/user/photos/a.png`; only apps that open files accept one). The file may be relative to the working directory (`open Text Editor notes.txt`, `../a.md`): the last argument is a file when it contains `/` or `.` or names an existing entry in the cwd, otherwise it is part of the title. Queues `open <app>\t<file>` on `/var/wm/request`; the shell reports unknown apps in the terminal. |
+| `screenshot` | `screenshot [path]` | Save the next presented frame to a VFS path, relative to the working directory (default `/tmp/screenshot.bmp`; PNG when the path ends in `.png`, else BMP). Queues `/var/screenshot/request`; the shell prints the result. |
+| `open` | `open <app> [file]` | Open (or raise) the window of any registered app by title, case-insensitive, including apps without a dashboard tile (`open system monitor`); a trailing file is opened in it (`open Photo Viewer /home/user/photos/a.png`; only apps that open files accept one; `open Browser page.html` and `open Browser <url>` show a page). The file may be relative to the working directory (`open Text Editor notes.txt`, `../a.md`): the last argument is a file when it contains `/` or `.` or names an existing entry in the cwd, otherwise it is part of the title. Queues `open <app>\t<file>` on `/var/wm/request`; the shell reports unknown apps in the terminal. |
 
 ## Skin management (`oasis-core/src/terminal/skin_commands.rs`)
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `skin` | `skin [list\|current\|lint <name>\|inspect <name>\|export <name> [file]\|variant <dark\|light\|high-contrast>\|<name>]` | List, show, lint, inspect, switch, export, or derive variants of skins. `inspect` prints a plain-text contact sheet (resolved base colors, a WCAG AA contrast report for the key text/background pairs, and a token dump of the derived bar / icon / start-menu / app-screen colors plus the ANSI palette rows); `export` writes the skin as a single re-loadable TOML document to the VFS; `variant` applies a Dark / Light / High-contrast derivation of the currently active skin. |
+| `skin` | `skin [list\|current\|lint <name>\|inspect <name>\|export <name> [file]\|variant <dark\|light\|high-contrast>\|<name>]` | List, show, lint, inspect, switch, export, or derive variants of skins. `current` names the active one; `inspect` prints a plain-text contact sheet (resolved base colors, a WCAG AA contrast report for the key text/background pairs, and a token dump of the derived bar / icon / start-menu / app-screen colors plus the ANSI palette rows); `export` writes the skin as a single re-loadable TOML document to the VFS; `variant` applies a Dark / Light / High-contrast derivation of the currently active skin. |
 
 `skin inspect <name>` output has three sections — base colors, a WCAG AA contrast report, and a derived-token dump — for example:
 
@@ -466,7 +468,7 @@ Skin resolution matches `skin lint` (built-in name, directory path, or `skins/<n
 | Command | Usage | Description |
 | --- | --- | --- |
 | `music` | `music [status\|play [file]\|pause\|resume\|stop\|next\|prev\|vol [0-100]\|list\|repeat <off\|all\|one>\|shuffle]` | Control music playback: queues `MediaRequest` lines on `/var/audio/request` and prints `/var/audio/status` (see [`audio-engine.md`](audio-engine.md#music-ipc-varaudio)). `play <file>` plays a VFS file (relative to the cwd) and adds it to the playlist; `play` alone starts the current entry or resumes. `next` / `prev` while paused select the new track and stay paused; a finished track advances per repeat/shuffle. Serviced by the desktop shell and the WASM host; elsewhere `status` prints "(audio subsystem not initialized)". |
-| `radio` | `radio [status\|stations\|tune <name\|index>\|stop\|vol [0-100]\|fav <index>\|genre [name]\|info]` | Control internet radio. |
+| `radio` | `radio [status\|stations\|play <name\|index>\|stop\|vol [0-100]\|fav <index>\|genre [name]\|info]` | Control internet radio. `stations` (or `list`) shows each station with its index and genre, `*` for favorites; `play` (or `tune`) takes the index or the whole name; `genre` lists the genres, `genre <name>` filters the app's list. |
 
 ## Documentation (`oasis-terminal/src/doc_commands.rs`)
 
@@ -515,7 +517,7 @@ for the protocol.
 | Command | Usage | Description |
 | --- | --- | --- |
 | `ftp` | `ftp [start [port] [--password <pass>]\|stop\|status]` | Manage the file transfer server. `start` / `stop` signal the host (`CommandSignal::FtpToggle`), which owns the server and prints the outcome. `status` reads the host's network state (`/system/state/net`, `NetState`): `FTP: listening on port N` or `FTP: inactive`; on a host that publishes no network state it says the status is not available. |
-| `push` | `push <source> <dest>` | Copy a file to a transfer staging area. |
+| `push` | `push <source> <dest>` | Copy a file to a transfer staging area (a file name or a directory). |
 | `pull` | `pull <source> <dest>` | Copy a file from a transfer staging area. |
 
 ## Updates (`oasis-core/src/update/mod.rs`)
@@ -537,10 +539,10 @@ see [mcp-server.md](mcp-server.md).
 
 | Command | Usage | Description |
 | --- | --- | --- |
-| `browse` | `browse <url> \| browse bookmarks \| browse history \| browse home \| browse back \| browse forward \| browse reload \| browse reader \| browse sandbox <url>` | Open URL in browser or manage browser state. Queues `/var/browser/request`; the shell opens or focuses the browser window and applies it. |
-| `fetch` | `fetch <url>` / `fetch headers <url>` | Fetch URL and print raw response. |
+| `browse` | `browse <url> \| browse bookmarks \| browse history \| browse home \| browse back \| browse forward \| browse reload \| browse reader \| browse sandbox <url>` | Open a page or manage browser state. A file name opens that file, a bare host name `https://` of it. Queues `/var/browser/request`; the shell opens or focuses the browser window and applies it. |
+| `fetch` | `fetch <url>` / `fetch headers <url>` | Print a page (or its headers): a `vfs://` file, a page mirrored under `/sites`, or an HTTP(S) URL. A failure is a command error. In the browser build only the first two work. |
 | `gemini` | `gemini <url>` | Open a Gemini URL in the browser. |
-| `curl` | `curl <url>` | Alias for `fetch`. |
+| `curl` | `curl [-iIf] [-o file] [-X method] [-H 'Name: value']... [-d data] <url>` | `fetch` with curl's common options: `-i` / `-I` headers too / only, `-o file` save (needed for binary data), `-f` fail on an error status, `-X method`, `-H 'Name: value'`, `-d data` (POST). Redirects are always followed. |
 | `sandbox` | `sandbox on \| sandbox off` | Toggle browser sandbox mode. |
 
 ## TV Guide (`oasis-apps/src/tv_command.rs`)

@@ -75,6 +75,9 @@ pub struct RemoteClient {
     psk: Option<String>,
     /// Whether this connection's challenge was already answered.
     challenge_answered: bool,
+    /// Commands sent whose output has not begun to arrive. The server's
+    /// `> ` prompt has no line break, so it comes glued to that output.
+    prompts_due: usize,
 }
 
 impl RemoteClient {
@@ -88,6 +91,7 @@ impl RemoteClient {
             auth_started: None,
             psk: None,
             challenge_answered: false,
+            prompts_due: 0,
         }
     }
 
@@ -112,6 +116,7 @@ impl RemoteClient {
 
         self.read_buf.clear();
         self.challenge_answered = false;
+        self.prompts_due = 0;
         if let Some(key) = psk {
             self.psk = Some(key.to_string());
             self.state = ClientState::Authenticating;
@@ -131,7 +136,23 @@ impl RemoteClient {
             .as_mut()
             .ok_or_else(|| OasisError::Backend("not connected".into()))?;
         write_all(stream.as_mut(), format!("{line}\n").as_bytes())
-            .map_err(|e| OasisError::Backend(format!("send: {e}").into()))
+            .map_err(|e| OasisError::Backend(format!("send: {e}").into()))?;
+        self.prompts_due += 1;
+        Ok(())
+    }
+
+    /// Take over one line of output: as sent, without the prompt before it.
+    fn receive_line(&mut self, line: &str) {
+        match line.strip_prefix("> ").filter(|_| self.prompts_due > 0) {
+            Some(rest) => {
+                self.prompts_due -= 1;
+                // A command without output is an empty line.
+                if !rest.is_empty() {
+                    self.received_lines.push(rest.to_string());
+                }
+            },
+            None => self.received_lines.push(line.to_string()),
+        }
     }
 
     /// Poll for received data from the remote host.
@@ -182,7 +203,10 @@ impl RemoteClient {
         // Extract complete lines.
         while let Some(pos) = self.read_buf.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = self.read_buf.drain(..=pos).collect();
-            let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
+            let text = String::from_utf8_lossy(&line_bytes);
+            // Output keeps its indentation and blank lines.
+            let output = text.trim_end_matches(['\r', '\n']);
+            let line = output.trim();
 
             // Handle auth responses.
             if self.state == ClientState::Authenticating {
@@ -226,9 +250,17 @@ impl RemoteClient {
                 }
             }
 
-            if !line.is_empty() {
-                self.received_lines.push(line);
+            if self.state == ClientState::Connected && line.starts_with("AUTH_REQUIRED ") {
+                self.disconnect();
+                self.received_lines.push(
+                    "The remote host wants a key: add psk = \"...\" to its entry in \
+                     /etc/hosts.toml."
+                        .to_string(),
+                );
+                self.read_buf.clear();
+                return std::mem::take(&mut self.received_lines);
             }
+            self.receive_line(output);
         }
 
         // Guard against unbounded buffer growth (no newline received).
@@ -441,6 +473,66 @@ mod tests {
         };
         write_all(&mut s, b"ls -la /home\n").unwrap();
         assert_eq!(s.written, b"ls -la /home\n");
+    }
+
+    /// Replies with a canned reply once, then would-block.
+    struct Canned(Vec<u8>);
+
+    impl NetworkStream for Canned {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            if self.0.is_empty() {
+                return Err(OasisError::Io(std::io::ErrorKind::WouldBlock.into()));
+            }
+            let n = self.0.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0.drain(..n);
+            Ok(n)
+        }
+        fn write(&mut self, data: &[u8]) -> Result<usize> {
+            Ok(data.len())
+        }
+        fn close(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn client(reply: &[u8]) -> RemoteClient {
+        RemoteClient {
+            stream: Some(Box::new(Canned(reply.to_vec()))),
+            state: ClientState::Connected,
+            ..RemoteClient::new()
+        }
+    }
+
+    /// Lines used to be trimmed, blank ones dropped, and every answer
+    /// began with the server's prompt.
+    #[test]
+    fn output_arrives_as_the_server_wrote_it() {
+        let mut c = client(b"OASIS_OS remote terminal\n> fn f() {\n    x\r\n\n> quote\n}\n> ");
+        c.send("cat f.rs").unwrap();
+        assert_eq!(
+            c.poll(),
+            [
+                "OASIS_OS remote terminal",
+                "fn f() {",
+                "    x",
+                "",
+                "> quote",
+                "}"
+            ]
+        );
+        let mut c = client(b"> \n> 5\n> ");
+        c.send("cd /").unwrap();
+        c.send("echo 5").unwrap();
+        assert_eq!(c.poll(), ["5"]);
+    }
+
+    #[test]
+    fn a_missing_key_is_said_plainly() {
+        let mut c = client(b"AUTH_REQUIRED 00112233445566778899aabbccddeeff\n");
+        let lines = c.poll();
+        assert!(lines[0].contains("wants a key"), "{lines:?}");
+        assert!(!c.is_connected());
     }
 
     #[test]

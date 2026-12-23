@@ -69,7 +69,7 @@ impl<'a> Flags<'a> {
     }
 
     /// Every value given for option `c`, in order.
-    pub(crate) fn values(&self, c: char) -> impl Iterator<Item = &'a str> + '_ {
+    pub fn values(&self, c: char) -> impl Iterator<Item = &'a str> + '_ {
         self.values
             .iter()
             .filter(move |(k, _)| *k == c)
@@ -154,7 +154,7 @@ pub fn parse_flags<'a>(args: &[&'a str], spec: &FlagSpec<'_>, usage: &str) -> Re
 /// which tells a shell user nothing.
 pub fn error_text(e: &OasisError) -> String {
     let text = e.to_string();
-    ["command error: ", "VFS error: "]
+    ["command error: ", "VFS error: ", "config error: "]
         .iter()
         .find_map(|p| text.strip_prefix(p))
         .unwrap_or(&text)

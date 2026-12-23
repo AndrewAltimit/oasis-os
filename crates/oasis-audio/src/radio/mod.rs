@@ -493,7 +493,8 @@ impl RadioManager {
         }
     }
 
-    /// Format the current status as a human-readable string.
+    /// The status document `radio` commands and the Internet Radio app read:
+    /// `Key: value` lines, then the stations.
     pub fn format_status(&self) -> String {
         let mut lines = Vec::new();
         lines.push(format!("State: {}", self.state));
@@ -533,6 +534,11 @@ impl RadioManager {
         }
 
         lines.push(format!("Stations: {}", self.registry.stations.len()));
+        // One indented line per station, for `radio stations`.
+        for (i, s) in self.registry.stations.iter().enumerate() {
+            let star = if s.favorite { " *" } else { "" };
+            lines.push(format!("  {i}  {} ({}){star}", s.name, s.genre));
+        }
 
         lines.join("\n")
     }

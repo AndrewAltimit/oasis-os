@@ -9,7 +9,7 @@
 
 use oasis_backend_sdl::SdlBackend;
 use oasis_backend_sdl::shader_bridge::ShaderBlitTarget;
-use oasis_core::backend::SdiBackend;
+use oasis_core::backend::{ClipboardBackend, SdiBackend};
 use oasis_core::error::Result;
 
 /// A rendering backend the desktop shell can run on.
@@ -24,6 +24,9 @@ pub trait ShellBackend: SdiBackend + ShaderBlitTarget {
     /// Resize the output surface to `width` x `height` (live resolution
     /// change from Settings).
     fn set_window_size(&mut self, width: u32, height: u32) -> Result<()>;
+
+    /// The system clipboard.
+    fn clipboard(&mut self) -> &mut dyn ClipboardBackend;
 }
 
 impl ShellBackend for SdlBackend {
@@ -35,5 +38,9 @@ impl ShellBackend for SdlBackend {
 
     fn set_window_size(&mut self, width: u32, height: u32) -> Result<()> {
         SdlBackend::set_window_size(self, width, height)
+    }
+
+    fn clipboard(&mut self) -> &mut dyn ClipboardBackend {
+        self
     }
 }
