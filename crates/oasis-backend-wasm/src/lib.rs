@@ -705,7 +705,11 @@ impl OasisWasm {
                 self.taskbar.hide_sdi(&mut self.sdi);
 
                 if self.bottom_bar.active_tab == MediaTab::None {
-                    self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
+                    if self.skin.features.dashboard {
+                        self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
+                    } else {
+                        self.dashboard.hide_sdi(&mut self.sdi);
+                    }
                     media_page::hide_media_page(&mut self.sdi);
                 } else {
                     self.dashboard.hide_sdi(&mut self.sdi);
@@ -776,7 +780,7 @@ impl OasisWasm {
                 }
 
                 // Keep dashboard icons visible behind windows.
-                if self.bottom_bar.active_tab == MediaTab::None {
+                if self.dashboard_icons_visible() {
                     self.dashboard.update_sdi(&mut self.sdi, &self.active_theme);
                 } else {
                     self.dashboard.hide_sdi(&mut self.sdi);
@@ -1224,6 +1228,47 @@ impl OasisWasm {
     /// Get the current screen height.
     pub fn screen_height(&self) -> u32 {
         self.height
+    }
+
+    /// What is on screen, as JSON, in virtual screen pixels: `mode`, the
+    /// `icons` of the current dashboard page (empty when the skin shows
+    /// none) and the open `windows`, bottom to top. For automated tests
+    /// (`scripts/wasm-smoke.mjs`), which click where this says things are.
+    pub fn ui_state(&self) -> String {
+        let icons: Vec<_> = if self.dashboard_icons_visible() {
+            let apps = self.dashboard.current_page_apps();
+            apps.iter()
+                .enumerate()
+                .filter_map(|(i, app)| {
+                    let rect = self.dashboard.icon_rect(i)?;
+                    Some(serde_json::json!({ "title": app.title, "rect": rect }))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let active = self.wm.active_window();
+        let windows: Vec<_> = self
+            .wm
+            .windows()
+            .iter()
+            .map(|w| {
+                serde_json::json!({
+                    "id": w.id.to_string(),
+                    "title": w.title,
+                    "active": active.is_some_and(|a| w.id == *a),
+                    "content": w.content_rect(self.wm.theme()),
+                    "close": w.close_btn_rect(self.wm.theme()),
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "mode": format!("{:?}", self.mode),
+            "size": [self.width, self.height],
+            "icons": icons,
+            "windows": windows,
+        })
+        .to_string()
     }
 
     /// Launch an app by title (e.g. "TV Guide", "Browser", "File Manager";

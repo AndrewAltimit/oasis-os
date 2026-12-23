@@ -76,5 +76,8 @@ impl DashboardState {
         });
         self.entrance_elapsed_ms = Some(0);
         self.reset_hover();
+        // Icon indices are per page: a pressed icon does not carry over.
+        self.icon_drag = None;
+        self.drag_index = None;
     }
 }

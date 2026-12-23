@@ -28,13 +28,9 @@ pub use desktop::handle_desktop_input;
 /// icons at this point; an open start menu, the media tabs, or an icon
 /// drag also clear the hover.
 fn update_dashboard_hover(state: &mut AppState, x: i32, y: i32, reachable: bool) {
-    let target = (reachable
-        && !state.ui.start_menu.open
-        && crate::render::dashboard_icons_visible(state)
-        && !icon_drag::active(state))
-    .then(|| state.ui.dashboard.icon_at(x, y))
-    .flatten();
-    state.ui.dashboard.set_hover(target);
+    let reachable =
+        reachable && !state.ui.start_menu.open && crate::render::dashboard_icons_visible(state);
+    state.ui.dashboard.hover_icons(x, y, reachable);
 }
 
 /// Launch the dashboard app at page index `idx` as a floating window.

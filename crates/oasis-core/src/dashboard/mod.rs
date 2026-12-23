@@ -4,7 +4,8 @@
 //! It creates and updates SDI objects based on its internal state.
 //!
 //! Layout: `config` (skin-derived [`DashboardConfig`]), `navigation`
-//! (d-pad / page / hover input), `animation` (page slide, press flash,
+//! (d-pad / page / hover input), `pointer` (icon press, launch, drag and
+//! drop), `animation` (page slide, press flash,
 //! hover lift, entrance), `layout` (grid vs. free cell origins and hit
 //! testing), `render` (the per-frame SDI sync), `icons` / `labels` /
 //! `vector_icons` (per-style icon drawing) and `discovery` (finding apps).
@@ -16,11 +17,13 @@ mod icons;
 mod labels;
 mod layout;
 mod navigation;
+mod pointer;
 mod render;
 mod vector_icons;
 
 pub use config::DashboardConfig;
 pub use discovery::{AppEntry, discover_apps, discover_apps_themed};
+pub use pointer::{DRAG_THRESHOLD_PX, IconRelease};
 
 use std::collections::HashMap;
 
@@ -130,6 +133,8 @@ pub struct DashboardState {
     /// Icon index (within the current page) being dragged, if any.
     /// Rendering raises the dragged icon above its siblings.
     pub drag_index: Option<usize>,
+    /// The pressed icon of a free layout (see [`pointer`]).
+    icon_drag: Option<pointer::IconDrag>,
     /// Cached scaled vector icon scenes keyed by global icon index.
     /// `RefCell` because the render path borrows the dashboard immutably;
     /// single-threaded like the rest of the SDI pipeline.
@@ -168,6 +173,7 @@ impl DashboardState {
             selected_index: 0,
             positions: HashMap::new(),
             drag_index: None,
+            icon_drag: None,
             scene_cache: std::cell::RefCell::new(HashMap::new()),
             label_wrap_cache: labels::LabelWrapCache::default(),
             hover_index: None,

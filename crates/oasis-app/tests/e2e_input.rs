@@ -1054,10 +1054,13 @@ fn mode_switch_ends_icon_and_window_drags() {
         },
     ]);
     h.move_to(from.0 + 160, from.1 + 90);
-    assert!(h.state().icon_drag.is_some(), "drag armed");
+    assert!(h.state().ui.dashboard.icon_drag_active(), "drag armed");
     h.button(Button::Start);
     assert_eq!(h.mode(), Mode::Terminal);
-    assert!(h.state().icon_drag.is_none(), "drag ended by the switch");
+    assert!(
+        !h.state().ui.dashboard.icon_drag_active(),
+        "drag ended by the switch"
+    );
     assert!(h.state().ui.dashboard.drag_index.is_none());
     h.button(Button::Start);
     h.settle();

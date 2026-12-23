@@ -553,7 +553,6 @@ impl<B: ShellBackend> Shell<B> {
             active_transition,
             frame_counter: 0,
             skin_assets: SkinAssets::default(),
-            icon_drag: None,
             settings: SettingsStore::new(),
             radio: RadioLayer::new(),
             tv: TvLayer::new(),

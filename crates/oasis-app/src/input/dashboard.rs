@@ -138,36 +138,19 @@ pub fn handle_default_input(
                 return InputResult::Continue;
             }
             if crate::render::dashboard_icons_visible(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(*x, *y)
+                && let Some(idx) = state.ui.dashboard.press_icon(*x, *y)
             {
-                if state.ui.dashboard.config.free_layout {
-                    // Free layout: arm a drag; the release decides between
-                    // drop-commit, select, and launch.
-                    icon_drag::begin(state, idx, *x, *y);
-                } else {
-                    launch_dashboard_icon(state, sdi, vfs, idx, true);
-                }
+                launch_dashboard_icon(state, sdi, vfs, idx, true);
             }
         },
 
         // Free-layout icon drag tracking (no-ops when nothing is armed).
         InputEvent::CursorMove { x, y } if state.mode == Mode::Dashboard => {
-            icon_drag::on_move(state, *x, *y);
+            state.ui.dashboard.drag_icon_to(*x, *y);
             update_dashboard_hover(state, *x, *y, true);
-            // Hover focus (B6): in free layout the selection follows the
-            // pointer, driving the existing focus_scale / focus_glow /
-            // selection-highlight micro-motion. Grid skins keep their
-            // click/d-pad selection unchanged.
-            if state.ui.dashboard.config.free_layout
-                && !icon_drag::active(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(*x, *y)
-            {
-                state.ui.dashboard.selected = idx;
-            }
         },
         InputEvent::PointerRelease { x, y } if state.mode == Mode::Dashboard => {
-            if let icon_drag::ReleaseAction::Launch(idx) = icon_drag::on_release(state, vfs, *x, *y)
-            {
+            if let Some(idx) = icon_drag::release(state, vfs, *x, *y) {
                 launch_dashboard_icon(state, sdi, vfs, idx, true);
             }
         },

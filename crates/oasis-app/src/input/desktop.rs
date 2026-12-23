@@ -150,18 +150,13 @@ fn desktop_click(
             if state.wm.window_count() == 0 {
                 state.mode = Mode::Dashboard;
             } else if crate::render::dashboard_icons_visible(state)
-                && let Some(idx) = state.ui.dashboard.icon_at(dx, dy)
+                && let Some(idx) = state.ui.dashboard.press_icon(dx, dy)
             {
-                // Forward desktop clicks to dashboard icons.
-                if state.ui.dashboard.config.free_layout {
-                    icon_drag::begin(state, idx, dx, dy);
-                } else {
-                    // No fullscreen fade here: in desktop mode other windows
-                    // are already on screen, and a fade overlay would
-                    // briefly cover them. Dashboard-mode launches keep the
-                    // transition because the screen is otherwise idle.
-                    launch_dashboard_icon(state, sdi, vfs, idx, false);
-                }
+                // No fullscreen fade here: in desktop mode other windows
+                // are already on screen, and a fade overlay would briefly
+                // cover them. Dashboard-mode launches keep the transition
+                // because the screen is otherwise idle.
+                launch_dashboard_icon(state, sdi, vfs, idx, false);
             }
         },
         _ => {},
@@ -234,10 +229,10 @@ fn desktop_cursor_move(
     let on_desktop = oasis_core::wm::hit_test::hit_test(state.wm.windows(), x, y, state.wm.theme())
         == oasis_core::wm::HitRegion::Desktop;
     update_dashboard_hover(state, x, y, on_desktop);
-    if icon_drag::active(state) {
+    if state.ui.dashboard.icon_drag_active() {
         // Desktop-icon drag in progress: the press already missed every
         // window, so the WM has nothing to track.
-        icon_drag::on_move(state, x, y);
+        state.ui.dashboard.drag_icon_to(x, y);
         return;
     }
     state.wm.handle_input(&InputEvent::CursorMove { x, y }, sdi);
@@ -263,8 +258,8 @@ fn desktop_release(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) {
-    if icon_drag::active(state) {
-        if let icon_drag::ReleaseAction::Launch(idx) = icon_drag::on_release(state, vfs, x, y) {
+    if state.ui.dashboard.icon_drag_active() {
+        if let Some(idx) = icon_drag::release(state, vfs, x, y) {
             launch_dashboard_icon(state, sdi, vfs, idx, false);
         }
         return;

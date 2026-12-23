@@ -15,12 +15,15 @@
 use oasis_core::apps::content_scale::content_point;
 use oasis_core::apps::{AppAction, OwnedMedia};
 use oasis_core::bottombar::MediaTab;
+use oasis_core::dashboard::IconRelease;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::startmenu::StartMenuAction;
 use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent};
 use oasis_core::terminal_sdi;
 use oasis_core::transition;
+use oasis_core::wm::HitRegion;
+use oasis_core::wm::hit_test::hit_test;
 use oasis_core::wm::manager::WmEvent;
 #[cfg(feature = "wasm-youtube")]
 use oasis_types::backend::SdiCore;
@@ -38,7 +41,7 @@ impl OasisWasm {
             // Launch app from dashboard.
             InputEvent::ButtonPress(Button::Confirm) if self.mode == Mode::Dashboard => {
                 self.dashboard.trigger_press_flash();
-                if self.bottom_bar.active_tab == MediaTab::None
+                if self.dashboard_icons_visible()
                     && let Some(app) = self.dashboard.selected_app()
                 {
                     let app = app.clone();
@@ -48,42 +51,17 @@ impl OasisWasm {
 
             // Pointer click on dashboard: start menu takes priority.
             InputEvent::PointerClick { x, y } if self.mode == Mode::Dashboard => {
-                if self.start_menu.hit_test_button(*x, *y) {
-                    self.start_menu.toggle();
-                    return;
+                if !self.start_menu_click(*x, *y) {
+                    self.press_dashboard_icon(*x, *y);
                 }
-                if self.start_menu.open {
-                    if let Some(action) = self.start_menu.hit_test_item(*x, *y) {
-                        self.start_menu.close();
-                        self.handle_start_menu_action(&action);
-                    } else {
-                        self.start_menu.close();
-                    }
-                    return;
-                }
-                if self.bottom_bar.active_tab == MediaTab::None {
-                    let cfg = &self.dashboard.config;
-                    let gx = *x - cfg.grid_x;
-                    let gy = *y - cfg.grid_y;
-                    if gx >= 0 && gy >= 0 {
-                        let col = gx as usize / cfg.cell_w as usize;
-                        let row = gy as usize / cfg.cell_h as usize;
-                        if col < cfg.grid_cols as usize && row < cfg.grid_rows as usize {
-                            let idx = row * cfg.grid_cols as usize + col;
-                            let page_apps = self.dashboard.current_page_apps().len();
-                            if idx < page_apps {
-                                if self.dashboard.selected == idx {
-                                    if let Some(app) = self.dashboard.selected_app() {
-                                        let app = app.clone();
-                                        self.launch_app_window(&app);
-                                    }
-                                } else {
-                                    self.dashboard.selected = idx;
-                                }
-                            }
-                        }
-                    }
-                }
+            },
+            InputEvent::CursorMove { x, y } if self.mode == Mode::Dashboard => {
+                self.start_menu.set_hover(*x, *y);
+                self.dashboard.drag_icon_to(*x, *y);
+                self.hover_dashboard_icons(*x, *y, true);
+            },
+            InputEvent::PointerRelease { x, y } if self.mode == Mode::Dashboard => {
+                self.release_dashboard_icon(*x, *y);
             },
 
             InputEvent::ButtonPress(Button::Start) => {
@@ -183,17 +161,7 @@ impl OasisWasm {
         match event {
             InputEvent::PointerClick { x, y } => {
                 // Start menu takes priority over window manager.
-                if self.start_menu.hit_test_button(*x, *y) {
-                    self.start_menu.toggle();
-                    return;
-                }
-                if self.start_menu.open {
-                    if let Some(action) = self.start_menu.hit_test_item(*x, *y) {
-                        self.start_menu.close();
-                        self.handle_start_menu_action(&action);
-                    } else {
-                        self.start_menu.close();
-                    }
+                if self.start_menu_click(*x, *y) {
                     return;
                 }
 
@@ -221,6 +189,7 @@ impl OasisWasm {
                         .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
                     {
                         let _ = self.wm.restore_window(&win_id, &mut self.sdi);
+                        let _ = self.wm.focus_window(&win_id, &mut self.sdi);
                     } else {
                         let _ = self.wm.focus_window(&win_id, &mut self.sdi);
                     }
@@ -269,40 +238,18 @@ impl OasisWasm {
                             let (_, _, cw, ch) = win.content_rect(self.wm.theme());
                             let action =
                                 runner.handle_click(lx, ly, cw, ch, &self.active_theme, &self.vfs);
-                            if action == AppAction::RequestFullscreen
-                                && self.fullscreen_app.is_none()
-                            {
-                                let _ = self.wm.enter_fullscreen(&id, &mut self.sdi);
-                                self.fullscreen_app = Some(id.to_string());
-                            }
+                            // The same actions as for buttons: a
+                            // double-clicked file opens in its app, a
+                            // File > Close menu item closes the window.
+                            self.apply_window_action(action, id.to_string());
                         }
                     },
                     WmEvent::DesktopClick(dx, dy) => {
                         if self.wm.window_count() == 0 {
                             self.mode = Mode::Dashboard;
-                        } else if self.bottom_bar.active_tab == MediaTab::None {
+                        } else {
                             // Forward desktop clicks to dashboard icons.
-                            let cfg = &self.dashboard.config;
-                            let gx = dx - cfg.grid_x;
-                            let gy = dy - cfg.grid_y;
-                            if gx >= 0 && gy >= 0 {
-                                let col = gx as usize / cfg.cell_w as usize;
-                                let row = gy as usize / cfg.cell_h as usize;
-                                if col < cfg.grid_cols as usize && row < cfg.grid_rows as usize {
-                                    let idx = row * cfg.grid_cols as usize + col;
-                                    let page_apps = self.dashboard.current_page_apps().len();
-                                    if idx < page_apps {
-                                        if self.dashboard.selected == idx {
-                                            if let Some(app) = self.dashboard.selected_app() {
-                                                let app = app.clone();
-                                                self.launch_app_window(&app);
-                                            }
-                                        } else {
-                                            self.dashboard.selected = idx;
-                                        }
-                                    }
-                                }
-                            }
+                            self.press_dashboard_icon(dx, dy);
                         }
                     },
                     _ => {},
@@ -311,10 +258,24 @@ impl OasisWasm {
             InputEvent::CursorMove { x, y } => {
                 self.taskbar.set_hover(*x, *y);
                 self.start_menu.set_hover(*x, *y);
+                // Icons sit behind windows: hover them only where the
+                // pointer reaches the bare desktop.
+                let on_desktop =
+                    hit_test(self.wm.windows(), *x, *y, self.wm.theme()) == HitRegion::Desktop;
+                self.hover_dashboard_icons(*x, *y, on_desktop);
+                if self.dashboard.icon_drag_active() {
+                    self.dashboard.drag_icon_to(*x, *y);
+                    return;
+                }
                 self.wm
                     .handle_input(&InputEvent::CursorMove { x: *x, y: *y }, &mut self.sdi);
+                self.browser_hover(*x, *y);
             },
             InputEvent::PointerRelease { x, y } => {
+                if self.dashboard.icon_drag_active() {
+                    self.release_dashboard_icon(*x, *y);
+                    return;
+                }
                 self.wm
                     .handle_input(&InputEvent::PointerRelease { x: *x, y: *y }, &mut self.sdi);
             },
@@ -582,6 +543,81 @@ impl OasisWasm {
     }
 
     // -----------------------------------------------------------------------
+    // Pointer: start menu, desktop icons, browser hover
+    // -----------------------------------------------------------------------
+
+    /// A click while the start menu may take it: its button toggles the
+    /// menu, an open menu picks an item or closes. Returns whether the
+    /// click was used up. A skin without a start menu never draws one, so
+    /// its button must not open an invisible menu.
+    fn start_menu_click(&mut self, x: i32, y: i32) -> bool {
+        if self.skin.features.start_menu && self.start_menu.hit_test_button(x, y) {
+            self.start_menu.toggle();
+            return true;
+        }
+        if !self.start_menu.open {
+            return false;
+        }
+        let action = self.start_menu.hit_test_item(x, y);
+        self.start_menu.close();
+        if let Some(action) = action {
+            self.handle_start_menu_action(&action);
+        }
+        true
+    }
+
+    /// Whether the dashboard icon grid is on screen: the skin has one and no
+    /// media tab page replaces it.
+    pub(crate) fn dashboard_icons_visible(&self) -> bool {
+        self.skin.features.dashboard && self.bottom_bar.active_tab == MediaTab::None
+    }
+
+    /// Press the desktop icon under the pointer, if any. The layout, the
+    /// hit test and the drag live in `oasis_core::dashboard`, shared with
+    /// the desktop shell.
+    fn press_dashboard_icon(&mut self, x: i32, y: i32) {
+        if self.dashboard_icons_visible()
+            && let Some(idx) = self.dashboard.press_icon(x, y)
+        {
+            self.launch_dashboard_icon(idx);
+        }
+    }
+
+    fn release_dashboard_icon(&mut self, x: i32, y: i32) {
+        let single_click = self.skin.features.launch_on_single_click;
+        if let IconRelease::Launch(idx) = self.dashboard.release_icon(x, y, single_click) {
+            self.launch_dashboard_icon(idx);
+        }
+    }
+
+    fn launch_dashboard_icon(&mut self, idx: usize) {
+        self.dashboard.selected = idx;
+        if let Some(app) = self.dashboard.selected_app().cloned() {
+            self.launch_app_window(&app);
+        }
+    }
+
+    fn hover_dashboard_icons(&mut self, x: i32, y: i32, reachable: bool) {
+        let reachable = reachable && !self.start_menu.open && self.dashboard_icons_visible();
+        self.dashboard.hover_icons(x, y, reachable);
+    }
+
+    /// Hover (links, status-bar URL) and wheel routing to nested scroll
+    /// containers need the pointer.
+    fn browser_hover(&mut self, x: i32, y: i32) {
+        if !self.wm.is_dragging()
+            && self.wm.window_at(x, y) == Some("browser")
+            && let Some(win) = self.wm.get_window("browser")
+            && let Some(ref mut bw) = self.browser
+        {
+            let (cx, cy, _, _) = win.content_rect(self.wm.theme());
+            let (lx, ly) = content_point(x - cx, y - cy, self.active_theme.ui_scale);
+            let (x, y) = (bw.window_x() + lx, bw.window_y() + ly);
+            bw.handle_input(&InputEvent::CursorMove { x, y }, &self.vfs);
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Input dispatch: raw keyboard keys
     // -----------------------------------------------------------------------
 
@@ -745,10 +781,21 @@ impl OasisWasm {
             }
             return;
         }
-        match self.mode {
+        let mode = self.mode;
+        match mode {
             Mode::Osk => self.handle_osk_input(event),
             Mode::Desktop => self.handle_desktop_input(event),
             _ => self.handle_default_input(event),
+        }
+        // The release handlers run in the mode the press started in: a drag
+        // the event moved out of ends where it is instead of resuming later
+        // with no button held.
+        if self.mode != mode {
+            let _ = self.dashboard.end_icon_drag();
+            if self.wm.is_dragging() {
+                self.wm
+                    .handle_input(&InputEvent::PointerRelease { x: 0, y: 0 }, &mut self.sdi);
+            }
         }
     }
 

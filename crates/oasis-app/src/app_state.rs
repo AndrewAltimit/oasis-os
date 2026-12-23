@@ -362,8 +362,6 @@ pub struct AppState {
     pub frame_counter: u64,
     /// Backend resources built from the active skin.
     pub skin_assets: SkinAssets,
-    /// Armed or active desktop-icon drag (free icon layout only).
-    pub icon_drag: Option<crate::icon_drag::IconDrag>,
     /// Persistent key-value settings (icon positions, ...), stored in the
     /// VFS at `/system/settings.toml`.
     pub settings: crate::settings::SettingsStore,
@@ -442,7 +440,6 @@ impl AppState {
             active_transition: None,
             frame_counter: 0,
             skin_assets: SkinAssets::default(),
-            icon_drag: None,
             settings: crate::settings::SettingsStore::new(),
             radio: RadioLayer::new(),
             tv: TvLayer::new(),
