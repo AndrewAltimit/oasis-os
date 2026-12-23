@@ -657,13 +657,7 @@ pub(super) fn record_box_shadow(
         } else {
             (d.border_box(), corners)
         };
-        dl.push(DisplayItem::Shadow {
-            x: (area.x - ctx.scroll_x + offset_x as f32).floor() as i32,
-            y: (area.y - ctx.scroll_y + offset_y as f32).floor() as i32,
-            w: area.width as u32,
-            h: area.height as u32,
-            radius: radius.as_ref().map_or(0.0, corner),
-            shadow: *shadow,
-        });
+        let area = on_screen(area, offset_x, offset_y, ctx);
+        dl.push_shadow(area, radius.as_ref().map_or(0.0, corner), *shadow);
     }
 }

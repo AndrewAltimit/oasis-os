@@ -40,6 +40,7 @@ use crate::layout::box_model::Rect;
 use crate::layout::sticky::StickyBox;
 use crate::paint::projected::Projection;
 use crate::paint::region::{self, ClipBox, Region};
+use crate::paint::shadow::{ShadowCache, ShadowParts};
 
 pub use mask::MaskParams;
 
@@ -173,8 +174,9 @@ pub enum DisplayItem {
         y: i32,
         w: u32,
         h: u32,
-        radius: f32,
         shadow: BoxShadow,
+        /// Its pixels, relative to `(x, y)`.
+        parts: ShadowParts,
     },
     /// Push a clip rectangle (intersects with parent clip).
     PushClip { x: i32, y: i32, w: u32, h: u32 },
@@ -382,6 +384,9 @@ pub struct DisplayList {
     recording_scroll: (f32, f32),
     /// The sticky boxes `PushSticky` items refer to.
     stickies: Vec<StickyBox>,
+    /// The shadows cut into rectangles so far. Kept from one recording to
+    /// the next.
+    shadows: ShadowCache,
 }
 
 impl DisplayList {
@@ -391,6 +396,7 @@ impl DisplayList {
             items: Vec::with_capacity(256),
             recording_scroll: (0.0, 0.0),
             stickies: Vec::new(),
+            shadows: ShadowCache::default(),
         }
     }
 
@@ -410,6 +416,20 @@ impl DisplayList {
     pub(crate) fn move_to(&mut self, from: usize, to: usize) {
         let moved = self.items.len() - from;
         self.items[to..].rotate_right(moved);
+    }
+
+    /// Record a shadow of the box `area` with corners of `radius`.
+    pub(crate) fn push_shadow(&mut self, area: ClipBox, radius: f32, shadow: BoxShadow) {
+        let (x, y, w, h) = area;
+        let parts = self.shadows.parts((w, h), radius, &shadow);
+        self.push(DisplayItem::Shadow {
+            x,
+            y,
+            w,
+            h,
+            shadow,
+            parts,
+        });
     }
 
     /// Open the group of a sticky box and return its index.

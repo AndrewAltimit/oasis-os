@@ -113,6 +113,7 @@ pub fn relayout_tree(
         html.clamp_geometry();
     }
     root.clamp_geometry();
+    root.measure_rows();
 }
 
 /// Recursively build child layout boxes for a list of DOM node IDs.

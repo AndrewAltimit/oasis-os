@@ -6,7 +6,7 @@
 use super::block::{clamp_size, content_limit, is_out_of_flow};
 use super::float::FIT_EPSILON;
 use super::sticky::{ScrollView, StickyFrame};
-use crate::css::values::types::PointerEvents;
+use crate::css::values::types::{PointerEvents, TransformStyle};
 use crate::css::values::{Dimension, Display, Float, Overflow, Position, SharedStyle, Visibility};
 use crate::html::dom::NodeId;
 use crate::image::DecodedImage;
@@ -395,6 +395,11 @@ pub struct Layering {
     /// Whether the box or one in it is `position: fixed` in the page, and
     /// may show where the boxes around it do not.
     pub fixed: bool,
+    /// The rows of the page the box and all in it show in, from the first
+    /// up to the last. `None` when that takes more than layout to know
+    /// (transforms, sticky and fixed boxes), or was not looked at
+    /// ([`LayoutBox::measure_rows`]).
+    pub rows: Option<(f32, f32)>,
 }
 
 /// Inline layout clones each inline-block with its subtree, so this must
@@ -600,6 +605,33 @@ impl LayoutBox {
             edges(&mut d.margin);
             stack.extend(b.children.iter_mut());
         }
+    }
+
+    /// Note the [`Layering::rows`] of this box and those in it, for the
+    /// recorder to pass over what is not in view. Like the rest of
+    /// [`Layering`] this depends on styles that do not affect layout, so a
+    /// restyle has to call it too.
+    pub(crate) fn measure_rows(&mut self) {
+        let style = &self.style;
+        let stays = !matches!(style.position, Position::Sticky | Position::Fixed)
+            && style.transforms.is_empty()
+            && style.perspective.is_none()
+            && style.transform_style == TransformStyle::Flat;
+        let clips = self.clips_overflow() && !self.layering.fixed;
+        let top = self.dimensions.content.y;
+        let own = (top, top + self.dimensions.margin_box().height);
+        let mut rows = stays.then_some(own);
+        for child in &mut self.children {
+            child.measure_rows();
+            if clips {
+                continue;
+            }
+            rows = match (rows, child.layering.rows) {
+                (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+                _ => None,
+            };
+        }
+        self.layering.rows = rows;
     }
 
     /// Returns true if this box is a block-level box.

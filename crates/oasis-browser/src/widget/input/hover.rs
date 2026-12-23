@@ -191,6 +191,7 @@ impl BrowserWidget {
         if let (Some(doc), Some(root)) = (&self.document, &mut self.layout_root) {
             self.layout_dirty |= refresh(root, doc, &self.styles, &mut Repaint::default());
             crate::layout::positioning::assign_layering(root);
+            root.measure_rows();
         }
         self.full_repaint_needed = true;
     }
