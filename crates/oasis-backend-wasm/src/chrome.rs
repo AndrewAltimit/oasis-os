@@ -220,6 +220,7 @@ impl OasisWasm {
                 shell_chrome::raise_window(&mut self.wm, &id, &mut self.sdi);
             },
             PopupChoice::Window(id, action) => {
+                self.exit_kiosk(&id);
                 if !window_switcher::apply_window_action(&mut self.wm, &id, action, &mut self.sdi) {
                     self.request_close_window(&id);
                 }

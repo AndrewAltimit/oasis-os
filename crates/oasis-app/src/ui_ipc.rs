@@ -21,8 +21,8 @@ use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use crate::app_state::AppState;
-use crate::commands::{publish_if_changed, take_request};
 use crate::launch::{self, LaunchOpts};
+use oasis_core::vfs::ipc::{publish_if_changed, take_request};
 
 pub use oasis_core::ipc::{
     BROWSER_REQUEST_PATH, NOTIFY_PATH, SCREENSHOT_REQUEST_PATH, THEME_STATUS_PATH,

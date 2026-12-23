@@ -11,17 +11,10 @@ use oasis_core::settings::{self, UserPrefs};
 use oasis_core::skin::SkinTheme;
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::toast::ToastLevel;
-use oasis_core::vfs::{MemoryVfs, Vfs};
+use oasis_core::vfs::Vfs;
+use oasis_core::vfs::ipc::take_request;
 
 use crate::OasisWasm;
-
-/// Take a request out of `path`, leaving it empty.
-fn take_request(vfs: &mut MemoryVfs, path: &str) -> Option<String> {
-    let data = vfs.read(path).ok().filter(|d| !d.is_empty())?;
-    let _ = vfs.write(path, b"");
-    let req = String::from_utf8_lossy(&data).trim().to_string();
-    (!req.is_empty()).then_some(req)
-}
 
 impl OasisWasm {
     pub(crate) fn prefs(&self) -> UserPrefs {
@@ -105,11 +98,11 @@ impl OasisWasm {
         for (path, message) in [
             (
                 ipc::RESOLUTION_CHANGE_REQUEST_PATH,
-                "The browser version runs at the skin's own size",
+                i18n::tr!("shell.fixed_size"),
             ),
             (
                 ipc::SKIN_SAVE_CUSTOM_REQUEST_PATH,
-                "Custom skins cannot be saved in the browser version",
+                i18n::tr!("shell.no_custom_skins"),
             ),
         ] {
             if take_request(&mut self.vfs, path).is_some() {
@@ -206,21 +199,5 @@ impl OasisWasm {
             self.offer_apps();
             self.start_menu.toggle();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use super::*;
-
-    #[test]
-    fn a_request_is_taken_once() {
-        let mut vfs = MemoryVfs::new();
-        assert_eq!(take_request(&mut vfs, "/req"), None);
-        vfs.write("/req", b" 35\n").unwrap();
-        assert_eq!(take_request(&mut vfs, "/req").as_deref(), Some("35"));
-        assert_eq!(take_request(&mut vfs, "/req"), None);
     }
 }

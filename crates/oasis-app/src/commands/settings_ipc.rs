@@ -15,9 +15,9 @@ use oasis_core::skin::SkinTheme;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use super::skin::{apply_resolution_change, apply_skin_object, apply_skin_swap};
-use super::take_request;
 use crate::app_state::AppState;
 use crate::shell_backend::ShellBackend;
+use oasis_core::vfs::ipc::take_request;
 
 /// Installed skins that are not built in (saved from Settings, or dropped
 /// into the skins folder), sorted.

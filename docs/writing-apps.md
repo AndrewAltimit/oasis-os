@@ -75,6 +75,7 @@ blanket impl -- don't write it yourself; import
 | `take_close_request(&mut self) -> bool` | `false` | Once per frame, after `apply_vfs_ops` and `tick` | Close yourself outside an input handler (e.g. after a "Save & close" write) |
 | `release_resources(&mut self, &mut dyn SdiBackend)` | no-op | Once, after the app's window closed and before the app is dropped | Destroy every texture / render target the app created (e.g. the Photo Viewer's image) |
 | `on_close_requested(&mut self, &dyn Vfs) -> AppAction` | `Exit` | Titlebar close button, `wm close`, MCP `close_window` | Return `Exit` to close now; anything else keeps the window open (e.g. raise an unsaved-changes prompt, as the Text Editor and Paint do) |
+| `has_unsaved_changes(&self) -> bool` | `false` | Before the host goes away without closing its windows (its window is closed; a page unload in the browser build) | Return `true` while closing would lose work; must not change anything |
 | `wants_frame(&self) -> bool` | `false` | Idle-frame check | `true` only for content that changes on its own every frame (video) |
 | `lines(&self) -> &[String]` | `&[]` | Shared line-list renderers, tests, host text reads | |
 | `browse_dir` / `viewing_file` | `None` | Host queries | For file-browsing apps |

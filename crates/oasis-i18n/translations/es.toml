@@ -138,6 +138,12 @@ snap_left = "Acoplar a la izquierda"
 snap_right = "Acoplar a la derecha"
 arrange_icons = "Organizar iconos"
 quit_open_windows = "Ventanas abiertas: {count}. Escape otra vez para salir."
+files_not_saved = "Este navegador no permite guardar archivos"
+file_too_big = "Demasiado grande para conservarlo al recargar: {name}"
+fixed_size = "La versión web usa el tamaño propio del tema"
+no_custom_skins = "La versión web no puede guardar temas personalizados"
+tiling = "Mosaico: {layout}"
+tiling_off = "Mosaico desactivado"
 
 [date]
 month_1 = "enero"
