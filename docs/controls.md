@@ -79,7 +79,7 @@ of an app that has one.
 | File Manager | Enter open; Backspace parent folder; Space mark; F2 rename; F4 edit; Delete; Ctrl+C / X / V, Ctrl+A, Ctrl+F find; Ctrl+Shift+N new folder |
 | Text Editor | Ctrl+N new, Ctrl+S save, Ctrl+Shift+S save as; Ctrl+Z / Y undo, redo; Ctrl+F / H find, replace, F3 next match; Ctrl+G go to line; Ctrl+A / C / X / V |
 | Paint | `[` `]` brush size; Ctrl+S, Ctrl+Z, Ctrl+Y |
-| Photo Viewer | Left / Right previous, next picture; Space zoom; F1 slide show |
+| Photo Viewer | Left / Right previous, next picture; Space zoom; R rotate; F1 slide show |
 | Music Player | Space queue or pause; F1 pause; Left / Right track; `[` `]` 10 seconds back, forward; F2 shuffle |
 | Internet Radio | Enter tune in; Left / Right or `-` `+` volume; Space favourite; F1 stop |
 | TV Guide | Enter tune in, again for full screen; Space or M mute; `-` `+` volume; Home or N now; F2 or R retry |

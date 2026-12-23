@@ -466,7 +466,7 @@ fn closing_the_host_window_asks_about_unsaved_work() {
     assert_eq!(h.active_window().as_deref(), Some("text_editor"));
     assert!(!h.find_window("Text Editor").unwrap().minimized);
     assert!(
-        h.text_drawn_contains("Unsaved changes"),
+        h.text_drawn_contains("Save changes to"),
         "{:?}",
         h.frame_text()
     );
@@ -482,6 +482,65 @@ fn closing_the_host_window_asks_about_unsaved_work() {
     h.type_text("draft");
     h.send(&[InputEvent::Quit, InputEvent::Quit]);
     assert!(h.quit_requested(), "closing again insists");
+}
+
+/// "Exit" in the start menu quit on the spot, unsaved work and all.
+#[test]
+fn start_menu_exit_asks_about_unsaved_work() {
+    let mut h = boot("xp");
+    h.open_app("Text Editor");
+    h.settle();
+    h.type_text("draft");
+    let exit = |h: &mut Harness| {
+        click_object(h, "start_btn_bg");
+        h.run_frames(40);
+        assert!(h.click_sdi_text("Exit"));
+    };
+    exit(&mut h);
+    h.settle();
+    assert!(!h.quit_requested(), "the first time asks");
+    assert!(h.text_drawn_contains("Save changes to"));
+    h.key(Key::Char('d'));
+    h.settle();
+    exit(&mut h);
+    assert!(h.quit_requested(), "nothing unsaved is left");
+}
+
+/// A right click on the open start menu acted on the desktop behind it.
+#[test]
+fn right_click_on_the_start_menu_stays_there_and_elsewhere_closes_it() {
+    let mut h = boot("xp");
+    click_object(&mut h, "start_btn_bg");
+    h.settle();
+    let (x, y) = center(h.sdi_rect("sm_bg").unwrap());
+    h.right_click(x, y);
+    assert!(h.state().ui.start_menu.is_open());
+    assert!(h.state().ui.popup.is_none());
+    // On the taskbar's empty end there is no menu to open.
+    let (w, bottom) = (h.size().0 as i32, h.size().1 as i32);
+    h.right_click(w / 2, bottom - 4);
+    assert!(h.state().ui.popup.is_none());
+    assert!(!h.state().ui.start_menu.is_open());
+}
+
+/// The start menu showed plain squares where the icons go.
+#[test]
+fn start_menu_items_show_icons() {
+    use std::collections::HashSet;
+    for skin in ["xp", "classic", "win95", "gnome", "psix-tribute"] {
+        let mut h = boot(skin);
+        click_object(&mut h, "start_btn_bg");
+        h.run_frames(60);
+        h.render_now();
+        for item in 0..6 {
+            let name = format!("sm_item_icon_{item}");
+            let (x, y, w, ht) = h.sdi_rect(&name).unwrap();
+            // Along the middle, so a tile's round corners do not count.
+            let mid = (y + ht as i32 / 2) as u32;
+            let row: HashSet<_> = (x..x + w as i32).map(|x| h.pixel(x as u32, mid)).collect();
+            assert!(row.len() > 1, "{skin}: item {item} is a flat square");
+        }
+    }
 }
 
 /// Found by the fuzz: the terminal opened behind the fullscreen app, and the

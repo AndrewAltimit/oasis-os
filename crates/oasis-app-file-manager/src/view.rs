@@ -6,7 +6,7 @@
 //! alongside the renderer that defines the geometry, since callers in
 //! [`crate::commands`] must agree byte-for-byte on the layout.
 
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{BatchRect, BatchText, Color, SdiBackend};
 use oasis_ui::menu_bar::MenuStyle;
@@ -461,7 +461,7 @@ impl FileManagerApp {
             backend,
             (x, y, w, FM_STATUS_H),
             &text,
-            tr!("files.hint"),
+            hint!("files.hint"),
             at.font_hint,
             (color, colors.status_text),
         )

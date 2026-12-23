@@ -51,7 +51,7 @@ impl PaintApp {
     pub(super) fn load(&mut self, vfs: &dyn Vfs, path: &str) {
         let result = self.open_from_vfs(vfs, path).map(|()| {
             let name = path.rsplit('/').next().unwrap_or(path);
-            format!("Opened {name}")
+            tr!("paint.opened", name = name)
         });
         self.report(result);
         self.rebuild_display_lines();
@@ -61,7 +61,7 @@ impl PaintApp {
     pub(super) fn report(&mut self, result: Result<String, String>) {
         self.status = Some(match result {
             Ok(msg) => msg,
-            Err(e) => format!("Error: {e}"),
+            Err(e) => tr!("files.error", msg = e),
         });
     }
 

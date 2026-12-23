@@ -186,6 +186,7 @@ mod tests {
         let vfs = setup_vfs();
         let mut runner = launch(&make_app("Games"), &vfs);
         runner.handle_input(&Button::Confirm, &vfs); // Snake.
+        runner.handle_input(&Button::Right, &vfs);
         runner.mark_drawn();
         // One 60 Hz step: the snake (one cell / 100 ms) hasn't moved yet.
         runner.tick(17, &vfs);
@@ -424,7 +425,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("WAV")));
         assert!(lines.iter().any(|l| l.contains("44100")));
         assert!(lines.iter().any(|l| l.contains("2")));
-        assert!(lines.iter().any(|l| l.contains("16-bit")));
+        assert!(lines.iter().any(|l| l.contains("16 bit")));
     }
 
     #[test]

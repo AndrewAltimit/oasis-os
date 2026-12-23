@@ -1308,8 +1308,9 @@ fn prompt_buttons_answer_clicks() {
     let mut app = PaintApp::new("/apps/paint");
     click_canvas_pixel(&mut app, 1, 1);
     app.run_menu_action("file.new.128x96");
-    let r = app.layout_at(0, 0, CW, CH).prompt_button(1);
-    click_at(&mut app, r.x + 2, r.y + 2, CW, CH, &vfs);
+    let area = app.layout_at(0, 0, CW, CH).prompt_area();
+    let (x, y, ..) = UnsavedChoice::Discard.button_rect(area);
+    click_at(&mut app, x + 2, y + 2, CW, CH, &vfs);
     assert_eq!((app.canvas.width(), app.canvas.height()), (128, 96));
 }
 

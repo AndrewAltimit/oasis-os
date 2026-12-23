@@ -3,6 +3,7 @@
 
 use oasis_app_core::AppAction;
 use oasis_app_core::vfs_util::write_creating_dirs;
+use oasis_i18n::tr;
 use oasis_types::backend::ClipboardBackend;
 use oasis_types::ipc::CLIPBOARD_PATH;
 
@@ -609,7 +610,7 @@ impl TextEditorApp {
             Some(text) => {
                 self.clipboard.copy(&text);
                 self.clipboard_dirty = true;
-                self.status_message = Some("Copied.".into());
+                self.status_message = Some(tr!("editor.copied").into());
                 self.rebuild_display_lines();
                 true
             },
@@ -621,7 +622,7 @@ impl TextEditorApp {
     pub fn cut(&mut self) -> bool {
         if self.copy() {
             self.delete_selection();
-            self.status_message = Some("Cut.".into());
+            self.status_message = Some(tr!("editor.cut").into());
             true
         } else {
             false
@@ -646,7 +647,7 @@ impl TextEditorApp {
             && let Some(text) = self.clipboard.paste()
             && let Err(e) = write_creating_dirs(vfs, CLIPBOARD_PATH, text.as_bytes())
         {
-            self.status_message = Some(format!("Clipboard not shared: {e}"));
+            self.status_message = Some(tr!("editor.clipboard_not_shared", reason = e));
         }
     }
 
@@ -736,8 +737,12 @@ impl TextEditorApp {
     /// Switch between matching letter case exactly and ignoring it.
     pub(crate) fn toggle_match_case(&mut self) {
         self.match_case = !self.match_case;
-        let state = if self.match_case { "on" } else { "off" };
-        self.status_message = Some(format!("Match case: {state}"));
+        let state = if self.match_case {
+            tr!("editor.match_case_on")
+        } else {
+            tr!("editor.match_case_off")
+        };
+        self.status_message = Some(state.into());
         self.rebuild_display_lines();
     }
 
@@ -853,6 +858,7 @@ impl TextEditorApp {
                     .file_path
                     .clone()
                     .unwrap_or_else(|| format!("{UNTITLED_DIR}/untitled.txt"));
+                self.name_primed = true;
             },
             _ => {},
         }
@@ -867,6 +873,7 @@ impl TextEditorApp {
         self.mode = EditorMode::Normal;
         self.find_active = false;
         self.query_primed = false;
+        self.name_primed = false;
         self.status_message = None;
         self.rebuild_display_lines();
     }
@@ -879,7 +886,7 @@ impl TextEditorApp {
                 self.go_to_line(n);
                 self.status_message = None;
             },
-            _ => self.status_message = Some("Enter a line number.".into()),
+            _ => self.status_message = Some(tr!("editor.enter_line").into()),
         }
         self.rebuild_display_lines();
     }
@@ -909,8 +916,7 @@ impl TextEditorApp {
     fn refuse_read_only_save(&mut self) {
         self.mode = EditorMode::Normal;
         self.pending_close = None;
-        self.status_message =
-            Some("Read-only: file is not UTF-8. Use Save As to write a copy.".into());
+        self.status_message = Some(tr!("editor.read_only").into());
     }
 
     /// Save under `path` (made absolute relative to the current file's
@@ -919,7 +925,7 @@ impl TextEditorApp {
     pub fn save_as(&mut self, path: &str) -> bool {
         let path = path.trim();
         if path.is_empty() || path.ends_with('/') {
-            self.status_message = Some("Enter a file name.".into());
+            self.status_message = Some(tr!("editor.enter_name").into());
             self.rebuild_display_lines();
             return false;
         }
@@ -945,7 +951,7 @@ impl TextEditorApp {
     }
 
     fn queue_save(&mut self, path: String) {
-        self.status_message = Some(format!("Saving {path}..."));
+        self.status_message = Some(tr!("editor.saving", path = path));
         self.pending_save = Some(PendingSave {
             path,
             data: self.save_content(),
@@ -993,19 +999,16 @@ impl TextEditorApp {
                 if self.buffer.generation() == generation {
                     self.modified = false;
                 }
-                self.status_message = Some(format!("Saved {path}"));
+                self.status_message = Some(tr!("editor.saved", path = path));
                 match self.pending_close.take() {
-                    Some(PendingClose::Exit) => {
-                        self.close_requested = true;
-                        self.status_message = Some("Saved. Closing...".into());
-                    },
+                    Some(PendingClose::Exit) => self.close_requested = true,
                     Some(PendingClose::New) => self.reset_document(),
                     None => {},
                 }
             },
             Err(e) => {
                 self.pending_close = None;
-                self.status_message = Some(format!("Save failed: {e}"));
+                self.status_message = Some(tr!("editor.save_failed", reason = e));
             },
         }
         self.rebuild_display_lines();
@@ -1017,7 +1020,7 @@ impl TextEditorApp {
         self.mode = EditorMode::Normal;
         if let Some(mut save) = self.replace_save.take() {
             save.replace = true;
-            self.status_message = Some(format!("Saving {}...", save.path));
+            self.status_message = Some(tr!("editor.saving", path = save.path));
             self.pending_save = Some(save);
         }
         self.rebuild_display_lines();
@@ -1091,7 +1094,7 @@ impl TextEditorApp {
         self.file_type = crate::FileType::Plain;
         self.content.title = self.build_title();
         self.mode = EditorMode::Normal;
-        self.status_message = Some("New document".into());
+        self.status_message = Some(tr!("editor.new_document").into());
         self.rebuild_display_lines();
     }
 

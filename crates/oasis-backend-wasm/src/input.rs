@@ -95,7 +95,11 @@ impl WasmInputBackend {
         let win_target: &EventTarget = window.as_ref();
 
         let ev = Rc::clone(&events);
-        let field = soft_keyboard.clone();
+        let (field, wants) = (soft_keyboard.clone(), Rc::clone(&wants_text));
+        let is_mac = window
+            .navigator()
+            .platform()
+            .is_ok_and(|p| ["Mac", "iPhone", "iPad"].iter().any(|m| p.starts_with(m)));
         listen(
             &mut closures,
             win_target,
@@ -114,7 +118,12 @@ impl WasmInputBackend {
                     mods_from_dom(ke.shift_key(), ke.ctrl_key(), ke.alt_key(), ke.meta_key())
                 };
                 let code = ke.code();
-                let key_str = shortcut_key(ke.key(), &code, mods);
+                let types = is_mac && wants.get() && typed_with_option(&ke.key(), &code, mods);
+                let (key_str, mods) = if types {
+                    (ke.key(), mods_from_dom(ke.shift_key(), false, false, false))
+                } else {
+                    (shortcut_key(ke.key(), &code, mods), mods)
+                };
                 // The browser answers these with a `paste` event.
                 if key_from_dom(&key_str, &code).is_some_and(|k| is_paste_key(k, mods)) {
                     return;
@@ -722,6 +731,22 @@ fn shortcut_key(key: String, code: &str, mods: Modifiers) -> String {
     }
 }
 
+/// Whether a `keydown` on a Mac types `key`, the character Option makes of
+/// the key ("@" is Option+L on a German keyboard), rather than being one of
+/// the shell's shortcuts with Alt.
+fn typed_with_option(key: &str, code: &str, mods: Modifiers) -> bool {
+    let mut chars = key.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let chord = key_from_dom(&shortcut_key(key.to_string(), code, mods), code);
+    (mods.only(Modifiers::ALT) || mods.only(Modifiers::ALT | Modifiers::SHIFT))
+        && !ch.is_control()
+        && !ch.is_whitespace()
+        && code != "Backquote"
+        && chord.is_none_or(|key| shell_shortcut(key, mods).is_none())
+}
+
 /// Build [`Modifiers`] from DOM modifier flags.
 pub(crate) fn mods_from_dom(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
     let mut mods = Modifiers::NONE;
@@ -998,6 +1023,33 @@ mod tests {
     // -------------------------------------------------------------------
     // Item 69: WASM key mapping tests (25 tests)
     // -------------------------------------------------------------------
+
+    #[test]
+    fn option_types_characters_on_a_mac() {
+        let alt = Modifiers::ALT;
+        for (key, code) in [
+            ("@", "KeyL"),
+            ("[", "Digit5"),
+            ("ß", "KeyS"),
+            ("|", "Digit7"),
+        ] {
+            assert!(typed_with_option(key, code, alt), "{key}");
+            assert!(
+                typed_with_option(key, code, alt | Modifiers::SHIFT),
+                "{key}"
+            );
+            let events = keydown_events(key, code, Modifiers::NONE);
+            let ch = key.chars().next().unwrap();
+            assert!(events.contains(&InputEvent::TextInput(ch)), "{events:?}");
+        }
+        // Shortcuts, named keys, dead keys and Option with Ctrl or Cmd.
+        assert!(!typed_with_option("`", "Backquote", alt));
+        assert!(!typed_with_option("\u{a0}", "Space", alt));
+        assert!(!typed_with_option("Dead", "KeyE", alt));
+        assert!(!typed_with_option("F4", "F4", alt));
+        assert!(!typed_with_option("ß", "KeyS", alt | Modifiers::CTRL));
+        assert!(!typed_with_option("s", "KeyS", Modifiers::NONE));
+    }
 
     #[test]
     fn wasm_keydown_arrow_up() {

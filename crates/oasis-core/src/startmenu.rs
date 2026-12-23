@@ -9,7 +9,9 @@
 //! them, and typing while the menu is open searches that list.
 
 use crate::active_theme::ActiveTheme;
-use crate::backend::Color;
+use crate::backend::{Color, SdiBackend};
+use crate::dashboard::draw_app_glyph;
+use crate::error::Result;
 use crate::input::Button;
 use crate::sdi::SdiRegistry;
 use crate::sdi::helpers::{
@@ -485,6 +487,19 @@ impl StartMenuState {
         ]
     }
 
+    /// [`Self::default_items`] for a host that cannot be quit (a web page):
+    /// the Terminal in place of Exit.
+    pub fn embedded_items(at: &ActiveTheme) -> Vec<StartMenuItem> {
+        let mut items = Self::default_items(at);
+        for item in &mut items {
+            if item.action == StartMenuAction::Exit {
+                item.label = oasis_i18n::translate_app_title("Terminal").to_string();
+                item.action = StartMenuAction::LaunchApp("Terminal".to_string());
+            }
+        }
+        items
+    }
+
     /// Toggle the menu open/closed (with animation).
     pub fn toggle(&mut self) {
         if self.anim_target_open {
@@ -683,6 +698,63 @@ impl StartMenuState {
         let btn_h = self.at.menu.button_height;
         let btn_x = self.at.menu.button_x;
         x >= btn_x && x < btn_x + btn_w as i32 && y >= self.btn_y && y < self.btn_y + btn_h as i32
+    }
+
+    /// A right click at `(x, y)`: the open menu swallows one on itself, and
+    /// one elsewhere closes it, as a left click does. Returns whether the
+    /// click was the menu's.
+    pub fn context_press(&mut self, x: i32, y: i32) -> bool {
+        if self.is_open() && self.hit_test_panel(x, y) {
+            return true;
+        }
+        self.close();
+        false
+    }
+
+    /// Paint the app icons of the open menu, after the SDI pass:
+    /// [`Self::update_sdi`] has placed them (icon tiles are its filled
+    /// squares, which the glyph goes on).
+    pub fn render_icons(
+        &self,
+        backend: &mut dyn SdiBackend,
+        sdi: &SdiRegistry,
+        at: &ActiveTheme,
+    ) -> Result<()> {
+        if !self.is_visible() {
+            return Ok(());
+        }
+        let alpha = (ease_out_cubic(self.anim_progress) * 255.0) as u8;
+        let tiles = at.menu.layout_mode == "tiles";
+        let first = self.scroll_row * self.columns();
+        for slot in 0..MAX_ITEMS {
+            let Ok(place) = sdi.get(&format!("sm_item_icon_{slot}")) else {
+                break;
+            };
+            let Some(item) = self.shown(first + slot) else {
+                break;
+            };
+            if !place.visible {
+                break;
+            }
+            let title = match &item.action {
+                StartMenuAction::LaunchApp(title) => title.as_str(),
+                StartMenuAction::OpenTerminal => "Terminal",
+                StartMenuAction::Exit => "Power",
+                StartMenuAction::RunCommand(_) | StartMenuAction::None => "",
+            };
+            let (color, inset) = if tiles {
+                (Color::WHITE, place.w / 6)
+            } else {
+                (item.color, 0)
+            };
+            let square = (
+                place.x + inset as i32,
+                place.y + inset as i32,
+                place.w - 2 * inset,
+            );
+            draw_app_glyph(backend, &at.icon, title, slot, color, square, alpha)?;
+        }
+        Ok(())
     }
 
     /// Test whether a pointer click hits a menu item. Returns the action if so.
@@ -990,7 +1062,12 @@ impl StartMenuState {
             // generous corner radius (Adwaita-style); the legacy list
             // layout keeps the small 2px rounding it always had.
             let icon_name = format!("sm_item_icon_{i}");
-            let icon_color = scale_alpha(item.color);
+            // The icon itself is painted by `render_icons`.
+            let icon_color = if is_tiles {
+                scale_alpha(item.color)
+            } else {
+                Color::rgba(0, 0, 0, 0)
+            };
             let icon_radius = if is_tiles { 10 } else { 2 };
             ensure_rounded_fill(
                 sdi,
@@ -1258,6 +1335,16 @@ mod tests {
     fn default_items_count() {
         let items = StartMenuState::default_items(&ActiveTheme::default());
         assert_eq!(items.len(), 6);
+    }
+
+    #[test]
+    fn a_host_that_cannot_quit_offers_no_exit() {
+        let at = ActiveTheme::default();
+        let items = StartMenuState::embedded_items(&at);
+        assert_eq!(items.len(), StartMenuState::default_items(&at).len());
+        assert!(items.iter().all(|i| i.action != StartMenuAction::Exit));
+        let terminal = StartMenuAction::LaunchApp("Terminal".into());
+        assert_eq!(items.last().map(|i| &i.action), Some(&terminal));
     }
 
     #[test]

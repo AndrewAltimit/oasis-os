@@ -27,7 +27,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde::Deserialize;
 
@@ -195,6 +195,44 @@ pub fn set_locale(locale: Locale) {
 #[must_use]
 pub fn get_locale() -> Locale {
     Locale::from_u8(CURRENT_LOCALE.load(Ordering::Relaxed))
+}
+
+// ---------------------------------------------------------------------------
+// Key hints
+// ---------------------------------------------------------------------------
+
+static KEYBOARD_HINTS: AtomicBool = AtomicBool::new(false);
+
+/// Make [`hint!`](crate::hint) name keys ("Enter: Play") or gamepad buttons
+/// ("Confirm: Play"). Hosts call this for the device last used; until one
+/// does, hints name buttons.
+pub fn set_keyboard_hints(on: bool) {
+    KEYBOARD_HINTS.store(on, Ordering::Relaxed);
+}
+
+/// Whether hints name keys.
+#[must_use]
+pub fn keyboard_hints() -> bool {
+    KEYBOARD_HINTS.load(Ordering::Relaxed)
+}
+
+/// The key hint `key` in the current locale, for the device last used: a
+/// hint that names buttons has a twin `<key>_keys` that names keys.
+#[must_use]
+pub fn translate_hint(key: &str) -> &str {
+    translate_hint_for(key, get_locale(), keyboard_hints())
+}
+
+/// [`translate_hint`] in `locale`, for the keyboard or the gamepad.
+#[must_use]
+pub fn translate_hint_for(key: &str, locale: Locale, keyboard: bool) -> &str {
+    let twin = keyboard
+        .then(|| CATALOG.locales.get(&locale)?.get(&format!("{key}_keys")))
+        .flatten();
+    match twin {
+        Some(text) => text,
+        None => translate_for(key, locale),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +600,20 @@ macro_rules! tr {
     };
 }
 
+/// Look up a key hint for the input device last used (see
+/// [`translate_hint`]).
+///
+/// ```no_run
+/// use oasis_i18n::hint;
+/// let s = hint!("ui.hint_back"); // "Cancel=back" or "Esc=back"
+/// ```
+#[macro_export]
+macro_rules! hint {
+    ($key:expr) => {
+        $crate::translate_hint($key)
+    };
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -916,7 +968,8 @@ mod tests {
 
     /// Literal keys passed to `tr!` / `translate*` in a Rust source file.
     fn literal_keys(src: &str) -> Vec<String> {
-        const CALLS: [&str; 5] = [
+        const CALLS: [&str; 6] = [
+            "hint!(",
             "tr!(",
             "translate(",
             "translate_for(",
@@ -1065,6 +1118,21 @@ mod tests {
             "keys missing from en.toml:\n{}",
             missing.join("\n")
         );
+    }
+
+    #[test]
+    fn test_hints_name_the_device_in_use() {
+        let hint = |keyboard| translate_hint_for("games.hint_snake", Locale::English, keyboard);
+        assert_eq!(hint(false), "D-pad: Steer  Start: Pause");
+        assert_eq!(hint(true), "Arrows: Steer  P: Pause");
+        // A hint without a twin is the same for both.
+        let same = |keyboard| translate_hint_for("settings.a11y_hint", Locale::English, keyboard);
+        assert_eq!(same(true), same(false));
+        // Every twin has the hint it stands in for.
+        let en = CATALOG.locales.get(&Locale::English).expect("en catalog");
+        for key in en.keys().filter_map(|k| k.strip_suffix("_keys")) {
+            assert!(en.contains_key(key), "{key}_keys without {key}");
+        }
     }
 
     #[test]

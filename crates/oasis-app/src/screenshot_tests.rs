@@ -288,9 +288,10 @@ fn render_skin_and_save(
     sdi: &mut SdiRegistry,
     at: &ActiveTheme,
     dashboard: Option<&DashboardState>,
+    start_menu: Option<&StartMenuState>,
     out_dir: &Path,
 ) -> anyhow::Result<()> {
-    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard)?;
+    let pixels = capture_assets::render_scene(backend, sdi, at, dashboard, start_menu)?;
     save_png(
         &out_dir.join("actual.png"),
         at.screen_w,
@@ -758,7 +759,14 @@ fn run_skin_scenario(
                 sm.update_sdi(&mut sdi, &active_theme);
             }
             mouse_cursor.update_sdi(&mut sdi);
-            render_skin_and_save(backend, &mut sdi, &active_theme, Some(&dashboard), out_dir)?;
+            render_skin_and_save(
+                backend,
+                &mut sdi,
+                &active_theme,
+                Some(&dashboard),
+                None,
+                out_dir,
+            )?;
         },
         "terminal" => {
             dashboard.hide_sdi(&mut sdi);
@@ -785,7 +793,7 @@ fn run_skin_scenario(
                 "status",
             );
             mouse_cursor.update_sdi(&mut sdi);
-            render_skin_and_save(backend, &mut sdi, &active_theme, None, out_dir)?;
+            render_skin_and_save(backend, &mut sdi, &active_theme, None, None, out_dir)?;
         },
         "start_menu" => {
             dashboard.update_sdi(&mut sdi, &active_theme);
@@ -801,7 +809,14 @@ fn run_skin_scenario(
             }
             mouse_cursor.set_position(40, h as i32 - 22);
             mouse_cursor.update_sdi(&mut sdi);
-            render_skin_and_save(backend, &mut sdi, &active_theme, Some(&dashboard), out_dir)?;
+            render_skin_and_save(
+                backend,
+                &mut sdi,
+                &active_theme,
+                Some(&dashboard),
+                start_menu.as_ref(),
+                out_dir,
+            )?;
         },
         "windows" => {
             dashboard.hide_sdi(&mut sdi);
@@ -871,6 +886,7 @@ fn run_skin_scenario(
                 backend,
                 &mut sdi,
                 &capture_assets::behind_windows(&active_theme),
+                None,
                 None,
                 out_dir,
             )?;

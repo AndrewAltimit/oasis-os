@@ -210,6 +210,12 @@ ffmpeg). Run it again when the shell's look has changed.
 `window.__oasisBootError` to the error and dispatches an `oasis:boot-error` event,
 which the page chrome (`site/js/demo.js`) turns into an error card.
 
+A Rust panic later on leaves the shell's memory half changed, and
+`catch_unwind` catches nothing in WASM. `index.js` then stops the loop for good,
+does not save any more (the last saved files stay as they are), sets
+`window.__oasisCrash` and dispatches `oasis:crash`; the card says so and offers
+to reload.
+
 ## Input mapping
 
 `WasmInputBackend` (`src/input.rs`) listens for keyboard events on `window`
@@ -287,7 +293,11 @@ typing. The [shortcuts](window-manager.md#keyboard-window-management) are the
 desktop's; of each one's keys, these get past browser and OS: Alt+\` (switch
 windows), Alt+F1 (start menu), Ctrl+Alt+W (close the window), Ctrl+Alt+Space
 (its menu), Page Up / Page Down (dashboard pages). AltGr is not treated as
-Ctrl+Alt, so the characters it types arrive.
+Ctrl+Alt, so the characters it types arrive. Nor is Option on a Mac treated as
+Alt while something takes text, but for the shell's own shortcuts.
+
+There is no quitting a web page, so the start menu has the Terminal where the
+desktop's has Exit.
 
 `preventDefault()` is called for keys with a gamepad twin, for
 Delete/Home/End/PageUp/PageDown (page scrolling), and for Ctrl/Cmd+letter

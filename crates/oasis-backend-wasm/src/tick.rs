@@ -429,6 +429,13 @@ impl OasisWasm {
             }
         }
 
+        // The corrupted skin's glitches: distort the scene for this frame.
+        let corruption = self.glitches().then(|| {
+            let mut rng = oasis_core::skin::SimpleRng::new(self.frame_counter as u32);
+            let modifiers = self.skin.corrupted_modifiers.as_ref();
+            modifiers.map(|m| m.apply(&mut self.sdi, &mut rng))
+        });
+
         if self.mode == Mode::Desktop && self.wm.window_count() > 0 {
             let browser = &mut self.browser;
             let iframe_ref = &mut self.iframe;
@@ -542,6 +549,10 @@ impl OasisWasm {
             ) {
                 console_log!("draw_with_clips error: {e}");
             }
+            // Where the dragged window lands if let go now.
+            if let Err(e) = shell_chrome::draw_snap_preview(&self.wm, &mut self.backend) {
+                console_log!("snap preview error: {e}");
+            }
         } else {
             // No window on screen; a minimized one keeps its page.
             if self.wm.window_count() == 0 {
@@ -577,6 +588,10 @@ impl OasisWasm {
             }
         }
 
+        if let Some(undo) = corruption.flatten() {
+            undo.restore(&mut self.sdi);
+        }
+
         // Vector chrome accents and the status bar's indicator glyphs go on
         // top of the scene in every mode, as on the desktop shell.
         if !self.active_theme.chrome_layers.is_empty()
@@ -591,6 +606,10 @@ impl OasisWasm {
         }
         if let Err(e) = oasis_core::statusbar::render_status_glyphs(&mut self.backend, &self.sdi) {
             console_log!("status glyphs error: {e}");
+        }
+        let (menu, at) = (&self.start_menu, &self.active_theme);
+        if let Err(e) = menu.render_icons(&mut self.backend, &self.sdi, at) {
+            console_log!("start menu icons error: {e}");
         }
 
         // Paint terminal scrollbar when in terminal mode.

@@ -1,6 +1,8 @@
 //! The expression evaluator: tokenizer + recursive-descent parser with
 //! operator precedence, a recursion bound and finite-result checks.
 
+use oasis_i18n::tr;
+
 /// Errors that can occur during expression evaluation.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum CalcError {
@@ -22,6 +24,21 @@ pub enum CalcError {
     /// The result is infinite or not a number (`0^-1`, `9^999`, ...).
     #[error("Result is undefined or out of range")]
     NotFinite,
+}
+
+impl CalcError {
+    /// The message for the display, in the UI's language.
+    #[must_use]
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::DivisionByZero => tr!("calculator.div_zero"),
+            Self::InvalidExpression(_) => tr!("calculator.invalid"),
+            Self::UnmatchedParen => tr!("calculator.parens"),
+            Self::EmptyExpression => tr!("calculator.empty_expr"),
+            Self::TooDeep => tr!("calculator.too_deep"),
+            Self::NotFinite => tr!("calculator.undefined"),
+        }
+    }
 }
 
 /// Maximum recursion depth for the expression parser.

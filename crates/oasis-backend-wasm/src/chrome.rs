@@ -254,8 +254,10 @@ impl OasisWasm {
     /// A right click, or a finger held down: open the menu of what is there,
     /// if it has one.
     pub(crate) fn context_click(&mut self, x: i32, y: i32) {
+        if self.chrome_active() && self.start_menu.context_press(x, y) {
+            return;
+        }
         if let Some(menu) = self.context_menu_at(x, y) {
-            self.start_menu.close();
             self.popup = Some(menu);
         }
     }

@@ -4,7 +4,7 @@
 //! into its window's content rect, so there is no SDI-object variant.
 
 use oasis_app_core::render::draw_status_strip;
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::active_theme::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::color::lerp_color;
@@ -389,11 +389,11 @@ impl TvGuideState {
             .fill_rect(cx, y, cw, l.footer_h, colors.footer_bg)?;
         let tuned = self.tuned_channel.is_some();
         let hint = if tuned {
-            tr!("tv.hint_tuned")
+            hint!("tv.hint_tuned")
         } else if self.needs_retry() {
-            tr!("tv.hint_retry")
+            hint!("tv.hint_retry")
         } else {
-            tr!("tv.hint_watch")
+            hint!("tv.hint_watch")
         };
         let hint = if self.total_pages() > 1 {
             format!("{}/{}  {hint}", self.current_page(), self.total_pages())

@@ -125,7 +125,7 @@ fn pencil_strokes_change_pixels_and_survive_save_and_reopen() {
     assert_eq!(drawn_pixel(&b, g, 10, 10), Some(red));
     assert_eq!(drawn_pixel(&b, g, 11, 10), Some(red));
     assert_eq!(drawn_pixel(&b, g, 12, 10), Some(WHITE));
-    assert!(h.app().lines()[0].contains("untitled*"));
+    assert!(h.app().lines()[0].contains("Untitled*"));
 
     // Ctrl+S queues the save; the host performs it in apply_vfs_ops.
     h.ctrl('s');
@@ -352,7 +352,7 @@ fn draws_inside_window_at_all_sizes_and_themes() {
     h.key(Key::Escape);
     h.press(Button::Confirm);
     h.ctrl('n');
-    assert!(h.screen_text().contains("Save changes to untitled?"));
+    assert!(h.screen_text().contains("Save changes to Untitled?"));
     h.draw_all_sizes_and_themes();
 }
 

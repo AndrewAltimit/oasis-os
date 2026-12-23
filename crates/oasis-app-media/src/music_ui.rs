@@ -13,7 +13,7 @@
 //! hidden while no position is known.
 
 use oasis_app_core::render::draw_status_strip;
-use oasis_i18n::tr;
+use oasis_i18n::{hint, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::color::{legible, lerp_color, over};
@@ -134,7 +134,7 @@ pub(crate) fn draw_strip(
     };
     let text_colors = (colors.button_text, colors.meta);
     let Some(title) = app.current_track().and(app.track_info().0) else {
-        let (hint, rect) = (tr!("media.hint_list"), (x, y + 1, w, h - 1));
+        let (hint, rect) = (hint!("media.hint_list"), (x, y + 1, w, h - 1));
         return draw_status_strip(backend, rect, hint, &queued, at.font_hint, text_colors);
     };
     draw_play_symbol(

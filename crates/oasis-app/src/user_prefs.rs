@@ -171,10 +171,7 @@ pub fn poll_prefs_ipc(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut Mem
                 state.ui.bottom_bar.update_info(state_time(state).as_ref());
                 if effective != locale {
                     state.toasts.show(
-                        format!(
-                            "{}: font lacks glyphs, UI stays English",
-                            locale.english_name()
-                        ),
+                        i18n::tr!("shell.font_lacks_glyphs", language = locale.english_name()),
                         oasis_core::toast::ToastLevel::Warning,
                         state.active_theme.toast.ttl,
                     );

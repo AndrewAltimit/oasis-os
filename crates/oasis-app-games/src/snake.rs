@@ -19,6 +19,9 @@ pub struct SnakeGame {
     pub(crate) score: u32,
     pub(crate) high_score: u32,
     pub(crate) state: GameState,
+    /// The snake lies still until the first direction, so that a game does
+    /// not run into the wall while the player is still finding the keys.
+    pub(crate) waiting: bool,
     pub(crate) tick_counter: u32,
     pub(crate) speed: u32,
     pub(crate) rng_state: u64,
@@ -40,6 +43,7 @@ impl SnakeGame {
             score: 0,
             high_score: 0,
             state: GameState::Playing,
+            waiting: true,
             tick_counter: 0,
             speed: 6,
             rng_state: seed,
@@ -50,7 +54,7 @@ impl SnakeGame {
 
     /// Advance one game tick (movement + collision).
     pub fn tick(&mut self) {
-        if self.state != GameState::Playing {
+        if self.state != GameState::Playing || self.waiting {
             return;
         }
 
@@ -105,8 +109,14 @@ impl SnakeGame {
 
     /// Buffer a direction change (prevents 180-degree reversal). A turn
     /// pressed while another is still pending is checked against that one
-    /// and applied on the move after it.
+    /// and applied on the move after it. The first one starts the game;
+    /// if it points back, the snake sets off tail first.
     pub fn set_direction(&mut self, dir: Direction) {
+        if std::mem::take(&mut self.waiting) && dir.is_opposite(self.direction) {
+            self.snake.reverse();
+            self.direction = dir;
+            self.next_direction = dir;
+        }
         if self.next_direction != self.direction {
             if dir != self.next_direction && !dir.is_opposite(self.next_direction) {
                 self.queued_turn = Some(dir);
@@ -163,6 +173,7 @@ impl SnakeGame {
         self.queued_turn = None;
         self.score = 0;
         self.state = GameState::Playing;
+        self.waiting = true;
         self.tick_counter = 0;
         self.speed = 6;
         self.spawn_food();
@@ -217,10 +228,17 @@ impl SnakeGame {
 mod tests {
     use super::*;
 
+    /// A game already under way.
+    fn moving(width: u32, height: u32, seed: u64) -> SnakeGame {
+        let mut game = SnakeGame::new(width, height, seed);
+        game.waiting = false;
+        game
+    }
+
     /// A 4-segment snake curled into a 2x2 square, heading Down into the
     /// cell its tail occupies.
     fn curled(food: (i32, i32)) -> SnakeGame {
-        let mut game = SnakeGame::new(10, 10, 42);
+        let mut game = moving(10, 10, 42);
         game.snake = vec![(1, 1), (2, 1), (2, 2), (1, 2)];
         game.direction = Direction::Down;
         game.next_direction = Direction::Down;
@@ -248,6 +266,31 @@ mod tests {
     }
 
     #[test]
+    fn snake_waits_for_the_first_direction() {
+        let mut game = SnakeGame::new(20, 15, 42);
+        let start = game.snake.clone();
+        for _ in 0..600 {
+            game.tick();
+        }
+        assert_eq!(game.snake, start);
+        assert_eq!(game.state, GameState::Playing);
+        game.set_direction(Direction::Up);
+        for _ in 0..game.speed {
+            game.tick();
+        }
+        assert_eq!(game.snake[0], (start[0].0, start[0].1 - 1));
+        // A new game waits again, and may start in any direction.
+        game.reset();
+        assert!(game.waiting);
+        game.set_direction(Direction::Left);
+        for _ in 0..game.speed {
+            game.tick();
+        }
+        assert_eq!(game.snake[0], (start[2].0 - 1, start[2].1));
+        assert_eq!(game.state, GameState::Playing);
+    }
+
+    #[test]
     fn snake_creation() {
         let game = SnakeGame::new(20, 15, 42);
         assert_eq!(game.width, 20);
@@ -270,7 +313,7 @@ mod tests {
 
     #[test]
     fn snake_movement_right() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1; // Move every tick.
         let old_head = game.snake[0];
         game.tick();
@@ -279,7 +322,7 @@ mod tests {
 
     #[test]
     fn snake_movement_down() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         game.set_direction(Direction::Down);
         let old_head = game.snake[0];
@@ -289,7 +332,7 @@ mod tests {
 
     #[test]
     fn snake_movement_left() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         // First move down to avoid 180-degree reversal.
         game.set_direction(Direction::Down);
@@ -302,7 +345,7 @@ mod tests {
 
     #[test]
     fn snake_movement_up() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         // Move down first, then left, then up (to avoid 180-degree).
         game.set_direction(Direction::Down);
@@ -316,7 +359,7 @@ mod tests {
 
     #[test]
     fn snake_no_180_reverse() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         // Snake is moving right, trying to go left should be ignored.
         game.set_direction(Direction::Left);
@@ -325,7 +368,7 @@ mod tests {
 
     #[test]
     fn snake_no_180_reverse_vertical() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         game.set_direction(Direction::Down);
         game.tick();
@@ -337,7 +380,7 @@ mod tests {
 
     #[test]
     fn snake_direction_buffer() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.set_direction(Direction::Down);
         assert_eq!(game.next_direction, Direction::Down);
         // Direction only applied on tick.
@@ -389,7 +432,7 @@ mod tests {
 
     #[test]
     fn snake_growth_on_eat() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         // Place food directly ahead.
         let head = game.snake[0];
@@ -402,7 +445,7 @@ mod tests {
 
     #[test]
     fn snake_game_over_wall() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         // Move right until hitting the wall.
         for _ in 0..20 {
@@ -413,7 +456,7 @@ mod tests {
 
     #[test]
     fn snake_game_over_preserves_high_score() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         game.score = 5;
         game.high_score = 3;
@@ -428,7 +471,7 @@ mod tests {
 
     #[test]
     fn snake_reset() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.score = 10;
         game.state = GameState::GameOver;
         game.reset();
@@ -440,7 +483,7 @@ mod tests {
 
     #[test]
     fn snake_reset_keeps_high_score() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.high_score = 10;
         game.reset();
         assert_eq!(game.high_score, 10);
@@ -475,7 +518,7 @@ mod tests {
 
     #[test]
     fn snake_tick_speed_control() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 3;
         let head_before = game.snake[0];
         game.tick(); // counter=1
@@ -488,7 +531,7 @@ mod tests {
 
     #[test]
     fn snake_paused_no_tick() {
-        let mut game = SnakeGame::new(20, 15, 42);
+        let mut game = moving(20, 15, 42);
         game.speed = 1;
         game.state = GameState::Paused;
         let head = game.snake[0];
@@ -500,7 +543,7 @@ mod tests {
     fn snake_win_fills_grid() {
         // Use a 3x2 grid (total 6 cells) and manually set up a
         // near-win state with 5-length snake about to eat the last food.
-        let mut game = SnakeGame::new(3, 2, 42);
+        let mut game = moving(3, 2, 42);
         game.speed = 1;
         game.snake = vec![(1, 0), (0, 0), (0, 1), (1, 1), (2, 1)];
         game.direction = Direction::Right;
@@ -514,7 +557,7 @@ mod tests {
 
     #[test]
     fn two_quick_turns_do_not_reverse_into_the_neck() {
-        let mut game = SnakeGame::new(20, 20, 7);
+        let mut game = moving(20, 20, 7);
         game.speed = 1;
         game.food = (0, 0);
         let (hx, hy) = game.snake[0];
@@ -530,7 +573,7 @@ mod tests {
 
     #[test]
     fn restarting_mid_game_keeps_the_high_score() {
-        let mut game = SnakeGame::new(20, 20, 7);
+        let mut game = moving(20, 20, 7);
         game.high_score = 5;
         game.score = 10;
         game.reset();
