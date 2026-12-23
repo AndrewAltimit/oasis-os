@@ -37,7 +37,7 @@ env:
   # installs cargo-psp from it. Bump both together, along with the nightly
   # in the crates' rust-toolchain.toml (rust-psp's CI NIGHTLY_DATE) and the
   # ARGs in docker/psp-build.Dockerfile; the pin check below fails on drift.
-  RUST_PSP_REV: e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588
+  RUST_PSP_REV: 9a6500f5597b532e41d8274a02a98b8ff4b5a09a
   # PSP builds fail on rustc warnings. Passed with `cargo psp --config`, which
   # appends to the crates' `.cargo/config.toml` build.rustflags (RUSTFLAGS
   # would replace them and drop the psp-ld linker setup).

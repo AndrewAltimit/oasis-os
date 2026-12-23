@@ -39,9 +39,8 @@ fn used() -> usize {
     // SAFETY: sceGuCheckList only reads the current list's start and write
     // pointers. Every caller runs inside a frame opened by `sceGuStart`
     // (init / swap_buffers_inner / reinit_gu_frame), so the list is set.
-    let words = unsafe { sys::sceGuCheckList() };
-    // sceGuCheckList counts u32 words (`offset_from` on `*mut u32`).
-    (words.max(0) as usize) * 4
+    let bytes = unsafe { sys::sceGuCheckList() };
+    bytes.max(0) as usize
 }
 
 /// Whether `bytes` more (plus [`STATE_SLACK`]) fit in the display list while

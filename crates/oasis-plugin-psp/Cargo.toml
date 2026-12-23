@@ -19,7 +19,7 @@ authors = ["AndrewAltimit"]
 
 [dependencies]
 # Pinned to specific commit for reproducible builds.
-psp = { git = "https://github.com/AndrewAltimit/rust-psp", rev = "e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588", features = ["kernel"] }
+psp = { git = "https://github.com/AndrewAltimit/rust-psp", rev = "9a6500f5597b532e41d8274a02a98b8ff4b5a09a", features = ["kernel"] }
 
 # No `[patch.crates-io] unicode-width`: nothing in the graph uses it (see
 # crates/oasis-backend-psp/Cargo.toml for the workaround if that changes).

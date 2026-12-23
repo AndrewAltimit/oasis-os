@@ -24,7 +24,7 @@
 FROM rust:1.99-slim
 
 ARG NIGHTLY_DATE=2026-04-13
-ARG RUST_PSP_REV=e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588
+ARG RUST_PSP_REV=9a6500f5597b532e41d8274a02a98b8ff4b5a09a
 ARG PSPDEV_RELEASE=v20261001
 
 # Runtime libraries the prebuilt pspdev binaries link against, plus the

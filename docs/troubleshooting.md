@@ -126,12 +126,6 @@ What PPSSPPHeadless reports:
 | `Read Word: SIGSEGV at ...`, `Invalid jump to ...`, `break instruction hit` | The guest crashed; the MIPS call stack follows. PPSSPP 1.20.4 ignored bad reads and writes without a message |
 | `unresolved import <library>/<NID>` (with `--log`) | The EBOOT imports a function from a library that does not export it; the call does nothing |
 
-A known case of the last one: the pinned rust-psp imports
-`sceKernelLockLwMutex` / `sceKernelUnlockLwMutex` from `ThreadManForUser`
-instead of `Kernel_Library`, so `std::sync::Mutex` does not lock in PPSSPP (and,
-going by the PSPSDK import tables, not on hardware either). The smoke test
-allows these two until `RUST_PSP_REV` moves to a fixed revision.
-
 ### GPU Passthrough
 
 The PPSSPP container uses `runtime: nvidia` for GPU-accelerated rendering. Requirements:

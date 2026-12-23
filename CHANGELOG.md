@@ -208,10 +208,8 @@ Old and new builds ran alternately on a busy machine and drew identical pixels.
   dashboard that is blank or ignores a button press. CI keeps its screenshots and logs as the
   `psp-smoke` artifact.
 - Autorun scripts take screenshots in PPSSPPHeadless, without a display.
-- Known issue: the pinned rust-psp imports two lightweight-mutex calls from the wrong library,
-  so `std::sync::Mutex` does not lock in PPSSPP and, going by the PSPSDK import tables, not on
-  hardware either. The smoke test allows these two imports until the pin moves to a fixed
-  revision (`docs/troubleshooting.md`).
+- rust-psp is pinned to v1.1.2, where `std::sync::Mutex` locks. Before, two of its calls were
+  imported from the wrong library and did nothing.
 
 ### Documentation and website
 

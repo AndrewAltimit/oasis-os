@@ -128,8 +128,8 @@ dependencies = [
 
 [[package]]
 name = "psp"
-version = "1.0.0"
-source = "git+https://github.com/AndrewAltimit/rust-psp?rev=e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588#e4cc06f6fa50fa45dc3ae8b332e8a2b67625f588"
+version = "1.1.2"
+source = "git+https://github.com/AndrewAltimit/rust-psp?rev=9a6500f5597b532e41d8274a02a98b8ff4b5a09a#9a6500f5597b532e41d8274a02a98b8ff4b5a09a"
 dependencies = [
  "bitflags",
  "libm",

@@ -52,12 +52,8 @@ SHOT2_AT=10
 PSP_CTRL_CROSS=0x4000
 # What PPSSPP prints when it stops the guest (Core/Core.cpp, MemFault.cpp).
 CRASH_RE='SIGSEGV at|Invalid jump to|Bad execution access|Bad memory access|CPU exception:'
-# Imports PPSSPP cannot resolve, except the ones listed here. rust-psp declares
-# sceKernelLockLwMutex (bea46419) and sceKernelUnlockLwMutex (15b6446b) in
-# ThreadManForUser; they are exported by Kernel_Library, so std's Mutex does not
-# lock. Remove them when RUST_PSP_REV has the fix.
+# Imports PPSSPP cannot resolve.
 UNRESOLVED_RE='Unknown syscall from known HLE module|unresolved import'
-KNOWN_UNRESOLVED_RE='ThreadManForUser.*(bea46419|15b6446b)'
 
 BACKEND=""
 RECOVERY=""
@@ -123,8 +119,7 @@ run_ppsspp() {
         fail "$name: PPSSPP stopped the guest on a CPU or memory fault:"
         grep -a -m 1 -A 6 -E "$CRASH_RE" "$log" | cut -c1-200
     fi
-    if grep -a -E "$UNRESOLVED_RE" "$log" | grep -v -E "$KNOWN_UNRESOLVED_RE" \
-        >"$dir/unresolved.txt"; then
+    if grep -a -E "$UNRESOLVED_RE" "$log" >"$dir/unresolved.txt"; then
         fail "$name: the EBOOT imports functions PPSSPP cannot resolve:"
         cut -c1-200 "$dir/unresolved.txt" | sed -n '1,5p'
     fi
