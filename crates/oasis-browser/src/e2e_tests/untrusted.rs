@@ -15,13 +15,26 @@ fn html(body: &str) -> Reply {
 
 /// A page at `/`, and what is sent anywhere else as text.
 fn serve(body: &'static str) -> (TestServer, Session) {
-    let server = TestServer::start(move |req| match req.path() {
-        "/" => html(body),
-        path => html(&format!("<p>at:{path}</p>")),
-    });
+    let server = start(body);
     let mut s = Session::new();
     s.open(&server.url("/"));
     (server, s)
+}
+
+/// [`serve`] for a page whose timers never stop: it is ready when it
+/// shows `needle`.
+fn serve_unsettled(body: &'static str, needle: &str) -> (TestServer, Session) {
+    let server = start(body);
+    let mut s = Session::new();
+    s.open_unsettled(&server.url("/"), needle);
+    (server, s)
+}
+
+fn start(body: &'static str) -> TestServer {
+    TestServer::start(move |req| match req.path() {
+        "/" => html(body),
+        path => html(&format!("<p>at:{path}</p>")),
+    })
 }
 
 /// What the browser's own bars show.
@@ -84,14 +97,13 @@ fn push_state_cannot_dress_up_or_bloat_the_address() {
 /// History and the list of visited links are not part of the scripts' heap.
 #[test]
 fn addresses_of_scripts_are_bounded() {
-    let (_server, mut s) = serve(
-        "<script>var n = 0; setInterval(function() {\
+    // The third call is after one with a long address.
+    let (_server, s) = serve_unsettled(
+        "<p id=o>-</p><script>var n = 0; setInterval(function() {\
+         if (n == 2) document.getElementById('o').textContent = 'third';\
          location.hash = n++ ? 'x'.repeat(4e6) : 'short'; }, 1);</script>",
+        "third",
     );
-    for _ in 0..5 {
-        s.browser.tick(&s.vfs);
-        std::thread::sleep(Duration::from_millis(5));
-    }
     assert!(s.url().ends_with("#short"), "{} bytes", s.url().len());
 }
 
@@ -157,11 +169,12 @@ fn keys_do_not_go_to_the_list_of_a_removed_select() {
 /// and what is in a password field is not found on the page.
 #[test]
 fn the_browsers_own_bars_are_not_for_the_page() {
-    let (_server, mut s) = serve(
+    let (_server, mut s) = serve_unsettled(
         "<input id=i><input type=password value=hunter2><p id=o>-</p><script>\
          document.addEventListener('keydown', function(e) {\
            document.getElementById('o').textContent += e.key; });\
          setInterval(function() { document.getElementById('i').focus(); }, 1);</script>",
+        "-",
     );
     s.browser.focus_url_bar();
     for c in "secret".chars() {

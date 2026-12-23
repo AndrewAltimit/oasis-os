@@ -343,6 +343,27 @@ impl Session {
         self.settle();
     }
 
+    /// Navigate to a page that never settles, and run the frame loop
+    /// until `needle` is visible. A short `setInterval` that is never
+    /// cleared fires on every frame once a frame takes longer than its
+    /// interval (as on a loaded CI runner), and each firing asks for
+    /// another frame: [`Session::settle`] would wait forever.
+    #[cfg(feature = "javascript")]
+    #[track_caller]
+    pub fn open_unsettled(&mut self, url: &str, needle: &str) {
+        self.browser.navigate_vfs(url, &self.vfs);
+        let start = Instant::now();
+        loop {
+            self.browser.tick(&self.vfs);
+            self.snapshot();
+            if self.shows(needle) || start.elapsed() >= DEADLINE {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.assert_shows(needle);
+    }
+
     /// Run the host frame loop (`tick` → `paint`) until the widget
     /// stops asking for frames, then capture a full frame.
     pub fn settle(&mut self) {
