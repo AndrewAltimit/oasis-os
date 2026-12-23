@@ -229,6 +229,91 @@ fn measure(name: &str, html: &str) {
     );
 }
 
+/// Scripts of the `script_*` rows: each fills or changes a list of 2000
+/// items the way a page would, once per call of `go`.
+#[cfg(feature = "javascript")]
+const SCRIPTS: [(&str, &str); 6] = [
+    ("none", ""),
+    (
+        "create",
+        "function go(){list.textContent='';for(var i=0;i<2000;i++){\
+         var d=document.createElement('li');d.className='row';d.textContent='Item '+i;\
+         list.appendChild(d);}}",
+    ),
+    (
+        "innerhtml",
+        "function go(){var h='';for(var i=0;i<2000;i++)h+='<li class=row>Item '+i+'</li>';\
+         list.innerHTML=h;}",
+    ),
+    (
+        "query",
+        "function go(){for(var i=0;i<20;i++){document.querySelectorAll('li.row').length;\
+         document.getElementById('list').children.length;}}",
+    ),
+    (
+        "classes",
+        "function go(){var r=document.querySelectorAll('.row');\
+         for(var i=0;i<r.length;i++){r[i].classList.toggle('on');\
+         r[i].style.color=i%2?'red':'blue';}}",
+    ),
+    (
+        "one_text",
+        "function go(){list.children[7].textContent='x'+(n++);}",
+    ),
+];
+
+/// Load a page that runs each of [`SCRIPTS`], then time the script and the
+/// tick that styles and lays out what it changed.
+#[cfg(feature = "javascript")]
+fn measure_scripts(wanted: impl Fn(&str) -> bool) {
+    use oasis_browser::{BrowserConfig, BrowserWidget};
+    let vfs = oasis_vfs::MemoryVfs::new();
+    let rows: String = (0..2000)
+        .map(|i| format!("<li class=row>Item {i}</li>"))
+        .collect();
+    for (name, script) in SCRIPTS {
+        if !wanted(&format!("script_{name}")) {
+            continue;
+        }
+        let list = if name == "none" { "" } else { rows.as_str() };
+        let html = format!(
+            "<style>.on{{color:green}}#b{{position:fixed;top:0;left:0;width:800px;\
+             height:300px}}</style><button id=b onclick='go()'>go</button>\
+             <ul id=list>{list}</ul><script>var n=0,list=document.getElementById('list');\
+             {script}</script>"
+        );
+        let (mut loads, mut runs, mut ticks) = (Vec::new(), Vec::new(), Vec::new());
+        let mut backend = NullBackend::new(W, H);
+        for _ in 0..RUNS / 4 {
+            let mut browser = BrowserWidget::new(BrowserConfig::default());
+            browser.set_window(0, 0, W, H);
+            let t = Instant::now();
+            browser.load_html(&html, "vfs://sites/bench.html");
+            loads.push(t.elapsed());
+            browser.tick(&vfs);
+            browser.paint(&mut backend).unwrap();
+            if name == "none" {
+                continue;
+            }
+            let t = Instant::now();
+            browser.handle_click(400, 250, &vfs);
+            runs.push(t.elapsed());
+            let t = Instant::now();
+            browser.tick(&vfs);
+            browser.paint(&mut backend).unwrap();
+            ticks.push(t.elapsed());
+        }
+        let (load, _) = percentiles(&mut loads);
+        print!("script_{name:<10} load {load:>7.0}");
+        if !runs.is_empty() {
+            let (run, _) = percentiles(&mut runs);
+            let (tick, _) = percentiles(&mut ticks);
+            print!(" run {run:>7.0} tick + paint {tick:>7.0}");
+        }
+        println!();
+    }
+}
+
 fn main() {
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     println!("median/p95 us; heap kept and at its peak; allocations of style/layout/record");
@@ -241,4 +326,6 @@ fn main() {
             measure(name, &html);
         }
     }
+    #[cfg(feature = "javascript")]
+    measure_scripts(|name| filter.as_ref().is_none_or(|f| name.contains(f.as_str())));
 }

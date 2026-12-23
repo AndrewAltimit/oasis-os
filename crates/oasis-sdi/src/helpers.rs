@@ -140,9 +140,7 @@ impl BezelStyle {
 /// Hide a list of named SDI objects.
 pub fn hide_objects(sdi: &mut SdiRegistry, names: &[&str]) {
     for name in names {
-        if let Ok(obj) = sdi.get_mut(name) {
-            obj.visible = false;
-        }
+        sdi.set_visible(name, false);
     }
 }
 
@@ -154,9 +152,7 @@ pub fn hide_indexed(sdi: &mut SdiRegistry, prefix: &str, count: usize) {
     for i in 0..count {
         name.clear();
         let _ = write!(name, "{prefix}{i}");
-        if let Ok(obj) = sdi.get_mut(&name) {
-            obj.visible = false;
-        }
+        sdi.set_visible(&name, false);
     }
 }
 
@@ -225,9 +221,7 @@ pub fn ensure_pill(
 
 /// Hide all bezel-related objects (fill + 4 edges).
 pub fn hide_bezel(sdi: &mut SdiRegistry, name: &str) {
-    if let Ok(obj) = sdi.get_mut(name) {
-        obj.visible = false;
-    }
+    sdi.set_visible(name, false);
     // One reusable buffer instead of five per-frame String allocations
     // (this runs every frame in the common no-bezel bottombar state).
     let mut buf = String::with_capacity(name.len() + 2);
@@ -235,9 +229,7 @@ pub fn hide_bezel(sdi: &mut SdiRegistry, name: &str) {
     for suffix in ["_t", "_b", "_l", "_r"] {
         buf.truncate(name.len());
         buf.push_str(suffix);
-        if let Ok(obj) = sdi.get_mut(&buf) {
-            obj.visible = false;
-        }
+        sdi.set_visible(&buf, false);
     }
 }
 

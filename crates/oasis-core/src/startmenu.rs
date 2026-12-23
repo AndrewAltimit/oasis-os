@@ -8,7 +8,9 @@ use crate::active_theme::ActiveTheme;
 use crate::backend::Color;
 use crate::input::Button;
 use crate::sdi::SdiRegistry;
-use crate::sdi::helpers::{ensure_border, ensure_rounded_fill, ensure_text, hide_objects};
+use crate::sdi::helpers::{
+    ensure_border, ensure_rounded_fill, ensure_text, hide_indexed, hide_objects,
+};
 use oasis_types::bitmap_font::glyph_advance_scaled;
 use oasis_types::color::{darken, with_alpha};
 use oasis_types::easing::ease_out_cubic;
@@ -796,20 +798,10 @@ impl StartMenuState {
                 "sm_footer_text",
             ],
         );
-        for i in 0..MAX_ITEMS {
-            for prefix in &["sm_item_icon_", "sm_item_label_"] {
-                let name = format!("{prefix}{i}");
-                if let Ok(obj) = sdi.get_mut(&name) {
-                    obj.visible = false;
-                }
-            }
-        }
-        for row in 1..MAX_SEP_ROWS {
-            let name = format!("sm_sep_{row}");
-            if let Ok(obj) = sdi.get_mut(&name) {
-                obj.visible = false;
-            }
-        }
+        hide_indexed(sdi, "sm_item_icon_", MAX_ITEMS);
+        hide_indexed(sdi, "sm_item_label_", MAX_ITEMS);
+        // (There is no separator above the first row.)
+        hide_indexed(sdi, "sm_sep_", MAX_SEP_ROWS);
     }
 }
 

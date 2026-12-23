@@ -608,7 +608,8 @@ impl LayoutBox {
     }
 
     /// Note the [`Layering::rows`] of this box and those in it, for the
-    /// recorder to pass over what is not in view. Like the rest of
+    /// recorder to pass over what is not in view, and hit testing what is
+    /// not at the point. Like the rest of
     /// [`Layering`] this depends on styles that do not affect layout, so a
     /// restyle has to call it too.
     pub(crate) fn measure_rows(&mut self) {
@@ -618,9 +619,12 @@ impl LayoutBox {
             && style.perspective.is_none()
             && style.transform_style == TransformStyle::Flat;
         let clips = self.clips_overflow() && !self.layering.fixed;
-        let top = self.dimensions.content.y;
-        let own = (top, top + self.dimensions.margin_box().height);
-        let mut rows = stays.then_some(own);
+        // (The recorder takes a box to be as tall as its margin box, from
+        // the top of its content on.)
+        let d = &self.dimensions;
+        let border = d.border_box();
+        let bottom = (d.content.y + d.margin_box().height).max(border.y + border.height);
+        let mut rows = stays.then_some((border.y, bottom));
         for child in &mut self.children {
             child.measure_rows();
             if clips {
@@ -880,7 +884,10 @@ impl LayoutBox {
         let mut content = None;
         for floats in [true, false] {
             for child in self.children.iter().rev() {
-                if (child.style.float != Float::None) != floats
+                // (A pixel more: the rows of boxes in it are sums, too.)
+                let elsewhere = |(top, bottom)| point.1 < top - 1.0 || point.1 > bottom + 1.0;
+                if child.layering.rows.is_some_and(elsewhere)
+                    || (child.style.float != Float::None) != floats
                     || (content.is_some() && !child.layering.positioned)
                 {
                     continue;

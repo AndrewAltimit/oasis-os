@@ -57,6 +57,12 @@ fn passing_over_boxes_out_of_view_changes_nothing() {
             s.browser.link_map.iter().map(of).collect::<Vec<_>>()
         };
         assert_eq!(links(&s), links(&whole), "at {y}");
+        for (x, y) in (0..W as i32)
+            .step_by(37)
+            .flat_map(|x| (30..H as i32).map(move |y| (x, y)))
+        {
+            assert_eq!(s.browser.node_at(x, y), whole.browser.node_at(x, y));
+        }
     }
 }
 
