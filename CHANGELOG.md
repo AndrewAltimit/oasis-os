@@ -30,11 +30,13 @@ software renderer, and a stricter PSP emulator test.
 - **oasis-browser:** `BrowserHistoryEntry` gains `initiator`. The partial-repaint API is gone
   (`replay_dirty*`, `BrowserWidget::mark_dirty`, `node_id` on display items), as is
   `DisplayItem::FillPolygon`; `PushTransform` / `PopTransform` are new, `PushSticky` holds an
-  index, `Blit` gains `texture_size`, `LayoutBox` gains `html` and
-  `style_node`, and `layout_table` /
-  `layout_inline` have new signatures.
+  index, `Blit` gains `texture_size`, `LayoutBox` gains `html`,
+  `style_node`, `link` and `layering`, `apply_positioning` takes a text measurer, and
+  `layout_table` / `layout_inline` have new signatures.
 - **oasis-css values:** `transform`, `filter`, `backdrop-filter` and `clip-path` declarations keep
-  their raw text; `TransformFunction` gains `TranslatePercent`.
+  their raw text; `TransformFunction` gains `TranslatePercent`. `ComputedStyle::counters` replaces
+  `counter_reset` and `counter_increment`; `GradientStop` gains `px`, `BackgroundPosition` gains
+  `offset`, and `CssValue` gains `Content`.
 - **oasis-terminal:** `SessionEvent` gains `Continue` and `SubmitBlock`.
 - **App crates:** `Gauge::label` is a `String` and `SysStatus::gauges` returns five
   (oasis-app-system-monitor); `Dialog::ConfirmDelete` and `Clipboard` hold `paths`
@@ -102,6 +104,12 @@ software renderer, and a stricter PSP emulator test.
   block images, and `rowspan="0"`.
 - Pages that nest `columns` or absolutely positioned boxes deeply no longer take exponential
   time, and about 100 nested inline-blocks no longer overflow the stack and end the shell.
+- `position: fixed` boxes stay in place while the page or a container scrolls; they used to
+  scroll away. Absolute boxes stretch and centre in their containing block.
+- `z-index` works across the whole stacking context, for painting and for clicks.
+- Images, inline SVG and blocks inside a link can be clicked, hovered and reached from the
+  keyboard.
+- CSS counters work in `::before` / `::after`; `inset` takes one to four values.
 - `position: sticky` honours all four insets, its containing block and nested scrollers.
 - Text and tables are laid out without copying them. In 7 alternating rounds against `main` on
   saved pages, layout took 13% less time on Hacker News, 12-14% less on Wikipedia, and 1-16%
@@ -117,6 +125,11 @@ software renderer, and a stricter PSP emulator test.
   clips to its bounding box.
 - The background of `<html>` or `<body>` covers the whole page instead of stopping at the
   body's margins.
+- The `background` shorthand honours position, size, repeat, origin and clip. Only one
+  background layer is painted.
+- Gradients with `rgb()` / `hsl()` colors or stop positions are drawn; they used to be dropped.
+  Hard edges, px stops and repeating linear gradients work, and translucent radial gradients
+  stay translucent. Conic gradients are not supported.
 - `<pre>` and `<code>` backgrounds, and those of the built-in home page, are translucent; they
   were opaque and could hide text.
 - SVG `currentColor`. A color-only hover no longer blanks the rest of the page for a frame, and
@@ -157,8 +170,8 @@ software renderer, and a stricter PSP emulator test.
   window shows about as much as at 480x272, larger. Text is rasterized at its final size, not
   enlarged; clicks are mapped back (`ScaledBackend`, `apps::content_scale`,
   `WmTheme::scaled`, `Skin::wm_theme`). Open windows keep their content size when the skin or
-  the resolution changes, and titlebars stay below the top bars. Toasts and the fullscreen terminal keep their small text, and web
-  fonts in the browser may look soft.
+  the resolution changes, and titlebars stay below the top bars. Toasts and the fullscreen
+  terminal keep their small text, and web fonts in the browser may look soft.
 - WASM: open windows take the window chrome of a newly chosen skin.
 - Fixed: text shadows drew on top of icon labels, window titles and toasts; long translated
   labels were cut in free layouts; the TV Guide header overlapped with large fonts; hosts

@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 36981,
-   "files": 68,
+   "loc": 37215,
+   "files": 69,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -290,8 +290,8 @@
     "skin-ttf",
     "tls-rustls"
    ],
-   "loc": 26601,
-   "files": 73,
+   "loc": 26713,
+   "files": 74,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -491,7 +491,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3674,
+   "loc": 3710,
    "files": 8,
    "deps": [
     {
@@ -842,8 +842,8 @@
     "web-fonts",
     "webp"
    ],
-   "loc": 65532,
-   "files": 113,
+   "loc": 69343,
+   "files": 120,
    "deps": [
     {
      "name": "oasis-css",
@@ -879,6 +879,10 @@
      "features": [
       "javascript"
      ]
+    },
+    {
+     "name": "oasis-backend-ue5",
+     "kind": "dev"
     },
     {
      "name": "oasis-test-backend",
@@ -918,8 +922,8 @@
     "scripting",
     "web-fonts"
    ],
-   "loc": 31202,
-   "files": 47,
+   "loc": 32043,
+   "files": 48,
    "deps": [
     {
      "name": "oasis-html",
@@ -1127,7 +1131,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12974,
+   "loc": 13221,
    "files": 26,
    "deps": [
     {
@@ -1159,7 +1163,7 @@
     "serialize",
     "ttf"
    ],
-   "loc": 15880,
+   "loc": 15912,
    "files": 34,
    "deps": [
     {
@@ -1391,8 +1395,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12402,
-   "files": 40,
+   "loc": 13171,
+   "files": 41,
    "deps": []
   },
   {
@@ -1428,7 +1432,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 7126,
+   "loc": 7198,
    "files": 18,
    "deps": [
     {
@@ -1482,7 +1486,7 @@
    "features": [
     "wasm-youtube"
    ],
-   "loc": 9593,
+   "loc": 9611,
    "files": 26,
    "deps": [
     {
