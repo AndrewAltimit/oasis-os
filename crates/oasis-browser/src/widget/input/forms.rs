@@ -102,6 +102,9 @@ impl BrowserWidget {
     /// Navigate to where a form is submitted to: with the fields in the
     /// query for GET, or in the body for POST.
     fn send_form(&mut self, data: &FormData, vfs: &dyn Vfs) {
+        if self.refuse_foreign(&data.action) {
+            return;
+        }
         let encoded = data.encode();
         self.nav.update_scroll(self.scroll.scroll_y);
         let current = self.nav.current_url().unwrap_or("");
@@ -109,16 +112,16 @@ impl BrowserWidget {
         let action = if data.action.trim().is_empty() {
             current.split('#').next().unwrap_or("").to_string()
         } else {
-            Url::parse(current)
+            self.base_url()
                 .and_then(|base| base.resolve(data.action.trim()))
                 .map_or_else(|| data.action.clone(), |u| u.to_string())
         };
         if data.method == FormMethod::Post {
-            self.visited_urls.insert(action.clone());
+            self.mark_visited(&action);
             self.navigate_post(&action, encoded.into_bytes(), vfs);
         } else {
             let url = replace_query(&action, &encoded);
-            self.visited_urls.insert(url.clone());
+            self.mark_visited(&url);
             let initiator = self.nav.page_as_initiator();
             self.load_page(&url, vfs, crate::Landing::New, initiator, 0);
         }

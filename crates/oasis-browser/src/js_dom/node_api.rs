@@ -14,7 +14,7 @@ use std::rc::Rc;
 use oasis_js::rquickjs::{Ctx, Function, Result as JsResult};
 
 use super::serialize::{deep_copy_capped, serialize_node};
-use super::{NO_NODE, SharedCsp, SharedDirty, SharedDoc, mark_dirty};
+use super::{NO_NODE, SharedCsp, SharedDirty, SharedDoc, SharedPage, mark_dirty};
 use crate::html::MAX_DOM_DEPTH;
 use crate::html::dom::{Document, NodeId, NodeKind};
 use crate::loader::csp::CspPolicy;
@@ -415,12 +415,13 @@ pub(super) fn install_node_bindings(
     freed: &FreedLog,
     budget: &ByteBudget,
     csp: &SharedCsp,
+    page: &SharedPage,
 ) -> JsResult<()> {
     install_traversal_bindings(ctx, doc)?;
     install_node_data_bindings(ctx, doc, dirty, budget)?;
     install_fragment_bindings(ctx, doc, freed, budget, csp)?;
     install_query_bindings(ctx, doc)?;
-    install_freed_log_binding(ctx, freed)?;
+    install_freed_log_binding(ctx, freed, page)?;
     Ok(())
 }
 
@@ -801,19 +802,21 @@ fn install_query_bindings(ctx: &Ctx<'_>, doc: &SharedDoc) -> JsResult<()> {
 }
 
 /// Install the freed-node log drain.
-fn install_freed_log_binding(ctx: &Ctx<'_>, freed: &FreedLog) -> JsResult<()> {
+fn install_freed_log_binding(ctx: &Ctx<'_>, freed: &FreedLog, page: &SharedPage) -> JsResult<()> {
     let globals = ctx.globals();
 
     // -- __oasis_take_freed() -> Vec<i32> ------------------------------
     {
-        let f = Rc::clone(freed);
+        let (f, page) = (Rc::clone(freed), Rc::clone(page));
         globals.set(
             "__oasis_take_freed",
             Function::new(ctx.clone(), move || -> Vec<i32> {
-                std::mem::take(&mut *f.borrow_mut())
-                    .into_iter()
-                    .map(|n| n as i32)
-                    .collect()
+                let ids = std::mem::take(&mut *f.borrow_mut());
+                let mut counts = page.freed.borrow_mut();
+                for &id in &ids {
+                    *counts.entry(id).or_insert(0) += 1;
+                }
+                ids.into_iter().map(|n| n as i32).collect()
             })?,
         )?;
     }

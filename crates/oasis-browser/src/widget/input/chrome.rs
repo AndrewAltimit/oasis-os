@@ -174,6 +174,9 @@ impl BrowserWidget {
         match crate::nav::typed_target(typed, search, self.tls.is_some()) {
             Some(url) => self.navigate_to(&url, vfs),
             None if typed.trim().is_empty() => {},
+            None if crate::nav::is_foreign_path(typed) => {
+                self.show_notice(None, "The browser has no access to this path".to_string());
+            },
             // Relative to the page, like `#there` or `/other`.
             None => self.navigate_to(typed.trim(), vfs),
         }

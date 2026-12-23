@@ -705,7 +705,7 @@ impl BrowserWidget {
             backend.fill_rect(url_x, y, url_w, h, self.config.url_bar_bg)?;
         }
 
-        // The edited text, or the address of the page shown or coming.
+        // The edited text, or the address.
         let text_x = url_x + 4;
         let text_w = self.url_text_width();
         let text_color = self.config.url_bar_text;
@@ -713,10 +713,7 @@ impl BrowserWidget {
             let area = (text_x, label_y, text_w);
             paint_edit(backend, &self.url_edit, area, label_fs, text_color)?;
         } else {
-            let url = self
-                .loading_url()
-                .or(self.nav.current_url())
-                .unwrap_or("about:blank");
+            let url = self.shown_url().unwrap_or("about:blank");
             let shown = truncate_to_pixels(url, label_fs, text_w);
             backend.draw_text(shown, text_x, label_y, label_fs, text_color)?;
         }

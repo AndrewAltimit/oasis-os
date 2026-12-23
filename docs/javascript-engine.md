@@ -56,6 +56,23 @@ the published 0.15.0 source with `AtomicU64` replaced by `AtomicU32` in
 `src/runtime/job_error.rs`, as the PSP has no 64-bit atomics. Drop the copy
 once a release builds without it.
 
+## The patched QuickJS
+
+`rquickjs-sys` (the QuickJS-NG sources and their build script) is not taken from
+crates.io but from `vendor/rquickjs-sys`, by a `[patch.crates-io]` entry in the
+workspace and in the PSP crate. The only change is `vendor/rquickjs-sys.patch`:
+loops in the C code ask the interrupt handler whether to go on, and long
+operations count as many bytecode steps, so the watchdog reaches them. Every
+hunk is marked `OASIS`. The `native_loops_are_interrupted` test in `oasis-js`
+fails if the patch is lost.
+
+`scripts/vendor-rquickjs-sys.sh` makes the copy from the published crate (whose
+checksum it verifies) and the patch. To update to a new release, set the version
+and checksum in it, run it, and adapt the hunks that no longer apply; after
+editing the copy itself, `--diff` writes the patch and `--check` compares. The
+copy leaves out the bindings of targets this repository does not build for; a new
+target needs its file added in the script.
+
 ## PSP build
 
 The PSP backend ships the same QuickJS-NG engine as desktop — the

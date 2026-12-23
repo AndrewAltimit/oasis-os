@@ -101,6 +101,19 @@ impl BrowserWidget {
         None
     }
 
+    /// The address for the URL bar: that of the page shown, or of the one
+    /// the user asked for. Where a page wants to go is not shown before it
+    /// is left: it could stay below the address of a slow server.
+    pub(crate) fn shown_url(&self) -> Option<&str> {
+        #[cfg(native_net)]
+        if let Some(p) = &self.pending_page
+            && (p.initiator.is_none() || self.document.is_none())
+        {
+            return Some(&p.url);
+        }
+        self.nav.current_url()
+    }
+
     /// Give up on the page in flight and stay on the one before it.
     /// Returns whether there was one.
     pub fn stop_loading(&mut self) -> bool {

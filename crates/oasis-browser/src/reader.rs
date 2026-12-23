@@ -262,6 +262,12 @@ fn build_reader_html(doc: &Document, node_id: NodeId, html: &mut String) {
         NodeKind::Text(text) => {
             push_escaped(html, text);
         },
+        // What is in these is not text of the page.
+        NodeKind::Element(elem)
+            if matches!(
+                elem.tag.as_str(),
+                "script" | "style" | "template" | "noscript"
+            ) => {},
         NodeKind::Element(elem) => {
             // Only keep certain tags in reader mode.
             let keep_tag = matches!(
@@ -515,6 +521,22 @@ mod tests {
         // But the text inside the nav still shows (children
         // are traversed even when the tag is stripped).
         assert!(result.html.contains("Navigation links"));
+    }
+
+    #[test]
+    fn scripts_and_styles_are_not_text() {
+        let para = "<p>A paragraph of content that is long enough to count here.</p>";
+        let page = format!(
+            "<body><article>{para}<script>var secret = 1;</script>\
+             <style>.secret {{}}</style><template>secret</template>{para}</article></body>"
+        );
+        let doc = crate::html::tree_builder::TreeBuilder::parse_with(
+            &page,
+            crate::html::tree_builder::ParseOptions { scripting: true },
+        );
+        let html = extract_article(&doc).expect("an article").html;
+        assert!(html.contains("A paragraph"));
+        assert!(!html.contains("secret"), "{html}");
     }
 
     #[test]

@@ -733,10 +733,16 @@
     return out;
   }
   if (typeof plainFetch === 'function') {
+    // (The host knows only the address the page was loaded from.)
+    var absolute = function(url) {
+      url = String(url);
+      var u = !/^\s*[a-z][a-z0-9+.-]*:/i.test(url) && __oasis_url(url, document.baseURI);
+      return u ? I.joinUrl(u) : url;
+    };
     globalThis.fetch = function(input, init) {
       var signal = init && init.signal;
       if (signal && signal.aborted) return Promise.reject(signal.reason);
-      if (input instanceof URL) input = input.href;
+      if (typeof input === 'string' || input instanceof URL) input = absolute(input);
       return plainFetch(input, init ? wireBody(init) : init).then(function(r) {
         if (signal && signal.aborted) throw signal.reason;
         return r;
@@ -757,6 +763,11 @@
     XMLHttpRequest[n] = X[n] = i;
   });
   X.open = function(method, url) {
+    this._run = null;
+    this._reply = null;
+    this._headers = new Headers();
+    this.status = 0;
+    this.response = this.responseText = this.statusText = '';
     this._method = String(method);
     this._url = String(url);
     this._state(1);
@@ -765,7 +776,15 @@
   X._fire = function(type) { this.dispatchEvent(new Event(type)); };
   X.setRequestHeader = function(k, v) { this._headers.append(k, v); };
   X.overrideMimeType = function() {};
-  X.abort = function() { this._aborted = true; };
+  X.abort = function() {
+    if (!this._run) return;
+    this._run = null;
+    this._reply = null;
+    this._state(4);
+    this._fire('abort');
+    this._fire('loadend');
+    this.readyState = 0;
+  };
   X.getResponseHeader = function(k) { return this._reply ? this._reply.headers.get(k) : null; };
   X.getAllResponseHeaders = function() {
     var out = '';
@@ -773,14 +792,17 @@
     return out;
   };
   X.send = function(body) {
-    var self = this;
+    // What identifies this request: another `open` or `abort` ends it.
+    var self = this, run = self._run = {}, reply;
     var init = {method: self._method, headers: self._headers};
     if (body !== undefined && body !== null && !/^(GET|HEAD)$/i.test(self._method)) init.body = body;
     fetch(self._url, init).then(function(r) {
-      self._reply = r;
+      reply = r;
       return r.text();
     }).then(function(text) {
-      if (self._aborted) return;
+      if (self._run !== run) return;
+      self._run = null;
+      self._reply = reply;
       self.status = self._reply.status;
       self.statusText = self._reply.statusText;
       self.responseURL = self._reply.url;
@@ -792,7 +814,8 @@
       self._fire('load');
       self._fire('loadend');
     }, function() {
-      if (self._aborted) return;
+      if (self._run !== run) return;
+      self._run = null;
       self._state(4);
       self._fire('error');
       self._fire('loadend');

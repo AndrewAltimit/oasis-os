@@ -9,3 +9,5 @@
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+# Compared byte for byte by scripts/vendor-rquickjs-sys.sh
+vendor/** -text

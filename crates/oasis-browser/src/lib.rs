@@ -403,6 +403,8 @@ pub struct BrowserWidget {
 
     /// DOM node that currently has keyboard/tab focus (for `:focus`).
     focused_node: Option<NodeId>,
+    /// Which node with that id it is: see [`Self::node_age`].
+    focused_age: u32,
 
     /// DOM node ID of the `<body>` element (fallback target for key events).
     body_node_id: Option<NodeId>,
@@ -799,6 +801,7 @@ impl BrowserWidget {
             hover_node: None,
             last_cursor: None,
             focused_node: None,
+            focused_age: 0,
             body_node_id: None,
             decoded_images: HashMap::new(),
             broken_image_urls: std::collections::HashSet::new(),

@@ -156,10 +156,19 @@ just before it ran out), then catches up over the following frames. Other
 entry points (each inline script at load, each event dispatch) are bounded per
 entry.
 
-**Not covered:** QuickJS looks at the deadline only while it runs bytecode.
-A loop inside its C library is not interrupted: `[].indexOf.call({length:
-2 ** 53}, 1)`, `join` on an array with a huge `length`, arithmetic on enormous
-BigInts. See [`browser-backlog.md`](browser-backlog.md#scripts).
+**Loops in the C library** are covered by a patch. QuickJS as published looks
+at the deadline only between bytecode steps, so one `[].join.call({length:
+2 ** 53})`, a `JSON.stringify` of an array that contains itself many times over
+or the digits of an enormous BigInt froze the host for as long as it took. The
+workspace builds `rquickjs-sys` from `vendor/rquickjs-sys`, where those loops
+ask too and count their work, so that many expensive calls in a row are noticed
+as well; see [`javascript-engine.md`](javascript-engine.md#the-patched-quickjs).
+A script can overrun its deadline by the largest single step that has no loop to
+ask in, such as copying one long string: milliseconds, not seconds.
+
+**Recursion** ends with a `RangeError` before the host's stack does: scripts may
+use 1 MiB of it, 640 KiB on Windows (whose main thread has 1 MiB in all) and
+160 KiB on the PSP.
 
 Memory is bounded by the `JsEngine::new` heap limit: the browser uses
 `BrowserConfig::js_memory_limit_bytes` (64 MiB desktop, 8 MiB PSP). A script

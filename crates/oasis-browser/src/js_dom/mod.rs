@@ -240,7 +240,7 @@ fn install_document_global_full(
     let budget: node_api::ByteBudget = Rc::default();
     let csp = csp.map(Rc::clone).unwrap_or_default();
     bindings::install_dom_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
-    node_api::install_node_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
+    node_api::install_node_bindings(ctx, doc, &dirty, &freed, &budget, &csp, page)?;
     bindings::install_nav_bindings(ctx, nav_actions)?;
     *page.location.borrow_mut() = url.to_string();
     page::install_form_bindings(ctx, doc, &dirty, &budget)?;

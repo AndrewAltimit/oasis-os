@@ -116,13 +116,6 @@ small enough for a focused PR.
 
 ### Scripts
 
-- **A native loop is out of the watchdog's reach.** QuickJS asks whether to
-  stop only while it runs bytecode, not in C loops of its library: a single
-  `[].indexOf.call({length: 2 ** 53}, 1)`, a `join` of an array with a huge
-  `length` or arithmetic on enormous BigInts blocks the shell far longer than
-  `max_exec_ms`, up to forever. Wrapping the functions in JS does not close
-  it (proxies, `Set` and iterator helpers reach the same loops); it takes a
-  poll in the C code, or scripts on a thread of their own.
 - External scripts (`<script src>`) are not loaded.
 - No Shadow DOM, custom elements, workers, `WebSocket`, `Range`, `Blob` or
   pointer events. `confirm()` answers `false` and `prompt()` `null`, with the

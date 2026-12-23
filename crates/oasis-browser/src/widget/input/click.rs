@@ -20,6 +20,7 @@ impl BrowserWidget {
             return;
         };
 
+        let age = self.node_age(node);
         if !self.fire_mouse(node, "mousedown", x, y) {
             let doc = self.document.as_ref();
             let focus = doc.and_then(|doc| {
@@ -31,11 +32,15 @@ impl BrowserWidget {
         }
         self.fire_mouse(node, "mouseup", x, y);
         // (The page can have moved or removed it.)
-        if !self.document.as_ref().is_some_and(|d| d.is_live(node)) {
+        let is_there = |browser: &Self| {
+            let doc = browser.document.as_ref();
+            doc.is_some_and(|d| d.is_live(node)) && browser.node_age(node) == age
+        };
+        if !is_there(self) {
             return;
         }
         self.click_node(node, Some((x, y)), vfs);
-        if double && self.document.as_ref().is_some_and(|d| d.is_live(node)) {
+        if double && is_there(self) {
             self.fire_mouse(node, "dblclick", x, y);
         }
     }
@@ -136,7 +141,12 @@ impl BrowserWidget {
             return;
         }
 
+        let subject = target.map_or(node, Target::node);
+        let age = self.node_age(subject);
         let prevented = self.fire_click(node, at);
+        if self.node_age(subject) != age {
+            return;
+        }
         if let Some((c, was, other)) = before {
             let is = self
                 .document
@@ -201,6 +211,14 @@ enum Target {
     Label(NodeId),
     /// A `<summary>`, with its `<details>`.
     Summary(NodeId),
+}
+
+impl Target {
+    fn node(self) -> NodeId {
+        match self {
+            Self::Link(n) | Self::Control(n, _) | Self::Label(n) | Self::Summary(n) => n,
+        }
+    }
 }
 
 fn target_of(doc: &html::dom::Document, node: NodeId) -> Option<Target> {
