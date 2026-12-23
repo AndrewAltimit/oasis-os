@@ -165,8 +165,14 @@ pub(super) fn corners_of(b: &LayoutBox) -> Option<Corners> {
         return None;
     }
     let border = b.dimensions.border_box();
-    Some(radius.corners(border.width.floor(), border.height.floor()))
-        .filter(|corners| corners.iter().any(|c| c.0 >= 1.0 && c.1 >= 1.0))
+    let mut corners = radius.corners(border.width.floor(), border.height.floor());
+    // Top left, top right, bottom right, bottom left.
+    for (corner, side) in corners.iter_mut().zip([0, 1, 1, 0]) {
+        if b.cut[side] {
+            *corner = (0.0, 0.0);
+        }
+    }
+    Some(corners).filter(|corners| corners.iter().any(|c| c.0 >= 1.0 && c.1 >= 1.0))
 }
 
 /// The padding box of `b` on the screen as a shape, when it is rounded.
@@ -382,15 +388,11 @@ impl TextPaint {
 
 /// Whether nothing under the borders of `b` can show.
 fn borders_cover(b: &LayoutBox) -> bool {
-    let (d, s) = (&b.dimensions.border, &b.style);
-    [
-        (d.top, s.border_top_style, s.border_top_color),
-        (d.right, s.border_right_style, s.border_right_color),
-        (d.bottom, s.border_bottom_style, s.border_bottom_color),
-        (d.left, s.border_left_style, s.border_left_color),
-    ]
-    .iter()
-    .all(|(width, style, color)| *width <= 0.0 || (*style == BorderStyle::Solid && color.a == 255))
+    let d = &b.dimensions.border;
+    [d.top, d.right, d.bottom, d.left]
+        .iter()
+        .zip(b.border_edges())
+        .all(|(w, e)| *w <= 0.0 || (e.style == BorderStyle::Solid && e.color.a == 255))
 }
 
 /// Most tiles of a gradient: each is several items.
@@ -501,22 +503,33 @@ pub(super) fn record_borders(
     if b.top <= 0.0 && b.right <= 0.0 && b.bottom <= 0.0 && b.left <= 0.0 {
         return;
     }
-    let (bx, by, bw, bh) = on_screen(d.border_box(), offset_x, offset_y, ctx);
     // Top, right, bottom, left.
     let widths = [b.top, b.right, b.bottom, b.left];
     let edges = layout_box.border_edges();
-    let sides: [_; 4] = std::array::from_fn(|i| {
-        let (style, color) = lit_side(i, edges[i].style, edges[i].color);
-        (widths[i], style, color)
-    });
-    let shown = |i: usize| sides[i].0 > 0.0 && sides[i].1 != BorderStyle::None;
-    if !(0..4).any(shown) {
-        return;
-    }
+    let sides: [_; 4] = std::array::from_fn(|i| (widths[i], edges[i].style, edges[i].color));
     let mut corners = corners_of(layout_box);
     // Turned rows of one pixel would leave holes.
     if ctx.projection.is_some_and(|p| !p.is_upright()) {
         corners = None;
+    }
+    let area = on_screen(d.border_box(), offset_x, offset_y, ctx);
+    record_sides(dl, area, sides, corners);
+}
+
+/// Record the sides of a border: top, right, bottom, left.
+pub(super) fn record_sides(
+    dl: &mut DisplayList,
+    (bx, by, bw, bh): ClipBox,
+    sides: [(f32, BorderStyle, Color); 4],
+    corners: Option<Corners>,
+) {
+    let sides: [_; 4] = std::array::from_fn(|i| {
+        let (style, color) = lit_side(i, sides[i].1, sides[i].2);
+        (sides[i].0, style, color)
+    });
+    let shown = |i: usize| sides[i].0 > 0.0 && sides[i].1 != BorderStyle::None;
+    if !(0..4).any(shown) {
+        return;
     }
     if let Some(corners) = corners {
         if (0..4)

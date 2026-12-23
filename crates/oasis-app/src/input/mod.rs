@@ -369,6 +369,9 @@ pub fn handle_event(
     if key_filter.should_drop(event) {
         return InputResult::Continue;
     }
+    if *event == InputEvent::Quit {
+        return overlay::quit(state, sdi, vfs);
+    }
     // Anything but another step settles the window switcher.
     let settles = match event {
         InputEvent::Key { key, mods } => !overlay::is_switch_key(*key, *mods),

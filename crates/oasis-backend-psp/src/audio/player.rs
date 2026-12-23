@@ -7,6 +7,9 @@ use psp::mp3::{find_sync, skip_id3v2};
 use super::frame_parser::parse_mp3_header;
 use super::{MP3_FRAME_SAMPLES, READ_BUF_SIZE, load_av_modules_once};
 
+/// Bytes that must be buffered before a frame is handed to the decoder.
+const MIN_FRAME_BYTES: usize = 8;
+
 /// MP3 playback engine using sceAudiocodec with file streaming.
 ///
 /// Instead of loading the entire MP3 into a Vec (which fragments the PSP's
@@ -295,6 +298,10 @@ impl AudioPlayer {
             if read > 0 {
                 self.buf_valid += read as usize;
                 self.file_pos += read as usize;
+            } else {
+                // Unreadable from here on (e.g. Memory Stick removed): end
+                // the song after what is buffered instead of retrying.
+                self.file_pos = self.file_size;
             }
         }
     }
@@ -312,10 +319,11 @@ impl AudioPlayer {
         // Refill buffer from file (before borrowing decoder/channel).
         self.refill_buffer();
 
-        let avail = self.buf_valid - self.buf_pos;
-        if avail < 4 {
-            self.playing = false;
-            self.close_file();
+        // Too little left for a frame, and no more to come. (Returning
+        // without ending the song here would spin this thread, which outranks
+        // the main one, forever.)
+        if self.buf_valid - self.buf_pos < MIN_FRAME_BYTES && self.file_pos >= self.file_size {
+            self.end_song();
             return;
         }
 
@@ -323,13 +331,14 @@ impl AudioPlayer {
         let sync_pos = match find_sync(&self.read_buf[..self.buf_valid], self.buf_pos) {
             Some(p) => p,
             None => {
-                self.buf_pos = self.buf_valid;
+                // The last byte may be the first half of a sync word.
+                self.buf_pos = self.buf_valid.saturating_sub(1).max(self.buf_pos);
                 return;
             },
         };
         self.buf_pos = sync_pos;
 
-        if self.buf_valid - self.buf_pos < 8 {
+        if self.buf_valid - self.buf_pos < MIN_FRAME_BYTES {
             return;
         }
 
@@ -353,8 +362,7 @@ impl AudioPlayer {
                     self.error_count += 1;
                     self.buf_pos += 1;
                     if self.error_count > 100 {
-                        self.playing = false;
-                        self.close_file();
+                        self.end_song();
                     }
                     return;
                 }
@@ -373,11 +381,15 @@ impl AudioPlayer {
                 self.error_count += 1;
                 self.buf_pos += 1;
                 if self.error_count > 100 {
-                    self.playing = false;
-                    self.close_file();
+                    self.end_song();
                 }
             },
         }
+    }
+
+    fn end_song(&mut self) {
+        self.playing = false;
+        self.close_file();
     }
 
     /// Stop playback. Decoder and channel are kept alive for reuse.

@@ -197,7 +197,7 @@ not apply).
 
 - `crates/oasis-css/src/parser/tests.rs` — tokenisation and rule-list parsing.
 - `crates/oasis-css/src/cascade/tests.rs` — specificity, ordering, inheritance.
-- `crates/oasis-css/src/values/apply/mod.rs` (`mod tests`) — per-property parsing tests.
+- `crates/oasis-css/src/values/apply/tests.rs` — per-property parsing tests.
   Add one here for every new property you add.
 - A `proptest` block (`prop_tests::cascade_arbitrary_css_no_panic`)
   feeds random CSS into the cascade to catch crashes.

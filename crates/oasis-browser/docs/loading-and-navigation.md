@@ -31,37 +31,35 @@ crates/oasis-browser/src/
 `ResourceRequest` carries a URL plus a `ResourceSource`:
 
 - `Network` — fetch over HTTP, HTTPS, or Gemini.
-- `Vfs` — read from the embedded virtual filesystem (sandbox builds).
-- `VfsThenNetwork` — try VFS first, fall back to network on miss. This
-  is the default for desktop builds with bundled assets.
+- `Vfs` — read from the embedded virtual filesystem only (sandbox mode).
+- `VfsThenNetwork` — try the VFS first, fall back to the network.
 
-The loader picks a fetcher based on URL scheme (`http`, `https`,
-`gemini`, `file`, `about`) and the requested source.
+The loader picks a fetcher from the URL scheme (`http`, `https`, `gemini`,
+`vfs`, `about`, `data`) and the requested source.
 
 ## Cache
 
 `ResourceCache` (`oasis-http/src/cache.rs`) is an LRU keyed by URL, bounded by
-total bytes (default 8 MiB, configurable via `BrowserConfig`). Entries
-store the response body, content type, ETag, `Last-Modified`, and the
-parsed forms (e.g. an HTML body keeps a precomputed `Document` so
-back / forward navigation skips re-parsing).
+total bytes (default 8 MiB, `BrowserFeatures::max_cache_mb`). Entries
+store the response, its ETag and `Last-Modified`, the page's CSP and, for an
+image, the decoded texture. The page is parsed again on back / forward.
 
-`navigate_cached_or_fetch()` is the canonical entry point — it tries
-the cache first, then falls back to a fresh fetch. Cache validators
+`BrowserWidget::load_page()` is the entry point of every navigation. Going
+back or forward tries the cache first, then falls back to a fresh fetch. The
+page on display stays until the new one has arrived (`PendingPage`). Cache validators
 (ETag, If-Modified-Since) are honored on revalidation.
 
 ## IO thread
 
-The IO thread (`oasis-http/src/io_thread.rs`) is the only background thread in
-the crate. It is spawned lazily on the first network request and lives
-for the lifetime of the `BrowserWidget`.
+The IO thread (`oasis-http/src/io_thread.rs`) is spawned on the first network
+request and lives as long as the `BrowserWidget`.
 
 ```text
 main thread                  IO thread
 -----------                  ---------
 push IoWork  ─────────────▶  recv IoWork
                               fetch (HTTP / TLS / Gemini)
-                              decode (gzip)
+                              decode (gzip, deflate, brotli)
                               update cookie jar (per redirect hop)
 recv IoResult ◀────────────  send IoResult
 parse + cascade + layout
@@ -74,8 +72,7 @@ are merged back into the main-thread jar when the result is processed.
 The IO thread holds the TLS provider by `Arc`. Dropping the widget
 detaches a busy worker, which finishes its in-flight request and exits.
 
-The IO thread processes work **sequentially** — there is no parallel
-fetch. This is fine for an embedded engine driving one tab.
+The IO thread handles one request at a time.
 
 ## Cookies
 
@@ -161,51 +158,23 @@ remote page can never end up labelled with a local URL.
 
 ## Navigation history
 
-`NavigationController` (`nav.rs`) maintains:
+`NavigationController` (`nav.rs`) has a stack of entries to go back to, one to
+go forward to and the current one. An entry (`BrowserHistoryEntry`) is an
+address with its title, the scroll position, whether the reader mode was on,
+who asked for it (`initiator`,
+for `SameSite` cookies) and the document that showed it.
 
-```rust
-pub struct NavigationController {
-    back_stack: Vec<BrowserHistoryEntry>,
-    forward_stack: Vec<BrowserHistoryEntry>,
-    current: BrowserHistoryEntry,
-}
-
-pub struct BrowserHistoryEntry {
-    pub url: Url,
-    pub title: String,
-    pub scroll_y: f32,
-    pub form_state: HashMap<NodeId, String>,
-}
-```
-
-- `navigate_url(url)` pushes the current entry onto `back_stack`,
-  resets `forward_stack`, and starts a fetch.
-- `go_back()` and `go_forward()` swap entries between the stacks and
-  ask the loader for a cached response (no re-fetch by default).
-- The painter restores `scroll_y` after layout completes, and the form
-  manager restores text input values from `form_state`. This makes
-  back / forward feel instant on cached pages.
+- A page that arrives goes on the stack as its `Landing` says: a new entry,
+  the same one (reload, the same address again) or the one that was gone back
+  to. A load that is stopped changes nothing.
+- Entries of the document on display (made by `history.pushState` or a
+  fragment) are traversed without a load.
+- The scroll position is restored when the page is laid out. What was typed
+  into forms is not kept.
 
 ## Forms
 
-`forms/` implements form state and submission:
-
-- **`FormManager`** owns per-form state, focus, tab order.
-- **Input types** supported: `text`, `password`, `checkbox`, `radio`,
-  `hidden`, `submit`, `button`, `reset`, `file`, `search`, `email`,
-  `number`, `range`, `date`, `color`, `url`, `tel`, plus `<textarea>`
-  and `<select>` (with overlay dropdown).
-- **`<label for="…">`** click forwards focus to the labelled control.
-- **Tab key** cycles through focusable elements in document order;
-  `tabindex` is honored.
-- **Submission** — `<form>` collects field values, builds a
-  `application/x-www-form-urlencoded` (default) or
-  `multipart/form-data` (for file uploads) body, and calls
-  `BrowserWidget::navigate_post(url, body)`.
-
-Validation lives in `forms/validation.rs` (HTML5 `required`, `pattern`,
-`min`, `max`, `step`, type-specific format checks). It runs on submit
-and via the JS-exposed `checkValidity()` API.
+See [Forms in `docs/browser-engine.md`](../../../docs/browser-engine.md#forms).
 
 ## Image loading
 

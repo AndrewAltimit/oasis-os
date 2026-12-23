@@ -11,6 +11,7 @@ mod grid;
 pub(crate) mod resolve;
 mod shared;
 pub mod types;
+mod zoom;
 
 // Re-export everything so the public API is unchanged.
 pub use computed::{ComputedStyle, MAX_TAB_SIZE};

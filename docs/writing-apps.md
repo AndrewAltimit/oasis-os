@@ -63,6 +63,7 @@ blanket impl -- don't write it yourself; import
 | `handle_backspace(&mut self)` | no-op | Backspace | |
 | `handle_key(&mut self, &Key, Modifiers, &dyn Vfs) -> Option<AppAction>` | `None` | Every key-down on keyboard hosts, **before** the key's gamepad twin | Return `Some(action)` to consume the key; the host then drops its twin. Never called on PSP |
 | `accepts_text(&self) -> bool` | `false` | Before routing a typing key | While `true`, letters / digits / Space are treated purely as typing (Space no longer fires Triangle, Q/E no longer switch desktops) |
+| `may_paste(&self) -> bool` | `false` | Before routing a click or button | `true` while the next one may paste from `/var/clipboard` (an open Edit menu): the host fetches the system clipboard first. It is not read at any other time except for the paste keys |
 | `handle_scroll(&mut self, delta, &dyn Vfs) -> bool` | repeats `Up` / `Down` through `handle_input` (max 16 per event) | Mouse wheel over the app's window (desktop and WASM) | `delta` < 0 = toward the top. Return `true` when the view changed. Override where Up / Down isn't list movement (Games, Paint's canvas, Calculator, Settings' Audio tab) |
 | `layout(&mut self, cw, ch, &ActiveTheme)` | no-op | Right before every `draw_windowed` and `handle_click`, with the same size | Record the content size and layout metrics (visible rows, hit-test geometry) in plain fields -- no `Cell`s in `draw_windowed`. Keys / buttons / wheel see the metrics of the last drawn frame |
 | `handle_click(&mut self, lx, ly, &dyn Vfs) -> AppAction` | `AppAction::None` | Click / tap in the content area | Content-local coordinates; hit-test against the geometry `layout` just recorded, i.e. what `draw_windowed` draws (kiosk windows included). Discrete clicks only (no drag / move events). Read-only VFS follow-ups (re-list a folder, open the clicked file) happen right here. `ContentState::line_at(ly)` maps a click to a line for `ContentState` apps |
@@ -75,6 +76,7 @@ blanket impl -- don't write it yourself; import
 | `take_close_request(&mut self) -> bool` | `false` | Once per frame, after `apply_vfs_ops` and `tick` | Close yourself outside an input handler (e.g. after a "Save & close" write) |
 | `release_resources(&mut self, &mut dyn SdiBackend)` | no-op | Once, after the app's window closed and before the app is dropped | Destroy every texture / render target the app created (e.g. the Photo Viewer's image) |
 | `on_close_requested(&mut self, &dyn Vfs) -> AppAction` | `Exit` | Titlebar close button, `wm close`, MCP `close_window` | Return `Exit` to close now; anything else keeps the window open (e.g. raise an unsaved-changes prompt, as the Text Editor and Paint do) |
+| `has_unsaved_changes(&self) -> bool` | `false` | Before the host goes away without closing its windows (its window is closed; a page unload in the browser build) | Return `true` while closing would lose work; must not change anything |
 | `wants_frame(&self) -> bool` | `false` | Idle-frame check | `true` only for content that changes on its own every frame (video) |
 | `lines(&self) -> &[String]` | `&[]` | Shared line-list renderers, tests, host text reads | |
 | `browse_dir` / `viewing_file` | `None` | Host queries | For file-browsing apps |
@@ -107,14 +109,15 @@ Returned from `handle_input`, `handle_key` and `handle_click`:
    | Input | Hooks |
    |---|---|
    | Keyboard key | `handle_key`; if it returns `None`, the key's gamepad twin (`handle_input`, or `handle_backspace`) -- dropped for typing keys while `accepts_text()`; then `handle_text_input` for printable keys |
-   | Gamepad button (PSP, on-screen keyboard) | `handle_input` |
+   | Button event without a key (PSP pad, a C host, tests) | `handle_input` |
    | Typed text (IME, OSK) | `handle_text_input` / `handle_backspace` |
    | Pointer click in the content area | `layout`, then `handle_click` |
    | Pointer moved with the button held, then released | `layout` + `handle_drag`, then `handle_drag_end` |
    | Mouse wheel | `handle_scroll` |
 
    Only `Button` presses reach apps: the shoulder triggers (L/R, Q/E)
-   switch virtual desktops / dashboard tabs, and `Tab` is the host's.
+   switch virtual desktops (with one desktop, windows) or dashboard tabs,
+   and `Tab` is the host's.
 3. **Per frame, for every open app** (focused or not):
    `drain_requests`, `apply_vfs_ops(&mut vfs)`, `tick(dt_ms, &vfs)`,
    `take_close_request`; then closed apps get `release_resources`.
@@ -176,8 +179,9 @@ map a click to a line with `render::windowed_line_at`. The shared
 renderer ellipsizes every row to the window width.
 
 Text must fit the window at every skin size, from a 320x200 window in a
-PSP-size skin to XGA, under large-font skins too (`oasis-apps`'
-`text_fits_window` test checks every built-in app). Helpers in
+PSP-size skin to 1024x768, under large-font skins too
+(`crates/oasis-apps/tests/text_fits_window.rs` checks every built-in app).
+Helpers in
 `oasis_app_core::render`:
 
 - `backend.draw_text_ellipsis(text, x, y, size, color, max_w)` draws a
@@ -319,9 +323,10 @@ way a host does: a `Confirm`, 90 ticks of 16 ms, a lap, `Ctrl+S` through
 
 ## Registering the app
 
-1. Create `crates/oasis-app-<name>/` (start from
-   [`stopwatch_app.rs`](../crates/oasis-app-core/examples/stopwatch_app.rs)),
-   add it to the workspace `members` and `[workspace.dependencies]` in
+1. Create `crates/oasis-app-<name>/`: copy the `Cargo.toml` of a small app
+   such as `oasis-app-calculator` and start `src/lib.rs` from
+   [`stopwatch_app.rs`](../crates/oasis-app-core/examples/stopwatch_app.rs)
+   without its `main`. Add the crate to the workspace `members` and `[workspace.dependencies]` in
    the root `Cargo.toml`, and add it as a dependency of `oasis-apps`
    (not `oasis-core`).
 2. Register it in `builtin_registry` in
@@ -340,9 +345,11 @@ way a host does: a `Confirm`, 90 ticks of 16 ms, a lap, `Ctrl+S` through
    from the registry), `.open_file(|path, file, vfs| ...)` ("open this
    file with me": `AppAction::LaunchAppWithFile` hand-offs and
    `open <app> <file>`), `.owns_media(OwnedMedia::Music | Radio)`.
-3. Make sure the title maps to its own dashboard icon category
-   (`oasis_vector::icon_set::IconCategory::from_app_title`, a title
-   keyword classifier). The `oasis-apps` tests run every registered
+3. Give the title its own dashboard icon. `IconCategory::from_app_title`
+   (`crates/oasis-vector/src/icon_set/mod.rs`) picks one by keywords in the
+   title ("calc", "paint", ...). "Stopwatch" matches none, so it gets the
+   generic icon: add an `IconCategory` variant, its keyword, and a drawing in
+   the `outline`, `solid`, `color` and `pixel` files next to it. The `oasis-apps` tests run every registered
    title through it and through the dashboard label layout of every
    built-in skin, so a title with no category, a category clash or a
    label that overflows its cell fails there.

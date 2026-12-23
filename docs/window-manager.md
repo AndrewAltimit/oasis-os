@@ -162,7 +162,7 @@ the focused app:
 
 | Shortcut | Action |
 |----------|--------|
-| Alt+Tab / Alt+Shift+Tab, or Alt+\` with and without Shift; gamepad L / R | Switch windows, with the list on screen (disabled while a modal is open) |
+| Alt+Tab / Alt+Shift+Tab, or Alt+\` with and without Shift; the L / R trigger events when there is one virtual desktop | Switch windows, with the list on screen (disabled while a modal is open) |
 | Alt+F4, Super+W or Ctrl+Alt+W | Close the active window; the app may ask first. Alt+F4 with no window quits |
 | Super+Space or Ctrl+Alt+Space | Menu of the active window |
 | Alt+F1 or Ctrl+Escape | Open / close the start menu (typing searches the apps) |
@@ -207,6 +207,9 @@ click on a taskbar button does.
 A right click (`InputEvent::ContextClick`), or a long press in the browser, on
 a titlebar or taskbar button opens the window menu. With every window minimized the
 dashboard is back, its taskbar still there; Escape then warns before quitting.
+On a media page (R trigger, or E) Escape first goes back to the icons.
+Closing the host's own window brings an app with unsaved changes to the front
+with its prompt; closing it again within a few seconds quits regardless.
 
 The taskbar gives every window a button while they fit at their minimum
 width. The rest are behind "+N"; the active window always has a button.

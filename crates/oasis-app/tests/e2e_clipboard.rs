@@ -3,7 +3,7 @@
 use oasis_app::app_state::Mode;
 use oasis_app::harness::Harness;
 use oasis_app::shell_backend::ShellBackend;
-use oasis_core::input::{Key, Modifiers};
+use oasis_core::input::{InputEvent, Key, Modifiers};
 use oasis_core::vfs::Vfs;
 
 fn set_system(h: &mut Harness, text: &str) {
@@ -36,13 +36,18 @@ fn the_terminal_pastes_and_copies() {
     h.key_with(Key::Char('c'), Modifiers::CTRL);
     assert_eq!(h.state().terminal.session.buffer(), "", "Ctrl+C interrupts");
 
-    // Several lines run, the last one waits.
+    // Several lines wait too: pasting runs nothing.
     set_system(&mut h, "x=5\necho a$x\necho \tlast");
     h.key_with(Key::Insert, Modifiers::SHIFT);
-    let out = &h.state().terminal.output_lines;
-    assert!(out.iter().any(|l| l == "a5"), "{out:?}");
-    assert_eq!(h.state().terminal.session.buffer(), "echo  last");
+    let ran = |h: &Harness| h.state().terminal.output_lines.iter().any(|l| l == "a5");
+    assert!(!ran(&h));
+    let session = &h.state().terminal.session;
+    assert_eq!(session.buffer(), "x=5\necho a$x\necho  last");
+    assert_eq!(session.display().0, "x=5¶echo a$x¶echo  last");
     h.key(Key::Enter);
+    assert!(ran(&h), "{:?}", h.state().terminal.output_lines);
+    let out = &h.state().terminal.output_lines;
+    assert!(out.iter().any(|l| l == ". echo a$x"), "{out:?}");
 
     // On an empty line: the last command's output.
     h.terminal("seq 3");
@@ -67,6 +72,25 @@ fn apps_and_the_system_share_one_clipboard() {
     h.vfs_mut().write("/var/clipboard", b"from a file").unwrap();
     h.run_frames(1);
     assert_eq!(system(&mut h).as_deref(), Some("from a file"));
+}
+
+/// `/var/clipboard` can be read by scripts and remote users: a password
+/// copied elsewhere must not land there because the window got the focus.
+#[test]
+fn the_system_clipboard_is_read_only_to_paste() {
+    let mut h = Harness::new("modern");
+    h.open_app("Text Editor");
+    h.settle();
+    set_system(&mut h, "secret");
+    h.step(&[InputEvent::FocusGained]);
+    h.type_text("a");
+    assert!(!h.vfs().exists("/var/clipboard"));
+
+    // Edit > Paste, by button: the open menu is what asks for the text.
+    h.key(Key::F(10));
+    assert!(!h.vfs().exists("/var/clipboard"));
+    h.key(Key::Right);
+    assert_eq!(h.vfs().read("/var/clipboard").unwrap(), b"secret");
 }
 
 #[test]
@@ -123,4 +147,32 @@ fn the_terminal_opens_pages_in_the_browser() {
         let bw = h.state().content.browser.as_ref().expect("browser open");
         assert_eq!(bw.current_url(), Some(url), "{command}");
     }
+}
+
+/// Tab went from link to link only, and `autofocus` did nothing.
+#[test]
+fn tab_goes_through_the_fields_of_a_page() {
+    let mut h = Harness::new("modern");
+    h.vfs_mut()
+        .write(
+            "/home/user/form.html",
+            b"<form><input autofocus><a href=x>a link</a><input></form>",
+        )
+        .unwrap();
+    h.open_app("Terminal");
+    h.terminal("open Browser /home/user/form.html");
+    h.settle();
+    h.type_text("first");
+    h.key_with(Key::Char('a'), Modifiers::CTRL);
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("first"));
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.type_text("last");
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("last"));
+    h.key_with(Key::Tab, Modifiers::SHIFT);
+    h.key_with(Key::Tab, Modifiers::SHIFT);
+    h.key_with(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(system(&mut h).as_deref(), Some("first"));
 }

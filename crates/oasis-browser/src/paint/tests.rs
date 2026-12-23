@@ -22,7 +22,7 @@ fn test_vp() -> PaintViewport {
         width: 480.0,
         height: 272.0,
         visible_height: 272.0,
-        focused_node: None,
+        editing: None,
         counter_styles: Vec::new(),
     }
 }
@@ -346,26 +346,6 @@ fn content_height_reported() {
     let result = paint(&lb, &mut backend, test_vp(), &link_map).unwrap();
 
     assert!((result.content_height - 520.0).abs() < f32::EPSILON);
-}
-
-#[test]
-fn link_highlight_draws_border() {
-    let mut backend = MockBackend::new();
-    let link = LinkRegion {
-        rect: Rect {
-            x: 50.0,
-            y: 100.0,
-            width: 80.0,
-            height: 16.0,
-        },
-        href: "https://example.com".to_string(),
-        node: 1,
-        sticky: None,
-    };
-
-    paint_link_highlight(&link, &mut backend, Color::rgb(255, 255, 0)).unwrap();
-
-    assert_eq!(backend.fill_rect_count(), 4);
 }
 
 #[test]

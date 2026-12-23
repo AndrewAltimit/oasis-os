@@ -6,7 +6,7 @@ only: what ships is catalogued in [`browser-engine.md`](browser-engine.md),
 and the history of each epic lives in `git log` (search the commit
 subjects, e.g. `git log --oneline --grep=browser`).
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Missing CSS features
 
@@ -45,8 +45,9 @@ small enough for a focused PR.
   `vertical-align` are taken of the font size instead of the line height,
   and `box-decoration-break: clone` is not supported. `display:
   inline-table` is unknown.
-- **Text in controls** starts at a fixed inset: the left padding of an
-  input moves its edge, not its text (paint, `record_text_input`).
+- **An inline element over several lines** has square, borderless cut ends,
+  but its gradient or image starts anew on every line.
+- **Zoom** does not enlarge the natural size of canvases and inline SVG.
 - **Table details.** The caption is a row inside the table's border and
   background, `caption-side` is ignored. Cells with `vertical-align:
   baseline` sit at the top. `<tfoot>` stays where it is in the source, and
@@ -100,14 +101,31 @@ small enough for a focused PR.
   (its wrapper has no DOCTYPE), so `<p><table>` there keeps the table
   inside the paragraph even in a standards-mode page.
 - **Template contents are children, not a DocumentFragment.** They
-  parse with the "in template" mode, but there is no `template.content`:
-  JS and CSS see them as the element's children.
+  parse with the "in template" mode, and scripts get them from
+  `template.content`, but CSS sees them as the element's children.
 - **The DOM stores no namespaces.** The tree builder tracks them while
   parsing, but CSS (`svg|rect`) and JS (`namespaceURI`) cannot see them,
   and an SVG `<title>` is indistinguishable from the HTML one.
 - **`innerHTML` uses the pre-tokenized path** (`js_dom/node_api.rs`), not
   fragment parsing: states are chosen by tag name and there is no
   context element.
+
+### Forms and chrome
+
+- `pattern` is not enforced; date, time and colour fields have no picker;
+  file inputs open nothing.
+- Nothing is downloaded or saved: a file the browser cannot show only gets a
+  page that says so.
+- Bookmarks and history last as long as the browser window.
+
+### Scripts
+
+- External scripts (`<script src>`) are not loaded.
+- No Shadow DOM, custom elements, workers, `WebSocket`, `Range`, `Blob` or
+  pointer events. `confirm()` answers `false` and `prompt()` `null`, with the
+  question in the status bar.
+- `Intl` and `toLocaleString` format as in American English only.
+- `getBoundingClientRect()` is zero until the page has been laid out.
 
 ### Network and security
 

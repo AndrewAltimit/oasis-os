@@ -108,7 +108,7 @@ macro_rules! layout_measurer {
 
 pub mod config;
 pub(crate) use oasis_css as css;
-pub mod forms;
+pub(crate) mod forms;
 pub mod gemini;
 pub(crate) use oasis_html as html;
 pub mod image;
@@ -185,6 +185,34 @@ pub mod internals {
 // Imports
 // -----------------------------------------------------------------------
 
+/// Which history entry a page gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// A new one after the current.
+    New,
+    /// The current one.
+    Same,
+    /// The one before or after the current.
+    Back,
+    Forward,
+}
+
+/// A page being fetched.
+#[cfg(native_net)]
+#[derive(Debug)]
+struct PendingPage {
+    id: loader::io_thread::IoRequestId,
+    /// What was asked for: an error page is shown under this URL.
+    url: String,
+    landing: Landing,
+    initiator: Option<String>,
+    /// Where to scroll to.
+    scroll_y: i32,
+}
+
+/// Width of the button in the URL bar that bookmarks the page.
+pub(crate) const STAR_WIDTH: i32 = 20;
+
 use std::collections::{HashMap, HashSet};
 
 use html::dom::NodeId;
@@ -259,6 +287,8 @@ pub enum Focus {
     Content,
     /// Keyboard input goes to the URL bar for editing.
     UrlBar,
+    /// Keyboard input goes to the find bar.
+    Find,
 }
 
 // -----------------------------------------------------------------------
@@ -314,21 +344,29 @@ pub struct BrowserWidget {
     /// Which part of the chrome has keyboard focus.
     focus: Focus,
 
-    /// URL bar editing buffer (populated when focus is `UrlBar`).
-    url_input: String,
+    /// What is in the URL bar while it is edited.
+    url_edit: forms::TextEdit,
 
-    /// Cursor position within `url_input` (byte offset).
-    url_cursor: usize,
+    /// The find bar, while it is open.
+    find: Option<widget::input::chrome::FindBar>,
 
-    /// Selection anchor within `url_input` (byte offset). When `Some`,
-    /// the range between `url_selection_anchor` and `url_cursor` is
-    /// selected and drawn highlighted; typing any character replaces
-    /// the selection. Entering URL-bar edit mode seeds this with
-    /// `Some(0)` + cursor at end so a single click selects the entire
-    /// URL, matching Firefox/Chrome behaviour — that's the "click,
-    /// then type replaces" flow the previous text-at-end cursor was
-    /// missing.
-    url_selection_anchor: Option<usize>,
+    /// The text control with the focus, being edited.
+    edit: Option<widget::input::control::ControlEdit>,
+
+    /// The open list of a `<select>`.
+    popup: Option<widget::input::control::Popup>,
+
+    /// A message being shown.
+    notice: Option<widget::input::control::Notice>,
+
+    /// Time and place of the last click, to find double clicks.
+    last_click: Option<(web_time::Instant, i32, i32)>,
+
+    /// The address of the link under the pointer.
+    hovered_href: Option<String>,
+
+    /// Numbers the documents that were loaded, for the history.
+    document_id: u32,
 
     /// Whether reader mode is active.
     reader_mode: bool,
@@ -365,6 +403,8 @@ pub struct BrowserWidget {
 
     /// DOM node that currently has keyboard/tab focus (for `:focus`).
     focused_node: Option<NodeId>,
+    /// Which node with that id it is: see [`Self::node_age`].
+    focused_age: u32,
 
     /// DOM node ID of the `<body>` element (fallback target for key events).
     body_node_id: Option<NodeId>,
@@ -403,15 +443,10 @@ pub struct BrowserWidget {
     /// can share it safely.
     tls: Option<std::sync::Arc<dyn oasis_net::tls::TlsProvider>>,
 
-    /// Pending page load request ID (in-flight on the I/O thread).
+    /// The page in flight on the I/O thread. The one before it stays, and
+    /// can be used, until it has arrived.
     #[cfg(native_net)]
-    pending_page_load: Option<loader::io_thread::IoRequestId>,
-
-    /// URL of the in-flight [`Self::pending_page_load`], so a failed
-    /// async load can render its error page under the URL the user
-    /// actually asked for (keeping it in the URL bar and history).
-    #[cfg(native_net)]
-    pending_page_url: Option<String>,
+    pending_page: Option<PendingPage>,
 
     /// In-flight image requests on the I/O thread, keyed by request ID
     /// mapped to the resolved image URL.
@@ -538,10 +573,6 @@ pub struct BrowserWidget {
     /// Last time a hover restyle was performed (for throttling).
     last_hover_time: Option<web_time::Instant>,
 
-    /// Buffered JavaScript console output from the most recent page load.
-    #[cfg(feature = "javascript")]
-    console_output: Vec<oasis_js::ConsoleEntry>,
-
     /// Retained JS engine for event dispatch after page load.
     #[cfg(feature = "javascript")]
     js_engine: Option<oasis_js::JsEngine>,
@@ -565,6 +596,23 @@ pub struct BrowserWidget {
     /// `history.back`/`forward`).
     #[cfg(feature = "javascript")]
     js_nav_actions: js_dom::SharedNavActions,
+
+    /// The focus, address and layout as the page's scripts see them.
+    #[cfg(feature = "javascript")]
+    js_page: js_dom::SharedPage,
+
+    /// Whether the page was laid out since scripts were last told where
+    /// its elements are.
+    #[cfg(feature = "javascript")]
+    js_boxes_stale: std::cell::Cell<bool>,
+
+    /// The window size and scroll position scripts were last told about.
+    #[cfg(feature = "javascript")]
+    js_view: ((u32, u32), i32),
+
+    /// Whether the pointer was over the page.
+    #[cfg(feature = "javascript")]
+    pointer_inside: bool,
 
     /// Persistent localStorage data shared across page navigations.
     #[cfg(feature = "javascript")]
@@ -637,9 +685,6 @@ pub struct BrowserWidget {
     /// for the current page. Cleared on each new navigation.
     page_errors: Vec<BrowserError>,
 
-    /// Form state manager for HTML `<form>` elements on the current page.
-    form_manager: forms::FormManager,
-
     /// Cached display list for the current page content.
     /// Rebuilt only when layout changes; replayed on each frame.
     display_list: paint::display_list::DisplayList,
@@ -685,6 +730,30 @@ pub struct BrowserWidget {
     pub(crate) diag_log: Option<DiagLogFn>,
 }
 
+/// The styles to lay a page out with, at a zoom level.
+pub(crate) fn zoomed(
+    styles: &[Option<css::values::SharedStyle>],
+    zoom: f32,
+) -> std::borrow::Cow<'_, [Option<css::values::SharedStyle>]> {
+    if zoom == 1.0 {
+        return styles.into();
+    }
+    let mut styles = styles.to_vec();
+    styles.iter_mut().flatten().for_each(|s| s.zoom(zoom));
+    styles.into()
+}
+
+fn media_viewport(width: f32, height: f32) -> css::parser::MediaViewport {
+    css::parser::MediaViewport {
+        width,
+        height,
+        dark_mode: false,
+        prefers_reduced_motion: false,
+        hover: true,
+        pointer: "fine",
+    }
+}
+
 /// Boxed callback type for [`BrowserWidget::set_diag_log`].
 pub type DiagLogFn = Box<dyn Fn(&str) + Send + Sync>;
 
@@ -711,9 +780,14 @@ impl BrowserWidget {
             href_map: HashMap::new(),
             selected_link: -1,
             focus: Focus::Content,
-            url_input: String::new(),
-            url_cursor: 0,
-            url_selection_anchor: None,
+            url_edit: forms::TextEdit::default(),
+            find: None,
+            edit: None,
+            popup: None,
+            notice: None,
+            last_click: None,
+            hovered_href: None,
+            document_id: 0,
             reader_mode: false,
             reader_html: None,
             window_x: 0,
@@ -727,6 +801,7 @@ impl BrowserWidget {
             hover_node: None,
             last_cursor: None,
             focused_node: None,
+            focused_age: 0,
             body_node_id: None,
             decoded_images: HashMap::new(),
             broken_image_urls: std::collections::HashSet::new(),
@@ -735,9 +810,7 @@ impl BrowserWidget {
             io_thread: None,
             tls: None,
             #[cfg(native_net)]
-            pending_page_load: None,
-            #[cfg(native_net)]
-            pending_page_url: None,
+            pending_page: None,
             #[cfg(native_net)]
             pending_io_images: HashMap::new(),
             #[cfg(native_net)]
@@ -775,8 +848,6 @@ impl BrowserWidget {
             container_lookup: None,
             last_hover_time: None,
             #[cfg(feature = "javascript")]
-            console_output: Vec::new(),
-            #[cfg(feature = "javascript")]
             js_engine: None,
             #[cfg(feature = "javascript")]
             js_doc: None,
@@ -786,6 +857,14 @@ impl BrowserWidget {
             js_styles: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
             #[cfg(feature = "javascript")]
             js_nav_actions: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            #[cfg(feature = "javascript")]
+            js_page: js_dom::SharedPage::default(),
+            #[cfg(feature = "javascript")]
+            js_boxes_stale: std::cell::Cell::new(false),
+            #[cfg(feature = "javascript")]
+            js_view: ((480, 272), 0),
+            #[cfg(feature = "javascript")]
+            pointer_inside: false,
             #[cfg(feature = "javascript")]
             js_local_storage: std::rc::Rc::default(),
             #[cfg(feature = "javascript")]
@@ -808,7 +887,6 @@ impl BrowserWidget {
             fonts_load_attempted: false,
             last_effective_font_size: effective_font,
             page_errors: Vec::new(),
-            form_manager: forms::FormManager::new(),
             display_list: paint::display_list::DisplayList::new(),
             display_list_stale: false,
             display_list_scroll_y: 0,
@@ -904,6 +982,19 @@ impl BrowserWidget {
         self.layout_dirty
     }
 
+    /// The size of the viewport in CSS pixels.
+    pub(crate) fn css_viewport(&self) -> (f32, f32) {
+        let zoom = self.config.zoom_level;
+        let h = self.config.content_height(self.window_h);
+        (self.window_w as f32 / zoom, h as f32 / zoom)
+    }
+
+    /// What the page's media queries are evaluated against.
+    pub(crate) fn media_viewport(&self) -> css::parser::MediaViewport {
+        let (width, height) = self.css_viewport();
+        media_viewport(width, height)
+    }
+
     /// Whether the next [`Self::paint`] would draw something different
     /// from the last one, i.e. the host must not elide the frame.
     ///
@@ -932,7 +1023,7 @@ impl BrowserWidget {
             || self.pending_external_css_apply;
         #[cfg(native_net)]
         let loading = loading
-            || self.pending_page_load.is_some()
+            || self.pending_page.is_some()
             || !self.pending_io_images.is_empty()
             || self.image_decode_in_flight > 0
             || !self.pending_io_stylesheets.is_empty()
@@ -968,11 +1059,12 @@ impl BrowserWidget {
         let content_h = self.config.content_height(self.window_h);
         let base_url = self.nav.current_url().map(String::from);
         layout_measurer!(self, measurer);
-        let viewport_w = self.window_w as f32 / self.config.zoom_level;
-        let viewport_h = content_h as f32 / self.config.zoom_level;
+        let viewport_w = self.window_w as f32;
+        let viewport_h = content_h as f32;
+        let zoom = self.config.zoom_level;
         let layout_root = layout::block::build_layout_tree(
             doc,
-            &self.styles,
+            &zoomed(&self.styles, zoom),
             measurer,
             viewport_w,
             viewport_h,
@@ -991,6 +1083,15 @@ impl BrowserWidget {
         self.link_map.clear();
         self.last_layout_w = self.window_w;
         self.layout_dirty = false;
+        #[cfg(feature = "javascript")]
+        self.js_boxes_stale.set(true);
+        self.scroll.set_content_height(
+            self.layout_root
+                .as_ref()
+                .map_or(0, |l| l.scrollable_height() as i32),
+        );
+        self.search_page();
+        self.follow_caret();
         true
     }
 
@@ -1143,7 +1244,16 @@ impl BrowserWidget {
         if (clamped - self.config.zoom_level).abs() < f32::EPSILON {
             return;
         }
+        let before = self.config.zoom_level;
+        self.scroll.zoom(clamped / before);
         self.config.zoom_level = clamped;
+        self.image_info_dirty = true;
+        for (x, y) in self.nested_scroll_offsets.values_mut() {
+            *x *= clamped / before;
+            *y *= clamped / before;
+        }
+        // (The viewport has another size in CSS pixels.)
+        self.styled_viewport = (0, 0);
         let new_effective = self.effective_font_size();
         if (new_effective - self.last_effective_font_size).abs() > f32::EPSILON {
             // Font size changed -- clear persistent text cache.

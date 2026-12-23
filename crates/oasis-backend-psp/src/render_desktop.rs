@@ -31,6 +31,8 @@ pub(crate) fn render_desktop(
     audio: &oasis_backend_psp::AudioHandle,
     br: &mut BrowserState,
     tv: &TvGuideState,
+    games: &mut GamesState,
+    active_theme: &oasis_core::active_theme::ActiveTheme,
 ) {
     let settings_clock = config.get_i32("clock_mhz").unwrap_or(333);
     let settings_bus = config.get_i32("bus_mhz").unwrap_or(166);
@@ -40,7 +42,6 @@ pub(crate) fn render_desktop(
     let br_url = br.url().to_string();
     let br_status = br.status_msg.clone();
 
-    backend.force_bitmap_font = true;
     let _ = wm.draw_with_clips_noalloc(sdi, backend, |window_id, cx, cy, cw, ch, be| {
         // A fullscreen window's content spans the whole screen, but the
         // status and bottom bars are drawn over it: keep clear of them.
@@ -127,8 +128,8 @@ pub(crate) fn render_desktop(
                 ch,
                 be,
             ),
+            "games" => games.draw((cx, cy, cw, ch), be, active_theme),
             _ => Ok(()),
         }
     });
-    backend.force_bitmap_font = false;
 }

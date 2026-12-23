@@ -8,7 +8,7 @@
 
 use oasis_browser::BrowserWidget;
 use oasis_types::backend::ClipboardBackend;
-use oasis_types::input::{Button, InputEvent, Key, Modifiers};
+use oasis_types::input::{Key, Modifiers};
 use oasis_types::ipc::CLIPBOARD_PATH;
 use oasis_vfs::Vfs;
 
@@ -126,19 +126,6 @@ pub fn paste_lines(vfs: &dyn Vfs) -> Vec<String> {
                 .collect()
         })
         .collect()
-}
-
-/// The events that type the shared clipboard into the terminal: every line
-/// but the last is entered, the last waits at the prompt.
-pub fn paste_into_terminal(vfs: &dyn Vfs) -> Vec<InputEvent> {
-    let mut events = Vec::new();
-    for (i, line) in paste_lines(vfs).iter().enumerate() {
-        if i > 0 {
-            events.push(InputEvent::ButtonPress(Button::Confirm));
-        }
-        events.extend(line.chars().map(InputEvent::TextInput));
-    }
-    events
 }
 
 /// The clipboard keys in the browser: paste, copy and cut in the URL bar

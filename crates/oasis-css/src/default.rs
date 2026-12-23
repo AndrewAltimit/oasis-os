@@ -285,12 +285,33 @@ head, script, style, link, meta, title, noscript, template {
 
 /* Their width and height include their padding and border (HTML 15.5). */
 button, select, input[type="submit"], input[type="button"], input[type="reset"],
-input[type="search"], input[type="checkbox"], input[type="radio"] {
+input[type="file"], input[type="search"], input[type="checkbox"], input[type="radio"] {
     box-sizing: border-box;
 }
 
-input[type="hidden"] {
+[hidden], input[type="hidden"], dialog:not([open]) {
     display: none;
+}
+
+/* Controls do not take the colors of the text around them. */
+input, textarea, select, button {
+    color: #000;
+    background-color: #fff;
+    border-width: 1px;
+    border-style: solid;
+    border-color: #767676;
+}
+button, input[type="submit"], input[type="button"], input[type="reset"], input[type="file"] {
+    background-color: #efefef;
+}
+input[type="checkbox"], input[type="radio"], input[type="range"], input[type="image"] {
+    background-color: transparent;
+    border-width: 0;
+}
+input:disabled, textarea:disabled, select:disabled, button:disabled {
+    color: #8c8c8c;
+    background-color: #f4f4f4;
+    border-color: #c8c8c8;
 }
 
 /* -- Focus ring ----------------------------------------------------- */

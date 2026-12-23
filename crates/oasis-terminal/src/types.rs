@@ -211,6 +211,11 @@ pub const MAX_EXEC_DEPTH: usize = 32;
 /// with an error instead of freezing the UI frame it runs in.
 pub(crate) const MAX_COMMANDS_PER_LINE: u64 = 100_000;
 
+/// Longest time one top-level line may take before no further command of it
+/// starts: the shell runs on the host's UI thread, and what reaches it over
+/// the network must not freeze the device.
+pub(crate) const MAX_LINE_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Maximum length of one expanded command line (after `$VAR` and `$(...)`
 /// substitution), so `set x=$x$x` in a loop cannot double memory forever.
 pub(crate) const MAX_EXPANDED_LEN: usize = 256 * 1024;

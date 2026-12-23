@@ -73,6 +73,21 @@ pub enum NodeKind {
 pub struct ElementData {
     pub tag: TagName,
     pub attributes: Vec<Attribute>,
+    /// What was entered into a form control, once that differs from what
+    /// its attributes say.
+    pub entered: Option<Box<Entered>>,
+}
+
+/// The state of a form control or `<option>` that the user or a script
+/// changed (HTML: the "dirty" value, checkedness and selectedness). The
+/// attributes keep the defaults a form is reset to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Entered {
+    pub value: Option<String>,
+    /// Checked, or selected for an `<option>`.
+    pub on: Option<bool>,
+    /// Why a script calls the control invalid (`setCustomValidity`).
+    pub invalid: Option<String>,
 }
 
 /// An element attribute.
@@ -584,7 +599,36 @@ impl ElementData {
         Self {
             tag,
             attributes: Vec::new(),
+            entered: None,
         }
+    }
+
+    /// The value entered into this control, if any was.
+    pub fn entered_value(&self) -> Option<&str> {
+        self.entered.as_ref()?.value.as_deref()
+    }
+
+    /// Enter a value into this control.
+    pub fn enter_value(&mut self, value: &str) {
+        self.entered.get_or_insert_default().value = Some(value.to_string());
+    }
+
+    /// Whether this checkbox or radio button is checked, or this
+    /// `<option>` selected.
+    pub fn is_on(&self) -> bool {
+        self.entered.as_ref().and_then(|e| e.on).unwrap_or_else(|| {
+            let default = if self.tag == TagName::Option {
+                "selected"
+            } else {
+                "checked"
+            };
+            self.get_attribute(default).is_some()
+        })
+    }
+
+    /// Check or uncheck, select or deselect.
+    pub fn set_on(&mut self, on: bool) {
+        self.entered.get_or_insert_default().on = Some(on);
     }
 
     /// Get an attribute value by name (case-insensitive lookup).
@@ -798,9 +842,10 @@ impl Document {
         &mut self.nodes[id]
     }
 
-    /// Get the [`ElementData`] for a node, if it is an `Element`.
+    /// Get the [`ElementData`] for a node, if there is one of the ID and it
+    /// is an `Element`.
     pub fn element(&self, id: NodeId) -> Option<&ElementData> {
-        match &self.nodes[id].kind {
+        match &self.nodes.get(id)?.kind {
             NodeKind::Element(data) => Some(data),
             _ => None,
         }

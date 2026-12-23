@@ -32,6 +32,7 @@ fn make_doc(body_children: Vec<(TagName, Vec<Attribute>)>) -> Document {
         kind: NodeKind::Element(ElementData {
             tag: TagName::Html,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(0),
         children: vec![2],
@@ -43,6 +44,7 @@ fn make_doc(body_children: Vec<(TagName, Vec<Attribute>)>) -> Document {
         kind: NodeKind::Element(ElementData {
             tag: TagName::Body,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(1),
         children: body_child_ids,
@@ -54,6 +56,7 @@ fn make_doc(body_children: Vec<(TagName, Vec<Attribute>)>) -> Document {
             kind: NodeKind::Element(ElementData {
                 tag,
                 attributes: attrs,
+                entered: None,
             }),
             parent: Some(2),
             children: vec![],
@@ -198,6 +201,7 @@ fn descendant_selector_matching() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -270,6 +274,7 @@ fn inheritance_of_color_and_font() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -433,6 +438,7 @@ fn non_element_nodes_get_no_style() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -848,6 +854,7 @@ fn hover_matches_ancestor_of_hovered_node() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -1095,6 +1102,7 @@ fn custom_props_inherit_to_descendants() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -1339,6 +1347,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -1347,6 +1356,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3, 6, 7],
@@ -1356,6 +1366,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Article,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![4],
@@ -1364,6 +1375,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Div,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(3),
             children: vec![5],
@@ -1372,6 +1384,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Img,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(4),
             children: vec![],
@@ -1381,6 +1394,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::P,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![],
@@ -1390,6 +1404,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Section,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![8],
@@ -1398,6 +1413,7 @@ fn make_has_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Span,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(7),
             children: vec![],
@@ -1594,6 +1610,7 @@ fn structural_checks_inside_has_are_budgeted() {
         let li = doc.add_node(NodeKind::Element(ElementData {
             tag: TagName::Li,
             attributes: vec![],
+            entered: None,
         }));
         doc.append_child(3, li);
     }
@@ -1651,6 +1668,7 @@ fn memoized_sibling_positions_match_plain_scans() {
         let e = doc.add_node(NodeKind::Element(ElementData {
             tag,
             attributes: vec![],
+            entered: None,
         }));
         doc.append_child(3, e);
     }
@@ -1699,6 +1717,7 @@ fn edge_child_checks_do_not_scan_the_whole_list() {
         let li = doc.add_node(NodeKind::Element(ElementData {
             tag: TagName::Li,
             attributes: vec![],
+            entered: None,
         }));
         doc.append_child(3, li);
         lis.push(li);
@@ -1727,6 +1746,7 @@ fn edge_child_checks_do_not_scan_the_whole_list() {
     let li = doc.add_node(NodeKind::Element(ElementData {
         tag: TagName::Li,
         attributes: vec![],
+        entered: None,
     }));
     doc.append_child(3, li);
     let t = doc.add_node(NodeKind::Text(" ".into()));
@@ -1844,6 +1864,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -1855,6 +1876,7 @@ fn has_inner_combinator_is_scope_bounded() {
                     name: "class".to_string(),
                     value: "marker".to_string(),
                 }],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3],
@@ -1863,6 +1885,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Article,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![4],
@@ -1871,6 +1894,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Span,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(3),
             children: vec![],
@@ -1893,6 +1917,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -1901,6 +1926,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3],
@@ -1909,6 +1935,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Article,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![4],
@@ -1920,6 +1947,7 @@ fn has_inner_combinator_is_scope_bounded() {
                     name: "class".to_string(),
                     value: "marker".to_string(),
                 }],
+                entered: None,
             }),
             parent: Some(3),
             children: vec![5],
@@ -1928,6 +1956,7 @@ fn has_inner_combinator_is_scope_bounded() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Span,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(4),
             children: vec![],
@@ -1984,6 +2013,7 @@ fn make_nested_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -1992,6 +2022,7 @@ fn make_nested_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3],
@@ -2000,6 +2031,7 @@ fn make_nested_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Div,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![4],
@@ -2008,6 +2040,7 @@ fn make_nested_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::P,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(3),
             children: vec![],
@@ -2233,6 +2266,7 @@ fn make_scope_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -2241,6 +2275,7 @@ fn make_scope_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3],
@@ -2249,6 +2284,7 @@ fn make_scope_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Article,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![4],
@@ -2257,6 +2293,7 @@ fn make_scope_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Section,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(3),
             children: vec![5],
@@ -2265,6 +2302,7 @@ fn make_scope_doc() -> Document {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::P,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(4),
             children: vec![],
@@ -2492,6 +2530,7 @@ fn universal_with_descendant_combinator() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -2674,6 +2713,7 @@ fn important_on_inherited_vs_direct() {
         kind: NodeKind::Element(ElementData {
             tag: TagName::P,
             attributes: vec![],
+            entered: None,
         }),
         parent: Some(3),
         children: vec![],
@@ -2995,8 +3035,7 @@ mod prop_tests {
             doc.nodes.push(Node {
                 kind: NodeKind::Element(ElementData {
                     tag: TagName::P,
-                    attributes: vec![],
-                }),
+                    attributes: vec![], entered: None, }),
                 parent: Some(3),
                 children: vec![],
             });
@@ -3205,6 +3244,7 @@ mod container_query_cascade_tests {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::P,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(div_id),
             children: vec![],

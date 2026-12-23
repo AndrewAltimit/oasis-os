@@ -112,6 +112,7 @@ fn make_anchor_doc(anchors: &[Option<&str>]) -> (Document, Vec<usize>) {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Html,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![BODY_IDX],
@@ -121,6 +122,7 @@ fn make_anchor_doc(anchors: &[Option<&str>]) -> (Document, Vec<usize>) {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![],
@@ -141,6 +143,7 @@ fn make_anchor_doc(anchors: &[Option<&str>]) -> (Document, Vec<usize>) {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::A,
                 attributes,
+                entered: None,
             }),
             parent: Some(BODY_IDX),
             children: vec![],
@@ -194,6 +197,7 @@ fn build_link_map_ignores_non_anchor_elements() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![],
@@ -205,6 +209,7 @@ fn build_link_map_ignores_non_anchor_elements() {
                     name: "href".to_string(),
                     value: "/should-not-match".to_string(),
                 }],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![],
@@ -230,6 +235,7 @@ fn build_link_map_collects_nested_anchors() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Body,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(0),
             children: vec![2],
@@ -238,6 +244,7 @@ fn build_link_map_collects_nested_anchors() {
             kind: NodeKind::Element(ElementData {
                 tag: TagName::Div,
                 attributes: vec![],
+                entered: None,
             }),
             parent: Some(1),
             children: vec![3],
@@ -249,6 +256,7 @@ fn build_link_map_collects_nested_anchors() {
                     name: "href".to_string(),
                     value: "/inner".to_string(),
                 }],
+                entered: None,
             }),
             parent: Some(2),
             children: vec![],

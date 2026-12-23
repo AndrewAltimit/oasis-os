@@ -38,7 +38,9 @@ non-empty line is `<verb> [arg1 [arg2 ...]]`:
 | `launch <app_id>` | dashboard app id (`filemgr`, `settings`, `terminal`, `browser`, `radio`, `tvguide`, ...) | clicks the named dashboard icon (cursor-warps to the icon center, then injects Confirm) |
 | `press <button>` | `cross\|x\|confirm`, `circle\|o\|cancel`, `square`, `triangle`, `up\|down\|left\|right`, `start`, `select`, `ltrigger\|l`, `rtrigger\|r` | queues a 1-frame button press + release |
 | `cursor <x> <y>` | PSP screen coords (480×272) | injects a `CursorMove` event |
-| `skin <key>` | `psix`, `classic`, `balatro`, `retro-cga`, `solarized`, `highcontrast`, `altimit` | applies a theme preset and persists to `config.rcfg` |
+| `skin <key>` | `psix`, `classic`, `balatro`, `retro-cga`, `solarized`, `highcontrast`, `altimit`; other names are logged as an error | applies a theme preset and persists to `config.rcfg` |
+| `browse <url>` | a URL, or `ms0:/...` for an HTML file on the memory stick | opens the page in the browser, which works without a network for a local file |
+| `stats [label]` | free text | logs CPU time per frame, display list use and free memory since the last `stats`, then starts counting again |
 | `wait <frames>` | u32 | pauses N frames before next command |
 | `screenshot <ms0:/path>` | path under `ms0:/PSP/GAME/OASISOS/` | in PPSSPPHeadless, saves the displayed frame to `<path>` (PNG). Elsewhere, drops a 0-byte sentinel `<path>.req`, then **blocks** until the host removes it. Paths outside the OASISOS directory are rejected at parse time |
 | `log <message>` | free text | appends a line to `autorun.log` |

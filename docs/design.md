@@ -108,7 +108,7 @@ The backends depend only on the foundation crates: `oasis-backend-sdl` needs `oa
 
 ### 3.2 Repository Structure
 
-The project is a Cargo workspace at the repository root (edition 2024, workspace version 1.6.0, 41 members). The authoritative crate list, with one line per crate, is the dependency graph in [`CLAUDE.md`](../CLAUDE.md#crate-dependency-graph); the README has the [crate table by layer](../README.md#crates).
+The project is a Cargo workspace at the repository root (edition 2024, 41 members). The authoritative crate list, with one line per crate, is the dependency graph in [`CLAUDE.md`](../CLAUDE.md#crate-dependency-graph); the README has the [crate table by layer](../README.md#crates).
 
 ```
 oasis-os/
@@ -122,7 +122,7 @@ oasis-os/
 +-- skins/            # 17 skin directories (every built-in skin, single source of truth)
 +-- docs/             # this document, guides, subsystem docs, ADRs (index: docs/README.md)
 +-- examples/         # runnable examples registered as [[example]] targets
-+-- docker/           # rust-ci, psp-build and PPSSPP Dockerfiles
++-- docker/           # rust-ci, wasm-ci, psp-build and PPSSPP Dockerfiles
 +-- scripts/          # WASM build/serve, PSP devloop and test scenarios
 +-- site/, www/       # GitHub Pages site and the WASM page shell
 ```
@@ -141,11 +141,11 @@ The rust-psp SDK is an external dependency hosted at [github.com/AndrewAltimit/r
 
 | Target | Build | Render Backend | Input Backend | VFS Backend | Status |
 |--------|-------|----------------|---------------|-------------|--------|
-| Desktop (dev) | `cargo build --release -p oasis-app` | SDL3 | Keyboard/mouse/gamepad | `MemoryVfs` seeded at boot | Implemented |
+| Desktop (dev) | `cargo build --release -p oasis-app` | SDL3 | Keyboard/mouse | `MemoryVfs` seeded at boot | Implemented |
 | Web (WASM) | `./scripts/build-wasm.sh --release` | Canvas 2D | DOM keyboard/mouse/touch | `MemoryVfs` | Implemented ([wasm-backend.md](wasm-backend.md)) |
 | PSP / PPSSPP | `cd crates/oasis-backend-psp && RUST_PSP_BUILD_STD=1 cargo psp --release` | sceGu hardware (Sprites) | PSP controller | `ms0:/` real FS | Implemented ([psp-architecture.md](psp-architecture.md)) |
 | UE5 (in-game) | `cargo build --profile release-ffi -p oasis-ffi` (cdylib) | Software RGBA buffer read by UE5 | FFI event queue | `GameAssetVfs` | Implemented ([ffi-integration.md](ffi-integration.md)) |
-| Raspberry Pi (briefcase) | `cargo build --release -p oasis-app --target aarch64-unknown-linux-gnu` | SDL3 | Keyboard/gamepad | `MemoryVfs` | Planned (SDL3 backend works, cross-compile not yet tested) |
+| Raspberry Pi (briefcase) | `cargo build --release -p oasis-app --target aarch64-unknown-linux-gnu` | SDL3 | Keyboard/mouse | `MemoryVfs` | Planned (SDL3 backend works, cross-compile not yet tested) |
 
 Std support on the PSP target is provided by the rust-psp SDK with `RUST_PSP_BUILD_STD=1`, which builds a custom sysroot with PSP-specific PAL implementations. The PSP backend uses sceGu hardware-accelerated 2D rendering with `Sprites` primitives; ABGR conversion uses the inherent `Color::to_abgr` / `Color::from_abgr` from `oasis-types`, and the bitmap glyph atlas is built from the shared `oasis_types::bitmap_font` table.
 
@@ -184,9 +184,9 @@ The input system translates platform-specific events into a platform-agnostic `I
 
 | Event Type | PSP Source | Desktop/Pi/Web Source | UE5 Source |
 |-----------|-----------|-------------------|------------|
-| `CursorMove(x, y)` | Analog stick | Mouse motion / gamepad stick | Line trace UV -> screen coords |
-| `ButtonPress(Button)` | D-pad, face buttons | Keyboard / gamepad | Mapped interact keys |
-| `TriggerPress(Trigger)` | L/R shoulder | Q/E keys, gamepad triggers | Shoulder buttons on gamepad |
+| `CursorMove(x, y)` | Analog stick | Mouse motion | Line trace UV -> screen coords |
+| `ButtonPress(Button)` | D-pad, face buttons | Keyboard | Mapped interact keys |
+| `TriggerPress(Trigger)` | L/R shoulder | Q/E keys | Shoulder buttons on gamepad |
 | `TextInput(char)` | On-screen keyboard | Physical keyboard | Captured keyboard when "seated" |
 | `PointerClick(x, y)` | N/A | Mouse click / tap | Line trace hit on monitor mesh |
 | `FocusGained` / `FocusLost` | N/A (always focused) | Window focus / blur | Player enters / leaves interaction range |
@@ -294,7 +294,7 @@ The desktop shell (`oasis-app`, `oasis_app::Shell`) is the reference host. Its d
 - **One launch path.** Every launch site (dashboard tile, MCP `open_app`, `OASIS_APP`, file associations, plugin tiles) goes through `launch::launch` with `LaunchOpts`. Titles without a dashboard tile (`AppEntry::for_title`) launch the same way.
 - **One close path.** `windows::close_app_window(state, sdi, vfs, id, CloseHow)` is the only way a window closes. It asks the app first (`App::on_close_requested`, so unsaved edits raise a prompt) unless the close is forced, retires the runner so `release_resources` runs, stops media the window owned, and falls back to the dashboard. `wm close [--force]` and MCP `close_window { force }` use it.
 - **Windows only.** There is no separate fullscreen app mode on desktop; kiosk windows are windows without chrome.
-- **Feature layers.** TV, radio, network and content state live in their own layers (`TvLayer`, `RadioLayer`, ...) of `AppState`, and the skin's backend resources (wallpaper, layout textures, decal layers, cursor) in `SkinAssets`; skin swaps and resolution changes rebuild the dashboard from `dashboard_apps()`, which keeps plugin-registered apps, and keep the status bar and taskbar. Shell-only state (the `settings` store and `UserPrefs`, the UI sound queue) lives in `oasis-app`, not `oasis-core`.
+- **Feature layers.** TV, radio, network and content state live in their own layers (`TvLayer`, `RadioLayer`, ...) of `AppState`, and the skin's backend resources (wallpaper, layout textures, decal layers, cursor) in `SkinAssets`; skin swaps and resolution changes rebuild the dashboard from `dashboard_apps()`, which keeps plugin-registered apps, and keep the status bar and taskbar. The `settings` store and the shell `Mode` live in `oasis-core`, shared with the WASM host; the preferences file (`user_prefs.rs`) and the UI sound queue are `oasis-app`'s.
 - **One command-output path per caller.** `commands::apply_command_output` runs a local terminal result (server toggles allowed); `commands::run_remote_command` serves the remote-terminal listener and MCP `run_command` alike (server toggles refused). Both resolve `skin` requests in order, so `skin xp; skin @variant:dark` derives from xp.
 - **Per-frame services.** `Shell::step` polls the services in `commands/` (`services`: listener / FTP / MCP / remote client; `ipc`: `wm` and `plugin` request files; `settings_ipc`: the Settings app's `/system/ipc`) plus `ui_ipc` and the media controllers. Every request file is read and cleared through one `take_request` (missing, empty and whitespace-only files are no-ops), and status files are rewritten only when they change (`publish_if_changed`). Input routing is `input/` (`handle_event`, then the `desktop` or `dashboard` mode handler).
 
@@ -338,7 +338,7 @@ Every backend follows one contract (rustdoc on `SdiCore`, `SdiClipTransform` and
 - `InputBackend::poll_events() -> Vec<InputEvent>` (events in §4.3).
 - `NetworkBackend` (`listen`, `listen_loopback`, `accept`, `connect`, optional `tls_provider`) hands out boxed non-blocking `NetworkStream`s; `OasisError::is_would_block()` is the one way to tell "no data yet" from a failure.
 - `AudioBackend` covers track playback plus a streaming path (`load_streaming`, `feed_data`, `streaming_can_accept`, `finalize_streaming`, `feed_pcm_f32`); see [audio-engine.md](audio-engine.md).
-- `ClipboardBackend` handles copy/paste, with an in-memory fallback. Apps do not use it: they read and write `/var/clipboard`, which the host keeps equal to the system clipboard (`oasis_core::clipboard::ClipboardSync`).
+- `ClipboardBackend` handles copy/paste, with an in-memory fallback. Apps do not use it: they read and write `/var/clipboard`, which the host copies to the system clipboard when it changes and fills from it only for a paste (`oasis_core::clipboard::ClipboardSync`, `App::may_paste`).
 
 | Operation | PSP (sceNetInet) | Desktop / Pi (std::net) | UE5 (debug only) |
 |-----------|-----------------|------------------|-------------------|
@@ -446,7 +446,7 @@ The FFI layer exports 31 C-ABI functions: lifecycle and rendering (`oasis_create
 
 ### 7.5 Gameplay Integration via Callbacks
 
-`oasis_register_callback` lets UE5 react to OS-level events: `OASIS_CB_COMMAND_EXEC` (detail = the command) and `OASIS_CB_APP_LAUNCH` (detail = app title). Other codes are ignored with a warning; the never-fired placeholders `FILE_ACCESS` (1), `LOGIN` (4), `NETWORK_SEND` (5) and `PLUGIN_LOAD` (6) were retired, and their numbers stay unused.
+`oasis_register_callback` lets UE5 react to OS-level events: `OASIS_CB_COMMAND_EXEC` (detail = the command), `OASIS_CB_APP_LAUNCH` (detail = app title) and `OASIS_CB_SHELL_OUTPUT` (detail = the output of a finished background or `cron` job). Other codes are ignored with a warning; the never-fired placeholders `FILE_ACCESS` (1), `LOGIN` (4), `NETWORK_SEND` (5) and `PLUGIN_LOAD` (6) were retired, and their numbers stay unused.
 
 | Callback Event | Trigger | Gameplay Example |
 |---------------|---------|-----------------|
@@ -457,7 +457,7 @@ Other gameplay hooks (a lore file opened, a key entered) can be built on these t
 
 ### 7.6 Multiple Instances
 
-Each in-game computer is an independent OS instance with its own skin, VFS root, plugin set, and state. A single UE5 level might contain a dozen terminals, each running a different skin with different content. Instances share no state unless explicitly connected (e.g. an in-game "network" where sending a message on one terminal delivers it to another's VFS inbox).
+Each in-game computer is an independent OS instance with its own skin, VFS root, and state. A single UE5 level might contain a dozen terminals, each running a different skin with different content. Instances share no state unless explicitly connected (e.g. an in-game "network" where sending a message on one terminal delivers it to another's VFS inbox).
 
 ---
 
@@ -493,7 +493,7 @@ The original C codebase was architecturally coupled to PSP firmware 1.50, the on
 | `__attribute__((constructor))` kernel escalation, `pspSdkInstallNoPlainModuleCheckPatch()`, `pspSdkInstallNoDeviceCheckPatch()` | Replaced by CFW-provided kernel access |
 | DevHook flash emulation (`devhook.c`, `ms0:/dh/`) | Eliminated: 6.6x has every game API; ISO loading is a CFW feature (Inferno/NP9660) |
 | `sceKernelLoadModuleBufferUsbWlan()` | Replaced by `sceKernelLoadModule()`, which loads unsigned PRX on CFW |
-| Commented-out WiFi error handling | Restored: 6.6x has a stable WPA2 stack, which is what makes PSP-based remote agent control viable (Section 10) |
+| Commented-out WiFi error handling | Restored: WiFi works on 6.6x (WEP and WPA; WPA2 needs a CFW plugin), which is what makes PSP-based remote agent control viable (Section 10) |
 
 Modern firmware also enables 64MB RAM on PSP-2000+ and PSP Go support (`ef0:/` instead of `ms0:/`). Target stack: firmware 6.61, ARK-4 (supports every model incl. Street/E-1000), Infinity 2 or cIPL for persistence. Any CFW that provides kernel-mode access and unsigned code execution on 6.60/6.61 is sufficient.
 
@@ -530,7 +530,7 @@ On the Raspberry Pi, OASIS_OS operates as a kiosk-mode application booting direc
 
 - **Boot-to-shell time:** target 3-5 seconds on a Pi 5, from power-on to rendered dashboard.
 - **Display options:** Official Raspberry Pi touchscreen (800x480), HDMI at configurable resolution, or headless with remote terminal only.
-- **Input options:** USB keyboard/mouse, USB gamepad, GPIO-wired buttons, touchscreen (via SDL3 touch events), or remote terminal.
+- **Input options:** USB keyboard and mouse, or the remote terminal. Game controllers and GPIO-wired buttons would need support in the SDL backend first.
 - **Systemd integration:** A `oasis-os.service` unit manages lifecycle, restart-on-crash, and dependency on `network-online.target`.
 - **Coexistence with tamper services:** On the briefcase Pi, `oasis-os.service` runs alongside `tamper-sensor.service` and `tamper-gate.service`. OASIS_OS is the user-facing interface; the tamper services are the physical security layer and operate at the systemd level independent of the shell.
 
@@ -736,7 +736,7 @@ Build commands and feature flags are in [getting-started.md](getting-started.md)
 
 ### 17.2 CI Pipeline
 
-CI runs on self-hosted runners; every Rust step runs in the `rust-ci` Docker image (pinned to `rust:1.99-slim`), and the PSP steps use the rust-psp revision every PSP crate pins (CI checks the pins). `main-ci.yml` (pushes to `main`) gates on format, clippy with `-D warnings` over all targets and over the supported non-default feature sets, rustdoc with `-D warnings`, the markdown link check, tests (cargo-nextest + doc-tests), the release build, screenshot regression, cargo-deny, the `scripts/test_*.py` PSP tooling unit tests, warning-free PSP EBOOT / overlay PRX / recovery EBOOT builds (the overlay PRX is stripped with `prxmin` and held to a 192 KiB size budget) and builds of the other standalone PSP crates and a PPSSPP headless smoke test, and then deploys the WASM build to GitHub Pages. `pr-validation.yml` runs a subset on pull requests (including the same feature-set checks, from the shared `scripts/ci-feature-clippy.sh`) plus the Claude reviews and auto-fix agents; criterion benchmarks run only on a manual `run_benchmarks` dispatch of either workflow. The step-by-step order is in [CLAUDE.md](../CLAUDE.md#ci-pipeline-order) and the agent workflow in [AGENTS.md](../AGENTS.md#ci-pipeline). Separate workflows run memory analysis (`memory-ci.yml`: ASAN, Valgrind massif), nightly streaming tests (`nightly-streaming.yml`) and fuzzing (`fuzz.yml`).
+CI runs on self-hosted runners; every Rust step runs in the `rust-ci` Docker image (pinned to `rust:1.99-slim`), and the PSP steps use the rust-psp revision every PSP crate pins (CI checks the pins). `main-ci.yml` (pushes to `main`) gates on format, clippy with `-D warnings` over all targets and over the supported non-default feature sets, rustdoc with `-D warnings`, the markdown link check, tests (cargo-nextest + doc-tests), the release build, screenshot regression, the WASM build and its browser smoke test (in the `wasm-ci` image), cargo-deny, the `scripts/test_*.py` PSP tooling unit tests, warning-free PSP EBOOT / overlay PRX / recovery EBOOT builds (the overlay PRX is stripped with `prxmin` and held to a 192 KiB size budget) and builds of the other standalone PSP crates and a PPSSPP headless smoke test, and then deploys the WASM build to GitHub Pages. `pr-validation.yml` runs a subset on pull requests (including the same feature-set checks, from the shared `scripts/ci-feature-clippy.sh`) plus the Claude reviews and auto-fix agents; criterion benchmarks run only on a manual `run_benchmarks` dispatch of either workflow. The step-by-step order is in [CLAUDE.md](../CLAUDE.md#ci-pipeline-order) and the agent workflow in [AGENTS.md](../AGENTS.md#ci-pipeline). Separate workflows run memory analysis (`memory-ci.yml`: ASAN, Valgrind massif), nightly streaming tests (`nightly-streaming.yml`) and fuzzing (`fuzz.yml`).
 
 ---
 
@@ -759,7 +759,7 @@ The original C source (`psixpsp.7z`, not checked in) contains ~15,000 lines of C
 | 11 -- Polish | Transitions, update checker, scripting, file transfer server | **Complete** |
 | 12 -- PSP GU backend | Hardware-accelerated sceGu rendering, PSIX-style UI matching desktop layout | **Complete** |
 
-The Rust codebase is about 400,000 lines in 858 source files across 51 crate directories (counted with `git ls-files 'crates/*.rs' | xargs cat | wc -l`, tests included), far beyond the original C because of the framework abstraction, 10 app crates, the browser engine with JS bindings, video decode, vector graphics, shader wallpapers, the window manager, the VFS and UE5 integration. The vendored ffmpeg (~176,000 lines) is gone.
+The Rust codebase is about 500,000 lines across 51 crate directories (counted with `git ls-files 'crates/*.rs' | xargs cat | wc -l`, tests included), far beyond the original C because of the framework abstraction, 10 app crates, the browser engine with JS bindings, video decode, vector graphics, shader wallpapers, the window manager, the VFS and UE5 integration. The vendored ffmpeg (~176,000 lines) is gone.
 
 ---
 

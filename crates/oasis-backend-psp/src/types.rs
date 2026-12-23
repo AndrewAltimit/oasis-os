@@ -64,6 +64,11 @@ pub(crate) static APPS: &[AppEntry] = &[
         title: "TV Guide",
         color: Color::rgb(0, 100, 200),
     },
+    AppEntry {
+        id: "games",
+        title: "Games",
+        color: Color::rgb(140, 90, 200),
+    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -83,6 +88,7 @@ pub(crate) enum KioskApp {
     Radio,
     TvGuide,
     Settings,
+    Games,
 }
 
 impl KioskApp {
@@ -98,6 +104,7 @@ impl KioskApp {
             Self::Radio => Some("radio"),
             Self::TvGuide => Some("tvguide"),
             Self::Settings => Some("settings"),
+            Self::Games => Some("games"),
         }
     }
 
@@ -112,6 +119,7 @@ impl KioskApp {
             "radio" => Self::Radio,
             "tvguide" => Self::TvGuide,
             "settings" => Self::Settings,
+            "games" => Self::Games,
             _ => Self::None,
         }
     }

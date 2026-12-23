@@ -44,6 +44,7 @@ pub(super) fn record_replaced(
         });
     }
 
+    let control = || Control::new(layout_box, x, y);
     match replaced {
         ReplacedContent::Image {
             texture: Some(tex),
@@ -186,41 +187,17 @@ pub(super) fn record_replaced(
             is_password,
             ..
         } => {
-            let focused = layout_box.node.is_some() && layout_box.node == ctx.focused_node;
-            record_text_input(
-                layout_box,
-                dl,
-                x,
-                y,
-                value,
-                placeholder,
-                *is_password,
-                focused,
-            );
+            let editing = ctx.editing(layout_box);
+            record_text_input(&control(), dl, value, placeholder, *is_password, editing);
         },
-        ReplacedContent::Checkbox { checked } => {
-            record_checkbox(layout_box, dl, x, y, *checked);
-        },
-        ReplacedContent::RadioButton { checked } => {
-            record_radio_button(layout_box, dl, x, y, *checked);
-        },
+        ReplacedContent::Checkbox { checked } => record_checkbox(&control(), dl, *checked),
+        ReplacedContent::RadioButton { checked } => record_radio_button(&control(), dl, *checked),
         ReplacedContent::TextArea {
             value, placeholder, ..
-        } => {
-            let focused = layout_box.node.is_some() && layout_box.node == ctx.focused_node;
-            record_textarea(layout_box, dl, x, y, value, placeholder, focused);
-        },
-        ReplacedContent::SelectBox {
-            label,
-            open,
-            options,
-            selected_index,
-        } => {
-            record_select_box(layout_box, dl, x, y, label, *open, options, *selected_index);
-        },
-        ReplacedContent::SubmitButton { label } => {
-            record_submit_button(layout_box, dl, x, y, label);
-        },
+        } => record_textarea(&control(), dl, value, placeholder, ctx.editing(layout_box)),
+        ReplacedContent::SelectBox { label, .. } => record_select_box(&control(), dl, label),
+        ReplacedContent::Range { fraction } => record_range(&control(), dl, *fraction),
+        ReplacedContent::SubmitButton { label } => record_submit_button(&control(), dl, label),
         // SVG and canvas run their own drawing code at replay time, but
         // are recorded here in paint order so they stack, clip, scroll
         // and fade like everything else.

@@ -1,564 +1,228 @@
-//! Form validation: check constraints before submission.
-//!
-//! Validates `required`, `minlength`, `maxlength`, `pattern`, `min`,
-//! and `max` attributes on form elements.
+//! Constraint validation: what keeps a form from being submitted.
 
-use super::types::{FormElement, InputType};
+use super::controls::{self, Kind};
+use crate::html::dom::{Document, NodeId};
 
-/// A single validation error for one form element.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ValidationError {
-    /// Index of the element within the form's element list.
-    pub element_index: usize,
-    /// Human-readable error message.
-    pub message: String,
-}
+/// What is wrong with a control, in the words to tell the user.
+pub(crate) fn problem(doc: &Document, node: NodeId) -> Option<String> {
+    let (kind, e) = (controls::kind(doc, node)?, doc.element(node)?);
+    let barred = matches!(
+        kind,
+        Kind::Hidden | Kind::Reset | Kind::Button | Kind::Submit
+    );
+    if barred || controls::is_disabled(doc, node) || e.get_attribute("readonly").is_some() {
+        return None;
+    }
+    if let Some(custom) = e.entered.as_ref().and_then(|e| e.invalid.clone()) {
+        return Some(custom);
+    }
+    let required = e.get_attribute("required").is_some();
+    match kind {
+        Kind::Checkbox if required && !e.is_on() => {
+            return Some("Please check this box to go on.".to_string());
+        },
+        Kind::Radio => {
+            let group = controls::radio_group(doc, node);
+            let has = |&n: &NodeId| {
+                doc.element(n)
+                    .is_some_and(|e| e.get_attribute("required").is_some())
+            };
+            let checked = group.iter().any(|&n| controls::is_checked(doc, n));
+            return (group.iter().any(has) && !checked)
+                .then(|| "Please select one of these.".to_string());
+        },
+        Kind::Select if required => {
+            let options = controls::options(doc, node);
+            let chosen = controls::selected(doc, node, &options);
+            let empty = chosen
+                .iter()
+                .all(|&i| controls::value(doc, options[i]).is_empty());
+            return empty.then(|| "Please select an item in the list.".to_string());
+        },
+        Kind::Text | Kind::TextArea => {},
+        _ => return None,
+    }
 
-/// Validate all elements in a form, returning any constraint
-/// violations.
-///
-/// An empty `Vec` means the form is valid.
-pub fn validate_form(elements: &[FormElement]) -> Vec<ValidationError> {
-    let mut errors = Vec::new();
-
-    for (idx, elem) in elements.iter().enumerate() {
-        match elem {
-            FormElement::TextInput {
-                value,
-                input_type,
-                required,
-                minlength,
-                maxlength,
-                pattern,
-                min,
-                max,
-                ..
-            } => {
-                let trimmed = value.trim();
-
-                // Required check.
-                if *required && trimmed.is_empty() {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: "This field is required".to_string(),
-                    });
-                    continue;
-                }
-
-                // Skip remaining checks for empty optional fields.
-                if trimmed.is_empty() {
-                    continue;
-                }
-
-                // Minlength check.
-                if let Some(min_len) = minlength
-                    && value.chars().count() < *min_len
-                {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: format!("Must be at least {} characters", min_len),
-                    });
-                }
-
-                // Maxlength check.
-                if let Some(max_len) = maxlength
-                    && value.chars().count() > *max_len
-                {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: format!("Must be no more than {} characters", max_len),
-                    });
-                }
-
-                // Pattern check (simple substring/prefix match — no
-                // regex crate dependency).
-                if let Some(pat) = pattern
-                    && !simple_pattern_match(pat, value)
-                {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: format!("Value does not match pattern \"{}\"", pat),
-                    });
-                }
-
-                // Min / max for number inputs.
-                if *input_type == InputType::Number
-                    && let Ok(num) = value.parse::<f64>()
-                {
-                    if let Some(lo) = min
-                        && num < *lo
-                    {
-                        errors.push(ValidationError {
-                            element_index: idx,
-                            message: format!("Value must be at least {}", lo),
-                        });
-                    }
-                    if let Some(hi) = max
-                        && num > *hi
-                    {
-                        errors.push(ValidationError {
-                            element_index: idx,
-                            message: format!("Value must be no more than {}", hi),
-                        });
-                    }
-                }
-            },
-            FormElement::TextArea {
-                value,
-                required,
-                minlength,
-                maxlength,
-                ..
-            } => {
-                let trimmed = value.trim();
-
-                if *required && trimmed.is_empty() {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: "This field is required".to_string(),
-                    });
-                    continue;
-                }
-
-                if trimmed.is_empty() {
-                    continue;
-                }
-
-                if let Some(min_len) = minlength
-                    && value.chars().count() < *min_len
-                {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: format!("Must be at least {} characters", min_len),
-                    });
-                }
-
-                if let Some(max_len) = maxlength
-                    && value.chars().count() > *max_len
-                {
-                    errors.push(ValidationError {
-                        element_index: idx,
-                        message: format!("Must be no more than {} characters", max_len),
-                    });
-                }
-            },
-            // Other element types have no validation constraints.
-            _ => {},
+    let value = controls::value(doc, node);
+    if value.is_empty() {
+        return required.then(|| "Please fill out this field.".to_string());
+    }
+    let limit = |name: &str| e.get_attribute(name)?.trim().parse::<usize>().ok();
+    let length = value.encode_utf16().count();
+    // (What the page came with may be too short or too long.)
+    if e.entered_value().is_some() {
+        if let Some(min) = limit("minlength").filter(|m| length < *m) {
+            return Some(format!("Please use at least {min} characters."));
+        }
+        if let Some(max) = limit("maxlength").filter(|m| length > *m) {
+            return Some(format!("Please use at most {max} characters."));
         }
     }
-
-    errors
+    let kind = e.get_attribute("type").unwrap_or("").to_ascii_lowercase();
+    match kind.as_str() {
+        "email" => {
+            let many = e.get_attribute("multiple").is_some();
+            let mut each = value.split(',').map(str::trim);
+            let ok = if many {
+                each.all(is_email)
+            } else {
+                is_email(value.trim())
+            };
+            (!ok).then(|| "Please enter an email address.".to_string())
+        },
+        "url" => (!is_url(value.trim())).then(|| "Please enter a URL.".to_string()),
+        "number" => number_problem(e, &value),
+        "date" => (!is_date(&value)).then(|| "Please enter a date as YYYY-MM-DD.".to_string()),
+        "time" => (!is_time(&value)).then(|| "Please enter a time as HH:MM.".to_string()),
+        _ => None,
+    }
 }
 
-/// Simple pattern matching without a regex engine.
-///
-/// Supports three forms:
-/// - `^...$` — exact match (anchored both ends)
-/// - `^...` — prefix match
-/// - `...$` — suffix match
-/// - anything else — substring containment
-fn simple_pattern_match(pattern: &str, value: &str) -> bool {
-    let starts = pattern.starts_with('^');
-    let ends = pattern.ends_with('$');
+/// The first control of `form` that keeps it from being submitted.
+pub(crate) fn first_problem(doc: &Document, form: NodeId) -> Option<(NodeId, String)> {
+    controls::of_form(doc, form)
+        .into_iter()
+        .find_map(|n| Some((n, problem(doc, n)?)))
+}
 
-    match (starts, ends) {
-        (true, true) => {
-            // Exact match: strip anchors.
-            let inner = &pattern[1..pattern.len() - 1];
-            value == inner
-        },
-        (true, false) => {
-            let inner = &pattern[1..];
-            value.starts_with(inner)
-        },
-        (false, true) => {
-            let inner = &pattern[..pattern.len() - 1];
-            value.ends_with(inner)
-        },
-        (false, false) => value.contains(pattern),
+fn number_problem(e: &crate::html::dom::ElementData, value: &str) -> Option<String> {
+    let Some(v) = value.trim().parse::<f64>().ok().filter(|v| v.is_finite()) else {
+        return Some("Please enter a number.".to_string());
+    };
+    let attr = |name: &str| e.get_attribute(name)?.trim().parse::<f64>().ok();
+    let (min, max) = (attr("min"), attr("max"));
+    let number = controls::format_number;
+    if let Some(min) = min.filter(|m| v < *m) {
+        return Some(format!("Please enter {} or more.", number(min)));
     }
+    if let Some(max) = max.filter(|m| v > *m) {
+        return Some(format!("Please enter {} or less.", number(max)));
+    }
+    if e.get_attribute("step")
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("any"))
+    {
+        return None;
+    }
+    let step = attr("step").filter(|s| *s > 0.0).unwrap_or(1.0);
+    let steps = (v - min.unwrap_or(0.0)) / step;
+    ((steps - steps.round()).abs() > 1e-6)
+        .then(|| format!("Please enter a multiple of {}.", number(step)))
+}
+
+fn is_email(s: &str) -> bool {
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    let atom = |c: char| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c);
+    let label = |l: &str| {
+        !l.is_empty()
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    !local.is_empty() && local.chars().all(atom) && domain.split('.').all(label)
+}
+
+fn is_url(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, rest)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            && !rest.is_empty()
+    })
+}
+
+/// The digits of `s` as a number, if exactly `len`.
+fn digits(s: &str, len: usize) -> Option<u32> {
+    (s.len() == len && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok())?
+}
+
+fn is_date(s: &str) -> bool {
+    let parts: Vec<&str> = s.trim().split('-').collect();
+    let [y, m, d] = parts[..] else {
+        return false;
+    };
+    let (Some(y), Some(m), Some(d)) = (digits(y, 4), digits(m, 2), digits(d, 2)) else {
+        return false;
+    };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    y > 0 && (1..=days).contains(&d)
+}
+
+fn is_time(s: &str) -> bool {
+    let mut parts = s.trim().split(':');
+    let hour = parts.next().and_then(|h| digits(h, 2));
+    let minute = parts.next().and_then(|m| digits(m, 2));
+    let second = parts.next().map_or(Some(0), |s| digits(s, 2));
+    let ok = |v: Option<u32>, max| v.is_some_and(|v| v < max);
+    ok(hour, 24) && ok(minute, 60) && ok(second, 60) && parts.next().is_none()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::html::tree_builder::{ParseOptions, TreeBuilder};
 
-    /// Helper to build a basic text input with defaults.
-    fn text_input(name: &str, value: &str) -> FormElement {
-        FormElement::TextInput {
-            name: name.into(),
-            value: value.into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: None,
-            min: None,
-            max: None,
+    /// The problem of the element with id `x`, after entering `value`.
+    fn check(html: &str, value: Option<&str>) -> Option<String> {
+        let mut doc = TreeBuilder::parse_with(html, ParseOptions { scripting: true });
+        let node = doc.get_element_by_id("x").expect("x");
+        if let Some(v) = value {
+            controls::set_value(&mut doc, node, v);
+        }
+        problem(&doc, node)
+    }
+
+    #[test]
+    fn required_controls() {
+        for html in [
+            "<input id=x required>",
+            "<textarea id=x required></textarea>",
+            "<input id=x type=checkbox required>",
+            "<input id=x type=radio name=r><input type=radio name=r required>",
+            "<select id=x required><option value=''>Choose<option>a</select>",
+        ] {
+            assert!(check(html, None).is_some(), "{html}");
+        }
+        for html in [
+            "<input id=x required disabled>",
+            "<input id=x required value=a>",
+            "<input id=x type=radio name=r><input type=radio name=r required checked>",
+            "<fieldset disabled><input id=x required></fieldset>",
+            "<input id=x type=hidden required>",
+        ] {
+            assert_eq!(check(html, None), None, "{html}");
         }
     }
 
-    fn required_text(name: &str, value: &str) -> FormElement {
-        FormElement::TextInput {
-            name: name.into(),
-            value: value.into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: true,
-            minlength: None,
-            pattern: None,
-            min: None,
-            max: None,
+    #[test]
+    fn values_have_the_form_of_their_type() {
+        let all = [
+            ("type=email", "a.b@c.org", "a@"),
+            ("type=email multiple", "a@b.c, d@e", "a@b.c d@e"),
+            ("type=url", "http://x", "x.org"),
+            ("type=number min=2 max=8 step=2", "4", "5"),
+            ("type=number min=2", "2", "1"),
+            ("type=number step=any", "1.5", "1e999"),
+            ("type=number step=0.1", "0.3", "0.35"),
+            ("type=date", "2024-02-29", "2023-02-29"),
+            ("type=time", "23:59", "24:00"),
+            ("minlength=3", "abc", "ab"),
+            ("maxlength=3", "abc", "abcd"),
+        ];
+        for (attrs, good, bad) in all {
+            let html = format!("<input id=x {attrs}>");
+            assert_eq!(check(&html, Some(good)), None, "{attrs} {good}");
+            assert!(check(&html, Some(bad)).is_some(), "{attrs} {bad}");
+            assert_eq!(check(&html, Some("")), None, "{attrs} empty");
         }
-    }
-
-    fn number_input(value: &str, min: Option<f64>, max: Option<f64>) -> FormElement {
-        FormElement::TextInput {
-            name: "num".into(),
-            value: value.into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Number,
-            required: false,
-            minlength: None,
-            pattern: None,
-            min,
-            max,
-        }
-    }
-
-    // -- required -------------------------------------------------
-
-    #[test]
-    fn required_empty_fails() {
-        let elems = vec![required_text("user", "")];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].element_index, 0);
-        assert_eq!(errs[0].message, "This field is required");
-    }
-
-    #[test]
-    fn required_whitespace_only_fails() {
-        let elems = vec![required_text("user", "   ")];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].message, "This field is required");
-    }
-
-    #[test]
-    fn required_with_value_passes() {
-        let elems = vec![required_text("user", "alice")];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    #[test]
-    fn optional_empty_passes() {
-        let elems = vec![text_input("user", "")];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- minlength ------------------------------------------------
-
-    #[test]
-    fn minlength_violated() {
-        let elems = vec![FormElement::TextInput {
-            name: "pw".into(),
-            value: "ab".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: Some(5),
-            pattern: None,
-            min: None,
-            max: None,
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("at least 5"));
-    }
-
-    #[test]
-    fn minlength_satisfied() {
-        let elems = vec![FormElement::TextInput {
-            name: "pw".into(),
-            value: "abcde".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: Some(5),
-            pattern: None,
-            min: None,
-            max: None,
-        }];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- maxlength ------------------------------------------------
-
-    #[test]
-    fn maxlength_violated() {
-        let elems = vec![FormElement::TextInput {
-            name: "code".into(),
-            value: "abcdef".into(),
-            placeholder: String::new(),
-            maxlength: Some(3),
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: None,
-            min: None,
-            max: None,
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("no more than 3"));
-    }
-
-    // -- pattern --------------------------------------------------
-
-    #[test]
-    fn pattern_exact_match() {
-        let elems = vec![FormElement::TextInput {
-            name: "code".into(),
-            value: "ABC".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: Some("^ABC$".into()),
-            min: None,
-            max: None,
-        }];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    #[test]
-    fn pattern_exact_mismatch() {
-        let elems = vec![FormElement::TextInput {
-            name: "code".into(),
-            value: "ABCD".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: Some("^ABC$".into()),
-            min: None,
-            max: None,
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("pattern"));
-    }
-
-    #[test]
-    fn pattern_prefix() {
-        let elems = vec![FormElement::TextInput {
-            name: "x".into(),
-            value: "hello world".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: Some("^hello".into()),
-            min: None,
-            max: None,
-        }];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    #[test]
-    fn pattern_substring() {
-        let elems = vec![FormElement::TextInput {
-            name: "x".into(),
-            value: "the quick fox".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: Some("quick".into()),
-            min: None,
-            max: None,
-        }];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    #[test]
-    fn pattern_empty_value_skipped() {
-        let elems = vec![FormElement::TextInput {
-            name: "x".into(),
-            value: String::new(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: Some("^ABC$".into()),
-            min: None,
-            max: None,
-        }];
-        // Empty optional field should not trigger pattern check.
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- min / max for number inputs ------------------------------
-
-    #[test]
-    fn number_below_min() {
-        let elems = vec![number_input("3", Some(5.0), None)];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("at least 5"));
-    }
-
-    #[test]
-    fn number_above_max() {
-        let elems = vec![number_input("15", None, Some(10.0))];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("no more than 10"));
-    }
-
-    #[test]
-    fn number_in_range() {
-        let elems = vec![number_input("7", Some(1.0), Some(10.0))];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    #[test]
-    fn number_min_max_not_checked_for_text() {
-        // min/max should not apply to non-number inputs.
-        let elems = vec![FormElement::TextInput {
-            name: "x".into(),
-            value: "abc".into(),
-            placeholder: String::new(),
-            maxlength: None,
-            input_type: InputType::Text,
-            required: false,
-            minlength: None,
-            pattern: None,
-            min: Some(5.0),
-            max: Some(10.0),
-        }];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- textarea -------------------------------------------------
-
-    #[test]
-    fn textarea_required_empty() {
-        let elems = vec![FormElement::TextArea {
-            name: "body".into(),
-            value: String::new(),
-            rows: 3,
-            cols: 40,
-            placeholder: String::new(),
-            required: true,
-            minlength: None,
-            maxlength: None,
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].message, "This field is required");
-    }
-
-    #[test]
-    fn textarea_minlength() {
-        let elems = vec![FormElement::TextArea {
-            name: "body".into(),
-            value: "hi".into(),
-            rows: 3,
-            cols: 40,
-            placeholder: String::new(),
-            required: false,
-            minlength: Some(10),
-            maxlength: None,
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("at least 10"));
-    }
-
-    #[test]
-    fn textarea_maxlength() {
-        let elems = vec![FormElement::TextArea {
-            name: "body".into(),
-            value: "a".repeat(100),
-            rows: 3,
-            cols: 40,
-            placeholder: String::new(),
-            required: false,
-            minlength: None,
-            maxlength: Some(50),
-        }];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].message.contains("no more than 50"));
-    }
-
-    // -- multiple errors ------------------------------------------
-
-    #[test]
-    fn multiple_elements_multiple_errors() {
-        let elems = vec![
-            required_text("user", ""),
-            required_text("email", ""),
-            text_input("optional", ""),
-        ];
-        let errs = validate_form(&elems);
-        assert_eq!(errs.len(), 2);
-        assert_eq!(errs[0].element_index, 0);
-        assert_eq!(errs[1].element_index, 1);
-    }
-
-    #[test]
-    fn no_errors_when_all_valid() {
-        let elems = vec![
-            required_text("user", "alice"),
-            text_input("bio", "something"),
-        ];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- non-text elements pass through ---------------------------
-
-    #[test]
-    fn checkbox_and_radio_always_valid() {
-        let elems = vec![
-            FormElement::Checkbox {
-                name: "agree".into(),
-                value: "yes".into(),
-                checked: false,
-                label: "I agree".into(),
-            },
-            FormElement::RadioButton {
-                name: "color".into(),
-                value: "red".into(),
-                checked: false,
-                group: "colors".into(),
-            },
-        ];
-        assert!(validate_form(&elems).is_empty());
-    }
-
-    // -- simple_pattern_match -------------------------------------
-
-    #[test]
-    fn pattern_suffix() {
-        assert!(simple_pattern_match("world$", "hello world"));
-        assert!(!simple_pattern_match("world$", "world!"));
-    }
-
-    #[test]
-    fn pattern_substring_no_match() {
-        assert!(!simple_pattern_match("xyz", "hello world"));
     }
 }

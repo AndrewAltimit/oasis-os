@@ -61,6 +61,15 @@ impl ScrollState {
         }
     }
 
+    /// Everything on the page got `factor` times as large.
+    pub(crate) fn zoom(&mut self, factor: f32) {
+        let zoomed = |v: i32| (v as f32 * factor).round() as i32;
+        self.content_height = zoomed(self.content_height);
+        self.scroll_x = zoomed(self.scroll_x);
+        self.scroll_y = zoomed(self.scroll_y);
+        self.clamp();
+    }
+
     /// Scroll up by one line.
     pub fn scroll_up(&mut self) {
         if self.smooth {

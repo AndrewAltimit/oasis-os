@@ -7,7 +7,7 @@
 use oasis_backend_psp::threading::IoHandle;
 use oasis_backend_psp::{
     AudioCmd, AudioHandle, Button, InputEvent, IoCmd, PspBackend, SCREEN_HEIGHT, SCREEN_WIDTH,
-    SdiRegistry, SfxId, Trigger, WindowManager,
+    SdiRegistry, SfxId, WindowManager,
 };
 
 use oasis_core::active_theme::ActiveTheme;
@@ -15,8 +15,8 @@ use oasis_core::dashboard::DashboardState;
 use oasis_core::skin::SkinFeatures;
 
 use crate::app_states::{
-    BrowserState, FileManagerState, MusicPlayerState, PhotoViewerState, RadioState, SettingsState,
-    TerminalState, TvGuideState,
+    BrowserState, FileManagerState, GamesState, MusicPlayerState, PhotoViewerState, RadioState,
+    SettingsState, TerminalState, TvGuideState,
 };
 use crate::skins;
 use crate::theme::*;
@@ -53,6 +53,7 @@ struct AppInputCtx<'a> {
     radio: &'a mut RadioState,
     tv: &'a mut TvGuideState,
     settings: &'a mut SettingsState,
+    games: &'a mut GamesState,
     usb_storage: &'a mut Option<psp::usb::UsbStorageMode>,
     config: &'a mut psp::config::Config,
     current_preset: &'a mut skins::PspSkinPreset,
@@ -81,6 +82,7 @@ pub(crate) fn dispatch_app_input(
     radio: &mut RadioState,
     tv: &mut TvGuideState,
     settings: &mut SettingsState,
+    games: &mut GamesState,
     usb_storage: &mut Option<psp::usb::UsbStorageMode>,
     config: &mut psp::config::Config,
     current_preset: &mut skins::PspSkinPreset,
@@ -108,6 +110,7 @@ pub(crate) fn dispatch_app_input(
         radio,
         tv,
         settings,
+        games,
         usb_storage,
         config,
         current_preset,
@@ -124,6 +127,7 @@ pub(crate) fn dispatch_app_input(
         KioskApp::Radio => radio_input(event, cx),
         KioskApp::TvGuide => tv_guide_input(event, cx),
         KioskApp::Settings => settings_input(event, cx),
+        KioskApp::Games => games_input(event, cx),
         _ => {},
     }
     DispatchResult::Continue
@@ -465,22 +469,25 @@ fn music_player_input(event: &InputEvent, cx: AppInputCtx<'_>) {
                     }
                     mp.loaded = false;
                 } else {
-                    let file_path = if mp.path.ends_with('/') {
-                        format!("{}{}", mp.path, entry.name)
-                    } else {
-                        format!("{}/{}", mp.path, entry.name)
-                    };
-                    mp.file_name = entry.name.clone();
-                    audio.send(AudioCmd::LoadAndPlay(file_path));
-                    term.lines.push(format!("Playing: {}", entry.name));
+                    mp.play_selected(audio);
+                    term.lines.push(format!("Playing: {}", mp.file_name));
                 }
             }
+        },
+        InputEvent::ButtonPress(Button::Right) if audio.is_playing() => {
+            mp.play_next(audio);
+        },
+        InputEvent::ButtonPress(Button::Left) if audio.is_playing() => {
+            mp.play_previous(audio);
         },
         InputEvent::ButtonPress(Button::Square) => {
             audio.send(AudioCmd::Stop);
         },
+        // The music plays on without the player.
+        InputEvent::ButtonPress(Button::Cancel) if audio.is_playing() => {
+            close_kiosk(kiosk_app, wm, sdi);
+        },
         InputEvent::ButtonPress(Button::Cancel) => {
-            audio.send(AudioCmd::Stop);
             if let Some(pos) = mp.path.rfind('/') {
                 if pos > 0 && !mp.path[..pos].ends_with(':') {
                     mp.path.truncate(pos);
@@ -591,16 +598,6 @@ fn browser_input(event: &InputEvent, cx: AppInputCtx<'_>) {
                 let event =
                     oasis_backend_psp::InputEvent::ButtonPress(oasis_backend_psp::Button::Right);
                 w.handle_input(&event, &br.vfs);
-            }
-        },
-        InputEvent::TriggerPress(Trigger::Left) => {
-            if let Some(ref mut w) = br.widget {
-                w.go_back(&br.vfs);
-            }
-        },
-        InputEvent::TriggerPress(Trigger::Right) => {
-            if let Some(ref mut w) = br.widget {
-                w.go_forward(&br.vfs);
             }
         },
         InputEvent::ButtonPress(Button::Triangle) => {
@@ -848,6 +845,19 @@ fn settings_input(event: &InputEvent, cx: AppInputCtx<'_>) {
         InputEvent::ButtonPress(Button::Triangle) => {
             close_kiosk(kiosk_app, wm, sdi);
         },
+        _ => {},
+    }
+}
+
+/// Games input: every button goes to the game.
+fn games_input(event: &InputEvent, cx: AppInputCtx<'_>) {
+    match event {
+        InputEvent::ButtonPress(button) => {
+            if cx.games.press(*button) {
+                close_kiosk(cx.kiosk_app, cx.wm, cx.sdi);
+            }
+        },
+        InputEvent::ButtonRelease(button) => cx.games.release(*button),
         _ => {},
     }
 }

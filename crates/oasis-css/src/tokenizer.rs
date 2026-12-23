@@ -482,6 +482,8 @@ impl CssTokenizer {
         }
         if self.starts_ident() {
             let unit = self.consume_ident();
+            // (Past this an `f32` cannot tell pixels apart. Chrome's limit.)
+            let value = value.clamp(-MAX_DIMENSION, MAX_DIMENSION);
             return CssToken::Dimension(value, unit);
         }
         CssToken::Number(value)
@@ -493,6 +495,9 @@ impl CssTokenizer {
         self.consume_ident()
     }
 }
+
+/// Largest value with a unit.
+const MAX_DIMENSION: f32 = 33_554_432.0;
 
 #[cfg(test)]
 mod tests {
@@ -686,7 +691,10 @@ mod tests {
         assert_eq!(first("1e+2%"), CssToken::Percentage(100.0));
         assert_eq!(first("1em"), CssToken::Dimension(1.0, "em".into()));
         assert_eq!(first("1e-x"), CssToken::Dimension(1.0, "e-x".into()));
-        assert_eq!(first("1e99px"), CssToken::Dimension(f32::MAX, "px".into()));
+        assert_eq!(
+            first("1e99px"),
+            CssToken::Dimension(MAX_DIMENSION, "px".into())
+        );
     }
 
     #[test]

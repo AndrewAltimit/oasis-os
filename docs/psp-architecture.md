@@ -25,7 +25,7 @@ including `.bss`; see [`psp-plugin.md`](psp-plugin.md) §Memory Budget).
 ## Building
 
 Only `oasis-backend-psp` depends on workspace crates: `oasis-core`
-(no default features), `oasis-app-tv-guide`, `oasis-browser`
+(no default features), `oasis-app-tv-guide`, `oasis-app-games`, `oasis-browser`
 (`psp` + `javascript`), `oasis-js` (`psp-bindgen`), `oasis-video`
 (`demux-lite`) and `oasis-shader`. The plugin, recovery and USB/devloop
 crates are self-contained. When you change a shared API, rebuild the EBOOT.
@@ -90,6 +90,55 @@ many elements can generate hundreds of KB of GU commands per frame.
   by adding `sys/time/psp.rs` and wiring it through. Browser `tick()`
   is currently still gated off on PSP for legacy reasons, but the
   gate can be removed whenever browser perf needs it.
+
+- **Gradients need `sceGuShadeModel(Smooth)`.** The GE starts out flat
+  shaded and then paints every triangle in the colour of its last vertex.
+  `init` sets smooth shading once.
+
+### Text
+
+`draw_text` uses the shared bitmap font (`oasis_types::bitmap_font`), so text
+is as wide as every caller measured it. The atlas is one 128x256 16-bit
+texture holding the whole glyph table, one cell per
+`bitmap_font::atlas_cell(ch)`; a string is one sprite batch. The firmware's
+TrueType fonts (`font.rs`, VRAM glyph atlas) draw the dashboard icon labels
+only, through `draw_label` / `measure_label`. Measuring in the firmware costs a
+call per character, so the ASCII advances are cached.
+
+## Controls
+
+The EBOOT has its own input dispatch (`src/input_dispatch/`).
+
+| Button | Effect |
+|---|---|
+| Cross | open the icon or press the control under the cursor |
+| Circle | the front window leaves fullscreen, a second press closes it; a fullscreen app goes back or closes |
+| Start | front window fullscreen on / off; opens the terminal when no window is open; pauses in a fullscreen game |
+| Select | minimize the front window |
+| L / R | previous / next open window in taskbar order; in the fullscreen browser Back / Forward |
+| L + R | close all windows |
+| D-pad | dashboard pages; moves inside a fullscreen app |
+
+The switch happens when the trigger is released, so L + R does not switch
+first. L + R + Start is left to the overlay plugin.
+
+Music plays through the folder it was started from: Left / Right skip, Cross
+pauses, Square stops and Circle hides the player while the music goes on. A
+file that does not decode is skipped.
+
+## Memory
+
+A PSP-1000 leaves about 6 MB free once the dashboard is up, and **an
+allocation that fails ends the program**: rust-psp's allocator does not return
+null, it writes the block header through a null pointer. `try_reserve` does not
+help either. Code that takes sizes from a file or the network must check them
+first. The limits in place:
+
+- `MAX_DOM_NODES` (`oasis-html`) is 700 on PSP. Longer pages are cut there.
+- `BrowserWidget` frees the old page before it builds the next one, and a page
+  with nothing to run gets no JavaScript engine.
+- Downloads: 2 MB per decompressed HTTP body, half of the largest free block
+  for an MP4 index, 1 MB per video or audio sample.
 
 ## JavaScript (QuickJS-NG)
 
@@ -160,8 +209,10 @@ CFW work and bloat the kernel PRX.
 ## Video Streaming
 
 TV Guide on PSP uses in-memory streaming (no disk I/O). The I/O
-thread downloads HTTP(S) data, buffers the MP4 `moov` atom (~1-3 MB),
-parses track tables via `demux_lite::Mp4Lite`, then extracts
+thread downloads HTTP(S) data, buffers the MP4 `moov` atom (~1-3 MB; a file
+whose `moov` follows a large `mdat`, or does not fit into half of the free
+memory, is refused as soon as its box headers show it, see
+`demux_lite::scan_moov`), parses track tables via `demux_lite::Mp4Lite`, then extracts
 interleaved audio/video samples from the `mdat` stream in file-offset
 order.
 

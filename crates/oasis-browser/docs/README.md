@@ -3,8 +3,10 @@
 The `oasis-browser` crate is the embeddable HTML / CSS / Gemini engine that
 ships inside OASIS_OS. It is a from-scratch Rust implementation — no servo,
 no chromium, no webview. The whole engine compiles for desktop (SDL3), web
-(WASM/Canvas), Unreal Engine 5 (FFI), and the PSP (`no_std`-ish, hardware
-H.264 decode).
+(WASM/Canvas), Unreal Engine 5 (FFI), and the PSP.
+
+[`docs/browser-engine.md`](../../../docs/browser-engine.md) lists what the
+engine supports; these pages explain how it works.
 
 These docs are organised by pipeline stage. Read them in order if you are
 new to the crate.
@@ -14,11 +16,11 @@ new to the crate.
 | [`architecture.md`](architecture.md) | The big picture — `BrowserWidget`, top-level modules, the per-frame lifecycle. **Start here.** |
 | [`html-and-dom.md`](html-and-dom.md) | HTML5 tokenizer, tree builder quirks, the arena-backed DOM. |
 | [`css-pipeline.md`](css-pipeline.md) | CSS tokenizer, parser, selector matching, cascade, specificity, `@media` / `@supports` / `var()` / `calc()`. |
-| [`css-coverage.md`](css-coverage.md) | The authoritative list of supported CSS properties + known gaps. **Update on every CSS change.** |
+| [`css-coverage.md`](css-coverage.md) | The list of supported CSS properties and known gaps. **Update on every CSS change.** |
 | [`layout.md`](layout.md) | The layout engine: block / inline / flex / grid / table, text shaping, relayout. |
 | [`paint.md`](paint.md) | Display list recording, replay, transforms, how the painter talks to `SdiBackend`. |
 | [`loading-and-navigation.md`](loading-and-navigation.md) | Resource loader, IO thread, cache, cookies, CSP, navigation history, forms. |
-| [`javascript.md`](javascript.md) | The QuickJS-NG runtime, DOM bindings, event dispatch, `localStorage`, Canvas 2D. |
+| [`javascript.md`](javascript.md) | When a page gets a script engine, script order, how the bindings share state with the widget. |
 | [`gemini.md`](gemini.md) | Gemini protocol support and how it shares the HTML pipeline. |
 | [`testing.md`](testing.md) | Unit tests, integration tests, benches, fuzz targets, what to run before pushing. |
 

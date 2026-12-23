@@ -55,7 +55,7 @@ use parsers::{
 
 /// Largest used font size, in pixels. A glyph is drawn into a buffer of
 /// its size: `font-size: 1e9px` took 4 GB for one letter.
-const MAX_FONT_SIZE: f32 = 2000.0;
+pub(super) const MAX_FONT_SIZE: f32 = 2000.0;
 
 impl ComputedStyle {
     /// Apply a parsed CSS declaration to this style.

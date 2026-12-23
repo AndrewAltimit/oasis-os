@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oasis_types::input::{Button, InputEvent};
+use oasis_types::input::{Button, InputEvent, Key, Modifiers};
 use oasis_vfs::MemoryVfs;
 
 use crate::test_utils::{DrawCall, MockBackend};
@@ -458,6 +458,18 @@ impl Session {
         );
     }
 
+    /// Assert the status bar shows `needle`.
+    #[track_caller]
+    pub fn assert_shows_status(&self, needle: &str) {
+        let bottom = self.content_bottom();
+        let texts = self.frame.calls.iter().filter_map(|c| match c {
+            DrawCall::DrawText { text, y, .. } if *y >= bottom => Some(text.as_str()),
+            _ => None,
+        });
+        let texts: Vec<&str> = texts.collect();
+        assert!(texts.iter().any(|t| t.contains(needle)), "{texts:?}");
+    }
+
     /// Screen position of the first visible text run containing
     /// `needle` (a point just inside its top-left corner).
     pub fn text_pos(&self, needle: &str) -> Option<(i32, i32)> {
@@ -545,6 +557,30 @@ impl Session {
     }
 
     /// Type a string as individual `TextInput` events.
+    /// Press a key the way the shell passes it on: the raw key first,
+    /// then, unless that was used, the character it types or the
+    /// gamepad button it stands for.
+    pub fn key(&mut self, key: Key, mods: Modifiers) {
+        let typing = key.produces_text(mods) && self.browser.accepts_text();
+        let used = self.browser.handle_key(key, mods, &self.vfs);
+        if !used
+            && !typing
+            && let Some(twin) = key.legacy_press(mods)
+        {
+            self.browser.handle_input(&twin, &self.vfs);
+        }
+        if key.produces_text(mods) {
+            let c = match key {
+                Key::Char(c) if mods.shift() => c.to_ascii_uppercase(),
+                Key::Char(c) => c,
+                _ => ' ',
+            };
+            self.browser
+                .handle_input(&InputEvent::TextInput(c), &self.vfs);
+        }
+        self.settle();
+    }
+
     pub fn type_str(&mut self, s: &str) {
         for ch in s.chars() {
             self.browser

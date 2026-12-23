@@ -201,6 +201,7 @@ ffmpeg). Run it again when the shell's look has changed.
 | `skin_name()` | Name of the active skin |
 | `save_state()` | Save the user's files and settings now if they changed; the page calls it when it is hidden or closed |
 | `reset_saved_state()` | Delete the saved files and settings and save nothing more until the next load |
+| `has_unsaved_changes()` | Whether an open app (Text Editor, Paint) holds changes that are not in a file yet |
 | `ui_state()` | JSON for tests, in virtual screen pixels: mode, icons, page dots, windows, start button, menu items and search, taskbar buttons, open menu, toasts, media dock, terminal prompt and last lines |
 | `launch_app(title)` | Launch an app by title, case-insensitive: any registered app (with or without a dashboard tile), `"Browser"`, a VFS-discovered tile, or the name under an icon |
 
@@ -365,9 +366,12 @@ It looks for changes every two seconds and when the page is hidden or closed.
 At most 2 MB of file data is saved; when there is more, the largest files are
 left out and a toast names one. A browser that refuses to store (private
 windows, a full quota) gets one toast and a working shell; unreadable data or
-another format version is ignored. Files elsewhere, permissions and open
-windows are not saved, and of two open tabs the last one to change something
-wins. "Reset the demo" on the controls card (or on the boot-error card)
+another format version is ignored, with a copy kept under
+`oasis-os.state.unreadable`. Files elsewhere, permissions and open windows are
+not saved. Tabs open at the same time each have their own files until they are
+loaded again; one saves only what changed in it, so they keep each other's
+files, and the last one to change the same file (or a setting) wins. The page
+asks before it unloads while an app holds unsaved changes. "Reset the demo" on the controls card (or on the boot-error card)
 deletes it all.
 
 Of the Settings app's requests (`src/settings_ipc.rs`) the browser version

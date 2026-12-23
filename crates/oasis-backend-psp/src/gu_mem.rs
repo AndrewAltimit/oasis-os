@@ -35,7 +35,7 @@ static DROPPED: AtomicU32 = AtomicU32::new(0);
 const LOG_LIMIT: u32 = 10;
 
 /// Bytes of `DISPLAY_LIST` the open GU list has used so far.
-fn used() -> usize {
+pub(crate) fn used() -> usize {
     // SAFETY: sceGuCheckList only reads the current list's start and write
     // pointers. Every caller runs inside a frame opened by `sceGuStart`
     // (init / swap_buffers_inner / reinit_gu_frame), so the list is set.

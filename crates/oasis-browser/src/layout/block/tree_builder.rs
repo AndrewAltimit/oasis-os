@@ -11,6 +11,7 @@ use crate::css::values::{
     BackgroundImage, BorderRadius, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType,
     Position, SharedStyle, VerticalAlign, WhiteSpace,
 };
+use crate::forms::controls;
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
 use crate::layout::positioning::apply_positioning;
@@ -346,7 +347,7 @@ fn begin_box_for_node(
 
             // Handle <textarea> as a replaced element.
             if elem.tag == TagName::Textarea {
-                let value = collect_text_content(doc, node_id);
+                let value = controls::value(doc, node_id);
                 let placeholder = elem.get_attribute("placeholder").unwrap_or("").to_string();
                 let rows = elem
                     .get_attribute("rows")
@@ -369,13 +370,7 @@ fn begin_box_for_node(
 
             // Handle <select> specially: find selected/first <option> text.
             if elem.tag == TagName::Select {
-                let (label, options, selected_index) = find_select_info(doc, node_id);
-                let replaced = ReplacedContent::SelectBox {
-                    label,
-                    open: false,
-                    options,
-                    selected_index,
-                };
+                let replaced = select_box(doc, node_id);
                 let mut lb = LayoutBox::new(BoxType::Replaced(replaced), style, Some(node_id));
                 lb.children = Vec::new();
                 return BoxStart::Leaf(Box::new(lb));
@@ -396,7 +391,7 @@ fn begin_box_for_node(
             }
 
             // Handle replaced elements.
-            if let Some(replaced) = replaced_content(elem, base_url, image_info) {
+            if let Some(replaced) = replaced_content(doc, node_id, elem, base_url, image_info) {
                 let mut lb = LayoutBox::new(BoxType::Replaced(replaced), style, Some(node_id));
                 lb.children = Vec::new();
                 return BoxStart::Leaf(Box::new(lb));
@@ -602,6 +597,8 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
 /// For `<img>` elements, uses decoded image intrinsic dimensions when
 /// HTML width/height attributes are missing.
 fn replaced_content(
+    doc: &Document,
+    node_id: NodeId,
     elem: &ElementData,
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
@@ -627,6 +624,12 @@ fn replaced_content(
                 .to_ascii_lowercase();
             match input_type.as_str() {
                 "hidden" => None,
+                "range" => Some(ReplacedContent::Range {
+                    fraction: controls::range_fraction(doc, node_id),
+                }),
+                "file" => Some(ReplacedContent::SubmitButton {
+                    label: "Files not supported".to_string(),
+                }),
                 "submit" | "button" | "reset" => {
                     let label = elem
                         .get_attribute("value")
@@ -641,18 +644,24 @@ fn replaced_content(
                     Some(ReplacedContent::SubmitButton { label })
                 },
                 "checkbox" => {
-                    let checked = elem.get_attribute("checked").is_some();
+                    let checked = elem.is_on();
                     Some(ReplacedContent::Checkbox { checked })
                 },
                 "radio" => {
-                    let checked = elem.get_attribute("checked").is_some();
+                    let checked = elem.is_on();
                     Some(ReplacedContent::RadioButton { checked })
                 },
                 _ => {
                     // text, password, search, etc.
                     let is_password = input_type == "password";
-                    let value = elem.get_attribute("value").unwrap_or("").to_string();
-                    let placeholder = elem.get_attribute("placeholder").unwrap_or("").to_string();
+                    let value = controls::value(doc, node_id);
+                    let format = match input_type.as_str() {
+                        "date" => "yyyy-mm-dd",
+                        "time" => "hh:mm",
+                        _ => "",
+                    };
+                    let placeholder = elem.get_attribute("placeholder").unwrap_or(format);
+                    let placeholder = placeholder.to_string();
                     let size = elem
                         .get_attribute("size")
                         .and_then(|v| v.parse::<u32>().ok())
@@ -702,44 +711,23 @@ pub(crate) fn image_size(
     (width, height)
 }
 
-/// Find the display label for a `<select>` element.
-///
-/// Searches for the first `<option>` with a `selected` attribute, or
-/// falls back to the first `<option>`. Returns the option's text content.
-fn find_select_info(doc: &Document, select_id: NodeId) -> (String, Vec<String>, Option<usize>) {
-    let mut option_labels = Vec::new();
-    let mut selected_idx: Option<usize> = None;
-    let mut first_option_idx: Option<usize> = None;
-    for &child_id in &doc.get(select_id).children {
-        if let NodeKind::Element(ref elem) = doc.get(child_id).kind
-            && elem.tag == TagName::Option
-        {
-            let idx = option_labels.len();
-            let text = collect_text_content(doc, child_id);
-            let trimmed = text.trim();
-            let lbl = if trimmed.is_empty() {
-                "Option".to_string()
-            } else {
-                trimmed.to_string()
-            };
-            option_labels.push(lbl);
-            if first_option_idx.is_none() {
-                first_option_idx = Some(idx);
-            }
-            if elem.get_attribute("selected").is_some() {
-                selected_idx = Some(idx);
-            }
-        }
+/// What a `<select>` shows: the selected option, or how many there are.
+fn select_box(doc: &Document, node_id: NodeId) -> ReplacedContent {
+    let options = controls::options(doc, node_id);
+    let label = |i: &usize| controls::option_label(doc, options[*i]);
+    let selected = controls::selected(doc, node_id, &options);
+    let width = |s: &String| oasis_types::backend::bitmap_measure_text(s, 8);
+    ReplacedContent::SelectBox {
+        label: match &selected[..] {
+            [] => String::new(),
+            [one] => label(one),
+            many => format!("{} selected", many.len()),
+        },
+        widest: (0..options.len())
+            .map(|i| label(&i))
+            .max_by_key(width)
+            .unwrap_or_default(),
     }
-    let display_idx = selected_idx.or(first_option_idx);
-    let label = match display_idx {
-        Some(i) => option_labels
-            .get(i)
-            .cloned()
-            .unwrap_or_else(|| "Select".to_string()),
-        None => "Select".to_string(),
-    };
-    (label, option_labels, selected_idx)
 }
 
 /// Recursively collect text content from a DOM node and its descendants.
@@ -1235,6 +1223,7 @@ pub(crate) fn make_anonymous_block(
         sizing: SizingState::default(),
         inline_source: None,
         collapsed_borders: None,
+        cut: [false; 2],
         link: None,
         layering: Layering::default(),
         html: None,

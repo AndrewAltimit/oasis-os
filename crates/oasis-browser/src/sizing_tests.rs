@@ -879,7 +879,8 @@ fn block_images_center_with_auto_margins() {
     assert_eq!(p.rect("c"), [190, 0, 100, 20]);
     assert_eq!(p.rect("l"), [380, 20, 100, 20]);
     assert_eq!(p.rect("pct"), [120, 45, 240, 20]);
-    assert_eq!(p.rect("i")[0], 140);
+    // (With its border.)
+    assert_eq!(p.rect("i")[0], 139);
 }
 
 #[test]

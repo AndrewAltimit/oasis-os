@@ -47,6 +47,9 @@ static IO_RESP_QUEUE: SpscQueue<IoResponse, 16> = SpscQueue::new();
 
 static AUDIO_PLAYING: AtomicBool = AtomicBool::new(false);
 static AUDIO_PAUSED: AtomicBool = AtomicBool::new(false);
+/// Set by the audio thread when a song ended by itself or would not load
+/// (not when it was stopped or replaced); see [`AudioHandle::take_finished`].
+static AUDIO_FINISHED: AtomicBool = AtomicBool::new(false);
 static AUDIO_SAMPLE_RATE: AtomicU32 = AtomicU32::new(0);
 static AUDIO_BITRATE: AtomicU32 = AtomicU32::new(0);
 static AUDIO_CHANNELS: AtomicU32 = AtomicU32::new(0);
@@ -192,6 +195,21 @@ impl AudioHandle {
     /// Send a command to the audio thread.
     pub fn send(&self, cmd: AudioCmd) {
         let _ = push_audio_cmd(cmd);
+    }
+
+    /// Play an MP3 file. Counts as playing from now on, so views don't
+    /// flicker between two songs.
+    pub fn play_file(&self, path: String) {
+        AUDIO_FINISHED.store(false, Ordering::Release);
+        if push_audio_cmd(AudioCmd::LoadAndPlay(path)).is_ok() {
+            AUDIO_PLAYING.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the song last started has run out (or could not be played)
+    /// since the last call.
+    pub fn take_finished(&self) -> bool {
+        AUDIO_FINISHED.swap(false, Ordering::AcqRel)
     }
 
     pub fn is_playing(&self) -> bool {

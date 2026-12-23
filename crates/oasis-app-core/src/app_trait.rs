@@ -139,6 +139,14 @@ pub trait App: AsAny + std::fmt::Debug + Send {
         false
     }
 
+    /// Whether the next click or button may paste (an open Edit menu), so
+    /// the host must bring `/var/clipboard` up to date first. It asks the
+    /// system for its clipboard only then and for the paste keys: what the
+    /// user copies elsewhere is not the shell's business until pasted.
+    fn may_paste(&self) -> bool {
+        false
+    }
+
     /// Mouse wheel over the app's window: `delta` notches, negative =
     /// toward the top (earlier content), positive = toward the bottom.
     /// Return `true` when anything the app draws changed.
@@ -277,6 +285,13 @@ pub trait App: AsAny + std::fmt::Debug + Send {
     /// input or [`Self::take_close_request`]. Default: close immediately.
     fn on_close_requested(&mut self, _vfs: &dyn Vfs) -> AppAction {
         AppAction::Exit
+    }
+
+    /// Whether the app holds work that is lost if it goes away right now.
+    /// Hosts ask before they quit then (the browser build before the page is
+    /// unloaded). Default: `false`.
+    fn has_unsaved_changes(&self) -> bool {
+        false
     }
 
     /// Whether this app needs every frame drawn (continuous animation,

@@ -1,0 +1,68 @@
+<!DOCTYPE html><title>Todo</title>
+<style>body{font-family:sans-serif;margin:10px} li{padding:4px;border-bottom:1px solid #ddd;display:flex;gap:8px;align-items:center} .done span{text-decoration:line-through;color:#999}
+li button{margin-left:auto} .tabs button.active{background:#0066cc;color:#fff} .menu{position:relative;display:inline-block} .menu ul{display:none;position:absolute;background:#fff;border:1px solid #888;margin:0;padding:0;z-index:5} .menu:hover ul{display:block} .menu li{width:80px}</style>
+<div class=menu>Menu<ul id=menu><li>One<li>Two</ul></div>
+<h1>Todo (<span id="count">0</span>)</h1>
+<form id="new"><input name="title" placeholder="What needs doing?" autofocus><button>Add</button></form>
+<div class="tabs"><button data-filter="all" class="active">All</button><button data-filter="open">Open</button><button data-filter="done">Done</button></div>
+<ul id="list" style="padding:0"></ul>
+<template id="row"><li><input type="checkbox"><span></span><button data-act="del" aria-label="Delete">x</button></li></template>
+<div id=api>loading...</div>
+<script>
+const $ = s => document.querySelector(s);
+class Store extends EventTarget {
+  constructor() { super(); this.items = JSON.parse(localStorage.getItem('todos') || '[]'); this.filter = new URLSearchParams(location.search).get('f') ?? 'all'; }
+  add(title) { this.items.push({ id: Date.now() + Math.random(), title, done: false }); this.save(); }
+  toggle(id) { const i = this.items.find(i => i.id == id); if (i) i.done = !i.done; this.save(); }
+  remove(id) { this.items = this.items.filter(i => i.id != id); this.save(); }
+  save() { localStorage.setItem('todos', JSON.stringify(this.items)); this.dispatchEvent(new CustomEvent('change', { detail: this.items.length })); }
+  get visible() { return this.items.filter(i => this.filter === 'all' || i.done === (this.filter === 'done')); }
+}
+const store = new Store();
+function render() {
+  const list = $('#list');
+  list.replaceChildren(...store.visible.map(item => {
+    const li = $('#row').content.firstElementChild.cloneNode(true);
+    li.dataset.id = item.id;
+    li.classList.toggle('done', item.done);
+    li.querySelector('span').textContent = item.title;
+    li.querySelector('input').checked = item.done;
+    return li;
+  }));
+  $('#count').textContent = store.items.filter(i => !i.done).length;
+}
+store.addEventListener('change', render);
+$('#new').addEventListener('submit', e => {
+  e.preventDefault();
+  const data = new FormData(e.target);
+  const title = data.get('title').trim();
+  if (!title) return;
+  store.add(title);
+  e.target.reset();
+  e.target.elements.title.focus();
+});
+$('#list').addEventListener('click', e => {
+  const li = e.target.closest('li'); if (!li) return;
+  if (e.target.matches('[data-act=del]')) store.remove(li.dataset.id);
+});
+$('#list').addEventListener('change', e => store.toggle(e.target.closest('li').dataset.id));
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', ({ currentTarget }) => {
+  document.querySelector('.tabs .active')?.classList.remove('active');
+  currentTarget.classList.add('active');
+  store.filter = currentTarget.dataset.filter;
+  history.pushState({ f: store.filter }, '', '?f=' + store.filter);
+  render();
+}));
+window.addEventListener('popstate', e => { store.filter = e.state?.f ?? 'all'; render(); console.log('pop', JSON.stringify(e.state), location.search); });
+document.addEventListener('keydown', e => console.log('key', e.key, e.code, e.ctrlKey));
+(async () => {
+  try {
+    const res = await fetch('/api');
+    if (!res.ok) throw new Error(res.status);
+    const { items } = await res.json();
+    $('#api').innerHTML = items.map(({ id, name }) => `<b class="i" data-n="${id}">${name}</b>`).join(', ');
+  } catch (err) { $('#api').textContent = 'failed ' + err; }
+})();
+render();
+console.log('ready', document.readyState, navigator.userAgent.length > 0);
+</script>

@@ -96,6 +96,18 @@ enum ParamOp {
     Bad(String),
 }
 
+/// What blanks do in [`CommandRegistry::expand_words_with`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fields {
+    /// Those in the text and in unquoted expansions separate words.
+    Split,
+    /// Those in the text do; an expansion stays whole.
+    Whole,
+    /// None do: the text is the pattern or word of a `${...}`
+    /// (`${X%% *}`, `${X//,/ }`).
+    Text,
+}
+
 /// Which matches a `${NAME/PAT/WITH}` replaces.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReplacePlace {
@@ -323,7 +335,7 @@ impl CommandRegistry {
         input: &str,
         env: &mut Environment<'_>,
     ) -> Result<Vec<Word>> {
-        self.expand_words_with(input, env, true)
+        self.expand_words_with(input, env, Fields::Split)
     }
 
     /// The `case` word: expanded like [`expand_words_of`](Self::expand_words_of)
@@ -334,7 +346,7 @@ impl CommandRegistry {
         input: &str,
         env: &mut Environment<'_>,
     ) -> Result<String> {
-        let words = self.expand_words_with(input, env, false)?;
+        let words = self.expand_words_with(input, env, Fields::Whole)?;
         Ok(words
             .into_iter()
             .map(|w| w.text)
@@ -348,50 +360,67 @@ impl CommandRegistry {
         input: &str,
         env: &mut Environment<'_>,
     ) -> Result<Vec<Word>> {
-        self.expand_words_with(input, env, false)
+        self.expand_words_with(input, env, Fields::Whole)
     }
 
-    /// [`expand_words_of`](Self::expand_words_of); `split`: unquoted
-    /// expansions are split into fields.
+    /// [`expand_words_of`](Self::expand_words_of), with a choice of what
+    /// blanks do.
     fn expand_words_with(
         &self,
         input: &str,
         env: &mut Environment<'_>,
-        split: bool,
+        fields: Fields,
     ) -> Result<Vec<Word>> {
         let home = self.get_variable("HOME").filter(|h| !h.is_empty());
-        split_words(input, home.as_deref(), &mut |chars, i, in_double, out| {
-            let Some((dollar, end)) = parse_dollar(chars, i, in_double) else {
-                return Ok(None);
-            };
-            let whole = in_double || !split;
-            match dollar {
-                // `"$@"`: one word per positional parameter.
-                Dollar::Var(name) if name == "@" && in_double => {
-                    out.push_quoted_fields(&self.positional_params());
-                },
-                Dollar::Var(name) if name == "RANDOM" => {
-                    out.push_expansion(&self.random_value(env), whole);
-                },
-                Dollar::Var(name) => out.push_expansion(&self.var_value(&name, &env.cwd), whole),
-                Dollar::Arith(expr) => {
-                    let value = self.arithmetic(&expr, env)?;
-                    out.push_expansion(&value.to_string(), whole);
-                },
-                Dollar::Param(expr) => {
-                    let value = self.param_value(expr, env)?;
-                    out.push_expansion(&value, whole);
-                },
-                Dollar::Subst(inner) => {
-                    let text = self.substitute(&inner, env);
-                    out.push_expansion(text.trim_end_matches('\n'), whole);
-                },
-            }
-            if out.len() > MAX_EXPANDED_LEN {
-                return Err(expansion_too_long());
-            }
-            Ok(Some(end))
-        })
+        let keep_blanks = fields == Fields::Text;
+        split_words(
+            input,
+            home.as_deref(),
+            keep_blanks,
+            &mut |chars, i, in_double, out| {
+                let Some((dollar, end)) = parse_dollar(chars, i, in_double) else {
+                    return Ok(None);
+                };
+                let whole = in_double || fields != Fields::Split;
+                match dollar {
+                    // `"$@"`: one word per positional parameter.
+                    Dollar::Var(name) if name == "@" && in_double => {
+                        out.push_quoted_fields(&self.positional_params());
+                    },
+                    Dollar::Var(name) if name == "RANDOM" => {
+                        out.push_expansion(&self.random_value(env), whole);
+                    },
+                    Dollar::Var(name) => {
+                        out.push_expansion(&self.var_value(&name, &env.cwd), whole)
+                    },
+                    Dollar::Arith(expr) => {
+                        let value = self.arithmetic(&expr, env)?;
+                        out.push_expansion(&value.to_string(), whole);
+                    },
+                    Dollar::Param(expr) if !whole && self.takes_word(&expr) => {
+                        // `${X:-"a b" c}`: the quoting in the word counts.
+                        let (ParamOp::Default { word, .. } | ParamOp::Alternate { word, .. }) =
+                            expr.op
+                        else {
+                            return Ok(Some(end));
+                        };
+                        out.push_words(self.expand_words_of(&word, env)?);
+                    },
+                    Dollar::Param(expr) => {
+                        let value = self.param_value(expr, env)?;
+                        out.push_expansion(&value, whole);
+                    },
+                    Dollar::Subst(inner) => {
+                        let text = self.substitute(&inner, env);
+                        out.push_expansion(text.trim_end_matches('\n'), whole);
+                    },
+                }
+                if out.len() > MAX_EXPANDED_LEN {
+                    return Err(expansion_too_long());
+                }
+                Ok(Some(end))
+            },
+        )
     }
 
     /// Fully expand a simple command's text into argument strings: the
@@ -413,11 +442,8 @@ impl CommandRegistry {
     /// visible to the inner command.
     fn substitute(&self, inner: &str, env: &mut Environment<'_>) -> String {
         let stdin = env.stdin.take();
-        let cwd = env.cwd.clone();
-        self.subshells.set(self.subshells.get() + 1);
-        let (result, mut errors) = self.with_error_sink(|| self.execute(inner, env));
-        self.subshells.set(self.subshells.get() - 1);
-        self.exit_flag.set(false);
+        let (result, mut errors) =
+            self.with_error_sink(|| self.in_subshell(env, |env| self.execute(inner, env)));
         let text = match result {
             Ok(out) => capture_text(&out),
             Err(e) => {
@@ -432,7 +458,6 @@ impl CommandRegistry {
             *pending = crate::redirect::join_lines(std::mem::take(&mut pending), &errors);
         }
         env.stdin = stdin;
-        env.cwd = cwd;
         text
     }
 
@@ -442,20 +467,33 @@ impl CommandRegistry {
         positional(&vars)
     }
 
+    /// Whether parameter `name` is unset (`colon`: or empty).
+    fn param_missing(&self, name: &str, colon: bool) -> bool {
+        match name {
+            "?" | "#" | "$" | "CWD" => false,
+            "@" | "*" => self.positional_params().is_empty(),
+            _ => {
+                let vars = self.variables.borrow();
+                vars.get(name).is_none_or(|v| colon && v.is_empty())
+            },
+        }
+    }
+
+    /// Whether `expr` stands for its word: `${NAME:-WORD}` with `NAME`
+    /// unset, `${NAME:+WORD}` with it set.
+    fn takes_word(&self, expr: &ParamExpr) -> bool {
+        match expr.op {
+            ParamOp::Default { colon, .. } => self.param_missing(&expr.name, colon),
+            ParamOp::Alternate { colon, .. } => !self.param_missing(&expr.name, colon),
+            _ => false,
+        }
+    }
+
     /// The value of a `${...}` operator form.
     #[inline(never)]
     fn param_value(&self, expr: ParamExpr, env: &mut Environment<'_>) -> Result<String> {
         let ParamExpr { name, op, quoted } = expr;
-        let missing = |colon: bool| {
-            if matches!(name.as_str(), "?" | "#" | "$" | "CWD") {
-                return false;
-            }
-            if matches!(name.as_str(), "@" | "*") {
-                return self.positional_params().is_empty();
-            }
-            let vars = self.variables.borrow();
-            vars.get(&name).is_none_or(|v| colon && v.is_empty())
-        };
+        let missing = |colon: bool| self.param_missing(&name, colon);
         let value = |env: &Environment<'_>| self.var_value(&name, &env.cwd);
         match op {
             ParamOp::Length => {
@@ -565,7 +603,7 @@ impl CommandRegistry {
     /// The pattern word of `${NAME#PAT}` and friends: expanded like a
     /// `case` pattern, so its quoted parts are literal.
     fn expand_pattern(&self, word: &str, env: &mut Environment<'_>) -> Result<GlobPattern> {
-        let words = self.expand_words_with(word, env, false)?;
+        let words = self.expand_words_with(word, env, Fields::Text)?;
         Ok(GlobPattern::new(&case_glob(&words)))
     }
 
@@ -597,7 +635,7 @@ impl CommandRegistry {
         let words = if quoted {
             self.expand_words_of(&format!("\"{word}\""), env)?
         } else {
-            self.expand_words_of(word, env)?
+            self.expand_words_with(word, env, Fields::Text)?
         };
         Ok(words
             .into_iter()
@@ -689,6 +727,15 @@ impl CommandRegistry {
                     continue;
                 },
                 '$' | '`' => match parse_dollar(&chars, i, in_double) {
+                    Some((Dollar::Var(name), end)) if name == "@" && in_double => {
+                        // Still one word per parameter.
+                        for (n, value) in self.positional_params().iter().enumerate() {
+                            out.push_str(if n > 0 { "\" \"" } else { "" });
+                            quote_into(&mut out, value, true);
+                        }
+                        i = end;
+                        continue;
+                    },
                     Some((Dollar::Var(name), end)) => {
                         let value = self.var_value(&name, cwd);
                         quote_into(&mut out, &value, in_double);
@@ -818,6 +865,7 @@ fn resolve_var(name: &str, vars: &HashMap<String, String>, cwd: &str, last: i32)
         // `?` once a pipeline finishes).
         "?" => vars.get("?").cloned().unwrap_or_else(|| last.to_string()),
         "@" | "*" => positional(vars).join(" "),
+        "#" => vars.get("#").cloned().unwrap_or_else(|| "0".to_string()),
         // There are no processes; a constant keeps `/tmp/x.$$` working.
         "$" => "1".to_string(),
         _ => vars.get(name).cloned().unwrap_or_default(),
@@ -861,16 +909,20 @@ fn positional(vars: &HashMap<String, String>) -> Vec<String> {
 }
 
 /// Append `value` to `out` so the tokenizer reads it back verbatim: inside
-/// double quotes `"`, `\` and `$` are escaped; unquoted, every character
-/// that is not plainly literal is escaped except whitespace (which still
-/// splits fields, as the unquoted expansion would have).
+/// double quotes `"`, `\`, `$` and `` ` `` are escaped; unquoted, every
+/// character that is not plainly literal is escaped, and whitespace becomes
+/// a space: it splits fields, as the unquoted expansion would have, but a
+/// line break would start a new command.
 fn quote_into(out: &mut String, value: &str, in_double: bool) {
     for c in value.chars() {
+        if !in_double && c.is_whitespace() {
+            out.push(' ');
+            continue;
+        }
         let escape = if in_double {
-            matches!(c, '"' | '\\' | '$')
+            matches!(c, '"' | '\\' | '$' | '`')
         } else {
             !(c.is_alphanumeric()
-                || c.is_whitespace()
                 || matches!(c, '.' | '/' | '-' | '_' | ',' | ':' | '=' | '+' | '@' | '%'))
         };
         if escape {

@@ -49,7 +49,7 @@ Commands return a `CommandOutput` enum:
 | `Clear` | Signal to clear the terminal buffer |
 | `Signal(CommandSignal)` | A signal to the app layer (see below) |
 | `Multi(Vec<CommandOutput>)` | Multiple outputs from chained commands |
-| `Status { code, output }` | `output` plus an explicit exit status; build it with `CommandOutput::status(code, output)`. Use it to fail (non-zero `code`) while still printing (`grep` prints `(no matches)` and exits 1), or to answer a condition silently (`test` returns `status(1, None)` for false). The executor records the code for `&&` / `\|\|` / `$?` / `if` and unwraps it, so hosts never see it. Returning `Err` is still the normal way to fail with an error message (status 1). |
+| `Status { code, output }` | `output` plus an explicit exit status; build it with `CommandOutput::status(code, output)`. Use it to fail (non-zero `code`) while still printing (`diff` prints the differences and exits 1), or to answer a condition silently (`test` returns `status(1, None)` for false). The executor records the code for `&&` / `\|\|` / `$?` / `if` and unwraps it, so hosts never see it. Returning `Err` is still the normal way to fail with an error message (status 1). |
 
 `CommandSignal` variants (intercepted by the app layer to trigger system-level actions):
 
@@ -92,22 +92,23 @@ Commands read files and directories through `env.vfs`. Platform services (`power
 
 ## Tutorial: Add a Custom Command
 
+The result is a command `words`: `words notes.txt` prints the number of words,
+lines and bytes of a file, and `echo a b c | words` counts its input.
+
 ### Step 1: Create the Command Struct
 
-Create a new file or add to an existing command module in `crates/oasis-terminal/src/`:
+Create `crates/oasis-terminal/src/my_commands.rs`:
 
 ```rust
-// In crates/oasis-terminal/src/my_commands.rs
-
 use oasis_types::error::{OasisError, Result};
 use crate::types::{Command, CommandOutput, Environment};
 
-struct WordCountCmd;
+struct WordsCmd;
 
-impl Command for WordCountCmd {
-    fn name(&self) -> &str { "wc" }
+impl Command for WordsCmd {
+    fn name(&self) -> &str { "words" }
     fn description(&self) -> &str { "Count words in a file" }
-    fn usage(&self) -> &str { "wc <path>" }
+    fn usage(&self) -> &str { "words <path>" }
     fn category(&self) -> &str { "text" }
 
     fn execute(&self, args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
@@ -118,9 +119,10 @@ impl Command for WordCountCmd {
         }
 
         // Require a file path argument.
-        let path = args.first().copied().ok_or_else(|| {
-            OasisError::Command("usage: wc <path>".to_string())
-        })?;
+        let path = args
+            .first()
+            .copied()
+            .ok_or_else(|| OasisError::Command("usage: words <path>".into()))?;
 
         // Resolve relative paths (and `.` / `..`) against cwd.
         let full_path = crate::resolve_path(&env.cwd, path);
@@ -140,25 +142,30 @@ impl Command for WordCountCmd {
 
 ### Step 2: Create a Registration Function
 
-Follow the existing pattern -- each command module exports a `register_*` function:
+Each command module exports a `register_*` function. Add to the same file:
 
 ```rust
 pub fn register_my_commands(reg: &mut crate::CommandRegistry) {
-    reg.register(Box::new(WordCountCmd));
+    reg.register(Box::new(WordsCmd));
 }
 ```
 
 For small commands the `define_command!` / `register_commands!` macros
-(`command_macro.rs`) generate the struct, the `Command` impl and the
-registration function; the closure returns `oasis_terminal::CommandResult`
-(`Result<CommandOutput>`):
+(`command_macro.rs`) can write the struct, the `Command` impl and the
+registration function instead. The arguments are the struct's name, then the
+command's name, description, usage and category; the body returns
+`Result<CommandOutput>`. In another crate write `oasis_terminal::` for
+`crate::`:
 
 ```rust
-oasis_terminal::define_command!(
-    WhoamiCmd, "whoami", "Print current user name", "whoami", "system",
-    |_args, _env| { Ok(CommandOutput::Text("oasis".to_string())) }
+crate::define_command!(
+    GreetCmd, "greet", "Say hello", "greet [name]", "fun",
+    |args, _env| {
+        let name = args.first().copied().unwrap_or("you");
+        Ok(CommandOutput::Text(format!("Hello, {name}!")))
+    }
 );
-oasis_terminal::register_commands!(register_my_commands, [WhoamiCmd]);
+crate::register_commands!(register_greet_commands, [GreetCmd]);
 ```
 
 ### Step 3: Wire It Into the Module System
@@ -180,6 +187,21 @@ pub fn register_builtins(reg: &mut CommandRegistry) {
 }
 ```
 
+### Step 4: Try It
+
+```bash
+cargo run -p oasis-app       # without ffmpeg: --no-default-features --features javascript,video-decode
+```
+
+Press F1 for the terminal and type `echo one two | words`, then `help words`.
+
+### Step 5: Document It
+
+Add the command to the table of its category in
+[terminal-commands.md](terminal-commands.md) and raise the counts in
+`CLAUDE.md`. `cargo test -p oasis-apps --test command_catalogue` fails until
+both match.
+
 ---
 
 ## Existing Command Modules
@@ -194,7 +216,7 @@ Commands are organized into modules by category:
 | `file_commands.rs` | file | write, append, tree, du, stat, xxd, checksum |
 | `system_commands.rs` | system | uptime, hostname, whoami, df, date, sleep |
 | `dev_commands/` | dev | base64, json, uuid, seq, expr, test, `[` |
-| `fun_commands.rs` | fun | cal, fortune, banner, matrix, yes, watch, time |
+| `fun_commands.rs` | fun | cal, fortune, banner, matrix, yes |
 | `security_commands.rs` | security | chmod, chown, passwd, audit |
 | `doc_commands.rs` | doc | man, tutorial, motd |
 | `audio_commands.rs` | audio | music (play/pause/next/vol/repeat/shuffle via `/var/audio/request`) |
@@ -269,13 +291,14 @@ with a builtin's name has no effect.
 
 ## Testing Commands with Mock VFS
 
-Use `MemoryVfs` for fast, isolated command tests:
+Use `MemoryVfs`, a file system in memory. These tests go at the end of
+`my_commands.rs`; run them with `cargo test -p oasis-terminal words_`:
 
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oasis_vfs::MemoryVfs;
+    use oasis_vfs::{MemoryVfs, Vfs};
 
     fn make_env(vfs: &mut MemoryVfs) -> Environment<'_> {
         Environment {
@@ -292,12 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn wc_counts_words() {
+    fn words_counts_words() {
         let mut vfs = MemoryVfs::new();
         vfs.write("/test.txt", b"hello world foo").unwrap();
         let mut env = make_env(&mut vfs);
 
-        let cmd = WordCountCmd;
+        let cmd = WordsCmd;
         match cmd.execute(&["test.txt"], &mut env).unwrap() {
             CommandOutput::Text(s) => {
                 assert!(s.contains("3 words"));
@@ -307,12 +330,12 @@ mod tests {
     }
 
     #[test]
-    fn wc_piped_input() {
+    fn words_reads_piped_input() {
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
         env.stdin = Some("one two three four".to_string());
 
-        let cmd = WordCountCmd;
+        let cmd = WordsCmd;
         match cmd.execute(&[], &mut env).unwrap() {
             CommandOutput::Text(s) => assert!(s.contains("4 words")),
             _ => panic!("expected text output"),
@@ -320,11 +343,11 @@ mod tests {
     }
 
     #[test]
-    fn wc_missing_file() {
+    fn words_reports_a_missing_file() {
         let mut vfs = MemoryVfs::new();
         let mut env = make_env(&mut vfs);
 
-        let cmd = WordCountCmd;
+        let cmd = WordsCmd;
         assert!(cmd.execute(&["/nonexistent"], &mut env).is_err());
     }
 }

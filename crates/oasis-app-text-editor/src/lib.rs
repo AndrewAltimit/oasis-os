@@ -460,6 +460,10 @@ impl App for TextEditorApp {
         self.handle_text_impl(ch);
     }
 
+    fn has_unsaved_changes(&self) -> bool {
+        self.modified
+    }
+
     fn on_close_requested(&mut self, _vfs: &dyn Vfs) -> AppAction {
         // Same as Cancel at top level: unsaved changes raise the prompt.
         self.menu.close();
@@ -470,6 +474,10 @@ impl App for TextEditorApp {
         // Typing is accepted in every mode (Normal auto-enters Insert), so
         // printable keys must never double as Triangle/trigger shortcuts.
         true
+    }
+
+    fn may_paste(&self) -> bool {
+        self.menu.is_open()
     }
 
     fn handle_backspace(&mut self) {

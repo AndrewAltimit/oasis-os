@@ -6,7 +6,7 @@
 
 use oasis_types::error::{OasisError, Result};
 
-use crate::cmd_helpers::{FlagSpec, parse_flags, read_inputs};
+use crate::cmd_helpers::{FlagSpec, complain, error_text, parse_flags, read_inputs};
 use crate::interpreter::{CommandOutput, resolve_path};
 use crate::regex::{Options, Regex};
 
@@ -58,6 +58,25 @@ struct Command {
     function: Function,
     /// Inside the range `from,to`.
     active: bool,
+}
+
+impl Command {
+    /// Fails when one of its patterns gave up (see [`Regex::check`]).
+    fn check(&self) -> Result<()> {
+        let addresses = [&self.from, &self.to].into_iter().flatten();
+        let patterns = addresses.filter_map(|a| match a {
+            Address::Match(regex) => Some(regex),
+            _ => None,
+        });
+        let substitute = match &self.function {
+            Function::Substitute { regex, .. } => Some(regex),
+            _ => None,
+        };
+        for regex in patterns.chain(substitute) {
+            regex.check().map_err(error)?;
+        }
+        Ok(())
+    }
 }
 
 fn error(msg: impl std::fmt::Display) -> OasisError {
@@ -429,7 +448,34 @@ fn edit(commands: &mut [Command], lines: &[&str], quiet: bool) -> Result<Vec<Str
             break;
         }
     }
+    commands.iter().try_for_each(Command::check)?;
     Ok(out)
+}
+
+/// `sed -i` on the file at `path` (called `name`). Its line ends stay as
+/// they are.
+fn edit_file(
+    commands: &mut [Command],
+    path: &str,
+    name: &str,
+    quiet: bool,
+    vfs: &mut dyn oasis_vfs::Vfs,
+) -> Result<()> {
+    let Ok(text) = String::from_utf8(vfs.read(path)?) else {
+        return Err(error(format!("{name}: not a text file")));
+    };
+    // Not `lines()`, which drops the `\r` of every CR LF.
+    let old: Vec<&str> = match text.strip_suffix('\n') {
+        Some(body) => body.split('\n').collect(),
+        None if text.is_empty() => Vec::new(),
+        None => text.split('\n').collect(),
+    };
+    let new = edit(commands, &old, quiet)?;
+    let mut out = new.join("\n");
+    if text.ends_with('\n') && !new.is_empty() {
+        out.push('\n');
+    }
+    vfs.write(path, out.as_bytes())
 }
 
 define_command!(
@@ -474,20 +520,23 @@ define_command!(
             if files.is_empty() {
                 return Err(error("-i needs a file"));
             }
+            // One file that cannot be edited does not keep the rest from it.
+            let mut failed = false;
             for file in files {
                 let path = resolve_path(&env.cwd, file);
-                let data = env.vfs.read(&path)?;
-                let Ok(text) = String::from_utf8(data) else {
-                    return Err(error(format!("{file}: not a text file")));
-                };
-                let old: Vec<&str> = text.lines().collect();
-                let mut new = edit(&mut parse()?, &old, quiet)?.join("\n");
-                if text.ends_with('\n') && !new.is_empty() {
-                    new.push('\n');
+                match edit_file(&mut parse()?, &path, file, quiet, env.vfs) {
+                    Ok(()) => {},
+                    Err(e) if files.len() == 1 => return Err(e),
+                    Err(e) => {
+                        complain(env, "sed", error_text(&e).trim_start_matches("sed: "));
+                        failed = true;
+                    },
                 }
-                env.vfs.write(&path, new.as_bytes())?;
             }
-            return Ok(CommandOutput::None);
+            return Ok(CommandOutput::status(
+                i32::from(failed),
+                CommandOutput::None,
+            ));
         }
         // The files are one stream.
         let inputs = read_inputs("sed", files, env)?;

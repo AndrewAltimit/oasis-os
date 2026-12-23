@@ -754,17 +754,22 @@ impl<B: ShellBackend> Shell<B> {
             terminal_input::poll_cron(state, vfs, &mut self.cron, since_start);
         }
 
-        // Text copied in another program: it was the focused one meanwhile.
-        // (Asking on every frame would be a round trip to the X server.)
-        if events.iter().any(|event| match event {
-            InputEvent::FocusGained => true,
-            InputEvent::Key { key, mods } => clipboard::is_paste_key(*key, *mods),
-            _ => false,
-        }) {
-            self.clipboard.pull(self.backend.clipboard(), vfs);
-        }
-
         for event in events {
+            // Text copied in another program is taken over only when it may
+            // be pasted: `/var/clipboard` is open to scripts and, with the
+            // servers on, to remote users.
+            let pastes = match event {
+                InputEvent::Key { key, mods } => {
+                    clipboard::is_paste_key(*key, *mods) || paste_menu_open(state)
+                },
+                InputEvent::PointerClick { .. } | InputEvent::ButtonPress(_) => {
+                    paste_menu_open(state)
+                },
+                _ => false,
+            };
+            if pastes {
+                self.clipboard.pull(self.backend.clipboard(), vfs);
+            }
             state.ui.mouse_cursor.handle_input(event);
             let result = input::handle_event(event, &mut self.key_filter, state, sdi, vfs);
             input::end_drags_on_mode_change(state, sdi, vfs, &mut self.drag_mode);
@@ -1339,6 +1344,13 @@ fn draw_frame<B: ShellBackend>(
     #[cfg(feature = "mcp")]
     crate::mcp_tools::draw_agent_overlay(backend, &state.agent_activity, &state.active_theme)?;
     Ok(())
+}
+
+/// Whether the focused app's next click or button may paste.
+fn paste_menu_open(state: &AppState) -> bool {
+    let active = state.wm.active_window();
+    let mut runners = state.content.open_runners.iter();
+    runners.any(|(id, runner)| Some(id.as_str()) == active && runner.may_paste())
 }
 
 /// Drain the VFS requests of the retired (closed or replaced) runners,

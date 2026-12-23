@@ -12,6 +12,7 @@
 pub(crate) mod avcc;
 
 mod atom;
+mod prescan;
 mod sample_table;
 
 use std::io::{Read, Seek, SeekFrom};
@@ -24,6 +25,7 @@ use sample_table::{
 
 // Re-export public API items.
 pub use avcc::avcc_to_annex_b;
+pub use prescan::{MoovScan, scan_moov};
 
 /// Errors from the lightweight demuxer.
 #[derive(Debug, thiserror::Error)]

@@ -8,6 +8,8 @@
 //! tried in order (`a|ab` prefers `a`). Backreferences in a pattern are not
 //! supported.
 
+use std::cell::Cell;
+
 /// How a pattern is written and compared.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Options {
@@ -30,6 +32,13 @@ const MAX_PROGRAM: usize = 4000;
 
 /// Deepest nesting of groups.
 const MAX_GROUP_DEPTH: usize = 32;
+
+/// Most repeats of repeats (`a+++`).
+const MAX_STACKED_REPEATS: usize = 8;
+
+/// Steps one compiled pattern may take over its life (some seconds): a
+/// large pattern on a large file must not freeze the shell.
+const MAX_STEPS: u64 = 400_000_000;
 
 /// Largest count in `{m,n}`.
 const MAX_REPEAT: usize = 255;
@@ -106,6 +115,8 @@ pub(crate) struct Regex {
     ignore_case: bool,
     /// The pattern is plain text: searched for directly.
     literal: Option<String>,
+    /// Steps left of [`MAX_STEPS`].
+    steps: Cell<u64>,
 }
 
 fn fold(c: char) -> char {
@@ -174,7 +185,7 @@ impl Parser<'_> {
     }
 
     fn repeats(&mut self, mut node: Ast) -> Parsed<Ast> {
-        loop {
+        for _ in 0..=MAX_STACKED_REPEATS {
             let (min, max) = if self.peek() == Some('*') {
                 self.pos += 1;
                 (0, None)
@@ -212,6 +223,7 @@ impl Parser<'_> {
                 greedy,
             };
         }
+        Err("too many repeats in a row".to_string())
     }
 
     /// `{m}`, `{m,}`, `{,n}` or `{m,n}`; `None` (consuming nothing) when
@@ -488,7 +500,12 @@ fn compile(node: &Ast, program: &mut Vec<Inst>) -> Parsed<()> {
                 }
             };
             for _ in 0..*min {
+                let before = program.len();
                 compile(node, program)?;
+                if program.len() == before {
+                    // Repeating nothing is nothing.
+                    break;
+                }
             }
             match max {
                 None => {
@@ -578,7 +595,17 @@ impl Regex {
             program,
             ignore_case: options.ignore_case,
             literal,
+            steps: Cell::new(MAX_STEPS),
         })
+    }
+
+    /// Fails when searching was given up ([`MAX_STEPS`]): the matches
+    /// found are then not all of them.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.steps.get() == 0 {
+            return Err("pattern too slow for this much text".to_string());
+        }
+        Ok(())
     }
 
     /// Whether the pattern matches anywhere in `text`.
@@ -622,6 +649,7 @@ impl Regex {
     ) {
         let mut stack = vec![(pc, slots)];
         while let Some((pc, mut slots)) = stack.pop() {
+            self.steps.set(self.steps.get().saturating_sub(1));
             if std::mem::replace(&mut threads.seen[pc], true) {
                 continue;
             }
@@ -656,6 +684,9 @@ impl Regex {
         next.seen.resize(n, false);
         let mut found: Option<Vec<Option<usize>>> = None;
         for at in from..=text.len() {
+            if self.steps.get() == 0 {
+                return None;
+            }
             if found.is_none() {
                 self.add(&mut now, 0, vec![None; slots], text, at);
             }
@@ -716,6 +747,26 @@ mod tests {
         assert_eq!(m.is_some(), re.is_match(text), "{pattern} on {text}");
         m.and_then(|c| c[0])
             .map(|(a, b)| chars[a..b].iter().collect())
+    }
+
+    /// These overflowed the stack, or never came back.
+    #[test]
+    fn patterns_cannot_stall_the_shell() {
+        let extended = Options {
+            extended: true,
+            ..Options::default()
+        };
+        let stacked = format!("a{}", "+".repeat(20_000));
+        assert!(Regex::new(&stacked, extended).is_err());
+        let re = Regex::new("x(?:){255}{255}{255}{255}{255}y", extended).unwrap();
+        assert!(re.is_match("xy"));
+
+        let re = Regex::new("(.?){250}x", extended).unwrap();
+        assert!(!re.is_match("abc"));
+        re.check().unwrap();
+        re.steps.set(100);
+        assert!(!re.is_match("abcx"));
+        assert!(re.check().is_err());
     }
 
     #[test]

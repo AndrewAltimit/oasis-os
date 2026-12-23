@@ -333,3 +333,189 @@ fn the_default_motd_keeps_its_shape() {
     let mut sh = Shell::new();
     assert!(sh.run("motd").starts_with("  ___   _ "));
 }
+
+/// Paths that used to name the working directory, or a file just written.
+#[test]
+fn file_commands_do_not_lose_files() {
+    let ls = "; echo $(ls -d *)";
+    for line in ["rm -rf \"$UNSET\"", "rm -rf .", "cd sub; rm -rf ..; cd .."] {
+        let out = Shell::new().run(&format!("{{ {line}; }} 2>/dev/null{ls}"));
+        assert_eq!(out, "a.txt b.txt empty/ sp ace.txt sub/ t", "{line}");
+    }
+    check(&[
+        (
+            "rm -f ''; echo $?; rm ''; echo $?",
+            "0\nerror: rm: '': no such path\n1",
+        ),
+        (
+            "mv '' empty; cp -r '' /x 2>/dev/null; ls /",
+            "error: mv: '': no such path\n\u{1b}[94;24mw/\u{1b}[39;24m",
+        ),
+        ("mv . /x", "error: mv: cannot move '.'"),
+        (
+            "echo in > sub/a.txt; mv a.txt sub/a.txt empty 2>/dev/null; echo $?; cat empty/a.txt sub/a.txt",
+            "1\none\ntwo\nin",
+        ),
+        (
+            "echo in > sub/a.txt; cp a.txt sub/a.txt empty 2>/dev/null; echo $?; cat empty/a.txt",
+            "1\none\ntwo\n",
+        ),
+        // The contents of `.`, not a directory called `sub`.
+        (
+            "cd sub; cp -r . ../empty; echo ../empty/*",
+            "../empty/c.txt",
+        ),
+        ("echo x > 't '; wc -l t", "3"),
+    ]);
+}
+
+#[test]
+fn sed_in_place_changes_only_what_it_is_told_to() {
+    let mut sh = Shell::new();
+    sh.vfs.write("/w/dos", b"a\r\nb\r\n").unwrap();
+    sh.vfs.write("/w/blank", b"\nx\n").unwrap();
+    sh.run("sed -i s/b/c/ dos; sed -i /x/d blank");
+    assert_eq!(sh.vfs.read("/w/dos").unwrap(), b"a\r\nc\r\n");
+    assert_eq!(sh.vfs.read("/w/blank").unwrap(), b"\n");
+    assert_eq!(
+        sh.run("sed -i s/o/0/ nope a.txt 2>/dev/null; echo $?; cat a.txt"),
+        "1\n0ne\ntw0\n"
+    );
+}
+
+#[test]
+fn substitutions_are_subshells() {
+    check(&[
+        ("X=1; Y=$(X=2; echo $X); echo $X $Y", "1 2"),
+        ("f() { X=$(return 1); echo after; }; f", "after"),
+        ("for i in 1 2; do X=$(break); echo $i; done", "1\n2"),
+        ("set -- a b; X=$(shift; echo $1); echo $1 $X", "a b"),
+        ("f() { X=$(local Z=1); Z=5; }; f; echo $Z", "5"),
+        (
+            "X=$(cd sub; pwd); echo $X $CWD; cd -",
+            "/w/sub /w\nerror: cd: OLDPWD not set",
+        ),
+    ]);
+}
+
+#[test]
+fn leaving_loops_and_functions() {
+    check(&[
+        (
+            "while true; do true && break && echo no; done; echo ok",
+            "ok",
+        ),
+        (
+            "for i in 1 2; do test $i = 1 && continue && echo no; echo $i; done",
+            "2",
+        ),
+        ("break; echo after", "after"),
+        ("f() { false; return; }; f; echo $?", "1"),
+        (
+            "f() { return 300; }; f; echo $?; (exit -1); echo $?",
+            "44\n255",
+        ),
+        ("f() { set -- 1 2 3 4; }; f; echo \"[$3]\" $#", "[] 0"),
+        (
+            "f() { echo hi; }; unset -f f; f",
+            "error: unknown command: f",
+        ),
+        (
+            "f() { echo hi; }; f=1; unset f; f; unset f; f",
+            "hi\nerror: unknown command: f",
+        ),
+    ]);
+}
+
+#[test]
+fn read_splits_as_ifs_says() {
+    check(&[
+        (
+            "echo '  a b  ' | while IFS= read -r l; do echo \"[$l]\"; done",
+            "[  a b  ]",
+        ),
+        ("IFS=: read a b <<< x:y:z; echo \"$a $b\"", "x y:z"),
+        ("IFS=, read a b c <<< '1,,3,'; echo \"$a|$b|$c\"", "1||3"),
+        ("read a b <<< 'x\\ y  z '; echo \"$a|$b\"", "x y|z"),
+        ("read a <<< 'a\\\\b'; echo \"$a\"", "a\\b"),
+    ]);
+}
+
+#[test]
+fn default_words_keep_their_quoting() {
+    check(&[
+        ("for w in ${NO:-\"a  b\" c}; do echo $w; done", "a b\nc"),
+        ("printf '<%s>' x${NO:-'1  2' 3}y ${NO:+gone}", "<x1  2><3y>"),
+        (
+            "echo ${NO:-*.txt} ${NO:-'*.txt'}",
+            "a.txt b.txt sp ace.txt *.txt",
+        ),
+    ]);
+}
+
+/// A job runs its text later: the values put into it must not become
+/// commands, or other words.
+#[test]
+fn values_in_background_jobs_stay_values() {
+    for (line, expected) in [
+        ("X='`touch /w/bad`'; echo \"$X\" &", "`touch /w/bad`"),
+        (
+            "X=$(printf 'a\\ntouch /w/bad'); echo $X &",
+            "a touch /w/bad",
+        ),
+        ("set -- 'a  b' c; printf '<%s>' \"$@\" &", "<a  b><c>"),
+    ] {
+        let mut sh = Shell::new();
+        sh.run(line);
+        let mut env = Environment {
+            cwd: sh.cwd.clone(),
+            vfs: &mut sh.vfs,
+            power: None,
+            time: None,
+            usb: None,
+            network: None,
+            tls: None,
+            stdin: None,
+            stderr: String::new(),
+        };
+        let out = text(&sh.reg.poll_jobs(&mut env).unwrap());
+        assert_eq!(out.lines().next(), Some(expected), "{line}");
+        assert!(!sh.vfs.exists("/w/bad"), "{line}");
+    }
+}
+
+/// Found by running generated lines here and in bash.
+#[test]
+fn differences_from_bash() {
+    check(&[
+        (
+            "Y='a  b c'; echo \"${Y%% *}\" ${Y#* } ${Y/ /_}",
+            "a b c a_ b c",
+        ),
+        ("f() { echo $#; }; f x \"$@\"; f \"$@\"; f \"\"", "1\n0\n1"),
+        ("X=1; X=2 | cat; echo $X; echo 5 | read X; echo $X", "1\n5"),
+        ("X=1; { X=2; echo a; } | cat; echo $X", "a\n1"),
+        (
+            "true | { read q; echo \"[$q]\"; } < t; false | cat; echo $?",
+            "[b 2]\n0",
+        ),
+        ("echo $(case b in a) echo x;; b) echo y;; esac)", "y"),
+        (
+            "echo \"$(case b in (b) echo $(case c in c) echo z;; esac);; esac; echo w)\"",
+            "z\nw",
+        ),
+        ("(case a in a) echo 1;; esac); echo 2", "1\n2"),
+        ("echo $(echo case a in b) c", "case a in b c"),
+        (
+            "echo $([[ a == a ]] && echo y) \"$([[ a == b ]])\" z",
+            "y  z",
+        ),
+        ("grep -q two nope a.txt 2>/dev/null; echo $?", "0"),
+        ("cd sub > out; cd ..; echo out sub/*", "out sub/c.txt"),
+        (
+            "[ 1 -eq x ] 2>/dev/null; echo $?; [ 1 -eq 2 ]; echo $?",
+            "2\n1",
+        ),
+        ("test a b c 2>/dev/null || echo no", "no"),
+    ]);
+}

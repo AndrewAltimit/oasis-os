@@ -19,6 +19,10 @@ pub(crate) trait Variables {
 /// variables holding expressions (the parser recurses on the host stack).
 const MAX_DEPTH: usize = 32;
 
+/// Most variables holding expressions one evaluation may go into: with `a`
+/// = `b+b`, `b` = `c+c` and so on, each level doubles the work.
+const MAX_NESTED_EVALS: u32 = 10_000;
+
 /// Operators, longest first (the tokenizer takes the first that fits).
 const OPERATORS: [&str; 39] = [
     "<<=", ">>=", "**", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "++", "--", "+=", "-=",
@@ -91,15 +95,25 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
+    /// What is left of [`MAX_NESTED_EVALS`].
+    evals: u32,
     vars: &'a mut dyn Variables,
 }
 
 /// Evaluate `text`; an empty expression is 0.
 pub(crate) fn eval(text: &str, vars: &mut dyn Variables) -> Result<i64, String> {
-    eval_at(text, vars, 0)
+    eval_at(text, vars, 0, &mut { MAX_NESTED_EVALS })
 }
 
-fn eval_at(text: &str, vars: &mut dyn Variables, depth: usize) -> Result<i64, String> {
+fn eval_at(
+    text: &str,
+    vars: &mut dyn Variables,
+    depth: usize,
+    evals: &mut u32,
+) -> Result<i64, String> {
+    *evals = evals
+        .checked_sub(1)
+        .ok_or("too many variables to evaluate")?;
     let tokens = tokenize(text)?;
     if tokens.is_empty() {
         return Ok(0);
@@ -108,9 +122,11 @@ fn eval_at(text: &str, vars: &mut dyn Variables, depth: usize) -> Result<i64, St
         tokens,
         pos: 0,
         depth,
+        evals: *evals,
         vars,
     };
     let value = parser.comma(true)?;
+    *evals = parser.evals;
     match parser.tokens.get(parser.pos) {
         None => Ok(value),
         Some(t) => Err(format!("unexpected {}", describe(t))),
@@ -325,7 +341,8 @@ impl Parser<'_> {
         if self.depth >= MAX_DEPTH {
             return Err(format!("{name}: expression nested too deeply"));
         }
-        eval_at(value, self.vars, self.depth + 1).map_err(|e| format!("{name}: {e}"))
+        eval_at(value, self.vars, self.depth + 1, &mut self.evals)
+            .map_err(|e| format!("{name}: {e}"))
     }
 }
 
@@ -346,6 +363,17 @@ mod tests {
 
     fn ev(text: &str) -> Result<i64, String> {
         eval(text, &mut HashMap::new())
+    }
+
+    #[test]
+    fn variables_naming_each_other_are_bounded() {
+        let mut vars = HashMap::new();
+        vars.insert("x0".to_string(), "1".to_string());
+        for i in 1..=30 {
+            vars.insert(format!("x{i}"), format!("x{0}+x{0}", i - 1));
+        }
+        assert_eq!(eval("x10", &mut vars), Ok(1024));
+        assert!(eval("x30", &mut vars).unwrap_err().contains("too many"));
     }
 
     #[test]

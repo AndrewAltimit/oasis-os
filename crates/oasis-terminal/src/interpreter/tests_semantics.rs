@@ -264,6 +264,20 @@ fn xargs_runs_its_command() {
     assert!(run(&reg, &mut vfs, "echo a | xargs -z").contains("usage: xargs"));
 }
 
+// -- Limits --
+
+#[test]
+fn a_line_has_a_time_limit() {
+    let (reg, _) = shell();
+    assert!(reg.charge_command().is_ok());
+    let past = web_time::Instant::now().checked_sub(std::time::Duration::from_secs(31));
+    reg.line_start.set(past);
+    if past.is_some() {
+        let e = reg.charge_command().unwrap_err().to_string();
+        assert!(e.contains("stopped after 30 seconds"), "{e}");
+    }
+}
+
 // -- Comments --
 
 #[test]
@@ -276,7 +290,7 @@ fn comments_on_interactive_lines_are_ignored() {
         "a#b # not # #x"
     );
     // `$#` is a parameter, not a comment.
-    assert_eq!(run(&reg, &mut vfs, "echo a$#b"), "ab");
+    assert_eq!(run(&reg, &mut vfs, "echo a$#b"), "a0b");
     // As in a POSIX shell, a comment runs to the end of the line.
     assert_eq!(run(&reg, &mut vfs, "echo x; # echo y; echo z"), "x");
     assert_eq!(run(&reg, &mut vfs, "if true; then echo t; fi # done"), "t");

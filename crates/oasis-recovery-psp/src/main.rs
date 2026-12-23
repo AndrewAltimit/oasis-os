@@ -336,17 +336,14 @@ fn receive_file(cfd: i32, size: u32, path: &[u8], leftover: &[u8]) {
         return;
     }
 
-    let mut received = 0u32;
-    if !leftover.is_empty() {
-        // SAFETY: pointer/length come from the live `leftover` slice; fd is open.
-        unsafe {
-            psp::sys::sceIoWrite(fd, leftover.as_ptr() as *const c_void, leftover.len());
-        }
-        received += leftover.len() as u32;
-    }
+    // Never more than the announced size, even if the client sent extra bytes
+    // along with the command line.
+    let leftover = &leftover[..leftover.len().min(size as usize)];
+    let mut stored = write_all(fd, leftover);
+    let mut received = leftover.len() as u32;
 
     let mut buf = [0u8; 4096];
-    while received < size {
+    while stored && received < size {
         // SAFETY: the length passed is at most `buf.len()`, so the receive stays
         // inside the writable local buffer.
         let n = unsafe {
@@ -360,24 +357,30 @@ fn receive_file(cfd: i32, size: u32, path: &[u8], leftover: &[u8]) {
         if n <= 0 {
             break;
         }
-        // SAFETY: 0 < n <= buf.len() (recv never returns more than requested),
-        // so the first `n` bytes of `buf` are initialized and in bounds.
-        unsafe {
-            psp::sys::sceIoWrite(fd, buf.as_ptr() as *const c_void, n as usize);
-        }
+        stored = write_all(fd, &buf[..n as usize]);
         received += n as u32;
     }
 
     // SAFETY: closes the file opened above exactly once.
     unsafe { psp::sys::sceIoClose(fd) };
 
-    if received == size {
+    if !stored {
+        print("  ERROR: write failed (Memory Stick full?)\n");
+        send(cfd, b"err: write failed\n");
+    } else if received == size {
         print(&format!("  OK ({} bytes)\n", received));
         send(cfd, b"ok\n");
     } else {
         print(&format!("  INCOMPLETE ({}/{} bytes)\n", received, size));
         send(cfd, b"err: incomplete\n");
     }
+}
+
+/// Write all of `data`; `false` when the card refuses some of it.
+fn write_all(fd: psp::sys::SceUid, data: &[u8]) -> bool {
+    // SAFETY: `data` is a live slice and the call only reads its bytes.
+    let n = unsafe { psp::sys::sceIoWrite(fd, data.as_ptr() as *const c_void, data.len()) };
+    n >= 0 && n as usize == data.len()
 }
 
 fn list_directory(cfd: i32, _path: &[u8]) {
@@ -426,9 +429,8 @@ fn read_file(cfd: i32, path: &[u8]) {
         if n <= 0 {
             break;
         }
-        // SAFETY: 0 < n <= chunk, so the first `n` bytes of `buf` were just read.
-        unsafe {
-            psp::sys::sceNetInetSend(cfd, buf.as_ptr() as *const c_void, n as usize, 0);
+        if !send(cfd, &buf[..n as usize]) {
+            break; // the client is gone
         }
         remaining -= n as i64;
     }
@@ -472,11 +474,20 @@ fn start_usb() {
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn send(cfd: i32, data: &[u8]) {
-    // SAFETY: pointer/length come from the live `data` slice; send only reads it.
-    unsafe {
-        psp::sys::sceNetInetSend(cfd, data.as_ptr() as *const c_void, data.len(), 0);
+/// Send all of `data`: one call may take only part of it. `false` when the
+/// connection fails.
+fn send(cfd: i32, mut data: &[u8]) -> bool {
+    while !data.is_empty() {
+        // SAFETY: pointer/length come from the live `data` slice; send only
+        // reads it.
+        let n =
+            unsafe { psp::sys::sceNetInetSend(cfd, data.as_ptr() as *const c_void, data.len(), 0) };
+        if n <= 0 {
+            return false;
+        }
+        data = &data[(n as usize).min(data.len())..];
     }
+    true
 }
 
 fn parse_u32(data: &[u8]) -> u32 {

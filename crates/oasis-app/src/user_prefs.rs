@@ -24,7 +24,7 @@ use oasis_core::startmenu::StartMenuState;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use crate::app_state::AppState;
-use crate::commands::take_request;
+use oasis_core::vfs::ipc::take_request;
 
 /// Real-storage location of the settings file, if one can be determined.
 pub fn disk_path() -> Option<PathBuf> {

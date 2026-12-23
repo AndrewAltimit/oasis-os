@@ -1273,6 +1273,8 @@ impl OasisWasm {
         settings::load_icon_positions(&self.settings, &name, &mut self.dashboard);
         self.bottom_bar.total_pages = self.dashboard.page_count();
         self.bottom_bar.current_page = 0;
+        // The new skin may draw no tab to leave a media page by.
+        self.bottom_bar.active_tab = MediaTab::None;
         self.popup = None;
         self.switcher.finish();
         self.start_menu = StartMenuState::new_with_theme(
@@ -1359,6 +1361,16 @@ impl OasisWasm {
         if let Some(message) = self.persist.save(&self.vfs) {
             self.toast(message, ToastLevel::Warning);
         }
+    }
+
+    /// Whether an open app holds changes the user has not saved to a file:
+    /// the page asks before it goes away.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.persist.enabled()
+            && self
+                .open_runners
+                .iter()
+                .any(|(_, runner)| runner.has_unsaved_changes())
     }
 
     /// Forget the files and settings saved in the browser. The running

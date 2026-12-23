@@ -1526,10 +1526,12 @@ set_clip_rect 10, 495, 455, 105
 set_clip_rect 0, 0, 800, 600
 fill_rect 495, 92, 294, 20, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 495, 92, 294, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 788, 92, 1, 20, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 495, 111, 294, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 495, 92, 1, 20, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 788, 92, 1, 20, Color { r: 199, g: 199, b: 199, a: 255 }
-draw_text "search", 501, 96, 12, Color { r: 160, g: 160, b: 160, a: 255 }
+set_clip_rect 502, 92, 281, 20
+draw_text "search", 502, 96, 12, Color { r: 130, g: 130, b: 130, a: 255 }
+set_clip_rect 0, 0, 800, 600
 fill_rect 496, 210, 298, 240, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 495, 209, 300, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 794, 209, 1, 242, Color { r: 199, g: 199, b: 199, a: 255 }
@@ -1759,4 +1761,4 @@ draw_text "text ", 657, 174, 14, Color { r: 51, g: 102, b: 153, a: 255 }
 draw_text "text ", 658, 174, 14, Color { r: 51, g: 102, b: 153, a: 255 }
 draw_text "post", 687, 174, 14, Color { r: 51, g: 102, b: 153, a: 255 }
 draw_text "post", 688, 174, 14, Color { r: 51, g: 102, b: 153, a: 255 }
-# totals fill_rect=1331 draw_text=381 other=48
+# totals fill_rect=1331 draw_text=381 other=50

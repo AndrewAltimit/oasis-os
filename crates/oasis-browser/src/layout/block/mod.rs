@@ -1265,6 +1265,7 @@ fn is_form_control(content: &ReplacedContent) -> bool {
         ReplacedContent::TextInput { .. }
             | ReplacedContent::TextArea { .. }
             | ReplacedContent::SelectBox { .. }
+            | ReplacedContent::Range { .. }
             | ReplacedContent::SubmitButton { .. }
             | ReplacedContent::Checkbox { .. }
             | ReplacedContent::RadioButton { .. }

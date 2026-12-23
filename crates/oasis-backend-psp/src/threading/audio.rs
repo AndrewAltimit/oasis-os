@@ -7,7 +7,7 @@ use crate::audio::{AudioPlayer, RadioStreamer};
 use crate::sfx::SfxEngine;
 
 use super::{
-    AUDIO_BITRATE, AUDIO_CHANNELS, AUDIO_DURATION_MS, AUDIO_PAUSED, AUDIO_PLAYING,
+    AUDIO_BITRATE, AUDIO_CHANNELS, AUDIO_DURATION_MS, AUDIO_FINISHED, AUDIO_PAUSED, AUDIO_PLAYING,
     AUDIO_POSITION_MS, AUDIO_QUEUE, AUDIO_SAMPLE_RATE, AudioCmd, RADIO_AUDIO_IDLE, RADIO_BUFFERING,
     RADIO_META_QUEUE, RADIO_STREAMING, io_log, io_log_verbose,
 };
@@ -284,7 +284,7 @@ pub(super) fn audio_thread_fn() {
                 if player.load_and_play(&path) {
                     publish_audio_state(&player);
                 } else {
-                    AUDIO_PLAYING.store(false, Ordering::Relaxed);
+                    song_over();
                 }
             },
             Some(AudioCmd::LoadAndPlayData(data)) => {
@@ -297,7 +297,7 @@ pub(super) fn audio_thread_fn() {
                 if player.load_and_play_owned(data) {
                     publish_audio_state(&player);
                 } else {
-                    AUDIO_PLAYING.store(false, Ordering::Relaxed);
+                    song_over();
                 }
             },
             Some(AudioCmd::Pause) => {
@@ -432,6 +432,9 @@ pub(super) fn audio_thread_fn() {
                 aac_decoder = None;
                 aac_sample_rate = 0;
                 aac_init_failures = 0;
+                // The AAC channel takes 1024 samples a time; MP3 frames
+                // (1152) need one of their own.
+                player.channel = None;
             },
             Some(AudioCmd::Shutdown) => {
                 player.stop();
@@ -452,7 +455,7 @@ pub(super) fn audio_thread_fn() {
             AUDIO_POSITION_MS.store(player.position_ms() as u32, Ordering::Relaxed);
             AUDIO_DURATION_MS.store(player.duration_ms() as u32, Ordering::Relaxed);
             if !player.is_playing() {
-                AUDIO_PLAYING.store(false, Ordering::Relaxed);
+                song_over();
             }
         } else if let Some(r) = &mut radio {
             // Radio streaming: recv data and decode.
@@ -491,6 +494,13 @@ pub(super) fn audio_thread_fn() {
             sfx.pump();
         }
     }
+}
+
+/// A song ran out or would not load.
+fn song_over() {
+    AUDIO_PAUSED.store(false, Ordering::Relaxed);
+    AUDIO_PLAYING.store(false, Ordering::Relaxed);
+    AUDIO_FINISHED.store(true, Ordering::Release);
 }
 
 /// Publish audio player state to shared atomics after a load_and_play.

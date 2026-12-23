@@ -349,6 +349,13 @@ fn geometry(b: &LayoutBox, out: &mut Vec<[f32; 4]>) {
 fn check_relayout(fresh: &LayoutBox, width: f32, height: f32) -> Result<(), String> {
     let mut expected = Vec::new();
     geometry(fresh, &mut expected);
+    // (`f32` itself is that coarse far out, and so is a size there: the
+    // difference of two positions.)
+    let farthest = expected
+        .iter()
+        .flatten()
+        .fold(0.0f32, |m, v| m.max(v.abs()));
+    let slack = (farthest * 1e-6).max(0.01);
     for detour in [None, Some(width * 0.55 + 7.0)] {
         let mut again = fresh.clone();
         if let Some(w) = detour {
@@ -365,9 +372,7 @@ fn check_relayout(fresh: &LayoutBox, width: f32, height: f32) -> Result<(), Stri
             ));
         }
         for (i, (e, a)) in expected.iter().zip(&actual).enumerate() {
-            // (`f32` itself is that coarse far out.)
-            let differ = |e: f32, a: f32| (e - a).abs() > (e.abs() * 1e-6).max(0.01);
-            if e.iter().zip(a).any(|(e, a)| differ(*e, *a)) {
+            if e.iter().zip(a).any(|(e, a)| (e - a).abs() > slack) {
                 return Err(format!(
                     "relayout (detour {detour:?}): box {i} is {a:?}, was {e:?}"
                 ));
@@ -426,7 +431,7 @@ fn run(html: &str, sheet: Option<&str>, width: f32, height: f32) -> Result<(), S
         width,
         height,
         visible_height: height,
-        focused_node: None,
+        editing: None,
         counter_styles: Vec::new(),
     };
     let links = (0..doc.nodes.len()).map(|id| (id, "x".to_string()));

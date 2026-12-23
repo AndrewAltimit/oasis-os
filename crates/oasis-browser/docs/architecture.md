@@ -2,20 +2,20 @@
 
 ## `BrowserWidget`
 
-`BrowserWidget` (in `src/lib.rs`) is the only public entry point. It owns
+`BrowserWidget` (in `src/lib.rs`) is the public entry point. It owns
 every piece of mutable per-tab state: the parsed `Document`, the cascaded
 styles, the layout tree, the recorded display list, the navigation
 history, the IO thread handle, the JavaScript engine (when enabled), and
-the form manager.
+the text being edited.
 
 The window manager creates one `BrowserWidget` per browser tab and drives
 it through three methods every frame:
 
 ```text
 loop {
-    widget.tick(vfs);                  // process IO, animations, deferred scripts
-    if event_pending { widget.handle_input(event); }
-    widget.paint(backend, viewport);   // record + replay display list
+    widget.tick(..);          // process IO, animations, deferred scripts, timers
+    widget.handle_input(..);  // for each event
+    widget.paint(..);         // record + replay display list
 }
 ```
 
@@ -26,16 +26,16 @@ own clones).
 
 ## Per-frame lifecycle
 
-1. **`tick(vfs)`**
+1. **`tick`**
    - Drains completed `IoResult`s from the IO thread, parses and dispatches
      them (HTML → tree builder, CSS → cascade, image → decode pool).
    - Advances any running CSS transitions / animations and marks affected
      subtrees dirty.
-   - Runs deferred `<script>` blocks that were queued during HTML parsing
-     once their dependencies (`async` images, `defer` scripts) resolve.
+   - Runs the inline scripts marked `defer` or `async`, which were set
+     aside while the page loaded.
    - Resolves `setTimeout` / `setInterval` callbacks scheduled by JS.
 
-2. **`handle_input(event)`**
+2. **`handle_input`**
    - Routes scroll events to the nearest scroll container (nested
      `overflow: auto` is supported via per-element scroll offsets).
    - Routes click / key events to the focused form element first, then
@@ -44,7 +44,7 @@ own clones).
    - Updates `:hover` / `:focus` / `:active` state and marks the affected
      subtree dirty so the next paint picks up transitions.
 
-3. **`paint(backend, viewport)`**
+3. **`paint`**
    - Calls `relayout_if_dirty()`, which (when the layout is dirty)
      re-cascades if a resize flipped an `@media` condition and builds the
      `LayoutBox` tree again. Image decodes lay the existing tree out again
@@ -54,10 +54,9 @@ own clones).
      the cached one with adjusted scroll offsets.
    - Replays the display list to the `SdiBackend`.
 
-The pipeline is intentionally one-shot: a navigation kicks off
-`navigate_url(url)` which produces a fresh `Document` and `LayoutBox`
-tree. Later updates re-run the cascade and layout; the document itself
-is replaced only by the next navigation.
+A navigation (`navigate_to`, `navigate_vfs`) produces a fresh `Document`
+and `LayoutBox` tree. Later updates re-run the cascade and layout; the
+document itself is replaced only by the next navigation.
 
 ## Crates and top-level modules
 
@@ -115,24 +114,19 @@ the same struct. Treat them as one logical unit.
 
 ## Public surface
 
-The crate exports very little publicly. From `src/lib.rs`:
-
-- `BrowserWidget`, `Focus`, `LoadingState`
-- `BrowserConfig` (viewport, cache size, scroll speed, feature toggles)
-- A handful of types under `#[doc(hidden)]` for fuzz / bench harnesses
-  (`Tokenizer`, `TreeBuilder`, `Stylesheet`, `ComputedStyle`, `LayoutBox`).
-
-Embedders normally only ever construct `BrowserWidget`, drive it via the
-three methods above, and read `widget.title()`, `widget.url()`, and
-`widget.loading_state()` for chrome.
+Embedders normally construct a `BrowserWidget` from a `BrowserConfig`
+(colours, cache size, scroll speed, feature toggles) and drive it with the
+three methods above; `src/lib.rs` also exports the history, bookmark,
+scroll and loader types. `internals` is `#[doc(hidden)]`: the parser, style
+and layout types the fuzz and bench harnesses use.
 
 ## Threads
 
-There is exactly **one** background thread per `BrowserWidget`: the
-`IoThread` in `oasis-http/src/io_thread.rs`. It processes `IoWork` items
-sequentially (HTTP fetch, Gemini fetch, TLS handshake, response decode)
-and posts `IoResult` back through a channel. Image decoding runs on a
-second, lazily spawned `img-decode` thread — see `widget/images.rs`.
+A `BrowserWidget` has up to two background threads, each started when first
+needed: the `IoThread` (`oasis-http/src/io_thread.rs`), which processes
+`IoWork` items one after another (HTTP and Gemini fetches, TLS handshakes,
+decompression) and posts `IoResult`s back through a channel, and
+`img-decode` for images (`widget/images.rs`).
 
 Everything else runs on the main thread. The JavaScript engine is single
 threaded by design.
@@ -140,10 +134,9 @@ threaded by design.
 ## Backends
 
 `oasis-browser` only knows about `SdiBackend` (re-exported from
-`oasis-types`). The painter calls `fill_rect`, `draw_text`, `blit`,
-`blit_sub`, `submit_rect_batch`, `submit_text_batch`, `push_clip`,
-`pop_clip`, `set_blend_mode`. Backends decide how those map to the GPU,
-software framebuffer, Canvas 2D, or PSP GU.
+`oasis-types`): rectangles, text, texture blits, batches, clips and render
+targets. Backends decide how those map to the GPU, software framebuffer,
+Canvas 2D, or PSP GU.
 
 When porting to a new backend, the only thing that matters is whether
 those calls are honored. The crate has no other platform dependencies.

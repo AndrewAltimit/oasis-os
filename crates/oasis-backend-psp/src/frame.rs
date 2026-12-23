@@ -108,12 +108,15 @@ pub(crate) fn initial_terminal(backend: &PspBackend, sysinfo: &SystemInfo) -> Te
 // Wallpaper
 // ---------------------------------------------------------------------------
 
-/// Shader output size: rendered at 32x32 (internally ~11x11 via
-/// RENDER_SCALE=3) to keep expensive shaders (voronoi: 277ms at 64x64)
-/// within budget on 333MHz MIPS; GE bilinear scaling to 480x272 hides the
-/// lower resolution.
-const SHADER_W: u32 = 32;
-const SHADER_H: u32 = 32;
+/// Shaded cells of the animated wallpaper. Few enough for the expensive
+/// shaders at 333 MHz; the GE scales them to the screen with bilinear
+/// filtering, so they blend into each other. Powers of two, so the texture
+/// has no padding for the filter to pick up.
+const SHADER_CELLS_W: u32 = 16;
+const SHADER_CELLS_H: u32 = 8;
+/// Output pixels per cell that [`SoftwareShaderRenderer`] uses for small
+/// outputs.
+const SHADER_CELL: u32 = 3;
 
 /// The desktop background: the preset's static gradient, or its animated
 /// software shader.
@@ -146,17 +149,17 @@ impl Wallpaper {
         let gradient_tex = backend
             .load_texture_inner(WALLPAPER_TEX_W, WALLPAPER_TEX_H, &wallpaper_data)
             .unwrap_or(TextureId(0));
-        let renderer = SoftwareShaderRenderer::new(SHADER_W, SHADER_H);
-        // Pre-allocate a 32x32 shader texture for blitting.
-        let shader_init = vec![0u8; (SHADER_W * SHADER_H * 4) as usize];
+        let renderer =
+            SoftwareShaderRenderer::new(SHADER_CELLS_W * SHADER_CELL, SHADER_CELLS_H * SHADER_CELL);
+        let shader_init = vec![0u8; (SHADER_CELLS_W * SHADER_CELLS_H * 4) as usize];
         let shader_tex = backend
-            .load_texture_inner(SHADER_W, SHADER_H, &shader_init)
+            .load_texture_inner(SHADER_CELLS_W, SHADER_CELLS_H, &shader_init)
             .unwrap_or(TextureId(0));
         let shader = oasis_core::vector_overlay::get_shader_layer(theme);
         if let Some(ref info) = shader {
             dbg_log(&format!(
                 "[SHADER] active: {} ({}x{})",
-                info.name, SHADER_W, SHADER_H
+                info.name, SHADER_CELLS_W, SHADER_CELLS_H
             ));
         } else {
             dbg_log("[SHADER] none (using static gradient)");
@@ -198,8 +201,8 @@ impl Wallpaper {
                 let log_this_frame = viz_frame.is_multiple_of(600);
                 let t0 = if log_this_frame { now_us() } else { 0 };
                 let time = viz_frame as f32 / 60.0;
-                let pixels = self.renderer.render_shader(&info.name, time, &info.params);
-                backend.update_texture_data(self.shader_tex, pixels);
+                let cells = self.renderer.render_cells(&info.name, time, &info.params);
+                backend.update_texture_data(self.shader_tex, cells.rgba);
                 // Log shader render time periodically (~every 10s).
                 if log_this_frame {
                     let elapsed = now_us().wrapping_sub(t0);
@@ -209,7 +212,6 @@ impl Wallpaper {
                     ));
                 }
             }
-            // Shader: 32x32 texture scaled to fullscreen by GE (bilinear).
             backend.blit_scaled(self.shader_tex, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
         } else {
             // Static gradient: 64x64 texture scaled to fullscreen.
@@ -330,6 +332,10 @@ pub(crate) fn poll_remote_browse(
         return;
     };
     *kiosk_app = KioskApp::Browser;
+    if url.starts_with("ms0:/") {
+        browse_file(&url, br);
+        return;
+    }
     // The cmd_server's auto_connect_wifi sets `NET_STACK_INITIALIZED`
     // but not the full `NET_INITIALIZED` flag the browser's TLS
     // provider checks. Call `ensure_net_init_pub` here to take
@@ -351,6 +357,31 @@ pub(crate) fn poll_remote_browse(
     br.loading = false;
     br.status_msg = format!("Loaded {}", url);
     dbg_log(&format!("[CMD] browse -> {}", url));
+}
+
+/// Open an HTML file from the Memory Stick in the browser. It is copied into
+/// the browser's virtual file system, so Back can return to it.
+fn browse_file(path: &str, br: &mut BrowserState) {
+    use oasis_core::vfs::Vfs;
+    let page = match psp::io::read_to_vec(path) {
+        Ok(page) => page,
+        Err(e) => {
+            br.status_msg = format!("Cannot read {path}");
+            dbg_log(&format!("[BR/MAIN] {path}: {e:?}"));
+            return;
+        },
+    };
+    let _ = br.ensure_widget();
+    let BrowserState { widget, vfs, .. } = br;
+    let vfs_path = format!("/{}", path.rsplit('/').next().unwrap_or_default());
+    if let Some(w) = widget.as_mut()
+        && vfs.write(&vfs_path, &page).is_ok()
+    {
+        // The file system has its own copy.
+        drop(page);
+        w.navigate_vfs(&format!("vfs://{vfs_path}"), vfs);
+        dbg_log(&format!("[BR/MAIN] opened {path}"));
+    }
 }
 
 /// Feed the polled PSP status (clock, battery, CPU) into the shared

@@ -311,10 +311,14 @@ pub enum ReplacedContent {
     },
     /// A `<select>` dropdown box.
     SelectBox {
+        /// What is selected.
         label: String,
-        open: bool,
-        options: Vec<String>,
-        selected_index: Option<usize>,
+        /// The widest option.
+        widest: String,
+    },
+    /// A slider, `0.0..=1.0` along.
+    Range {
+        fraction: f32,
     },
     /// An inline `<svg>` element. Shared (`Rc`) so the display list
     /// can reference it without a deep copy.
@@ -407,6 +411,10 @@ pub struct LayoutBox {
     /// The borders of a table cell in the collapsing model, in place of
     /// those of its style: top, right, bottom, left.
     pub collapsed_borders: Option<Box<[BorderEdge; 4]>>,
+    /// Whether the left and the right side of an inline box are cut off,
+    /// because it goes on from the line before or on the next one. They
+    /// have no border and no round corners.
+    pub cut: [bool; 2],
     /// On the root box, which is `<body>`: the box of `<html>`, for the
     /// background of the canvas. It has no children.
     pub html: Option<Box<LayoutBox>>,
@@ -603,6 +611,7 @@ impl LayoutBox {
             sizing: self.sizing,
             inline_source: None,
             collapsed_borders: self.collapsed_borders.clone(),
+            cut: self.cut,
             html: None,
         }
     }
@@ -634,6 +643,7 @@ impl LayoutBox {
             link: None,
             layering: Layering::default(),
             collapsed_borders: None,
+            cut: [false; 2],
             html: None,
         }
     }
