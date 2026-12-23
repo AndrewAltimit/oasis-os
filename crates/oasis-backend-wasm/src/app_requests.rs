@@ -19,6 +19,7 @@ use oasis_core::ipc::{
     AUDIO_REQUEST_PATH, BROWSER_REQUEST_PATH, BrowserRequest, WM_REQUEST_PATH, WM_STATUS_PATH,
     WmRequest,
 };
+use oasis_core::vfs::ipc::{publish_if_changed, take_request};
 use oasis_core::vfs::{MemoryVfs, Vfs};
 use oasis_core::wm::manager::WindowManager;
 
@@ -68,14 +69,8 @@ pub(crate) fn take_wm_requests(vfs: &mut MemoryVfs) -> Vec<WmRequest> {
     if !vfs.exists("/var/wm") && vfs.mkdir("/var/wm").is_err() {
         return Vec::new();
     }
-    let Ok(data) = vfs.read(WM_REQUEST_PATH) else {
-        return Vec::new();
-    };
-    if data.is_empty() {
-        return Vec::new();
-    }
-    let _ = vfs.write(WM_REQUEST_PATH, b"");
-    String::from_utf8_lossy(&data)
+    take_request(vfs, WM_REQUEST_PATH)
+        .unwrap_or_default()
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -119,9 +114,7 @@ pub(crate) fn publish_wm_status(vfs: &mut MemoryVfs, wm: &WindowManager) {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    if vfs.read(WM_STATUS_PATH).ok().as_deref() != Some(status.as_bytes()) {
-        let _ = vfs.write(WM_STATUS_PATH, status.as_bytes());
-    }
+    publish_if_changed(vfs, WM_STATUS_PATH, &status);
 }
 
 impl crate::OasisWasm {
@@ -191,6 +184,10 @@ impl crate::OasisWasm {
             self.output_lines
                 .push(format!("wm: no window '{id}' (see wm list)"));
             return;
+        }
+        // (A window asked to close may decline and stays as it is.)
+        if matches!(req, WmRequest::Minimize(_) | WmRequest::Maximize(_)) {
+            self.exit_kiosk(&id);
         }
         let result = match req {
             WmRequest::Close { force: true, .. } => {

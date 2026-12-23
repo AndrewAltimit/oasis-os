@@ -723,12 +723,16 @@ jobs:
           echo "USER_ID=$(id -u)" >> "$GITHUB_ENV"
           echo "GROUP_ID=$(id -g)" >> "$GITHUB_ENV"
 
-      # The image whose build the "ci" job smoke-tested.
+      # The image whose build the "ci" job smoke-tested. What gets published
+      # takes nothing (crates, wasm-bindgen, wasm-opt) from the cache volume
+      # that pull request jobs write to.
       - name: Build WASM
         timeout-minutes: 30
         run: |
           docker compose --profile ci build wasm-ci
-          docker compose --profile ci run --rm wasm-ci scripts/build-wasm.sh --release
+          docker compose --profile ci run --rm \
+            -e CARGO_HOME=/tmp/fresh -e WASM_PACK_CACHE=/tmp/fresh/wasm-pack \
+            wasm-ci scripts/build-wasm.sh --release
 
       - name: Assemble site
         run: |

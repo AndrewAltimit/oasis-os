@@ -6,6 +6,7 @@
 //! In tests, MemoryVfs provides a fully in-memory tree.
 
 mod game_asset;
+pub mod ipc;
 mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 mod real;

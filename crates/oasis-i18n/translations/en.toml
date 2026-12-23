@@ -138,6 +138,12 @@ snap_left = "Snap left"
 snap_right = "Snap right"
 arrange_icons = "Arrange icons"
 quit_open_windows = "Open windows: {count}. Escape again to quit."
+files_not_saved = "Files cannot be saved in this browser"
+file_too_big = "Too big to keep after a reload: {name}"
+fixed_size = "The browser version runs at the skin's own size"
+no_custom_skins = "Custom skins cannot be saved in the browser version"
+tiling = "Tiling: {layout}"
+tiling_off = "Tiling off"
 
 [date]
 month_1 = "January"

@@ -5,6 +5,7 @@
 use oasis_backend_sdl::shader_bridge::SdlShaderBridge;
 use oasis_core::active_theme::ActiveTheme;
 use oasis_core::apps::AppRegistry;
+use oasis_core::bottombar::MediaTab;
 use oasis_core::browser::BrowserConfig;
 use oasis_core::cursor::CursorState;
 use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_apps_themed};
@@ -134,6 +135,8 @@ pub fn apply_skin_object(
         state.mode = Mode::idle_for(&state.skin.features);
     }
     rebuild_dashboard(state, vfs);
+    // The new skin may draw no tab to leave a media page by.
+    state.ui.bottom_bar.active_tab = MediaTab::None;
     // The status bar and taskbar keep their instances: their state (clock,
     // battery and Wi-Fi text, the selected top tab, taskbar order) is not
     // skin-specific, and their SDI objects rebuild from the new theme on

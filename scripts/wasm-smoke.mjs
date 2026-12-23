@@ -445,6 +445,19 @@ const FLOWS = {
     }
   },
 
+  /** Most skins draw no tab to leave a media page by. */
+  async "leaving a media page"(page) {
+    await page.boot("xp");
+    await page.key("e");
+    await page.until("the media page covers the icons", (s) => !s.icons.length);
+    await page.key("Escape");
+    await page.until("Escape brings the icons back", (s) => s.icons.length);
+    await page.key("e");
+    await page.until("the media page covers the icons", (s) => !s.icons.length);
+    await page.eval("window.__oasis.send_command('skin win95')");
+    await page.until("a new skin starts with its icons", (s) => s.icons.length);
+  },
+
   async "media dock"(page) {
     await page.boot("psix-hifi");
     await page.until("the dock", (s) => s.dock.length === 5);
@@ -554,6 +567,71 @@ const FLOWS = {
     check(!prevented, "the shell took an arrow key from the skin picker");
   },
 
+  /** An icon stays where an interrupted drag left it, across a reload. */
+  async "interrupted icon drag"(page) {
+    await page.boot("xp");
+    const [x, y, w, h] = await page.icon("Calculator");
+    await page.grab(middle([x, y, w, h]), [x + Math.floor(w / 2) + 300, y + Math.floor(h / 2) + 120]);
+    await page.eval("window.dispatchEvent(new Event('blur'))");
+    await sleep(100);
+    const left = await page.icon("Calculator");
+    check(left[0] > x + 200, "the icon did not move");
+    await page.reload();
+    check(String(await page.icon("Calculator")) === String(left), "the icon went back");
+  },
+
+  /** Whatever takes the user away from a full-screen app brings the bars back. */
+  async "leaving a full-screen app"(page) {
+    await page.boot("xp");
+    await page.openApp("Terminal");
+    await page.key("F11");
+    await page.command("wm minimize terminal");
+    await page.until("the terminal is minimized", (s) => s.mode === "Dashboard");
+    await page.click(...middle((await page.state()).start_button));
+    await page.until("the start menu opens", (s) => s.start_items.length);
+    // Without a window manager, Start (F1) goes to the terminal.
+    await page.boot("highcontrast");
+    await page.openApp("Calculator");
+    await page.key("F11");
+    await page.key("F1");
+    await page.until("the terminal", (s) => s.mode === "Terminal");
+    await page.shot("terminal-over-full-screen");
+    await page.key("Escape");
+    const { windows: [{ content }] } = await page.until("back at the app", (s) => s.mode === "Desktop" && s);
+    check(content[1] > 0, "the app still covers the bars");
+  },
+
+  /** The page asks before it takes unsaved work with it. */
+  async "unsaved work"(page) {
+    const asks = () => page.eval("!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))");
+    await page.boot("xp");
+    await page.openApp("Text Editor");
+    check(!await asks(), "the page asks although nothing was typed");
+    await page.type("hello");
+    await page.until("the page asks", asks);
+    await page.eval("window.__oasis.reset_saved_state()");
+    check(!await asks(), "Reset asks a second time");
+  },
+
+  /** Two open tabs keep each other's files. */
+  async "two tabs"(page) {
+    await page.boot("xp");
+    await page.eval(`(async () => {
+      const f = document.createElement("iframe");
+      f.src = location.href;
+      document.body.append(f);
+      while (!f.contentWindow.__oasisReady) await new Promise((r) => setTimeout(r, 20));
+      const save = (w, line) => { w.__oasis.send_command(line); w.__oasis.save_state(); };
+      save(f.contentWindow, "echo there > /home/user/other.txt");
+      save(window, "echo here > /home/user/mine.txt");
+      save(f.contentWindow, "echo more > /home/user/third.txt");
+      f.remove();
+    })()`);
+    await page.reload();
+    const files = await page.eval("window.__oasis.send_command('ls /home/user')");
+    for (const name of ["other.txt", "mine.txt", "third.txt"]) check(files.includes(name), `${name} is gone`);
+  },
+
   async "files, settings and icons survive a reload"(page) {
     await page.boot("xp");
     const [x, y, w, h] = await page.icon("Calculator");
@@ -587,6 +665,7 @@ const FLOWS = {
     await page.reload();
     await page.eval("window.__oasis.send_command('echo x > /home/user/x.txt'); window.__oasis.save_state()");
     check(await page.eval("localStorage.getItem('oasis-os.state').includes('x.txt')"), "saving works again");
+    check(await page.eval("localStorage.getItem('oasis-os.state.unreadable').includes('7')"), "the damaged data was not kept");
     await page.eval("window.__oasisReady = false; document.getElementById('reset-btn').click()");
     await page.booted(false);
     check(await page.eval("localStorage.getItem('oasis-os.state')") === null, "Reset left the saved files");

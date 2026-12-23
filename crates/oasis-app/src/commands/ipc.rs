@@ -6,9 +6,9 @@ use oasis_core::sdi::SdiRegistry;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
 use super::skin::rebuild_dashboard;
-use super::{publish_if_changed, take_request};
 use crate::app_state::AppState;
 use crate::windows::{CloseHow, CloseOutcome, close_app_window, exit_kiosk};
+use oasis_core::vfs::ipc::{publish_if_changed, take_request};
 
 /// Service the `plugin` terminal command's VFS IPC: apply every
 /// [`PluginRequest`](oasis_core::ipc::PluginRequest) queued on

@@ -94,7 +94,10 @@ impl OasisWasm {
                 self.mode = Mode::Osk;
             },
 
-            InputEvent::ButtonPress(Button::Cancel) if self.mode == Mode::Dashboard => {},
+            // Escape leaves a media page for the icons.
+            InputEvent::ButtonPress(Button::Cancel) if self.mode == Mode::Dashboard => {
+                self.bottom_bar.active_tab = MediaTab::None;
+            },
 
             // L trigger: cycle top tabs.
             InputEvent::TriggerPress(Trigger::Left) if self.mode == Mode::Dashboard => {
@@ -295,10 +298,8 @@ impl OasisWasm {
                     .handle_input(&InputEvent::PointerRelease { x: *x, y: *y }, &mut self.sdi);
             },
             InputEvent::ToggleFullscreen => {
-                if let Some(ref fs_id) = self.fullscreen_app {
-                    let id = fs_id.clone();
-                    let _ = self.wm.exit_fullscreen(&id, &mut self.sdi);
-                    self.fullscreen_app = None;
+                if let Some(id) = self.fullscreen_app.clone() {
+                    self.exit_kiosk(&id);
                 } else if let Some(active_id) = self.wm.active_window().map(|s| s.to_string()) {
                     let _ = self.wm.enter_fullscreen(&active_id, &mut self.sdi);
                     self.fullscreen_app = Some(active_id);
@@ -306,6 +307,10 @@ impl OasisWasm {
             },
             InputEvent::ButtonPress(Button::Cancel) => self.desktop_cancel(),
             InputEvent::ButtonPress(Button::Start) if !self.skin.features.window_manager => {
+                // An app in kiosk fullscreen would keep covering the terminal.
+                if let Some(id) = self.fullscreen_app.clone() {
+                    self.exit_kiosk(&id);
+                }
                 self.mode = Mode::Terminal;
             },
             // Windowed terminal: line editing goes to the shell session.
@@ -433,6 +438,16 @@ impl OasisWasm {
         }
     }
 
+    /// Leave kiosk fullscreen when window `id` is the one in it, before
+    /// anything else happens to that window: otherwise the bars stay hidden
+    /// around it and take no input. The desktop's `windows::exit_kiosk`.
+    pub(crate) fn exit_kiosk(&mut self, id: &str) {
+        if self.fullscreen_app.as_deref() == Some(id) {
+            let _ = self.wm.exit_fullscreen(id, &mut self.sdi);
+            self.fullscreen_app = None;
+        }
+    }
+
     /// The user asked to close window `id` (titlebar button, Cancel on a
     /// window that is not an app): the app is asked first
     /// (`AppRunner::request_close`), and an app with unsaved changes
@@ -496,10 +511,7 @@ impl OasisWasm {
     /// the desktop shell's `windows::close_app_window`; user-initiated
     /// closes go through [`Self::request_close_window`].
     pub(crate) fn close_app_window(&mut self, id: &str) {
-        if self.fullscreen_app.as_deref() == Some(id) {
-            let _ = self.wm.exit_fullscreen(id, &mut self.sdi);
-            self.fullscreen_app = None;
-        }
+        self.exit_kiosk(id);
         if self.wm.get_window(id).is_some() {
             let _ = self.wm.close_window(id, &mut self.sdi);
         }
@@ -623,7 +635,8 @@ impl OasisWasm {
 
     /// End an icon or window drag where it is, launching nothing.
     pub(crate) fn abandon_drags(&mut self) {
-        let _ = self.dashboard.end_icon_drag();
+        let released = self.dashboard.end_icon_drag();
+        self.keep_icon_position(released);
         self.end_app_drag();
         if self.wm.is_dragging() {
             self.wm
@@ -653,12 +666,16 @@ impl OasisWasm {
         match self.dashboard.release_icon(x, y, single_click) {
             IconRelease::Launch(idx) => self.launch_dashboard_icon(idx),
             IconRelease::PageChanged => self.page_changed(),
-            IconRelease::Moved { path, pos } => {
-                let skin = &self.skin.manifest.name;
-                store_icon_position(&mut self.settings, skin, &path, pos);
-                self.settings.save(&mut self.vfs);
-            },
-            IconRelease::None => {},
+            released => self.keep_icon_position(released),
+        }
+    }
+
+    /// Remember where a dragged icon was left.
+    fn keep_icon_position(&mut self, released: IconRelease) {
+        if let IconRelease::Moved { path, pos } = released {
+            let skin = &self.skin.manifest.name;
+            store_icon_position(&mut self.settings, skin, &path, pos);
+            self.settings.save(&mut self.vfs);
         }
     }
 
@@ -888,8 +905,9 @@ impl OasisWasm {
         self.settle_switcher(event);
         if let InputEvent::Key { key, mods } = event {
             // The same order as the desktop shell's `input::handle_event`:
-            // the shell's shortcuts, window shortcuts, the open start menu (driven by the key's
-            // twin), the terminal's line editor, the focused app.
+            // the shell's shortcuts, window shortcuts, an open start menu or
+            // pop-up list (driven by the key's twin), the terminal's line
+            // editor, the focused app.
             if self.shell_shortcut(*key, *mods) {
                 self.key_filter.suppress_twin(*key, *mods);
                 return;
@@ -907,7 +925,7 @@ impl OasisWasm {
                     return;
                 }
             }
-            // Letters are typed into its search. So does an open pop-up list.
+            // Letters are typed into the menu's search.
             if self.start_menu_focused() || self.popup.is_some() {
                 if key.produces_text(*mods) {
                     self.key_filter.suppress_twin(*key, *mods);

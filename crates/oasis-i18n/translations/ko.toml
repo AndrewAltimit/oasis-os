@@ -138,6 +138,12 @@ snap_left = "왼쪽에 맞춤"
 snap_right = "오른쪽에 맞춤"
 arrange_icons = "아이콘 정렬"
 quit_open_windows = "창 {count}개가 열려 있습니다. 종료하려면 Escape를 다시 누르세요."
+files_not_saved = "이 브라우저에서는 파일을 저장할 수 없습니다"
+file_too_big = "너무 커서 새로 고침 후 유지되지 않습니다: {name}"
+fixed_size = "브라우저 버전은 스킨 고유 크기로 실행됩니다"
+no_custom_skins = "브라우저 버전에서는 사용자 스킨을 저장할 수 없습니다"
+tiling = "타일 배치: {layout}"
+tiling_off = "타일 배치 끔"
 
 [date]
 month_1 = "1월"
