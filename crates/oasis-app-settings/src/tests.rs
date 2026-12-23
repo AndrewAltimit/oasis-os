@@ -832,11 +832,11 @@ fn appearance_rows_show_contrast_readout() {
     let vfs = make_vfs();
     let app = appearance_app(&vfs);
     let lines = app.lines();
-    // Every base-color row carries a "vs <partner> N.N:1 <verdict>"
+    // Every base-color row carries a "vs <partner> N.N <verdict>"
     // readout; the Text role is judged against the background.
     let text_row = lines
         .iter()
-        .find(|l| l.trim_start().starts_with("Text ") && l.contains(":1"))
+        .find(|l| l.trim_start().starts_with("Text ") && l.contains(" vs "))
         .expect("Text row has a contrast readout");
     assert!(
         text_row.contains("vs Bg"),
