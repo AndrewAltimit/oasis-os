@@ -1,8 +1,7 @@
-//! Screenshot capture tool for PSIX visual comparison.
+//! Screenshot capture tool.
 //!
 //! Renders the OASIS_OS UI in several states and saves PNG screenshots
-//! to `screenshots/{skin_name}/` next to the repo root. Compare these
-//! against `Psixpsp.png` to iterate on the visual design.
+//! to `screenshots/{skin_name}/` next to the repo root.
 //!
 //! Usage:
 //!   cargo run -p oasis-app --bin oasis-screenshot             # classic only
@@ -62,7 +61,6 @@ fn main() -> anyhow::Result<()> {
         let skin_name = arg.unwrap_or_else(|| "classic".to_string());
         capture_skin(&skin_name)?;
         println!("Screenshots saved to screenshots/{skin_name}/");
-        println!("Compare against Psixpsp.png at the repo root.");
     }
 
     Ok(())

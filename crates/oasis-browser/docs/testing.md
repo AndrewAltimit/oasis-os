@@ -30,7 +30,7 @@ Hot spots:
 | Tree builder | `crates/oasis-html/src/tree_builder/tests.rs` |
 | CSS parser | `crates/oasis-css/src/parser/tests.rs` |
 | CSS cascade | `crates/oasis-css/src/cascade/tests.rs` |
-| `apply_declaration` (per-property) | `crates/oasis-css/src/values/apply/mod.rs` (`mod tests`) |
+| `apply_declaration` (per-property) | `crates/oasis-css/src/values/apply/tests.rs` |
 | Block layout | `src/layout/block/tests.rs` |
 | Text cache | `src/layout/text_cache.rs` (`mod tests`) |
 | Loader cache | `crates/oasis-http/src/cache.rs` (`mod tests`) |

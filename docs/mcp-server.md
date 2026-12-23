@@ -5,10 +5,6 @@ server so a **local agent** (e.g. a Claude Code instance running on the same
 device) can drive the shell as a virtual assistant: open apps, move and resize
 windows, run terminal commands, load pages and media, and *see* the screen.
 
-This is the software side of the cyberdeck vision — OASIS_OS is the interface,
-and the on-device agent reaches into it through these tools instead of being a
-detached CLI.
-
 The feature is **off by default** in two independent ways: it is compiled out
 unless you build with `--features mcp`, and even then it does nothing until you
 opt in at runtime. A default build carries no MCP code, no extra dependencies,
@@ -129,7 +125,7 @@ lost. `wm close <id>` behaves the same (`wm close --force <id>` skips the prompt
 `wm: <id> did not close: ...` to the terminal when the app declines.
 
 When an agent acts, a small activity pill appears in the bottom-right of the UI
-showing the most recent tool — the beginning of the in-OS assistant surface.
+showing the most recent tool.
 
 ## Security
 
@@ -220,5 +216,4 @@ The protocol/transport layer lives in the standalone [`oasis-mcp`](../crates/oas
 crate (HTTP framing + JSON-RPC/MCP dispatch), which depends only on
 `oasis-types` and is fully unit-tested with mock sockets. The app-specific tool
 implementations live in `crates/oasis-app/src/mcp_tools.rs` (`AppDispatcher`),
-driven once per frame by `commands::poll_mcp_server`. See the plan and code
-comments for the borrow-split details.
+driven once per frame by `commands::poll_mcp_server`.

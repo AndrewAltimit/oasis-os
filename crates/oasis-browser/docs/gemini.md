@@ -39,9 +39,8 @@ Gemini is intentionally minimal:
 | 5x | PermanentFailure | Non-retryable error. |
 | 6x | ClientCertRequired | Body protected by client cert (not supported). |
 
-We follow redirects automatically up to 5 hops, surface input requests
-as a small inline form, and render failure responses as plain error
-pages.
+Up to 5 redirects are followed. Every other status, a request for input
+(`1x`) included, is shown as a plain page with the status and `meta`.
 
 ## `.gmi` format
 
@@ -84,14 +83,9 @@ crate is the URL scheme dispatch in the loader.
 
 ## Styling
 
-Gemini pages reuse the default UA stylesheet plus a small `gemini.css`
-that lives in `crates/oasis-css/src/default.rs`. The defaults give links the usual
-underlined-blue look, blockquotes a left border, and `<pre>` blocks a
-monospace font and subtle background.
-
-Author CSS is **not** loaded for Gemini pages — there is no
-`<link rel="stylesheet">` in `.gmi` and the protocol does not have an
-equivalent. If you want a custom theme, edit `gemini.css`.
+Gemini pages use the built-in stylesheet every page gets
+(`crates/oasis-css/src/default.rs`). `.gmi` has no way to name a stylesheet
+of its own.
 
 ## Loader integration
 
@@ -102,14 +96,14 @@ just work — there is no Gemini-specific cache or history path.
 
 ## Tests
 
-There are no dedicated Gemini integration tests in this crate yet. The
-parser is exercised by `parser::tests`; the HTML translation by the
-widget tests (`gemini_title_is_escaped`, `content_type_dispatch`).
+The parser is exercised by `parser::tests`, the HTML translation by the
+widget tests (`gemini_title_is_escaped`, `content_type_dispatch`), the
+fetcher by `oasis-http`'s `gemini_fetch` tests.
 
 ## Limitations
 
 - Client certificates are not supported (status `6x`).
-- The Gemini-specific input form (status `1x`) is functional but
-  visually plain.
+- A request for input (status `1x`) cannot be answered from the page; add
+  `?answer` to the address by hand.
 - We do not implement Titan (the upload extension) or any other
   Gemini-adjacent protocols.

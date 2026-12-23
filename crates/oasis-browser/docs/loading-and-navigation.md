@@ -31,20 +31,18 @@ crates/oasis-browser/src/
 `ResourceRequest` carries a URL plus a `ResourceSource`:
 
 - `Network` — fetch over HTTP, HTTPS, or Gemini.
-- `Vfs` — read from the embedded virtual filesystem (sandbox builds).
-- `VfsThenNetwork` — try VFS first, fall back to network on miss. This
-  is the default for desktop builds with bundled assets.
+- `Vfs` — read from the embedded virtual filesystem only (sandbox mode).
+- `VfsThenNetwork` — try the VFS first, fall back to the network.
 
-The loader picks a fetcher based on URL scheme (`http`, `https`,
-`gemini`, `file`, `about`) and the requested source.
+The loader picks a fetcher from the URL scheme (`http`, `https`, `gemini`,
+`vfs`, `about`, `data`) and the requested source.
 
 ## Cache
 
 `ResourceCache` (`oasis-http/src/cache.rs`) is an LRU keyed by URL, bounded by
-total bytes (default 8 MiB, configurable via `BrowserConfig`). Entries
-store the response body, content type, ETag, `Last-Modified`, and the
-parsed forms (e.g. an HTML body keeps a precomputed `Document` so
-back / forward navigation skips re-parsing).
+total bytes (default 8 MiB, `BrowserFeatures::max_cache_mb`). Entries
+store the response, its ETag and `Last-Modified`, the page's CSP and, for an
+image, the decoded texture. The page is parsed again on back / forward.
 
 `navigate_cached_or_fetch()` is the canonical entry point — it tries
 the cache first, then falls back to a fresh fetch. Cache validators
@@ -52,16 +50,15 @@ the cache first, then falls back to a fresh fetch. Cache validators
 
 ## IO thread
 
-The IO thread (`oasis-http/src/io_thread.rs`) is the only background thread in
-the crate. It is spawned lazily on the first network request and lives
-for the lifetime of the `BrowserWidget`.
+The IO thread (`oasis-http/src/io_thread.rs`) is spawned on the first network
+request and lives as long as the `BrowserWidget`.
 
 ```text
 main thread                  IO thread
 -----------                  ---------
 push IoWork  ─────────────▶  recv IoWork
                               fetch (HTTP / TLS / Gemini)
-                              decode (gzip)
+                              decode (gzip, deflate, brotli)
                               update cookie jar (per redirect hop)
 recv IoResult ◀────────────  send IoResult
 parse + cascade + layout
@@ -74,8 +71,7 @@ are merged back into the main-thread jar when the result is processed.
 The IO thread holds the TLS provider by `Arc`. Dropping the widget
 detaches a busy worker, which finishes its in-flight request and exits.
 
-The IO thread processes work **sequentially** — there is no parallel
-fetch. This is fine for an embedded engine driving one tab.
+The IO thread handles one request at a time.
 
 ## Cookies
 
@@ -161,51 +157,35 @@ remote page can never end up labelled with a local URL.
 
 ## Navigation history
 
-`NavigationController` (`nav.rs`) maintains:
+`NavigationController` (`nav.rs`) keeps the history. An entry
+(`BrowserHistoryEntry`) holds the URL, title, scroll position, whether the
+reader mode was on, and the page that opened it.
 
-```rust
-pub struct NavigationController {
-    back_stack: Vec<BrowserHistoryEntry>,
-    forward_stack: Vec<BrowserHistoryEntry>,
-    current: BrowserHistoryEntry,
-}
-
-pub struct BrowserHistoryEntry {
-    pub url: Url,
-    pub title: String,
-    pub scroll_y: f32,
-    pub form_state: HashMap<NodeId, String>,
-}
-```
-
-- `navigate_url(url)` pushes the current entry onto `back_stack`,
-  resets `forward_stack`, and starts a fetch.
-- `go_back()` and `go_forward()` swap entries between the stacks and
-  ask the loader for a cached response (no re-fetch by default).
-- The painter restores `scroll_y` after layout completes, and the form
-  manager restores text input values from `form_state`. This makes
-  back / forward feel instant on cached pages.
+- `navigate_to(href)` (address bar, bookmarks) and links add an entry and
+  drop the ones ahead of it. A link to a `#fragment` of the open page only
+  scrolls.
+- `go_back()` / `go_forward()` show the page from the cache when it is still
+  there, and return to its scroll position. What was typed into form fields
+  is not kept.
 
 ## Forms
 
 `forms/` implements form state and submission:
 
-- **`FormManager`** owns per-form state, focus, tab order.
-- **Input types** supported: `text`, `password`, `checkbox`, `radio`,
-  `hidden`, `submit`, `button`, `reset`, `file`, `search`, `email`,
-  `number`, `range`, `date`, `color`, `url`, `tel`, plus `<textarea>`
-  and `<select>` (with overlay dropdown).
+- **`FormManager`** owns per-form state and focus.
+- **Input types**: `text`, `password`, `email`, `number`, `checkbox`,
+  `radio`, `hidden`, `submit`, `button`, `reset`, plus `<textarea>` and
+  `<select>` (with overlay dropdown). Any other type (`date`, `range`,
+  `color`, ...) is a text field. There is no file upload.
 - **`<label for="…">`** click forwards focus to the labelled control.
-- **Tab key** cycles through focusable elements in document order;
-  `tabindex` is honored.
-- **Submission** — `<form>` collects field values, builds a
-  `application/x-www-form-urlencoded` (default) or
-  `multipart/form-data` (for file uploads) body, and calls
-  `BrowserWidget::navigate_post(url, body)`.
+- **Tab key** cycles through links and controls in document order
+  (`tabindex` is ignored).
+- **Submission** sends the fields as `application/x-www-form-urlencoded`,
+  in the URL for GET and as the body (`BrowserWidget::navigate_post`) for
+  POST.
 
-Validation lives in `forms/validation.rs` (HTML5 `required`, `pattern`,
-`min`, `max`, `step`, type-specific format checks). It runs on submit
-and via the JS-exposed `checkValidity()` API.
+Validation (`forms/validation.rs`: `required`, `minlength`, `maxlength`,
+`pattern`, `min`, `max`) runs on submit.
 
 ## Image loading
 

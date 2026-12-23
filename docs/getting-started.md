@@ -98,8 +98,9 @@ cargo build --release -p oasis-app
 cargo run --release -p oasis-app
 ```
 
-The window opens at the skin's resolution (480x272 for the default `classic`
-skin) after a short boot splash (`OASIS_SKIP_SPLASH=1` skips the animation).
+The window opens at 1280x720 for the PSP-size skins (480x272, such as the
+default `classic`) and at the skin's own size for the others, after a short
+boot splash (`OASIS_SKIP_SPLASH=1` skips the animation).
 
 #### Building without ffmpeg
 
@@ -145,7 +146,7 @@ A directory containing `skin.toml` is also accepted, which is how you develop a
 custom skin (see [skin-authoring.md](skin-authoring.md)):
 
 ```bash
-cargo run -p oasis-app -- ./skins/my-custom-skin
+cargo run -p oasis-app -- ./skins/paper
 ```
 
 ### Environment variables
@@ -203,8 +204,9 @@ node scripts/serve-wasm.mjs             # or: python3 -m http.server 8080
 
 `build-wasm.sh` is a bash script; on Windows run it from Git Bash or WSL (or
 run `wasm-pack build crates/oasis-backend-wasm --target web --release --out-dir ../../pkg`
-directly; `--out-dir` is relative to the crate). `serve-wasm.mjs` also proxies cross-origin requests for the
-browser app (`/cors-proxy/`), which a plain static server cannot. No C
+directly; `--out-dir` is relative to the crate). `node scripts/wasm-smoke.mjs`
+then boots the build in a headless Chromium and checks it, as CI does; the
+`wasm-ci` Docker image has wasm-pack, Node and Chromium installed. No C
 toolchain is needed for the WASM build. Build details, the JS API, input
 mapping, the iframe overlay used for real web pages, and the optional YouTube
 feature are covered in [wasm-backend.md](wasm-backend.md).
@@ -465,8 +467,10 @@ the dependency graph is in [CLAUDE.md](../CLAUDE.md#crate-dependency-graph).
 
 ## Next steps
 
+- [controls.md](controls.md) -- keyboard, mouse and PSP controls
 - [docs/README.md](README.md) -- index of all documentation
 - [design.md](design.md) -- architecture overview
+- [writing-apps.md](writing-apps.md) -- write a dashboard app
 - [skin-authoring.md](skin-authoring.md) -- create a custom skin
 - [adding-commands.md](adding-commands.md) -- add a terminal command
 - [plugin-development.md](plugin-development.md) -- write a plugin

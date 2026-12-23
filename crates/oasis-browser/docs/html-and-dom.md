@@ -70,9 +70,6 @@ tables.
 
 ## Tokenizer notes
 
-- The tokenizer is fully byte-driven; it never allocates a `String` for
-  tag names — it slices into the input buffer and interns into
-  `TagName` once per tag.
 - A run of text is one `Character` token (not one per character).
 - Numeric and named character references (`&#x2014;`, `&mdash;`) are
   resolved here, not in the tree builder.
@@ -120,8 +117,7 @@ subtree relayout) — the DOM itself is not rebuilt.
 - **Cheap snapshots.** Cloning a `NodeId` is a `usize` copy. We exploit
   this in the JS bindings, which only ever pass `NodeId` across the
   Rust↔QuickJS boundary.
-- **Reusable storage.** When a navigation replaces the document, we can
-  reuse the existing `Vec<Node>` rather than dropping and reallocating.
+
 
 ## Tests
 

@@ -42,32 +42,32 @@ Key entry points (paths are `crates/oasis-js/src/engine.rs`):
 
 | Method | Purpose |
 | --- | --- |
-| `JsEngine::new(max_memory_bytes)` (engine.rs:60) | Allocate the QuickJS runtime, install console / storage / fetch / timer globals. `max_memory_bytes` is a hard heap limit (`0` = unlimited): QuickJS-NG checks it in `js_malloc_rt` before calling the allocator, so it holds under the workspace's `rquickjs/rust-alloc` feature too (rquickjs' own docs call it a no-op there; test `memory_limit_is_enforced`). An allocation past it throws `InternalError: out of memory` in the script. |
-| `set_max_exec_ms(ms)` (engine.rs:109) | Execution budget per guarded entry (eval, timer tick, microtask drain, guarded event dispatch). Default `DEFAULT_MAX_EXEC_MS` = 5 s; `oasis-browser` sets it from `BrowserConfig::js_max_exec_ms` (2 s desktop, 500 ms PSP). See [Watchdog](#watchdog). |
-| `eval(script)` (engine.rs:124) | Evaluate a single script. Returns `Result<JsValue, JsError>`. Drains the promise microtask queue (bounded) afterwards. |
-| `eval_all(&[scripts])` (engine.rs:144) | Evaluate each script in document order and collect a `Vec<Result<JsValue, JsError>>` with one entry per input. A failed script does not halt the loop — subsequent scripts still run, and the returned vector preserves index alignment with the input slice. |
+| `JsEngine::new(max_memory_bytes)` | Allocate the QuickJS runtime, install console / storage / fetch / timer globals. `max_memory_bytes` is a hard heap limit (`0` = unlimited): QuickJS-NG checks it in `js_malloc_rt` before calling the allocator, so it holds under the workspace's `rquickjs/rust-alloc` feature too (rquickjs' own docs call it a no-op there; test `memory_limit_is_enforced`). An allocation past it throws `InternalError: out of memory` in the script. |
+| `set_max_exec_ms(ms)` | Execution budget per guarded entry (eval, timer tick, microtask drain, guarded event dispatch). Default `DEFAULT_MAX_EXEC_MS` = 5 s; `oasis-browser` sets it from `BrowserConfig::js_max_exec_ms` (2 s desktop, 500 ms PSP). See [Watchdog](#watchdog). |
+| `eval(script)` | Evaluate a single script. Returns `Result<JsValue, JsError>`. Drains the promise microtask queue (bounded) afterwards. |
+| `eval_all(&[scripts])` | Evaluate each script in document order and collect a `Vec<Result<JsValue, JsError>>` with one entry per input. A failed script does not halt the loop — subsequent scripts still run, and the returned vector preserves index alignment with the input slice. |
 | `disable_string_compilation()` | CSP without `'unsafe-eval'`: `eval`, `Function` and the async / generator function constructors throw `EvalError`; string timers are reported and dropped. Host `eval` calls keep working. Irreversible. |
-| `tick_timers(dt_ms)` (engine.rs:189) | Advance the timer queue by `dt_ms` and fire due callbacks until the tick's `max_exec_ms` budget is spent; timers still due then are deferred to the next tick. Drains microtasks after each callback. Returns the number of callbacks that ran. Call once per host frame. |
-| `deferred_timer_count()` (engine.rs:229) | Timers that came due but were deferred by the per-tick budget. |
-| `drain_microtasks()` (engine.rs:260) | Run pending promise jobs, bounded by the deadline and `MAX_MICROTASKS_PER_DRAIN`. Returns the number of jobs run. |
-| `console_output()` / `take_console_output()` (engine.rs:151, 156) | Snapshot or drain the buffered console (bounded; see [Console buffer](#console-buffer)). |
-| `local_storage()` (engine.rs:162) | Borrow the in-memory `localStorage` area (`LocalStorage`, 5 MiB quota) for snapshot or restore. |
-| `install_fetch_handler(Box::new(handler))` (engine.rs:168) | Install an HTTP transport. Replaces any previous handler. See [Fetch](#fetch). |
-| `with_context_guarded(\|ctx\| ...)` (engine.rs:278) | Raw `Ctx` access with the watchdog armed. Use whenever the closure calls into page JS (event dispatch). |
-| `with_context(\|ctx\| ...)` (engine.rs:338) | Unguarded escape hatch for raw `rquickjs::Ctx<'_>` access. Used by `oasis-browser` to register DOM globals; do **not** call page JS through it. |
+| `tick_timers(dt_ms)` | Advance the timer queue by `dt_ms` and fire due callbacks until the tick's `max_exec_ms` budget is spent; timers still due then are deferred to the next tick. Drains microtasks after each callback. Returns the number of callbacks that ran. Call once per host frame. |
+| `deferred_timer_count()` | Timers that came due but were deferred by the per-tick budget. |
+| `drain_microtasks()` | Run pending promise jobs, bounded by the deadline and `MAX_MICROTASKS_PER_DRAIN`. Returns the number of jobs run. |
+| `console_output()` / `take_console_output()` | Snapshot or drain the buffered console (bounded; see [Console buffer](#console-buffer)). |
+| `local_storage()` | Borrow the in-memory `localStorage` area (`LocalStorage`, 5 MiB quota) for snapshot or restore. |
+| `install_fetch_handler(Box::new(handler))` | Install an HTTP transport. Replaces any previous handler. See [Fetch](#fetch). |
+| `with_context_guarded(\|ctx\| ...)` | Raw `Ctx` access with the watchdog armed. Use whenever the closure calls into page JS (event dispatch). |
+| `with_context(\|ctx\| ...)` | Unguarded escape hatch for raw `rquickjs::Ctx<'_>` access. Used by `oasis-browser` to register DOM globals; do **not** call page JS through it. |
 
 There is no explicit shutdown; dropping the `JsEngine` runs the QuickJS
 finalizers and releases the runtime.
 
 ## Value bridge
 
-`JsValue` (`types.rs:17`) is the engine-agnostic surface that crosses the FFI
+`JsValue` (`types.rs`) is the engine-agnostic surface that crosses the FFI
 boundary. It collapses to one of `Undefined | Null | Bool | Int | Float |
 String`. Objects and arrays appear as `JsValue::String("[object]")`. Code that
 needs structured data should use `with_context` to operate on `rquickjs::Value`
 directly.
 
-`JsError` (`types.rs:106`) carries a message and an optional stack. Display
+`JsError` (`types.rs`) carries a message and an optional stack. Display
 formats as `"<message>\n<stack>"` when a stack is present; non-object throws
 (e.g. `throw "boom"`) coerce to a string message.
 
@@ -86,7 +86,7 @@ appropriate (terminal pane, browser devtools, log file).
 
 ## Timers
 
-`TimerQueue` (`timers.rs:63`) backs `setTimeout`, `setInterval`, `clearTimeout`,
+`TimerQueue` (`timers.rs`) backs `setTimeout`, `setInterval`, `clearTimeout`,
 `clearInterval`. Timers are advanced and fired only inside `tick_timers(dt_ms)`
 — the engine never spawns its own thread. Microtasks are drained between
 callbacks, so a timer that resolves a promise will run the `.then` continuation
@@ -112,8 +112,10 @@ Limits (see also [Watchdog](#watchdog)):
 - A NaN / negative `dt_ms` passed to `tick_timers` is ignored (the timer clock
   does not move backwards or become NaN).
 
-`requestAnimationFrame` is **not** implemented. Use `setInterval(fn, 16)` or
-schedule from the host's frame loop.
+`requestAnimationFrame` is not part of `oasis-js`. In a page, `oasis-browser`
+provides it on top of a 16 ms timer
+([below](#page-lifecycle-and-animation-frames)); elsewhere use
+`setInterval(fn, 16)`.
 
 ## Watchdog
 
@@ -247,7 +249,7 @@ nothing is written to disk.
 
 The engine is **single-threaded and non-reentrant**:
 
-- `JsEngine` holds `Rc<RefCell<...>>` for its shared buffers (`engine.rs:34`).
+- `JsEngine` holds `Rc<RefCell<...>>` for its shared buffers (`engine.rs`).
   It is `!Send` and `!Sync`.
 - `eval` and `tick_timers` take `&self` because the shared state hides behind
   `RefCell`. Calling either re-entrantly from inside a native callback is a
@@ -474,7 +476,8 @@ checked there.
 `beginPath`, `arc`, `moveTo`, `lineTo`, `bezierCurveTo`, `quadraticCurveTo`,
 `closePath`, `fill`, `stroke`, `fillText`, `save`, `restore`, plus the
 `fillStyle`, `strokeStyle`, `font`, `lineWidth` setters
-(`js_dom/canvas.rs` + `js_dom/canvas.js`).
+(`js_dom/canvas.rs` + `js_dom/canvas.js`). `strokeText` draws nothing and
+`measureText` assumes 6 pixels per character.
 
 ### Known gaps vs. browser baseline
 

@@ -339,9 +339,9 @@ drains its audio stream on SDL's own audio thread) handle that internally and ex
 `feed_pcm_f32` still queues PCM pushed past its high-water mark (producers such as
 the A/V-synced TV player ignore `can_accept`), up to a hard cap of twice that mark;
 only the excess past the cap is dropped. The UE5 backend buffers streamed bytes
-(1 MiB, `MAX_STREAM_BUFFER`) for the host, announced by the `STREAM_OPENED` /
-`STREAM_DATA` / `STREAM_END` audio events and drained with
-`Ue5AudioBackend::drain_stream`.
+(1 MiB, `MAX_STREAM_BUFFER`) for the host, announced by the
+`OASIS_AUDIO_STREAM_OPENED` / `_DATA` / `_END` audio callback events and
+drained with `Ue5AudioBackend::drain_stream` (`oasis_audio_drain_stream` in C).
 
 ## Cargo features
 
