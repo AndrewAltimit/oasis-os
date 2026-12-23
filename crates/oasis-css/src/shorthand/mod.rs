@@ -83,6 +83,9 @@ pub(crate) fn expand_shorthands(decls: Vec<Declaration>) -> Vec<Declaration> {
                 "flex" => {
                     out.extend(expand_flex(&decl.value, decl.important));
                 },
+                "flex-flow" => {
+                    out.extend(flex::expand_flex_flow(&decl.value, decl.important));
+                },
                 "font" => {
                     out.extend(expand_font(&decl.value, decl.important));
                 },
@@ -254,6 +257,7 @@ fn css_wide_longhands(property: &str) -> Option<&'static [&'static str]> {
             "background-origin",
         ],
         "list-style" => &["list-style-type", "list-style-position"],
+        "flex-flow" => &["flex-direction", "flex-wrap"],
         "font" => &[
             "font-style",
             "font-variant",
@@ -1137,83 +1141,75 @@ mod tests {
 
     // -- font shorthand -------------------------------------------
 
-    #[test]
-    fn font_size_and_family() {
-        let val = CssValue::Multiple(vec![px(16.0), kw("sans-serif")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0], decl("font-size", px(16.0)));
-        assert_eq!(result[1], decl("font-family", kw("sans-serif")));
+    /// The longhand `name` in the expansion of `font: <vals>`.
+    fn font_part(vals: Vec<CssValue>, name: &str) -> CssValue {
+        expand("font", CssValue::Multiple(vals))
+            .into_iter()
+            .find(|d| d.property == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .value
     }
 
     #[test]
-    fn font_bold_italic_size_family() {
-        let val = CssValue::Multiple(vec![kw("bold"), kw("italic"), px(14.0), kw("monospace")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 4);
-        assert_eq!(result[0], decl("font-weight", kw("bold")));
-        assert_eq!(result[1], decl("font-style", kw("italic")));
-        assert_eq!(result[2], decl("font-size", px(14.0)));
-        assert_eq!(result[3], decl("font-family", kw("monospace")));
+    fn font_size_line_height_and_family() {
+        // `font: 14px/20px sans-serif` (the parser drops the slash) set
+        // the font size to 20px and no line height.
+        let vals = || vec![px(14.0), px(20.0), kw("sans-serif")];
+        assert_eq!(font_part(vals(), "font-size"), px(14.0));
+        assert_eq!(font_part(vals(), "line-height"), px(20.0));
+        assert_eq!(font_part(vals(), "font-family"), kw("sans-serif"));
+        let vals = || vec![kw("small"), num(1.5), kw("cursive")];
+        assert_eq!(font_part(vals(), "font-size"), kw("small"));
+        assert_eq!(font_part(vals(), "line-height"), num(1.5));
+        let vals = vec![pct(120.0), kw("fantasy")];
+        assert_eq!(font_part(vals, "font-size"), pct(120.0));
     }
 
     #[test]
-    fn font_weight_numeric() {
-        let val = CssValue::Multiple(vec![num(700.0), px(12.0), kw("serif")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 3);
-        assert_eq!(result[0], decl("font-weight", num(700.0)));
-        assert_eq!(result[1], decl("font-size", px(12.0)));
-        assert_eq!(result[2], decl("font-family", kw("serif")));
+    fn font_style_and_weight_before_the_size() {
+        let vals = || vec![kw("bold"), kw("italic"), px(14.0), kw("monospace")];
+        assert_eq!(font_part(vals(), "font-weight"), kw("bold"));
+        assert_eq!(font_part(vals(), "font-style"), kw("italic"));
+        let vals = || vec![kw("oblique"), num(300.0), px(12.0), kw("serif")];
+        assert_eq!(font_part(vals(), "font-weight"), num(300.0));
+        assert_eq!(font_part(vals(), "font-style"), kw("oblique"));
+    }
+
+    /// CSS Fonts 4 §2.7: longhands that are left out are reset.
+    #[test]
+    fn font_resets_what_it_leaves_out() {
+        let vals = || vec![kw("normal"), px(14.0), kw("serif")];
+        for name in ["font-style", "font-weight", "line-height"] {
+            assert_eq!(font_part(vals(), name), kw("normal"), "{name}");
+        }
     }
 
     #[test]
-    fn font_line_height_after_size() {
-        let val = CssValue::Multiple(vec![px(16.0), num(1.5), kw("cursive")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 3);
-        assert_eq!(result[0], decl("font-size", px(16.0)));
-        assert_eq!(result[1], decl("line-height", num(1.5)));
-        assert_eq!(result[2], decl("font-family", kw("cursive")));
-    }
-
-    #[test]
-    fn font_percentage_size() {
-        let val = CssValue::Multiple(vec![pct(120.0), kw("fantasy")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0], decl("font-size", pct(120.0)));
-        assert_eq!(result[1], decl("font-family", kw("fantasy")));
-    }
-
-    #[test]
-    fn font_normal_skipped() {
-        // "normal" is ambiguous and should be skipped.
-        let val = CssValue::Multiple(vec![kw("normal"), px(14.0), kw("serif")]);
-        let result = expand("font", val);
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[0], decl("font-size", px(14.0)));
-        assert_eq!(result[1], decl("font-family", kw("serif")));
+    fn font_family_keeps_the_whole_stack() {
+        let stack = vec![CssValue::String("Inter".into()), kw("serif")];
+        let vals = vec![px(14.0), stack[0].clone(), stack[1].clone()];
+        assert_eq!(font_part(vals, "font-family"), CssValue::Multiple(stack));
     }
 
     #[test]
     fn font_unknown_single_treated_as_family() {
-        // Unknown keywords like `caption` (system font) are now treated
-        // as a font-family name rather than passed through as raw `font`.
+        // Unknown keywords like `caption` (system font) are treated as a
+        // font-family name rather than passed through as raw `font`.
         let result = expand("font", kw("caption"));
         assert_eq!(result.len(), 1);
         assert_eq!(result[0], decl("font-family", kw("caption")));
     }
 
     #[test]
-    fn font_oblique() {
-        let val = CssValue::Multiple(vec![kw("oblique"), px(10.0), kw("monospace")]);
-        let result = expand("font", val);
-        assert!(
-            result
-                .iter()
-                .any(|d| d.property == "font-style" && d.value == kw("oblique"))
-        );
+    fn flex_flow_sets_direction_and_wrap() {
+        let vals = CssValue::Multiple(vec![kw("column"), kw("wrap")]);
+        let result = expand("flex-flow", vals);
+        assert_eq!(result[0], decl("flex-direction", kw("column")));
+        assert_eq!(result[1], decl("flex-wrap", kw("wrap")));
+        // (Flexbox §5.3: what is left out is reset.)
+        let result = expand("flex-flow", kw("wrap"));
+        assert_eq!(result[0], decl("flex-direction", kw("row")));
+        assert_eq!(result[1], decl("flex-wrap", kw("wrap")));
     }
 
     // -- overflow passthrough -------------------------------------

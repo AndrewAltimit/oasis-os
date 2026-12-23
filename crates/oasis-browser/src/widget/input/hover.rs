@@ -2,6 +2,21 @@
 //! script DOM mutations.
 
 use super::*;
+use crate::css::values::Display;
+use crate::layout::box_model::BorderEdge;
+
+/// Whether layout has to decide again who draws what: an inline element
+/// starts or stops having a box of its own on its lines (`a:hover {
+/// background: ... }`), or a border that may be collapsed changes.
+fn boxes_change(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+    use crate::layout::{block::leaves_no_box, inline::has_inline_box};
+    let part_of_table = matches!(
+        new.display,
+        Display::Table | Display::TableRowGroup | Display::TableRow | Display::TableCell
+    );
+    leaves_no_box(new) && has_inline_box(old) != has_inline_box(new)
+        || part_of_table && BorderEdge::of(old) != BorderEdge::of(new)
+}
 
 impl BrowserWidget {
     /// Handle a cursor move at window-relative coordinates.
@@ -126,6 +141,7 @@ impl BrowserWidget {
                     if !styles_geometry_equal(old_style, &new_style)
                         || !only_paint_style_differs(old_style, &new_style)
                         || (svg && old_style.color != new_style.color)
+                        || boxes_change(old_style, &new_style)
                     {
                         geometry_changed = true;
                     }
@@ -174,6 +190,9 @@ impl BrowserWidget {
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
                     if element || crate::layout::block::leaves_no_box(new) {
                         copy_paint_style(&mut b.style, new);
+                        if !element {
+                            crate::layout::block::strip_decorations(&mut b.style);
+                        }
                     } else {
                         // (The element's own box draws the rest.)
                         b.style.color = new.color;

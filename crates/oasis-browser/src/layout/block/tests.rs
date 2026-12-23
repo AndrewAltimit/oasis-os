@@ -136,28 +136,25 @@ fn multiple_children_stacked_vertically() {
 
 // -- margin collapsing --------------------------------------------
 
+/// CSS 2.1 §8.3.1: adjoining margins make the largest positive one plus
+/// the most negative one, however they were combined.
 #[test]
-fn collapse_both_positive() {
-    assert_eq!(collapse_margins(10.0, 20.0), 20.0);
-    assert_eq!(collapse_margins(20.0, 10.0), 20.0);
-}
-
-#[test]
-fn collapse_one_negative() {
-    assert_eq!(collapse_margins(10.0, -5.0), 5.0);
-    assert_eq!(collapse_margins(-5.0, 10.0), 5.0);
-}
-
-#[test]
-fn collapse_both_negative() {
-    assert_eq!(collapse_margins(-10.0, -5.0), -10.0);
-    assert_eq!(collapse_margins(-5.0, -10.0), -10.0);
-}
-
-#[test]
-fn collapse_zero() {
-    assert_eq!(collapse_margins(0.0, 0.0), 0.0);
-    assert_eq!(collapse_margins(10.0, 0.0), 10.0);
+fn margin_strut_combines_extremes() {
+    for (margins, want) in [
+        (&[10.0, 20.0][..], 20.0),
+        (&[10.0, -5.0], 5.0),
+        (&[-10.0, -5.0], -10.0),
+        (&[10.0, 0.0], 10.0),
+        (&[10.0, -5.0, 8.0, -7.0], 3.0),
+    ] {
+        let mut forwards = MarginStrut::default();
+        margins.iter().for_each(|&m| forwards.add(m));
+        assert_eq!(forwards.value(), want);
+        let mut merged = MarginStrut::default();
+        let backwards = margins.iter().rev();
+        backwards.for_each(|&m| merged.merge(MarginStrut::of(m)));
+        assert_eq!(merged.value(), want);
+    }
 }
 
 #[test]

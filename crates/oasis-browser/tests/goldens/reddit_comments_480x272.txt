@@ -1,38 +1,39 @@
 # viewport 480x272
 fill_rect 0, 0, 480, 272, Color { r: 218, g: 224, b: 230, a: 255 }
-fill_rect 16, 41, 146, 282, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 16, 41, 146, 278, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 15, 40, 148, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 162, 40, 1, 284, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 15, 323, 148, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 15, 40, 1, 284, Color { r: 199, g: 199, b: 199, a: 255 }
-set_clip_rect 24, 49, 130, 223
+fill_rect 162, 40, 1, 280, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 15, 319, 148, 1, Color { r: 199, g: 199, b: 199, a: 255 }
+fill_rect 15, 40, 1, 280, Color { r: 199, g: 199, b: 199, a: 255 }
+set_clip_rect 16, 41, 146, 231
 set_clip_rect 64, 49, 90, 223
-draw_text "Rust ", 64, 49, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "1.91", 94, 49, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "released ", 64, 69, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "—", 118, 69, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "stabilized", 64, 88, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "str::floor_char_boundary", 64, 107, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "and ", 64, 126, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "new ", 88, 126, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "MIR", 112, 126, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "optimizations", 64, 145, 16, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "(", 64, 165, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "blog.rust-lang.org", 64, 177, 10, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ")", 64, 189, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "submitted ", 64, 210, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "14", 124, 210, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "hours ", 64, 223, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "ago", 100, 223, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text " by", 118, 223, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "withoutboats", 64, 236, 10, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text "withoutboats", 65, 236, 10, Color { r: 51, g: 102, b: 153, a: 255 }
-draw_text " to", 136, 236, 10, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "r/rust", 64, 249, 10, Color { r: 0, g: 121, b: 211, a: 255 }
-set_clip_rect 24, 49, 130, 223
+draw_text "Rust ", 64, 51, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "1.91", 94, 51, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "released ", 64, 70, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "—", 118, 70, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "stabilized", 64, 89, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "str::floor_char_boundary", 64, 109, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "and ", 64, 128, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "new ", 88, 128, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "MIR", 112, 128, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "optimizations", 64, 147, 16, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "(", 68, 171, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "blog.rust-lang.org", 74, 171, 10, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "submitted ", 64, 207, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "14", 124, 207, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "hours ", 64, 220, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "ago", 100, 220, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text " by", 118, 220, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "withoutboats", 64, 233, 10, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text "withoutboats", 65, 233, 10, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text " to", 136, 233, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "r/rust", 64, 246, 10, Color { r: 0, g: 121, b: 211, a: 255 }
+draw_text "214 ", 68, 270, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "comments", 92, 270, 10, Color { r: 136, g: 136, b: 136, a: 255 }
+set_clip_rect 16, 41, 146, 231
 draw_text "▲", 32, 49, 18, Color { r: 255, g: 69, b: 0, a: 255 }
-draw_text "842", 32, 67, 12, Color { r: 255, g: 69, b: 0, a: 255 }
-draw_text "842", 33, 67, 12, Color { r: 255, g: 69, b: 0, a: 255 }
+draw_text "842", 32, 69, 12, Color { r: 255, g: 69, b: 0, a: 255 }
+draw_text "842", 33, 69, 12, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "▼", 32, 85, 18, Color { r: 135, g: 138, b: 140, a: 255 }
 set_clip_rect 0, 0, 480, 272
 fill_rect 174, 41, 300, 118, Color { r: 255, g: 255, b: 255, a: 255 }
@@ -40,49 +41,54 @@ fill_rect 173, 40, 302, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 474, 40, 1, 120, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 173, 159, 302, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 173, 40, 1, 120, Color { r: 199, g: 199, b: 199, a: 255 }
-draw_text "rust", 184, 51, 14, Color { r: 0, g: 121, b: 211, a: 255 }
-draw_text "rust", 185, 51, 14, Color { r: 0, g: 121, b: 211, a: 255 }
-draw_text "361,242 ", 184, 76, 11, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "Rustaceans", 232, 76, 11, Color { r: 136, g: 136, b: 136, a: 255 }
-draw_text "A ", 184, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "place ", 196, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "for ", 232, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "all ", 256, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "things ", 280, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "related ", 322, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "to ", 370, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 388, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Rust", 412, 103, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "programming ", 184, 120, 13, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "language.", 256, 120, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "rust", 184, 54, 14, Color { r: 0, g: 121, b: 211, a: 255 }
+draw_text "rust", 185, 54, 14, Color { r: 0, g: 121, b: 211, a: 255 }
+draw_text "361,242 ", 184, 77, 11, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "Rustaceans", 232, 77, 11, Color { r: 136, g: 136, b: 136, a: 255 }
+draw_text "A ", 184, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "place ", 196, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "for ", 232, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "all ", 256, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "things ", 280, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "related ", 322, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "to ", 370, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 388, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "Rust", 412, 105, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "programming ", 184, 122, 13, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "language.", 256, 122, 13, Color { r: 34, g: 34, b: 34, a: 255 }
 fill_rect 0, 0, 480, 34, Color { r: 206, g: 227, b: 248, a: 255 }
 fill_rect 0, 34, 480, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "r/rust", 10, 5, 19, Color { r: 0, g: 0, b: 0, a: 255 }
-draw_text "r/rust", 11, 5, 19, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 43, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
-fill_rect 42, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 73, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 42, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "hot", 49, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-fill_rect 77, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
-fill_rect 76, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 107, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 76, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "new", 83, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-fill_rect 111, 3, 60, 19, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 110, 2, 62, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 171, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 110, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "comments", 117, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
-draw_text "comments", 118, 5, 12, Color { r: 255, g: 69, b: 0, a: 255 }
-fill_rect 175, 3, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
-fill_rect 174, 2, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 205, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 174, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "top", 181, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-fill_rect 209, 3, 36, 19, Color { r: 239, g: 247, b: 255, a: 255 }
-fill_rect 208, 2, 38, 1, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 245, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-fill_rect 208, 2, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
-draw_text "wiki", 215, 5, 12, Color { r: 51, g: 102, b: 153, a: 255 }
-# totals fill_rect=33 draw_text=49 other=4
+draw_text "r/rust", 10, 7, 19, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text "r/rust", 11, 7, 19, Color { r: 0, g: 0, b: 0, a: 255 }
+draw_text " ", 41, 14, 12, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 59, 10, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
+fill_rect 58, 9, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 89, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 58, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+draw_text "hot", 65, 14, 12, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text " ", 91, 14, 12, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 99, 10, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
+fill_rect 98, 9, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 129, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 98, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+draw_text "new", 105, 14, 12, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text " ", 131, 14, 12, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 139, 10, 60, 19, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 138, 9, 62, 1, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 199, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 138, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+draw_text "comments", 145, 14, 12, Color { r: 255, g: 69, b: 0, a: 255 }
+draw_text "comments", 146, 14, 12, Color { r: 255, g: 69, b: 0, a: 255 }
+draw_text " ", 201, 14, 12, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 209, 10, 30, 19, Color { r: 239, g: 247, b: 255, a: 255 }
+fill_rect 208, 9, 32, 1, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 239, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 208, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+draw_text "top", 215, 14, 12, Color { r: 51, g: 102, b: 153, a: 255 }
+draw_text " ", 241, 14, 12, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 249, 10, 36, 19, Color { r: 239, g: 247, b: 255, a: 255 }
+fill_rect 248, 9, 38, 1, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 285, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+fill_rect 248, 9, 1, 20, Color { r: 95, g: 153, b: 207, a: 255 }
+draw_text "wiki", 255, 14, 12, Color { r: 51, g: 102, b: 153, a: 255 }
+# totals fill_rect=33 draw_text=55 other=4

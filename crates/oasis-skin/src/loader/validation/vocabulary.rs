@@ -64,6 +64,23 @@ pub(crate) const PAGE_STYLES: &[&str] = &["slide", "fade"];
 /// `[icon_overrides] entrance_style` values.
 pub(crate) const ICON_ENTRANCES: &[&str] = &["none", "fade_in", "scale_up", "slide_up"];
 
+/// `[icon_overrides] icon_style` values.
+pub(crate) const ICON_STYLES: &[&str] = &["document", "card", "circle", "vector"];
+
+/// `[icon_overrides] vector_preset` values (drawn by oasis-core's dashboard).
+pub(crate) const VECTOR_PRESETS: &[&str] = &[
+    "altimit",
+    "outline",
+    "solid",
+    "color",
+    "pixel",
+    "geometric",
+    "hud",
+];
+
+/// `[icon_overrides] icon_container` values.
+pub(crate) const ICON_CONTAINERS: &[&str] = &["none", "chip", "plate", "tile", "circle"];
+
 /// Top-level `density` values.
 pub(crate) const DENSITIES: &[&str] = &["compact", "comfortable", "spacious"];
 
@@ -101,16 +118,17 @@ impl Skin {
                 check_name(warnings, "transition", "easing", e, EASING_NAMES);
             }
         }
-        if let Some(ref icons) = theme.icon_overrides
-            && let Some(ref e) = icons.entrance_style
-        {
-            check_name(
-                warnings,
-                "icon_overrides",
-                "entrance_style",
-                e,
-                ICON_ENTRANCES,
-            );
+        if let Some(ref icons) = theme.icon_overrides {
+            for (what, value, known) in [
+                ("entrance_style", &icons.entrance_style, ICON_ENTRANCES),
+                ("icon_style", &icons.icon_style, ICON_STYLES),
+                ("vector_preset", &icons.vector_preset, VECTOR_PRESETS),
+                ("icon_container", &icons.icon_container, ICON_CONTAINERS),
+            ] {
+                if let Some(value) = value {
+                    check_name(warnings, "icon_overrides", what, value, known);
+                }
+            }
         }
         if let Some(ref presets) = theme.animations {
             let mut names: Vec<&String> = presets.keys().collect();
@@ -328,7 +346,8 @@ mod tests {
         let w = lint(
             "density = \"cozy\"\n[wallpaper]\nstyle = \"gradiant\"\n\
              [transition]\nentrance = \"zoom\"\npage_style = \"flip\"\n\
-             [icon_overrides]\nentrance_style = \"pop\"\n",
+             [icon_overrides]\nentrance_style = \"pop\"\nicon_style = \"vektor\"\n\
+             vector_preset = \"colour\"\nicon_container = \"box\"\n",
         );
         for needle in [
             "unknown density \"cozy\"",
@@ -336,6 +355,9 @@ mod tests {
             "unknown entrance \"zoom\"",
             "unknown page_style \"flip\"",
             "unknown entrance_style \"pop\"",
+            "unknown icon_style \"vektor\"",
+            "unknown vector_preset \"colour\"",
+            "unknown icon_container \"box\"",
         ] {
             assert!(has(&w, needle), "missing {needle}: {w:?}");
         }

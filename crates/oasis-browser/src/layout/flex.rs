@@ -2,7 +2,7 @@
 //!
 //! Implements CSS Flexible Box Layout (Level 1) for the OASIS browser
 //! engine: `flex-direction`, `flex-wrap`, `justify-content`,
-//! `align-items` / `align-self` (baseline aligns like `flex-start`),
+//! `align-items` / `align-self`,
 //! `align-content`, `flex-grow` / `-shrink` / `-basis`, `order`, `gap`,
 //! auto margins on both axes, `min-` / `max-` sizes and the automatic
 //! minimum size.
@@ -30,15 +30,17 @@
 //!    according to `justify-content` (and reversed if `*-reverse`),
 //!    then aligned on the cross axis.
 //!
-//! One simplification: the items of a *multi-line column* container are
-//! as wide as the container, not as their line.
+//! In a *multi-line column* container the items are first laid out as wide
+//! as their content, and again at the width of their line. Containers
+//! nested too deep ([`RetryGuard`]) skip that, for it doubles the work per
+//! level: their items are as wide as the container.
 
 use super::block::{
-    ContentExtent, TextMeasurer, calculate_block_height, clamp_size, content_limit, is_out_of_flow,
-    layout_contained, offset_descendant, place_out_of_flow, resolve_edge_sizes,
+    ContentExtent, TextMeasurer, calculate_block_height, clamp_size, content_limit, frame_control,
+    is_out_of_flow, layout_contained, offset_descendant, place_out_of_flow, resolve_edge_sizes,
 };
 use super::box_model::*;
-use super::intrinsic::{self, PassGuard, current_pass};
+use super::intrinsic::{self, PassGuard, RetryGuard, current_pass};
 use crate::css::values::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Dimension, FlexDirection, FlexWrap,
     JustifyContent, Overflow,
@@ -258,6 +260,7 @@ pub(super) fn place_item(child: &mut LayoutBox, x: f32, y: f32) {
     let dx = x + d.margin.left + d.border.left + d.padding.left - d.content.x;
     let dy = y + d.margin.top + d.border.top + d.padding.top - d.content.y;
     offset_descendant(child, dx, dy);
+    frame_control(child);
 }
 
 /// Offset of an item in `free` space on an axis where it has auto
@@ -276,6 +279,20 @@ pub(super) fn auto_margin_offset((start, end): (bool, bool), free: f32) -> Optio
 // -------------------------------------------------------------------
 // Flex layout
 // -------------------------------------------------------------------
+
+/// How far a laid-out row item reaches above and below the baseline it is
+/// aligned by; `None` when it is not aligned by one (§8.3).
+fn baseline_reach(child: &LayoutBox, align: AlignItems) -> Option<(f32, f32)> {
+    if resolve_align_self(child.style.align_self, align) != AlignItems::Baseline
+        || auto_margins(child, false) != (false, false)
+    {
+        return None;
+    }
+    let (margin, border) = (child.dimensions.margin_box(), child.dimensions.border_box());
+    // (Without a line of text, the bottom border edge is the baseline.)
+    let y = super::inline::baseline(child, false).unwrap_or(border.y + border.height);
+    Some((y - margin.y, margin.y + margin.height - y))
+}
 
 /// Lay out a flex container and all its children.
 ///
@@ -321,6 +338,11 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
         definite_height
     };
 
+    // Whether the lines of a column are sized by their content.
+    let wrapping = (!is_row && wrap != FlexWrap::NoWrap && definite_main.is_some())
+        .then(RetryGuard::enter)
+        .flatten();
+
     // -- Phase 1: Resolve each child's base size and limits --------------
     let mut items: Vec<FlexItem> = Vec::with_capacity(container.children.len());
     for (i, child) in container.children.iter_mut().enumerate() {
@@ -341,6 +363,7 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
                 content_width,
                 definite_height,
                 main,
+                wrapping.is_some(),
                 measurer,
             )
         });
@@ -371,10 +394,11 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
     // -- Phase 4a: Lay items out at their resolved main size -------------
     // A single-line row with a definite height gives its line that whole
     // height, so stretched items are laid out once, at it.
-    let single_line = wrap == FlexWrap::NoWrap || !is_row && lines.len() == 1;
+    let single_line = wrap == FlexWrap::NoWrap || !is_row && wrapping.is_none();
     let known_cross = match (is_row, single_line) {
         (true, true) => definite_height,
-        (false, _) => Some(content_width),
+        (false, true) => Some(content_width),
+        (false, false) => None,
         (true, false) => None,
     };
     for (_, line) in &resolved_lines {
@@ -397,16 +421,27 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
         let mb = child.dimensions.margin_box();
         if is_row { mb.height } else { mb.width }
     };
+    // The largest reach above the baseline on each line.
+    let mut line_baselines = vec![0.0f32; resolved_lines.len()];
     let mut line_cross_sizes: Vec<f32> = resolved_lines
         .iter()
-        .map(|(_, line)| {
+        .zip(&mut line_baselines)
+        .map(|((_, line), line_above)| {
+            let mut line_below = 0.0f32;
+            for (item, _) in line.iter().filter(|_| is_row) {
+                if let Some((above, below)) = baseline_reach(&container.children[item.index], align)
+                {
+                    *line_above = line_above.max(above);
+                    line_below = line_below.max(below);
+                }
+            }
             let largest = line
                 .iter()
                 .map(|(item, _)| cross_of(&container.children[item.index]))
-                .fold(0.0f32, f32::max);
+                .fold(*line_above + line_below, f32::max);
             match known_cross {
-                Some(cross) if single_line => cross,
-                _ if single_line => clamp_size(largest, min_height, max_height),
+                Some(cross) => cross,
+                _ if single_line && is_row => clamp_size(largest, min_height, max_height),
                 _ => largest,
             }
         })
@@ -420,7 +455,7 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
         content_width
     };
     let mut free_cross = (container_cross - used_line_cross).max(0.0);
-    if is_row && !single_line && align_content == AlignContent::Stretch && n_lines > 0 {
+    if !single_line && align_content == AlignContent::Stretch && n_lines > 0 {
         let share = free_cross / n_lines as f32;
         for cross in &mut line_cross_sizes {
             *cross += share;
@@ -428,8 +463,22 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
         free_cross = 0.0;
     }
 
-    // -- Phase 4c: Stretch row items to their line -----------------------
-    // (Column items got their width before their height was measured.)
+    // -- Phase 4c: Stretch items to their line ---------------------------
+    // (Those of a single-line column got their width before their height
+    // was measured.)
+    if !single_line && !is_row {
+        for ((_, line), &line_cross) in resolved_lines.iter().zip(&line_cross_sizes) {
+            for &(item, main) in line {
+                let child = &mut container.children[item.index];
+                if stretches_width(child, align) {
+                    let width = stretched_width(child, line_cross, content_width);
+                    if (width - child.dimensions.content.width).abs() > 0.01 {
+                        layout_item(child, content_width, width, Some(main), measurer);
+                    }
+                }
+            }
+        }
+    }
     if is_row {
         for ((_, line), &line_cross) in resolved_lines.iter().zip(&line_cross_sizes) {
             for &(item, main) in line {
@@ -447,7 +496,11 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
 
     // -- Phase 5: Position items (translate the laid-out subtrees) -------
     let mut used_main = 0.0f32;
-    for ((line_main, resolved_line), &line_cross) in resolved_lines.iter().zip(&line_cross_sizes) {
+    for (((line_main, resolved_line), &line_cross), &line_above) in resolved_lines
+        .iter()
+        .zip(&line_cross_sizes)
+        .zip(&line_baselines)
+    {
         let n = resolved_line.len();
         let total_gaps = if n > 1 { gap * (n as f32 - 1.0) } else { 0.0 };
         let total_main: f32 = resolved_line
@@ -491,10 +544,13 @@ pub fn layout_flex(container: &mut LayoutBox, _containing_width: f32, measurer: 
             main_offset += if auto_start { per_auto } else { 0.0 };
 
             let free = line_cross - cross_of(child);
-            let cross_pos = cross_offset
-                + auto_margin_offset(auto_margins(child, !is_row), free).unwrap_or_else(|| {
+            let in_line = match baseline_reach(child, align) {
+                Some((above, _)) if is_row => line_above - above,
+                _ => auto_margin_offset(auto_margins(child, !is_row), free).unwrap_or_else(|| {
                     compute_cross_alignment(resolve_align_self(child.style.align_self, align), free)
-                });
+                }),
+            };
+            let cross_pos = cross_offset + in_line;
 
             if is_row {
                 place_item(child, content_x + main_offset, content_y + cross_pos);
@@ -621,7 +677,9 @@ fn min_content_suggestion(child: &mut LayoutBox, measurer: &dyn TextMeasurer) ->
 
 /// Sizes of a column item, whose content height takes a layout at its
 /// final width. `definite_height` is the container's height; `main` any
-/// height its items may be flexed to.
+/// height its items may be flexed to. In a `wrapping` container it is as
+/// wide as its content for now (§9.2).
+#[allow(clippy::too_many_arguments)]
 fn column_item(
     index: usize,
     child: &mut LayoutBox,
@@ -629,15 +687,11 @@ fn column_item(
     content_width: f32,
     definite_height: Option<f32>,
     main: Option<f32>,
+    wrapping: bool,
     measurer: &dyn TextMeasurer,
 ) -> FlexItem {
-    let stretched = resolve_align_self(child.style.align_self, align) == AlignItems::Stretch
-        && child.style.width == Dimension::Auto
-        && auto_margins(child, true) == (false, false);
-    let cross = if stretched {
-        let (min, max) = item_limits(child, true, Some(content_width));
-        let fill = (content_width - outer_edges(child, true)).max(0.0);
-        clamp_size(fill, min, max)
+    let cross = if !wrapping && stretches_width(child, align) {
+        stretched_width(child, content_width, content_width)
     } else {
         unstretched_width(child, content_width, measurer)
     };
@@ -677,6 +731,19 @@ fn column_item(
         edges: outer_edges(child, false),
         cross,
     }
+}
+
+/// Whether a column item is as wide as its line.
+fn stretches_width(child: &LayoutBox, align: AlignItems) -> bool {
+    resolve_align_self(child.style.align_self, align) == AlignItems::Stretch
+        && child.style.width == Dimension::Auto
+        && auto_margins(child, true) == (false, false)
+}
+
+/// Content width of a column item stretched to a line `line_cross` wide.
+fn stretched_width(child: &LayoutBox, line_cross: f32, content_width: f32) -> f32 {
+    let (min, max) = item_limits(child, true, Some(content_width));
+    clamp_size((line_cross - outer_edges(child, true)).max(0.0), min, max)
 }
 
 /// Content height a row item is stretched to in a line `line_cross`

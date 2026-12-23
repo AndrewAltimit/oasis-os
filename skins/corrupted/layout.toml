@@ -27,3 +27,29 @@ color = "#00000000"
 text = "?> "
 font_size = 8
 text_color = "#FF00FF"
+
+# Damaged boot logo behind the terminal text.
+[logo_ghost]
+x = 82
+y = 104
+w = 0
+h = 0
+text = "O4S!S_0S"
+font_size = 48
+text_color = "#FF3333A0"
+
+[logo]
+x = 78
+y = 100
+w = 0
+h = 0
+text = "O4S!S_0S"
+font_size = 48
+text_color = "#FF00FFB0"
+
+[logo_tear]
+x = 60
+y = 124
+w = 360
+h = 3
+color = "#050005"

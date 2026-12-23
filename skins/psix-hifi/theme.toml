@@ -138,3 +138,6 @@ focus_border = "#F5820F"
 [app_themes.tv_guide]
 selected_bg = "#F5820F"
 live_badge = "#8CEB32"
+
+[wm_theme]
+content_bg = "#1E1E1E"

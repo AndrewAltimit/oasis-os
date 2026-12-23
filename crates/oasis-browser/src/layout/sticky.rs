@@ -203,7 +203,7 @@ impl StickyFrame {
         // it gets the whole grid.)
         if !matches!(
             b.box_type,
-            BoxType::TableRow | BoxType::Inline | BoxType::Anonymous
+            BoxType::TableRowGroup | BoxType::TableRow | BoxType::Inline | BoxType::Anonymous
         ) {
             inner.containing = b.dimensions.content;
         }
@@ -221,7 +221,7 @@ impl StickyFrame {
             inner.in_sticky = false;
         }
         if b.clips_overflow() {
-            let port = b.dimensions.content;
+            let port = b.dimensions.padding_box();
             inner.origin = (port.x, port.y);
             inner.size = (port.width, port.height);
             let scrolled = view.offset_of(b);
@@ -304,7 +304,15 @@ pub(crate) fn shown_rect(root: &LayoutBox, node: NodeId, view: &ScrollView<'_>) 
         frame: Option<&StickyFrame>,
         view: &ScrollView<'_>,
         moved: (f32, f32),
+        containing: (f32, f32),
     ) -> Option<Rect> {
+        // (Scrolling moves an absolutely positioned box with its
+        // containing block.)
+        let moved = if b.style.position == Position::Absolute {
+            containing
+        } else {
+            moved
+        };
         let shift = frame.map_or((0.0, 0.0), |f| f.shift(b));
         let moved = (moved.0 + shift.0, moved.1 + shift.1);
         if b.node == Some(node) {
@@ -317,9 +325,14 @@ pub(crate) fn shown_rect(root: &LayoutBox, node: NodeId, view: &ScrollView<'_>) 
         };
         let scrolled = view.offset_of(b);
         let moved = (moved.0 - scrolled.0, moved.1 - scrolled.1);
+        let containing = if super::positioning::contains_absolute_boxes(b) {
+            moved
+        } else {
+            containing
+        };
         b.children
             .iter()
-            .find_map(|c| find(c, node, Some(&inner), view, moved))
+            .find_map(|c| find(c, node, Some(&inner), view, moved, containing))
     }
-    find(root, node, None, view, (0.0, 0.0))
+    find(root, node, None, view, (0.0, 0.0), (0.0, 0.0))
 }

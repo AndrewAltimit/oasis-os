@@ -57,10 +57,11 @@ pub(super) fn record_text(
 
     // text-overflow: ellipsis handling.
     let display_text: std::borrow::Cow<'_, str>;
-    if ctx.text_overflow_ellipsis {
+    if let Some(end) = ctx.ellipsis_at {
         if let Some(clip) = &ctx.clip.rect {
             // The clip is in screen space, like `sx`.
-            let avail = (clip.x + clip.width - sx as f32).max(0.0) as u32;
+            let end = end.min(clip.x + clip.width);
+            let avail = (end - sx as f32).max(0.0) as u32;
             let text_w = oasis_types::backend::bitmap_measure_text(text, font_size);
             if text_w > avail {
                 let ellipsis = "\u{2026}";
@@ -232,8 +233,11 @@ pub(super) fn record_list_marker(
     let content = &layout_box.dimensions.content;
     let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
     let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
-    let font_size = layout_box.style.font_size as u16;
-    let color = layout_box.style.color;
+    let style = &layout_box.style;
+    // On the first line, whose text is in the middle of its height.
+    let y = y + ((style.line_height - style.font_size) / 2.0).floor() as i32;
+    let font_size = style.font_size as u16;
+    let color = style.color;
 
     let text = match marker {
         ListMarker::Disc => "\u{2022}".to_string(),
