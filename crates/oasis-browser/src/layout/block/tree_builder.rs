@@ -9,7 +9,7 @@ use super::{TextMeasurer, is_out_of_flow, layout_block_with_height, offset_desce
 use crate::css::values::types::{BlendMode, Isolation};
 use crate::css::values::{
     BackgroundImage, BorderRadius, Clear, ComputedStyle, Dimension, Display, Float, ListStyleType,
-    Position,
+    Position, VerticalAlign, WhiteSpace,
 };
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::layout::box_model::*;
@@ -52,6 +52,7 @@ pub fn build_layout_tree(
     let children = doc.get(start_node).children.clone();
     let child_boxes = build_children(doc, &children, styles, base_url, image_info);
     root.children = wrap_anonymous(split_inlines(doc, child_boxes), &root.style);
+    collapse_spaces(&mut root.children, false);
 
     root.html = doc
         .body()
@@ -63,6 +64,34 @@ pub fn build_layout_tree(
 
     relayout_tree(&mut root, measurer, viewport_width, viewport_height);
     root
+}
+
+/// Drop the white space that starts a text after a text ending in white
+/// space, whatever inline elements the two are in (CSS Text 3 §4.1.1).
+/// `after_space` tells whether such a text comes before `boxes`; returns
+/// whether one comes after them.
+fn collapse_spaces(boxes: &mut [LayoutBox], mut after_space: bool) -> bool {
+    for b in boxes {
+        if let Some(text) = &mut b.text {
+            if !matches!(b.style.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap) {
+                after_space = false;
+                continue;
+            }
+            let space = |c: char| c.is_ascii_whitespace();
+            if after_space && text.starts_with(space) {
+                *text = text.trim_start_matches(space).to_string();
+            }
+            after_space = text.ends_with(space) || after_space && text.is_empty();
+        } else if is_out_of_flow(b) || b.style.float != Float::None {
+            collapse_spaces(&mut b.children, false);
+        } else if matches!(b.box_type, BoxType::Inline) {
+            after_space = collapse_spaces(&mut b.children, after_space);
+        } else {
+            collapse_spaces(&mut b.children, false);
+            after_space = false;
+        }
+    }
+    after_space
 }
 
 /// Lay out a tree built by [`build_layout_tree`] again, in place, for a
@@ -120,21 +149,24 @@ pub(super) fn build_children(
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
 ) -> Vec<LayoutBox> {
-    // Whitespace-only text between block siblings is dropped; decide
-    // that once per sibling list (asking per text node walked every
-    // sibling each time: O(n^2) on long inline-only runs).
-    let block_siblings = children
-        .iter()
-        .any(|&c| matches!(&doc.get(c).kind, NodeKind::Element(e) if is_block_tag(&e.tag)));
+    // White space next to a block is at the start or end of a line, where
+    // it has no effect: most of that in a page needs no box.
+    let is_block = |i: usize| {
+        let node = children.get(i)?;
+        let style = styles.get(*node)?.as_ref()?;
+        Some(is_flow_block(style))
+    };
     let mut boxes = Vec::with_capacity(children.len());
-    for &child_id in children {
+    for (i, &child_id) in children.iter().enumerate() {
+        let beside_block =
+            is_block(i + 1) == Some(true) || i.checked_sub(1).and_then(is_block) == Some(true);
         build_box_for_node(
             doc,
             child_id,
             styles,
             base_url,
             image_info,
-            block_siblings,
+            beside_block,
             &mut boxes,
         );
     }
@@ -158,10 +190,10 @@ fn build_box_for_node(
     styles: &[Option<ComputedStyle>],
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
-    block_siblings: bool,
+    beside_block: bool,
     out: &mut Vec<LayoutBox>,
 ) {
-    match begin_box_for_node(doc, node_id, styles, base_url, image_info, block_siblings) {
+    match begin_box_for_node(doc, node_id, styles, base_url, image_info, beside_block) {
         BoxStart::Skip => {},
         BoxStart::Leaf(lb) => push_box(out, lb),
         BoxStart::Container {
@@ -190,6 +222,9 @@ fn build_box_for_node(
                 BoxType::Flex | BoxType::Grid => wrap_flex_items(doc, child_boxes, &lb.style),
                 // (The box around it takes its blocks out.)
                 BoxType::Inline => split_inlines(doc, child_boxes),
+                BoxType::TableWrapper => fix_table(split_inlines(doc, child_boxes), &lb.style),
+                BoxType::TableRowGroup => fix_row_group(split_inlines(doc, child_boxes), &lb.style),
+                BoxType::TableRow => fix_row(split_inlines(doc, child_boxes), &lb.style),
                 _ => wrap_anonymous(split_inlines(doc, child_boxes), &lb.style),
             };
             push_box(out, lb);
@@ -246,7 +281,7 @@ fn begin_box_for_node(
     styles: &[Option<ComputedStyle>],
     base_url: Option<&str>,
     image_info: &HashMap<String, (u32, u32)>,
-    block_siblings: bool,
+    beside_block: bool,
 ) -> BoxStart {
     let node = doc.get(node_id);
 
@@ -385,34 +420,21 @@ fn begin_box_for_node(
             }
         },
         NodeKind::Text(text) => {
-            // Skip whitespace-only text nodes that are between
-            // block-level siblings (insignificant whitespace). Keep
-            // them when they're between inline siblings so that
-            // `<em>hello</em> <strong>world</strong>` preserves
-            // the space.
-            if text.trim().is_empty() && (block_siblings || in_table_structure(doc, node.parent)) {
+            // (Between inline siblings white space is the space of
+            // `<em>hello</em> <strong>world</strong>`.)
+            if text.trim().is_empty() && (beside_block || in_table_structure(doc, node.parent)) {
                 return BoxStart::Skip;
             }
-            let style = find_inherited_style(doc, node_id, styles);
-            let mut inline_style = style;
+            let mut inline_style = find_inherited_style(doc, node_id, styles);
             if !leaves_no_box(&inline_style) {
                 // The parent is a box of its own: its text is in that
                 // box's normal flow, and neither floats nor is
-                // positioned a second time. (An inline parent leaves no
-                // box behind, only its text's fragments, so those keep
-                // its `position`.)
-                // That box also draws its own decorations and effects;
-                // the text repeated them (an outline around every word,
-                // half of half the opacity).
+                // positioned a second time. (An inline parent has its
+                // effects on its text's fragments, so those keep its
+                // `position`.)
                 inline_style.float = Float::None;
                 inline_style.clear = Clear::None;
                 inline_style.position = Position::Static;
-                inline_style.background_color = Color::rgba(0, 0, 0, 0);
-                inline_style.background_image = BackgroundImage::None;
-                inline_style.more_backgrounds = None;
-                inline_style.border_radius = BorderRadius::default();
-                inline_style.outline_width = 0.0;
-                inline_style.box_shadow = Vec::new();
                 inline_style.opacity = 1.0;
                 inline_style.filters = Vec::new();
                 inline_style.backdrop_filters = Vec::new();
@@ -421,7 +443,9 @@ fn begin_box_for_node(
                 inline_style.clip_path = None;
                 inline_style.will_change_promotes_layer = false;
                 inline_style.isolation = Isolation::Auto;
+                inline_style.vertical_align = VerticalAlign::Baseline;
             }
+            strip_decorations(&mut inline_style);
             inline_style.display = Display::Inline;
             // (Every word of the text gets a copy of this style.)
             inline_style.before_style = None;
@@ -440,6 +464,27 @@ pub(crate) fn leaves_no_box(style: &ComputedStyle) -> bool {
     style.display == Display::Inline && !blockified(style)
 }
 
+/// Remove what the box of an element draws, on every line for an inline
+/// one, from the style its text has: the text repeated it (an outline
+/// around every word).
+pub(crate) fn strip_decorations(style: &mut ComputedStyle) {
+    style.background_color = Color::rgba(0, 0, 0, 0);
+    style.background_image = BackgroundImage::None;
+    style.more_backgrounds = None;
+    style.border_radius = BorderRadius::default();
+    style.outline_width = 0.0;
+    style.box_shadow = Vec::new();
+}
+
+/// Whether an element with this style is a block in normal flow.
+fn is_flow_block(style: &ComputedStyle) -> bool {
+    !blockified(style)
+        && matches!(
+            style.display,
+            Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
+        )
+}
+
 fn blockified(style: &ComputedStyle) -> bool {
     style.float != Float::None || matches!(style.position, Position::Absolute | Position::Fixed)
 }
@@ -449,7 +494,16 @@ fn blockified(style: &ComputedStyle) -> bool {
 fn box_type_for_element(_elem: &ElementData, style: &ComputedStyle) -> BoxType {
     match style.display {
         // Floating and absolute positioning blockify (CSS 2.1 §9.7).
-        Display::Inline | Display::InlineBlock if blockified(style) => BoxType::Block,
+        Display::Inline
+        | Display::InlineBlock
+        | Display::TableRowGroup
+        | Display::TableRow
+        | Display::TableCell
+        | Display::TableCaption
+            if blockified(style) =>
+        {
+            BoxType::Block
+        },
         Display::Block => BoxType::Block,
         Display::Inline => BoxType::Inline,
         Display::InlineBlock => BoxType::InlineBlock,
@@ -460,6 +514,9 @@ fn box_type_for_element(_elem: &ElementData, style: &ComputedStyle) -> BoxType {
             BoxType::ListItem { marker }
         },
         Display::Table => BoxType::TableWrapper,
+        Display::TableRowGroup => BoxType::TableRowGroup,
+        // (Only a table makes something else of its caption.)
+        Display::TableCaption => BoxType::Block,
         Display::TableRow => BoxType::TableRow,
         Display::TableCell => BoxType::TableCell,
         Display::None => BoxType::Block, // unreachable in practice
@@ -513,17 +570,18 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
     if content_text.is_empty() {
         return Some(pb);
     }
-    if matches!(pb.box_type, BoxType::Inline) {
-        pb.text = Some(content_text.clone());
+    let mut style = if matches!(pb.box_type, BoxType::Inline) {
+        let mut style = pb.style.clone();
+        strip_decorations(&mut style);
+        style
     } else {
-        // (Only inline boxes hold text themselves.)
-        let mut style = ComputedStyle::inherit(&pb.style);
-        copy_inline_formatting(&mut style, &pb.style);
-        style.display = Display::Inline;
-        let mut text = LayoutBox::new(BoxType::Inline, style, None);
-        text.text = Some(content_text.clone());
-        pb.children.push(text);
-    }
+        ComputedStyle::inherit(&pb.style)
+    };
+    copy_inline_formatting(&mut style, &pb.style);
+    style.display = Display::Inline;
+    let mut text = LayoutBox::new(BoxType::Inline, style, None);
+    text.text = Some(content_text.clone());
+    pb.children.push(text);
     Some(pb)
 }
 
@@ -705,47 +763,6 @@ pub(crate) fn resolve_img_src(base_url: Option<&str>, src: &str) -> String {
     }
 }
 
-/// Returns true if the tag is normally block-level.
-///
-/// Whitespace text among block siblings (`<div>\n<p>text</p>\n</div>`)
-/// is insignificant and dropped; among inline siblings
-/// (`<em>a</em> <strong>b</strong>`) the space is significant.
-fn is_block_tag(tag: &TagName) -> bool {
-    matches!(
-        tag,
-        TagName::Div
-            | TagName::P
-            | TagName::H1
-            | TagName::H2
-            | TagName::H3
-            | TagName::H4
-            | TagName::H5
-            | TagName::H6
-            | TagName::Ul
-            | TagName::Ol
-            | TagName::Li
-            | TagName::Table
-            | TagName::Blockquote
-            | TagName::Pre
-            | TagName::Hr
-            | TagName::Section
-            | TagName::Article
-            | TagName::Nav
-            | TagName::Aside
-            | TagName::Header
-            | TagName::Footer
-            | TagName::Main
-            | TagName::Form
-            | TagName::Dl
-            | TagName::Dt
-            | TagName::Dd
-            | TagName::Figure
-            | TagName::Figcaption
-            | TagName::Details
-            | TagName::Summary
-    )
-}
-
 /// Whether `parent` is a table, row group, row or column group, whose
 /// whitespace-only text children are not rendered (CSS 2.1 §17.2.1):
 /// the newlines between `<tr>` / `<td>` tags drew as spaces when the
@@ -811,9 +828,10 @@ fn split_inlines(doc: &Document, children: Vec<LayoutBox>) -> Vec<LayoutBox> {
 }
 
 /// Append the parts of an inline box that holds blocks to `out`. A part
-/// only gets a box of its own when that matters: the first and the last
-/// one for the inline's left and right margin, blocks to stay part of the
-/// link they are in.
+/// only gets a box of its own when that matters: inline content for the
+/// background, padding, ... of the inline (whose left edge is on the first
+/// one and right edge on the last), blocks to stay part of the link they
+/// are in.
 fn split_inline(doc: &Document, mut inline: LayoutBox, out: &mut Vec<LayoutBox>) {
     let node = inline.node;
     let relative = inline.style.position == Position::Relative;
@@ -849,16 +867,22 @@ fn split_inline(doc: &Document, mut inline: LayoutBox, out: &mut Vec<LayoutBox>)
             }
             continue;
         }
-        let left = i == 0 && inline.style.margin_left > 0.0;
-        let right = i == last && inline.style.margin_right > 0.0;
-        if left || right {
-            let mut style = inline.style.clone();
-            if !left {
-                style.margin_left = 0.0;
-            }
-            if !right {
-                style.margin_right = 0.0;
-            }
+        let mut style = inline.style.clone();
+        if i > 0 {
+            style.margin_left = 0.0;
+            style.margin_left_pct = None;
+            style.border_left_width = 0.0;
+            style.padding_left = 0.0;
+            style.padding_left_pct = None;
+        }
+        if i < last {
+            style.margin_right = 0.0;
+            style.margin_right_pct = None;
+            style.border_right_width = 0.0;
+            style.padding_right = 0.0;
+            style.padding_right_pct = None;
+        }
+        if crate::layout::inline::has_inline_box(&style) {
             let mut part = LayoutBox::new(BoxType::Inline, style, node);
             part.children = run;
             out.push(part);
@@ -889,6 +913,7 @@ pub(super) fn wrap_anonymous(
     if children.is_empty() {
         return children;
     }
+    let children = wrap_table_parts(children, parent_style);
 
     // Floats participate in the parent's block formatting context
     // even when their computed `display` is inline (CSS 2.1 §9.7 —
@@ -911,12 +936,17 @@ pub(super) fn wrap_anonymous(
 
     // Whether the run has content on its line.
     let mut open_line = false;
-    let flush = |run: &mut Vec<LayoutBox>, result: &mut Vec<LayoutBox>| {
+    // (Absolutely positioned inline elements stay at their place in the
+    // line, if there is one, for their static position.)
+    let on_line = |c: &LayoutBox| {
+        is_out_of_flow(c) && matches!(c.style.display, Display::Inline | Display::InlineBlock)
+    };
+    let flush = |run: &mut Vec<LayoutBox>, result: &mut Vec<LayoutBox>, has_line: bool| {
         // (An absolutely positioned block after the last text needs no
         // line to be in.)
         let text_end = run
             .iter()
-            .rposition(|c| !(c.is_block_level() && is_out_of_flow(c)))
+            .rposition(|c| !(c.is_block_level() && is_out_of_flow(c)) || has_line && on_line(c))
             .map_or(0, |i| i + 1);
         let trailing = run.split_off(text_end);
         if !run.is_empty() {
@@ -932,17 +962,148 @@ pub(super) fn wrap_anonymous(
                     BoxType::Replaced(ReplacedContent::LineBreak)
                 );
             inline_run.push(child);
-        } else if open_line && child.takes_no_space() {
+        } else if open_line && child.takes_no_space() || on_line(&child) {
             inline_run.push(child);
         } else {
-            flush(&mut inline_run, &mut result);
+            flush(&mut inline_run, &mut result, open_line);
             open_line = false;
             result.push(child);
         }
     }
-    flush(&mut inline_run, &mut result);
+    flush(&mut inline_run, &mut result, open_line);
 
     result
+}
+
+/// An anonymous box of a table around `children`.
+fn anonymous_table_box(
+    box_type: BoxType,
+    display: Display,
+    children: Vec<LayoutBox>,
+    parent_style: &ComputedStyle,
+) -> LayoutBox {
+    let mut b = make_anonymous_block(children, parent_style);
+    b.box_type = box_type;
+    b.style.display = display;
+    b
+}
+
+/// Sort `children` into those a part of a table can hold, by `is_part`,
+/// and runs of others, which `wrap` puts in anonymous boxes. Space between
+/// the parts is dropped, and absolutely positioned boxes are kept.
+fn wrap_misplaced(
+    children: Vec<LayoutBox>,
+    is_part: impl Fn(&LayoutBox) -> bool,
+    wrap: impl Fn(Vec<LayoutBox>) -> LayoutBox,
+) -> Vec<LayoutBox> {
+    let mut out = Vec::with_capacity(children.len());
+    let mut run: Vec<LayoutBox> = Vec::new();
+    let flush = |run: &mut Vec<LayoutBox>, out: &mut Vec<LayoutBox>| {
+        if run.iter().any(|c| !is_blank_text(c)) {
+            out.push(wrap(std::mem::take(run)));
+        }
+        run.clear();
+    };
+    for child in children {
+        if is_part(&child) || is_out_of_flow(&child) {
+            flush(&mut run, &mut out);
+            out.push(child);
+        } else {
+            run.push(child);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+fn is_blank_text(b: &LayoutBox) -> bool {
+    b.text.as_deref().is_some_and(|t| t.trim().is_empty())
+}
+
+/// The rows, row groups and caption of a table: anything else in it is in
+/// an anonymous row, whose cells it is (CSS 2.1 §17.2.1).
+fn fix_table(children: Vec<LayoutBox>, style: &ComputedStyle) -> Vec<LayoutBox> {
+    let is_caption = |c: &LayoutBox| c.style.display == Display::TableCaption && !is_out_of_flow(c);
+    let mut out = wrap_misplaced(
+        children,
+        |c| matches!(c.box_type, BoxType::TableRowGroup | BoxType::TableRow) || is_caption(c),
+        |run| anonymous_row(run, style),
+    );
+    // The caption is laid out as a first row of one cell across the table.
+    for i in 0..out.len() {
+        if is_caption(&out[i]) {
+            let mut caption = out.remove(i);
+            caption.box_type = BoxType::TableCell;
+            caption.cell_span = CellSpan::CAPTION;
+            out.insert(0, anonymous_row(vec![caption], style));
+        }
+    }
+    out
+}
+
+fn fix_row_group(children: Vec<LayoutBox>, style: &ComputedStyle) -> Vec<LayoutBox> {
+    wrap_misplaced(
+        children,
+        |c| matches!(c.box_type, BoxType::TableRow),
+        |run| anonymous_row(run, style),
+    )
+}
+
+fn anonymous_row(children: Vec<LayoutBox>, style: &ComputedStyle) -> LayoutBox {
+    let cells = fix_row(children, style);
+    anonymous_table_box(BoxType::TableRow, Display::TableRow, cells, style)
+}
+
+fn fix_row(children: Vec<LayoutBox>, style: &ComputedStyle) -> Vec<LayoutBox> {
+    wrap_misplaced(
+        children,
+        |c| matches!(c.box_type, BoxType::TableCell),
+        |run| {
+            let content = wrap_anonymous(run, style);
+            anonymous_table_box(BoxType::TableCell, Display::TableCell, content, style)
+        },
+    )
+}
+
+/// Put rows and cells that are not in a table in an anonymous one (CSS 2.1
+/// §17.2.1).
+fn wrap_table_parts(children: Vec<LayoutBox>, parent_style: &ComputedStyle) -> Vec<LayoutBox> {
+    let is_part = |c: &LayoutBox| {
+        let part = matches!(
+            c.box_type,
+            BoxType::TableRowGroup | BoxType::TableRow | BoxType::TableCell
+        );
+        part && !c.takes_no_space()
+    };
+    if !children.iter().any(is_part) {
+        return children;
+    }
+    let mut out = Vec::with_capacity(children.len());
+    let mut run: Vec<LayoutBox> = Vec::new();
+    let flush = |run: &mut Vec<LayoutBox>, out: &mut Vec<LayoutBox>| {
+        let end = run.iter().rposition(is_part).map_or(0, |i| i + 1);
+        let rest = run.split_off(end);
+        if !run.is_empty() {
+            let rows = fix_table(std::mem::take(run), parent_style);
+            out.push(anonymous_table_box(
+                BoxType::TableWrapper,
+                Display::Table,
+                rows,
+                parent_style,
+            ));
+        }
+        out.extend(rest);
+    };
+    for child in children {
+        if is_part(&child) || !run.is_empty() && is_blank_text(&child) {
+            run.push(child);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(child);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }
 
 /// Turn a flex or grid container's children into items (CSS Flexbox
@@ -954,9 +1115,16 @@ pub(super) fn wrap_anonymous(
 #[inline(never)]
 pub(super) fn wrap_flex_items(
     doc: &Document,
-    children: Vec<LayoutBox>,
+    mut children: Vec<LayoutBox>,
     parent_style: &ComputedStyle,
 ) -> Vec<LayoutBox> {
+    for child in &mut children {
+        child.style.display = match child.style.display {
+            Display::InlineFlex => Display::Flex,
+            Display::InlineGrid => Display::Grid,
+            other => other,
+        };
+    }
     if !children
         .iter()
         .any(|c| matches!(c.box_type, BoxType::Inline))
@@ -1052,6 +1220,7 @@ pub(crate) fn make_anonymous_block(
         cell_span: CellSpan::default(),
         sizing: SizingState::default(),
         inline_source: None,
+        collapsed_borders: None,
         link: None,
         layering: Layering::default(),
         html: None,

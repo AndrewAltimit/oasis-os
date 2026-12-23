@@ -770,6 +770,8 @@ impl ComputedStyle {
                 Display::ListItem => "list-item",
                 Display::Table => "table",
                 Display::TableRow => "table-row",
+                Display::TableRowGroup => "table-row-group",
+                Display::TableCaption => "table-caption",
                 Display::TableCell => "table-cell",
                 Display::None => "none",
             }

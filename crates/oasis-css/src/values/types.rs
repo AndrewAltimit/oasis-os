@@ -72,6 +72,8 @@ pub enum Display {
     ListItem,
     Table,
     TableRow,
+    TableRowGroup,
+    TableCaption,
     TableCell,
     None,
 }

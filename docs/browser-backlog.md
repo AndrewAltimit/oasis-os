@@ -31,13 +31,28 @@ small enough for a focused PR.
 - **Hit testing ignores an ancestor's `perspective`** and
   `preserve-3d`: clicks use the element's own transform chain only
   (`LayoutBox::hit_test_in`). The focus ring ignores transforms.
-- **Absolutely positioned boxes do not escape `overflow`.** One whose
-  containing block is outside a static `overflow: hidden` / `auto`
-  ancestor is still clipped by it and scrolls with it (only boxes fixed
-  to the page escape). A fixed box held by a transformed ancestor is
-  clipped by the boxes in between too.
-- **The static position of an absolutely positioned inline element**
-  ignores `text-align`.
+- **Out-of-flow boxes and `overflow`.** A fixed box held by a transformed
+  ancestor is clipped by the boxes in between, and so is an absolutely
+  positioned one where a box in between is a stacking context without
+  being its containing block (`opacity`). An escaping box below the end of
+  the page does not make the page longer.
+- **An absolutely positioned box in a relative inline element** is placed
+  by the piece of the element on its own line, not by the first and last
+  ones. A `position: relative` inline element with nothing else in it
+  makes no line and is no containing block.
+- **Inline boxes.** `vertical-align: top | bottom` on an inline element
+  (not an inline-block or image) stays on the baseline, percentages of
+  `vertical-align` are taken of the font size instead of the line height,
+  and `box-decoration-break: clone` is not supported. `display:
+  inline-table` is unknown.
+- **Text in controls** starts at a fixed inset: the left padding of an
+  input moves its edge, not its text (paint, `record_text_input`).
+- **Table details.** The caption is a row inside the table's border and
+  background, `caption-side` is ignored. Cells with `vertical-align:
+  baseline` sit at the top. `<tfoot>` stays where it is in the source, and
+  the style and colour of two equally wide collapsed borders do not decide
+  between them. `<col>` widths are ignored, and `table-layout: fixed` makes
+  all columns equally wide.
 - **Background details.** `background-attachment: fixed` is accepted and
   scrolls; `round` and `space` repeat without adjusting;
   `background-clip: text` fills the text from the colour and gradients,
@@ -58,16 +73,13 @@ small enough for a focused PR.
 - **`backdrop-filter` needs a surface it can read** (`read_pixels`): on
   the PSP the element is painted without it. Nor is it applied inside a
   rotation, and inside an isolated layer it sees that layer only.
-- **Formatting contexts beside floats look at one line only.** The band
-  a table or `overflow: hidden` box gets is measured at its top edge
-  (`slot_beside_floats`), so a box taller than the float it starts beside
-  can overlap a wider float further down.
-- **Some block margins are lost.** A first child's top margin that
-  collapses through its parent does not move the parent, and text
-  directly after a paragraph ignores the paragraph's bottom margin
-  (`layout_block_children`).
-- **Multi-line flex columns do not size their lines.** Items are laid out
-  as wide as the container, whatever the other columns need.
+- **`<body>` contains its floats** when nothing else makes it as tall,
+  so its background reaches around them.
+- **Layouts that need a second try are given up when nested.** Below three
+  nested blocks beside floats or multi-line flex columns (`RetryGuard`),
+  the first guess stays: a block may overlap a float further down, and
+  column items are as wide as their container.
+- **Baselines** are not aligned in grids, nor `last baseline`.
 - **Oversized compositing layers are clipped.** A layer longer than
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in

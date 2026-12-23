@@ -6,6 +6,8 @@
 use super::*;
 use crate::layout::box_model::{BoxType, LayoutBox, Rect};
 
+mod flow;
+
 /// A loaded page (`body` without margins).
 struct Page(BrowserWidget);
 
@@ -529,8 +531,11 @@ fn text_in_a_float_or_positioned_box_is_placed_once() {
          <div id=r style='clear:both;position:relative;top:7px'>text</div>",
     );
     let (r, _) = &p.text("f")[0];
-    assert_eq!((r.x, r.y), (10.0, 10.0));
-    assert_eq!(p.text("r")[0].0.y, p.rect("r")[1] as f32);
+    // (Half of the leading is above the text, CSS 2.1 §10.8.1.)
+    let half_leading = r.y - 10.0;
+    assert!(half_leading < 5.0);
+    assert_eq!(r.x, 10.0);
+    assert_eq!(p.text("r")[0].0.y, p.rect("r")[1] as f32 + half_leading);
 }
 
 /// In-flow blocks extend under a float, which is drawn over them and
