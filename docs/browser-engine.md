@@ -315,12 +315,32 @@ directly.
   `width: min-content | max-content | fit-content` and absolutely
   positioned boxes without a width shrink to fit
   (`min(max-content, max(min-content, available))`).
+- **Margins** collapse as CSS 2.1 §8.3.1 says: between siblings, through
+  empty blocks, and through a parent whose first or last child they
+  belong to, which they move along (`MarginStrut`, `collapse_top` in
+  `layout/block/mod.rs`). Clearance, borders, padding and formatting
+  contexts keep them apart.
+- **Lines** (`layout/inline.rs`, CSS 2.1 §10.8): text is centred in its
+  `line-height`, and what is on a line shares a baseline: text of several
+  sizes, images, controls, and inline-blocks by that of their last line.
+  The values of `vertical-align` apply; `<sub>` and
+  `<sup>` use them. An inline element with a background, border, padding,
+  margin, outline or `position: relative` has a box on each of its lines
+  (`has_inline_box`), open at the side where it goes on in another line. A
+  line does not break where one word goes on in another element
+  (`<b>so</b>,`). `inline-flex` and `inline-grid` boxes sit on the line
+  like inline-blocks. White space alone makes no line (§9.4.2), and
+  collapses across elements (`collapse_spaces`).
+- **Form controls** have the padding and border the page gives them, in
+  place of their own when larger, wherever they are; the `width` of a
+  button or select includes them (`frame_control`).
 - **Floats** (`layout/float.rs`): one `FloatContext` per block formatting
   context, shared by all blocks in it. Lines of any later paragraph are
   shortened beside a float, or moved below it when their first word does
   not fit; a sibling that starts its own formatting context (table, flex,
   grid, multi-column, `overflow: hidden`) narrows to the space beside the
-  floats or drops below them. `clear` applies to blocks, floats and
+  floats along its whole height, or drops below them. `clear` applies to
+  blocks, floats and
   `<br>`; only a formatting context root (or a `clear`ing `::after`)
   contains its floats. A float never starts above an earlier one (CSS 2.1
   §9.5.1 rule 5). Floats paint over, and are hit before, the in-flow
@@ -336,15 +356,15 @@ directly.
   takes a second layout.)
 - **Flexbox** (`layout/flex.rs`): direction, wrap, `order`, grow /
   shrink, `flex-basis` (or `width` / `height`), `gap`, `justify-content`,
-  `align-items` / `align-self` (with `stretch`; `baseline` aligns like
-  `flex-start`), `align-content`, `min-` / `max-` sizes and auto margins
+  `align-items` / `align-self` (with `stretch`, and `baseline` in rows),
+  `align-content`, `min-` / `max-` sizes and auto margins
   on both axes. Free space is shared by the §9.7 loop, and items are not
   shrunk below their min-content size unless they set `min-width: 0` or
   clip their overflow (§4.5). Columns are as tall as their items unless
   the container has a height or `min-height` to fill. Inline children (a
   bare text run, `<a>` / `<span>`) are wrapped into anonymous items that
-  carry their flex properties; whitespace-only runs are dropped. Items of
-  a multi-line column are as wide as the container, not as their line.
+  carry their flex properties; whitespace-only runs are dropped. The
+  lines of a multi-line column are as wide as their widest item.
 - **CSS Grid** (`layout/grid.rs`). Paren-aware track lists
   (`repeat(3, minmax(0, 1fr))`, `repeat(2, 1fr 2fr)`, `%` / `em` /
   `min-content` / `max-content` / `fit-content()` tracks),
@@ -393,7 +413,16 @@ directly.
   stack, margins collapse, floats apply; its inline runs are wrapped in
   anonymous blocks that take no padding of their own). Whitespace-only
   text directly inside a table, row group or row is not rendered, even
-  when the table sits in inline content.
+  when the table sits in inline content. Without a width a table is as
+  wide as its columns. `display: table`, `table-row`, `table-cell`,
+  `table-row-group` (and header / footer) and `table-caption` work on any
+  element, and missing parts are made up (CSS 2.1 §17.2.1): cells without
+  a table get one, other content in a table becomes a cell. Rows and row
+  groups keep their boxes, backgrounds and `height`; cells centre their
+  content unless `vertical-align` says otherwise; a table with a `height`
+  shares it among its rows. With `border-collapse: collapse` the widest of
+  the borders of the cells, rows, groups and the table that meet is drawn,
+  by the cell right of or below it (`resolve_cell_edges`).
 - **Presentational HTML attributes → CSS:** `bgcolor`, `align`,
   `valign`, `nowrap`, `cellspacing`, `cellpadding` (table-level,
   propagated to descendant cells via an ancestor walk),
@@ -407,7 +436,7 @@ directly.
 - **`aspect-ratio`** for non-replaced blocks and replaced elements —
   width-driven height; CSS ratio overrides intrinsic.
 - Nested scroll containers (`overflow: auto/scroll` with per-element
-  scroll offsets).
+  scroll offsets). `overflow` clips at the padding edge.
 - **`position: sticky`** (`layout/sticky.rs`) honours all four insets
   (lengths and percentages) against the nearest scroll container, stops
   at its containing block, and works nested and on table cells. Clicks,
@@ -417,7 +446,11 @@ directly.
   containing block once it is known (`layout/positioning.rs`,
   `layout_absolute`): percentages, `auto` sizes that stretch between two
   insets (`inset: 0`), shrink-to-fit, and `auto` margins that centre.
-  Inline elements become blocks. The containing block of a fixed box is
+  Inline elements become blocks. An `overflow` between a box and its
+  containing block neither clips nor scrolls it (a dropdown in a clipped
+  bar), and a relatively positioned inline element is a containing block.
+  The static position follows `text-align`. The containing block of a
+  fixed box is
   the viewport, or the nearest ancestor with a transform, perspective or
   filter. Fixed boxes keep their place in the window when the page or a
   scroll container around them scrolls, and escape its clip

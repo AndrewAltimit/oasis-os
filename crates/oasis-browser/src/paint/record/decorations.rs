@@ -484,31 +484,15 @@ pub(super) fn record_borders(
     ctx: &RecordContext,
 ) {
     let d = &layout_box.dimensions;
-    let style = &layout_box.style;
     let b = &d.border;
     if b.top <= 0.0 && b.right <= 0.0 && b.bottom <= 0.0 && b.left <= 0.0 {
         return;
     }
     let (bx, by, bw, bh) = on_screen(d.border_box(), offset_x, offset_y, ctx);
     // Top, right, bottom, left.
-    let sides = [
-        (d.border.top, style.border_top_style, style.border_top_color),
-        (
-            d.border.right,
-            style.border_right_style,
-            style.border_right_color,
-        ),
-        (
-            d.border.bottom,
-            style.border_bottom_style,
-            style.border_bottom_color,
-        ),
-        (
-            d.border.left,
-            style.border_left_style,
-            style.border_left_color,
-        ),
-    ];
+    let widths = [b.top, b.right, b.bottom, b.left];
+    let edges = layout_box.border_edges();
+    let sides: [_; 4] = std::array::from_fn(|i| (widths[i], edges[i].style, edges[i].color));
     let shown = |i: usize| sides[i].0 > 0.0 && sides[i].1 != BorderStyle::None;
     if !(0..4).any(shown) {
         return;

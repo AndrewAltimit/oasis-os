@@ -1,120 +1,113 @@
 # viewport 480x272
 fill_rect 0, 0, 480, 272, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 0, 480, 35, Color { r: 53, g: 53, b: 53, a: 255 }
-draw_text "std", 16, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text " ", 46, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "core", 52, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text " ", 88, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "alloc", 94, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text " ", 136, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "test", 142, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text " ", 178, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "proc_macro", 184, 8, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "std", 16, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text " ", 46, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "core", 52, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text " ", 88, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "alloc", 94, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text " ", 136, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "test", 142, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text " ", 178, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "proc_macro", 184, 11, 13, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 0, 35, 232, 1367, Color { r: 247, g: 247, b: 247, a: 255 }
 fill_rect 232, 35, 1, 1367, Color { r: 224, g: 224, b: 224, a: 255 }
-draw_text "Struct ", 16, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Struct ", 17, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Vec", 58, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Vec", 59, 59, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "•", 4, 84, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Fields", 16, 86, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "•", 4, 108, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Methods", 16, 110, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "•", 4, 131, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Trait ", 16, 133, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "Implementations", 52, 133, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "•", 4, 155, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Auto ", 16, 157, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "Trait ", 46, 157, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "Implementations", 82, 157, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "Methods", 16, 186, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Methods", 17, 186, 14, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "•", 4, 211, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "new", 16, 213, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "•", 4, 235, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "with_capacity", 16, 237, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "•", 4, 258, 13, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "push", 16, 260, 13, Color { r: 56, g: 115, b: 185, a: 255 }
-draw_text "pub ", 265, 59, 20, Color { r: 167, g: 29, b: 93, a: 255 }
-draw_text "pub ", 266, 59, 20, Color { r: 167, g: 29, b: 93, a: 255 }
-draw_text "struct", 289, 59, 20, Color { r: 167, g: 29, b: 93, a: 255 }
-draw_text "struct", 290, 59, 20, Color { r: 167, g: 29, b: 93, a: 255 }
-draw_text " ", 325, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text " ", 326, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Vec", 331, 59, 20, Color { r: 24, g: 54, b: 145, a: 255 }
-draw_text "Vec", 332, 59, 20, Color { r: 24, g: 54, b: 145, a: 255 }
-draw_text "<T, ", 349, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "<T, ", 350, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "A ", 373, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "A ", 374, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "= ", 385, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "= ", 386, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Global>", 397, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Global>", 398, 59, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "{ ", 265, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "{ ", 266, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "/* ", 277, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "/* ", 278, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "private ", 295, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "private ", 296, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "fields ", 343, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "fields ", 344, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "*/ ", 385, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "*/ ", 386, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "}", 403, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "}", 404, 89, 20, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "A ", 265, 131, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "contiguous ", 277, 131, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "growable ", 343, 131, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "array", 397, 131, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "type, ", 265, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "written ", 301, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "as ", 349, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-fill_rect 367, 146, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 367, 145, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 367, 152, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 369, 143, 32, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 369, 154, 32, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 368, 144, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 368, 153, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 367, 147, 36, 5, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "Vec<T>", 367, 143, 7, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text ", ", 403, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "short", 415, 143, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "for ", 265, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "'vector'.", 289, 155, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Vectors ", 265, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "are ", 313, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "a ", 337, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "fundamental", 349, 175, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "collection ", 265, 187, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "in ", 331, 187, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Rust. ", 349, 187, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "They ", 385, 187, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "are", 415, 187, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "stored ", 265, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "on ", 307, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 325, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "heap ", 349, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "and ", 379, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "can", 403, 199, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "grow ", 265, 211, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "or ", 295, 211, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "shrink ", 313, 211, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "at ", 355, 211, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "runtime.", 373, 211, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Indexing ", 265, 223, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is ", 319, 223, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "O(1), ", 337, 223, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "pushing ", 373, 223, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "to", 421, 223, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "the ", 265, 235, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "back ", 289, 235, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is ", 319, 235, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "amortized ", 337, 235, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "O(1),", 397, 235, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "and ", 265, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "iteration ", 289, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "is", 349, 247, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "cache-friendly.", 265, 259, 8, Color { r: 26, g: 26, b: 26, a: 255 }
-# totals fill_rect=12 draw_text=106 other=0
+draw_text "Struct ", 16, 63, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Struct ", 17, 63, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Vec", 58, 63, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Vec", 59, 63, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Fields", 16, 89, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Methods", 16, 113, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Trait ", 16, 136, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Implementations", 52, 136, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Auto ", 16, 160, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Trait ", 46, 160, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Implementations", 82, 160, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "Methods", 16, 190, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Methods", 17, 190, 14, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "new", 16, 216, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "with_capacity", 16, 240, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "push", 16, 263, 13, Color { r: 56, g: 115, b: 185, a: 255 }
+draw_text "pub ", 265, 64, 20, Color { r: 167, g: 29, b: 93, a: 255 }
+draw_text "pub ", 266, 64, 20, Color { r: 167, g: 29, b: 93, a: 255 }
+draw_text "struct", 289, 64, 20, Color { r: 167, g: 29, b: 93, a: 255 }
+draw_text "struct", 290, 64, 20, Color { r: 167, g: 29, b: 93, a: 255 }
+draw_text " ", 325, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text " ", 326, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Vec", 331, 64, 20, Color { r: 24, g: 54, b: 145, a: 255 }
+draw_text "Vec", 332, 64, 20, Color { r: 24, g: 54, b: 145, a: 255 }
+draw_text "<T, ", 349, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "<T, ", 350, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "A ", 373, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "A ", 374, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "= ", 385, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "= ", 386, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Global>", 397, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Global>", 398, 64, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "{ ", 265, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "{ ", 266, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "/* ", 277, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "/* ", 278, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "private ", 295, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "private ", 296, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "fields ", 343, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "fields ", 344, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "*/ ", 385, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "*/ ", 386, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "}", 403, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "}", 404, 94, 20, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "A ", 265, 133, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "contiguous ", 277, 133, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "growable ", 343, 133, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "array", 397, 133, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+fill_rect 367, 147, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 367, 146, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 367, 151, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 369, 144, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 369, 153, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 368, 145, 38, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 368, 152, 38, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 367, 148, 40, 3, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "type, ", 265, 145, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "written ", 301, 145, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "as ", 349, 145, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Vec<T>", 369, 146, 7, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text ",", 407, 145, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "short ", 265, 157, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "for ", 301, 157, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "'vector'.", 325, 157, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Vectors ", 265, 177, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "are ", 313, 177, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "a ", 337, 177, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "fundamental", 349, 177, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "collection ", 265, 189, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "in ", 331, 189, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Rust. ", 349, 189, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "They ", 385, 189, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "are", 415, 189, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "stored ", 265, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "on ", 307, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 325, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "heap ", 349, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "and ", 379, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "can", 403, 201, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "grow ", 265, 213, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "or ", 295, 213, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "shrink ", 313, 213, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "at ", 355, 213, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "runtime.", 373, 213, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Indexing ", 265, 225, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is ", 319, 225, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "O(1), ", 337, 225, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "pushing ", 373, 225, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "to", 421, 225, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "the ", 265, 237, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "back ", 289, 237, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is ", 319, 237, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "amortized ", 337, 237, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "O(1),", 397, 237, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "and ", 265, 249, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "iteration ", 289, 249, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "is", 349, 249, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "cache-friendly.", 265, 261, 8, Color { r: 26, g: 26, b: 26, a: 255 }
+# totals fill_rect=12 draw_text=99 other=0

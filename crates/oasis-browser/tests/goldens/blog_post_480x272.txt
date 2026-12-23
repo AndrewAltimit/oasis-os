@@ -1,118 +1,118 @@
 # viewport 480x272
-draw_text "On ", 8, 16, 16, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "On ", 9, 16, 16, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "simplicity", 26, 16, 16, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "simplicity", 27, 16, 16, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Posted ", 8, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "on ", 50, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "April ", 68, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "12, ", 104, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "2026 ", 128, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "by ", 158, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "someone", 176, 51, 6, Color { r: 153, g: 153, b: 153, a: 255 }
-draw_text "Software ", 8, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "engineers ", 62, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "reach ", 122, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "for ", 158, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "complexity ", 182, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "too ", 248, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "fast. ", 272, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "This ", 308, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "post ", 338, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "argues ", 368, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "we ", 410, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "should", 428, 70, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "reach ", 8, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "for ", 44, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "it ", 68, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "more ", 86, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "slowly", 116, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text ", ", 152, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "and ", 164, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "that ", 188, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "the ", 218, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "cost ", 242, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "of ", 272, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "doing ", 290, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "so ", 326, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "is ", 344, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "rarely ", 362, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "what ", 404, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "we", 434, 82, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "think ", 8, 94, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "it ", 44, 94, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "is.", 62, 94, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "The ", 8, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "The ", 9, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "myth ", 32, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "myth ", 33, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "of ", 62, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "of ", 63, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "the ", 80, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "the ", 81, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "generic ", 104, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "generic ", 105, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "abstraction", 152, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "abstraction", 153, 128, 12, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "You ", 8, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "open ", 32, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "a ", 62, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "file. ", 74, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "You ", 110, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "write ", 134, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "five ", 170, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "lines. ", 200, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "They ", 242, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "work. ", 272, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "Then ", 308, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "someone ", 338, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "on ", 386, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "the ", 404, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "team", 428, 157, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "says ", 8, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "“we ", 38, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "should ", 74, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "make ", 116, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "this ", 146, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "generic” ", 176, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "and ", 242, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "suddenly ", 266, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "you ", 320, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "have ", 344, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "a ", 374, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "builder", 386, 169, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "pattern, ", 8, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "three ", 62, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "traits, ", 98, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "and ", 146, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "a ", 170, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "factory.", 182, 182, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "On ", 8, 20, 16, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "On ", 9, 20, 16, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "simplicity", 26, 20, 16, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "simplicity", 27, 20, 16, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Posted ", 8, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "on ", 50, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "April ", 68, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "12, ", 104, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "2026 ", 128, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "by ", 158, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "someone", 176, 53, 6, Color { r: 153, g: 153, b: 153, a: 255 }
+draw_text "Software ", 8, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "engineers ", 62, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "reach ", 122, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "for ", 158, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "complexity ", 182, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "too ", 248, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "fast. ", 272, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "This ", 308, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "post ", 338, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "argues ", 368, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "we ", 410, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "should", 428, 72, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "reach ", 8, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "for ", 44, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "it ", 68, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "more ", 86, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "slowly", 116, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text ", ", 152, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "and ", 164, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "that ", 188, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "the ", 218, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "cost ", 242, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "of ", 272, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "doing ", 290, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "so ", 326, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "is ", 344, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "rarely ", 362, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "what ", 404, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "we", 434, 84, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "think ", 8, 97, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "it ", 44, 97, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "is.", 62, 97, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "The ", 8, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "The ", 9, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "myth ", 32, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "myth ", 33, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "of ", 62, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "of ", 63, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "the ", 80, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "the ", 81, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "generic ", 104, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "generic ", 105, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "abstraction", 152, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "abstraction", 153, 132, 12, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "You ", 8, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "open ", 32, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "a ", 62, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "file. ", 74, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "You ", 110, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "write ", 134, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "five ", 170, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "lines. ", 200, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "They ", 242, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "work. ", 272, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "Then ", 308, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "someone ", 338, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "on ", 386, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "the ", 404, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "team", 428, 159, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "says ", 8, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "“we ", 38, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "should ", 74, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "make ", 116, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "this ", 146, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "generic” ", 176, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "and ", 242, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "suddenly ", 266, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "you ", 320, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "have ", 344, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "a ", 374, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "builder", 386, 172, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "pattern, ", 8, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "three ", 62, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "traits, ", 98, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "and ", 146, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "a ", 170, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "factory.", 182, 184, 8, Color { r: 51, g: 51, b: 51, a: 255 }
 fill_rect 8, 202, 464, 49, Color { r: 244, g: 244, b: 244, a: 255 }
 fill_rect 8, 202, 464, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 471, 202, 1, 49, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 8, 250, 464, 1, Color { r: 128, g: 128, b: 128, a: 51 }
 fill_rect 8, 202, 3, 49, Color { r: 0, g: 153, b: 204, a: 255 }
-set_clip_rect 18, 210, 445, 33
-fill_rect 18, 210, 132, 11, Color { r: 244, g: 244, b: 244, a: 255 }
-draw_text "fn hello() -> String {", 18, 210, 7, Color { r: 51, g: 51, b: 51, a: 255 }
-fill_rect 18, 221, 126, 11, Color { r: 244, g: 244, b: 244, a: 255 }
-draw_text "   String::from(\"hi\")", 18, 221, 7, Color { r: 51, g: 51, b: 51, a: 255 }
-fill_rect 18, 233, 6, 11, Color { r: 244, g: 244, b: 244, a: 255 }
-draw_text "}", 18, 233, 7, Color { r: 51, g: 51, b: 51, a: 255 }
+set_clip_rect 11, 203, 460, 47
+fill_rect 18, 211, 134, 10, Color { r: 244, g: 244, b: 244, a: 255 }
+draw_text "fn hello() -> String {", 20, 212, 7, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 18, 222, 126, 10, Color { r: 244, g: 244, b: 244, a: 255 }
+draw_text "   String::from(\"hi\")", 18, 223, 7, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 18, 233, 8, 10, Color { r: 244, g: 244, b: 244, a: 255 }
+draw_text "}", 18, 235, 7, Color { r: 51, g: 51, b: 51, a: 255 }
 set_clip_rect 0, 0, 480, 272
-draw_text "The ", 8, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "generic ", 32, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "version ", 80, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "is ", 128, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "not ", 146, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "an ", 170, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "improvement. ", 188, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "The ", 266, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "generic ", 290, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "version ", 338, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "is ", 386, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "a ", 404, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "bet", 416, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text " on ", 434, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
-draw_text "a", 458, 260, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "The ", 8, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "generic ", 32, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "version ", 80, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "is ", 128, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "not ", 146, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "an ", 170, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "improvement. ", 188, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "The ", 266, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "generic ", 290, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "version ", 338, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "is ", 386, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "a ", 404, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "bet", 416, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text " on ", 434, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
+draw_text "a", 458, 262, 8, Color { r: 51, g: 51, b: 51, a: 255 }
 # totals fill_rect=8 draw_text=106 other=2

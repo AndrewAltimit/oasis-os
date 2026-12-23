@@ -243,7 +243,9 @@ impl ComputedStyle {
             },
             "font-size" => {
                 self.font_size = initial.font_size;
-                self.line_height = initial.line_height;
+                if let Some(factor) = self.line_height_factor {
+                    self.line_height = factor * self.font_size;
+                }
             },
             "font-weight" => self.font_weight = initial.font_weight,
             "font-style" => self.font_style = initial.font_style,
@@ -253,7 +255,10 @@ impl ComputedStyle {
             "text-transform" => self.text_transform = initial.text_transform,
             "white-space" => self.white_space = initial.white_space,
             "text-wrap" => self.text_wrap = initial.text_wrap,
-            "line-height" => self.line_height = initial.line_height,
+            "line-height" => {
+                self.line_height_factor = initial.line_height_factor;
+                self.line_height = self.font_size * 1.5;
+            },
             "float" => self.float = initial.float,
             "clear" => self.clear = initial.clear,
             "position" => self.position = initial.position,
