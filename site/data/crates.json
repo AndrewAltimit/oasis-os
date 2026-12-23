@@ -1,7 +1,7 @@
 {
  "generated_by": "scripts/gen-crate-map.py",
  "repo": "https://github.com/AndrewAltimit/oasis-os",
- "version": "1.6.1",
+ "version": "1.7.0",
  "layers": [
   {
    "id": "hosts",
@@ -79,8 +79,8 @@
     "video-decode",
     "video-decode-ffmpeg"
    ],
-   "loc": 37721,
-   "files": 71,
+   "loc": 37932,
+   "files": 72,
    "deps": [
     {
      "name": "oasis-app-core",
@@ -209,8 +209,8 @@
    "features": [
     "video-embed"
    ],
-   "loc": 3067,
-   "files": 5,
+   "loc": 3148,
+   "files": 6,
    "deps": [
     {
      "name": "oasis-app-calculator",
@@ -297,7 +297,7 @@
     "skin-ttf",
     "tls-rustls"
    ],
-   "loc": 30979,
+   "loc": 31168,
    "files": 81,
    "deps": [
     {
@@ -380,8 +380,8 @@
    "features": [
     "testing"
    ],
-   "loc": 3827,
-   "files": 10,
+   "loc": 4094,
+   "files": 11,
    "deps": [
     {
      "name": "oasis-i18n",
@@ -514,7 +514,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4926,
+   "loc": 5032,
    "files": 9,
    "deps": [
     {
@@ -555,7 +555,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 5416,
+   "loc": 5417,
    "files": 10,
    "deps": [
     {
@@ -600,7 +600,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 7707,
+   "loc": 7877,
    "files": 19,
    "deps": [
     {
@@ -645,7 +645,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4364,
+   "loc": 4304,
    "files": 11,
    "deps": [
     {
@@ -690,7 +690,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 6304,
+   "loc": 6374,
    "files": 12,
    "deps": [
     {
@@ -731,7 +731,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3322,
+   "loc": 3356,
    "files": 7,
    "deps": [
     {
@@ -776,7 +776,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 3609,
+   "loc": 3642,
    "files": 11,
    "deps": [
     {
@@ -877,8 +877,8 @@
     "web-fonts",
     "webp"
    ],
-   "loc": 74535,
-   "files": 128,
+   "loc": 74725,
+   "files": 132,
    "deps": [
     {
      "name": "oasis-css",
@@ -941,7 +941,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 12028,
+   "loc": 12073,
    "files": 22,
    "deps": []
   },
@@ -961,8 +961,8 @@
     "scripting",
     "web-fonts"
    ],
-   "loc": 33019,
-   "files": 49,
+   "loc": 33503,
+   "files": 50,
    "deps": [
     {
      "name": "oasis-html",
@@ -988,7 +988,7 @@
    "features": [
     "psp"
    ],
-   "loc": 12026,
+   "loc": 12031,
    "files": 17,
    "deps": [
     {
@@ -1019,7 +1019,7 @@
    "features": [
     "psp-bindgen"
    ],
-   "loc": 3341,
+   "loc": 3550,
    "files": 7,
    "deps": []
   },
@@ -1035,7 +1035,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 29866,
+   "loc": 30531,
    "files": 80,
    "deps": [
     {
@@ -1145,7 +1145,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 19899,
+   "loc": 19961,
    "files": 45,
    "deps": [
     {
@@ -1170,7 +1170,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 13462,
+   "loc": 13471,
    "files": 26,
    "deps": [
     {
@@ -1206,8 +1206,8 @@
     "serialize",
     "ttf"
    ],
-   "loc": 16072,
-   "files": 34,
+   "loc": 16222,
+   "files": 35,
    "deps": [
     {
      "name": "oasis-sdi",
@@ -1319,8 +1319,8 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 4635,
-   "files": 9,
+   "loc": 4683,
+   "files": 10,
    "deps": [
     {
      "name": "oasis-types",
@@ -1364,7 +1364,7 @@
     "tls-rustls",
     "vfs"
    ],
-   "loc": 7469,
+   "loc": 7480,
    "files": 16,
    "deps": [
     {
@@ -1417,7 +1417,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 1095,
+   "loc": 1163,
    "files": 1,
    "deps": [
     {
@@ -1475,7 +1475,7 @@
    "crate_type": [],
    "bins": [],
    "features": [],
-   "loc": 7338,
+   "loc": 7339,
    "files": 18,
    "deps": [
     {
@@ -1529,7 +1529,7 @@
    "features": [
     "wasm-youtube"
    ],
-   "loc": 12397,
+   "loc": 12679,
    "files": 32,
    "deps": [
     {
@@ -1610,7 +1610,7 @@
    "description": "PSP backend for OASIS_OS: hardware-accelerated GU rendering, controller input",
    "target": "psp",
    "membership": "excluded",
-   "version": "1.6.1",
+   "version": "1.7.0",
    "lib": true,
    "crate_type": [],
    "bins": [
@@ -1669,7 +1669,7 @@
    "description": "PSP overlay plugin PRX: in-game overlay + background music for OASIS_OS",
    "target": "psp",
    "membership": "standalone",
-   "version": "1.6.1",
+   "version": "1.7.0",
    "lib": false,
    "crate_type": [],
    "bins": [
@@ -1687,7 +1687,7 @@
    "description": "PSP network recovery EBOOT: WiFi TCP file server for unbricking",
    "target": "psp",
    "membership": "standalone",
-   "version": "1.6.1",
+   "version": "1.7.0",
    "lib": false,
    "crate_type": [],
    "bins": [
