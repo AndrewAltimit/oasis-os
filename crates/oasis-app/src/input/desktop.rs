@@ -42,6 +42,8 @@ pub fn handle_desktop_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
+        // The window system took the pointer: no release will follow.
+        InputEvent::FocusLost => end_app_drag(state, vfs),
         InputEvent::PointerClick { x, y } => return desktop_click(*x, *y, state, sdi, vfs),
         InputEvent::CursorMove { x, y } => desktop_cursor_move(*x, *y, state, sdi, vfs),
         InputEvent::PointerRelease { x, y } => desktop_release(*x, *y, state, sdi, vfs),
@@ -207,6 +209,7 @@ fn window_content_click(
     {
         let (_, _, cw, ch) = win.content_rect(state.wm.theme());
         let action = runner.handle_click(lx, ly, cw, ch, &state.active_theme, vfs);
+        state.content.pointer_app = Some(id.to_string());
         // Clicks answer with the same actions as buttons: a double-clicked
         // file opens in its app, a File > Close menu item closes the window.
         apply_window_action(action, id.to_string(), state, sdi, vfs);
@@ -236,6 +239,20 @@ fn desktop_cursor_move(
         return;
     }
     state.wm.handle_input(&InputEvent::CursorMove { x, y }, sdi);
+    if let Some(id) = state.content.pointer_app.as_deref() {
+        // The app pressed in keeps the pointer until the release.
+        if let Some((_, runner)) = state
+            .content
+            .open_runners
+            .iter_mut()
+            .find(|(rid, _)| rid == id)
+            && let Some(win) = state.wm.get_window(id)
+        {
+            let (cx, cy, cw, ch) = win.content_rect(state.wm.theme());
+            runner.handle_drag(x - cx, y - cy, cw, ch, &state.active_theme, vfs);
+        }
+        return;
+    }
     // Hover (links, status-bar URL, JS mouseover) and wheel routing to
     // nested scroll containers need the pointer.
     if !state.wm.is_dragging()
@@ -264,9 +281,25 @@ fn desktop_release(
         }
         return;
     }
+    end_app_drag(state, vfs);
     state
         .wm
         .handle_input(&InputEvent::PointerRelease { x, y }, sdi);
+}
+
+/// Tell the app holding the pointer (if any) that the button is up.
+pub(super) fn end_app_drag(state: &mut AppState, vfs: &MemoryVfs) {
+    let Some(id) = state.content.pointer_app.take() else {
+        return;
+    };
+    if let Some((_, runner)) = state
+        .content
+        .open_runners
+        .iter_mut()
+        .find(|(rid, _)| *rid == id)
+    {
+        runner.handle_drag_end(vfs);
+    }
 }
 
 /// Toggle kiosk fullscreen for the active window (or leave it).

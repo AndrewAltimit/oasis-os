@@ -314,3 +314,11 @@ name_invalid = "\"{name}\" ist kein gültiger Name"
 name_chars = "Name darf kein / oder \\ enthalten"
 name_long = "Name ist länger als {n} Zeichen"
 hint = "□=Menü  Select=Ansicht"
+
+[unsaved]
+question = "Änderungen an {name} speichern?"
+discard = "Verwerfen"
+hint = "OK: Speichern  Viereck: Verwerfen  X: Zurück"
+
+[paint]
+new_size = "Neu {w} x {h}"

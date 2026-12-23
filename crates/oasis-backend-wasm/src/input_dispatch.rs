@@ -157,6 +157,31 @@ impl OasisWasm {
     // Input dispatch: Desktop (windowed WM) mode
     // -----------------------------------------------------------------------
 
+    /// Pass pointer motion to the app window the held button was pressed
+    /// in. Returns whether there is one.
+    fn drag_app(&mut self, x: i32, y: i32) -> bool {
+        let Some(id) = self.pointer_app.as_deref() else {
+            return false;
+        };
+        if let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| rid == id)
+            && let Some(win) = self.wm.get_window(id)
+        {
+            let (cx, cy, cw, ch) = win.content_rect(self.wm.theme());
+            runner.handle_drag(x - cx, y - cy, cw, ch, &self.active_theme, &self.vfs);
+        }
+        true
+    }
+
+    /// Tell the app holding the pointer (if any) that the button is up.
+    fn end_app_drag(&mut self) {
+        let Some(id) = self.pointer_app.take() else {
+            return;
+        };
+        if let Some((_, runner)) = self.open_runners.iter_mut().find(|(rid, _)| *rid == id) {
+            runner.handle_drag_end(&self.vfs);
+        }
+    }
+
     pub(crate) fn handle_desktop_input(&mut self, event: &InputEvent) {
         match event {
             InputEvent::PointerClick { x, y } => {
@@ -238,6 +263,7 @@ impl OasisWasm {
                             let (_, _, cw, ch) = win.content_rect(self.wm.theme());
                             let action =
                                 runner.handle_click(lx, ly, cw, ch, &self.active_theme, &self.vfs);
+                            self.pointer_app = Some(id.to_string());
                             // The same actions as for buttons: a
                             // double-clicked file opens in its app, a
                             // File > Close menu item closes the window.
@@ -269,6 +295,9 @@ impl OasisWasm {
                 }
                 self.wm
                     .handle_input(&InputEvent::CursorMove { x: *x, y: *y }, &mut self.sdi);
+                if self.drag_app(*x, *y) {
+                    return;
+                }
                 self.browser_hover(*x, *y);
             },
             InputEvent::PointerRelease { x, y } => {
@@ -276,6 +305,7 @@ impl OasisWasm {
                     self.release_dashboard_icon(*x, *y);
                     return;
                 }
+                self.end_app_drag();
                 self.wm
                     .handle_input(&InputEvent::PointerRelease { x: *x, y: *y }, &mut self.sdi);
             },
@@ -792,6 +822,7 @@ impl OasisWasm {
         // with no button held.
         if self.mode != mode {
             let _ = self.dashboard.end_icon_drag();
+            self.end_app_drag();
             if self.wm.is_dragging() {
                 self.wm
                     .handle_input(&InputEvent::PointerRelease { x: 0, y: 0 }, &mut self.sdi);

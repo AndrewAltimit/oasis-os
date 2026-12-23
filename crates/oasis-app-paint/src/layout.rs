@@ -15,6 +15,10 @@ pub(crate) const PALETTE_H: u32 = 14;
 const PAD: u32 = 4;
 /// Row height of the Open picker list.
 pub(crate) const PICKER_ROW_H: u32 = 12;
+/// Size of the unsaved-changes prompt and height of its buttons.
+const PROMPT_W: u32 = 280;
+const PROMPT_H: u32 = 58;
+const PROMPT_BUTTON_H: u32 = 18;
 /// Number of palette swatches.
 const SWATCHES: u32 = 16;
 
@@ -144,6 +148,54 @@ impl PaintLayout {
         }
         let s = self.scale as i32;
         Some(((x - self.canvas.x) / s, (y - self.canvas.y) / s))
+    }
+
+    /// Canvas position under `(x, y)`; outside the canvas for a point off
+    /// it (a pointer stroke leaving the picture).
+    pub(crate) fn canvas_pos(&self, x: i32, y: i32) -> (i32, i32) {
+        let s = self.scale as i32;
+        (
+            (x - self.canvas.x).div_euclid(s),
+            (y - self.canvas.y).div_euclid(s),
+        )
+    }
+
+    /// The visible canvas pixel closest to `(x, y)`.
+    pub(crate) fn nearest_visible_pixel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let (c, v) = (self.canvas, self.view);
+        let axis = |p: i32, c0: i32, cs: u32, v0: i32, vs: u32| {
+            let last = (c0 + cs as i32).min(v0 + vs as i32) - 1;
+            p.min(last).max(c0.max(v0))
+        };
+        self.canvas_pixel_at(axis(x, c.x, c.w, v.x, v.w), axis(y, c.y, c.h, v.y, v.h))
+    }
+
+    /// The unsaved-changes prompt panel, over the middle of the canvas.
+    pub(crate) fn prompt(&self) -> Rect {
+        let w = self.menu.w.saturating_sub(2 * PAD).clamp(1, PROMPT_W);
+        Rect {
+            x: self.menu.x + (self.menu.w.saturating_sub(w) / 2) as i32,
+            y: self.view.y + (self.view.h.saturating_sub(PROMPT_H) / 2) as i32,
+            w,
+            h: PROMPT_H,
+        }
+    }
+
+    /// Button `i` (of 3) of the unsaved-changes prompt.
+    pub(crate) fn prompt_button(&self, i: usize) -> Rect {
+        let p = self.prompt();
+        let step = p.w / 3;
+        Rect {
+            x: p.x + (i as u32 * step + PAD) as i32,
+            y: p.y + (PROMPT_H - PROMPT_BUTTON_H - PAD) as i32,
+            w: step.saturating_sub(2 * PAD).max(1),
+            h: PROMPT_BUTTON_H,
+        }
+    }
+
+    /// Prompt button under `(x, y)`.
+    pub(crate) fn prompt_button_at(&self, x: i32, y: i32) -> Option<usize> {
+        (0..3).find(|&i| self.prompt_button(i).contains(x, y))
     }
 
     /// The pan closest to `pan` that keeps canvas pixel `(px, py)` inside

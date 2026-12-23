@@ -340,6 +340,32 @@ impl AppHarness {
         self.note(action)
     }
 
+    /// Move the pointer to content-local coordinates with the button held
+    /// since the last [`Self::click`], like a host. Returns whether the
+    /// app reported a visible change.
+    pub fn drag_to(&mut self, lx: i32, ly: i32) -> bool {
+        let (_, _, w, h) = self.window;
+        self.app.layout(w, h, &self.theme);
+        self.app.handle_drag(lx, ly, &self.vfs)
+    }
+
+    /// Release the button pressed by the last [`Self::click`].
+    pub fn release(&mut self) -> bool {
+        self.app.handle_drag_end(&self.vfs)
+    }
+
+    /// Press at the first point, move through the others and release.
+    pub fn drag(&mut self, points: &[(i32, i32)]) {
+        let Some((&(x, y), rest)) = points.split_first() else {
+            return;
+        };
+        self.click(x, y);
+        for &(x, y) in rest {
+            self.drag_to(x, y);
+        }
+        self.release();
+    }
+
     /// Mouse wheel over the window: `delta` notches (negative = up).
     /// Returns whether the app reported a visible change.
     pub fn scroll(&mut self, delta: i32) -> bool {
@@ -586,6 +612,17 @@ pub fn fuzz_app(make: &dyn Fn(&dyn Vfs) -> Box<dyn App>, vfs: MemoryVfs, seed: u
                 let x = rng.range(-8, w as i32 + 8);
                 let y = rng.range(-8, hh as i32 + 8);
                 h.click(x, y);
+                for _ in 0..rng.below(4) {
+                    let x = rng.range(-40, w as i32 + 40);
+                    let y = rng.range(-40, hh as i32 + 40);
+                    if !h.closed() {
+                        h.drag_to(x, y);
+                    }
+                }
+                // Sometimes the release never arrives.
+                if rng.below(8) != 0 {
+                    h.release();
+                }
             },
             30..=54 => {
                 let key = *rng.pick(FUZZ_KEYS);

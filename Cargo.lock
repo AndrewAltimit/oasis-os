@@ -1058,6 +1058,7 @@ name = "oasis-app-paint"
 version = "1.6.1"
 dependencies = [
  "oasis-app-core",
+ "oasis-i18n",
  "oasis-skin",
  "oasis-test-backend",
  "oasis-types",

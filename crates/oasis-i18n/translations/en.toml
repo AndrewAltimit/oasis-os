@@ -314,3 +314,11 @@ name_invalid = "\"{name}\" is not a valid name"
 name_chars = "Name cannot contain / or \\"
 name_long = "Name is longer than {n} characters"
 hint = "□=menu  Select=view"
+
+[unsaved]
+question = "Save changes to {name}?"
+discard = "Discard"
+hint = "Confirm: Save  Square: Discard  Cancel: Back"
+
+[paint]
+new_size = "New {w} x {h}"

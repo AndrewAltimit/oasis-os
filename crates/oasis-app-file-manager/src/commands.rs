@@ -186,15 +186,7 @@ impl FileManagerApp {
 
     /// Gamepad input while a menu is open.
     pub(crate) fn handle_menu_button(&mut self, button: &Button) -> AppAction {
-        let key = match button {
-            Button::Up => Key::Up,
-            Button::Down => Key::Down,
-            Button::Left => Key::Left,
-            Button::Right => Key::Right,
-            Button::Confirm => Key::Enter,
-            _ => Key::Escape,
-        };
-        match self.menu.handle_key(key, self.content_size.0) {
+        match self.menu.handle_button(button, self.content_size.0) {
             MenuKey::Activate(id) => self.run_menu_action(&id),
             _ => AppAction::None,
         }

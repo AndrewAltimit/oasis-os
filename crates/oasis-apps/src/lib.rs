@@ -235,6 +235,7 @@ pub fn builtin_registry(host: &HostInfo) -> AppRegistry {
         AppRegistration::new(PAINT, |path, _vfs| {
             Box::new(oasis_app_paint::PaintApp::new(path))
         })
+        .open_file(|path, file, vfs| Box::new(oasis_app_paint::PaintApp::open(path, file, vfs)))
         .on_dashboard(),
     );
     let clock = host.clock.clone();
@@ -424,7 +425,8 @@ mod tests {
             [
                 titles::MUSIC_PLAYER,
                 titles::PHOTO_VIEWER,
-                titles::TEXT_EDITOR
+                titles::TEXT_EDITOR,
+                titles::PAINT
             ]
         );
     }

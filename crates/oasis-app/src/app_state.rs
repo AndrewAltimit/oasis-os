@@ -172,6 +172,9 @@ pub struct ContentLayer {
     pub browser: Option<BrowserWidget>,
     /// Window id of the app in kiosk fullscreen, if any.
     pub fullscreen_app: Option<String>,
+    /// App window that got the pointer press still being held: motion and
+    /// the release go to it wherever the pointer is.
+    pub pointer_app: Option<String>,
     /// Runners of apps closed this frame, waiting for the shell to release
     /// their backend resources (`AppRunner::release_resources`) before
     /// they are dropped. Input handlers have no backend access.

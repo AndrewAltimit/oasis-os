@@ -78,7 +78,9 @@ pub const MAX_WHEEL_STEPS: u32 = 16;
 /// | Keyboard key | [`Self::handle_key`]; if that returns `None`, the key's gamepad twin ([`Self::handle_input`] / [`Self::handle_backspace`]), skipped for typing keys while [`Self::accepts_text`]; then [`Self::handle_text_input`] for printable keys |
 /// | Gamepad button (PSP, OSK) | [`Self::handle_input`] |
 /// | Typed text (IME, OSK) | [`Self::handle_text_input`] / [`Self::handle_backspace`] |
-/// | Pointer click | [`Self::layout`], then [`Self::handle_click`] |
+/// | Pointer press | [`Self::layout`], then [`Self::handle_click`] |
+/// | Pointer moved with the button held | [`Self::layout`], then [`Self::handle_drag`] |
+/// | Pointer released | [`Self::handle_drag_end`] |
 /// | Mouse wheel | [`Self::handle_scroll`] |
 ///
 /// # Per-frame order
@@ -178,6 +180,25 @@ pub trait App: AsAny + std::fmt::Debug + Send {
     /// default.
     fn handle_click(&mut self, _lx: i32, _ly: i32, _vfs: &dyn Vfs) -> AppAction {
         AppAction::None
+    }
+
+    /// The pointer moved to content-local `(lx, ly)` with the button held
+    /// since the last [`Self::handle_click`] (paint a stroke, extend a
+    /// selection, move a slider).
+    ///
+    /// The app keeps the pointer until the button is released, so `lx` /
+    /// `ly` may lie outside the content area. [`Self::layout`] has just
+    /// been called. Return `true` when anything the app draws changed.
+    /// Default: ignored. Gamepad hosts never call this.
+    fn handle_drag(&mut self, _lx: i32, _ly: i32, _vfs: &dyn Vfs) -> bool {
+        false
+    }
+
+    /// The button held since the last [`Self::handle_click`] was released,
+    /// or the host ended the drag (mode switch). Called after every press,
+    /// moved or not. Return `true` when anything the app draws changed.
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        false
     }
 
     /// Draw the app into its `cw` x `ch` content area at `(cx, cy)`, inside

@@ -7,11 +7,19 @@
 use oasis_app_core::render::draw_status_strip;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{BatchRect, Color, SdiBackend};
+use oasis_types::color::contrast_ratio;
 use oasis_ui::menu_bar::MenuStyle;
 
 use crate::PaintApp;
 use crate::layout::{PICKER_ROW_H, PaintLayout, Rect};
 use crate::palette::palette;
+
+/// Least contrast between the canvas frame and the page.
+const MIN_FRAME_CONTRAST: f64 = 1.5;
+
+/// Canvases with more pixels than this are drawn as runs of equal colour
+/// instead of one rectangle per pixel.
+const MAX_SINGLE_PIXELS: usize = 64 * 64;
 
 /// Paint color roles, derived from the active theme. Skins can override
 /// any slot via `[app_themes.paint]` in theme.toml.
@@ -47,11 +55,19 @@ impl PaintColors {
     /// Build colors from the active theme, honouring per-app overrides.
     pub fn from_theme(at: &ActiveTheme) -> Self {
         let c = |key: &str, default: Color| at.app_color("paint", key).unwrap_or(default);
+        // The canvas is often the page colour (white on a light skin): its
+        // frame is the only thing that shows where it ends.
+        let divider_shows = contrast_ratio(at.app.divider, at.app.bg) >= MIN_FRAME_CONTRAST;
+        let frame = if divider_shows {
+            at.app.divider
+        } else {
+            at.app.dim_text
+        };
         Self {
             bg: c("bg", at.app.bg),
             text: c("text", at.app.text),
             dim_text: c("dim_text", at.app.dim_text),
-            frame: c("frame", at.app.divider),
+            frame: c("frame", frame),
             canvas_backdrop: c("canvas_backdrop", at.app.divider),
             grid: c(
                 "grid",
@@ -68,7 +84,11 @@ impl PaintColors {
     }
 }
 
-fn outline(backend: &mut dyn SdiBackend, r: Rect, color: Color) -> oasis_types::error::Result<()> {
+pub(crate) fn outline(
+    backend: &mut dyn SdiBackend,
+    r: Rect,
+    color: Color,
+) -> oasis_types::error::Result<()> {
     backend.fill_rect(r.x, r.y, r.w, 1, color)?;
     backend.fill_rect(r.x, r.y + r.h as i32 - 1, r.w, 1, color)?;
     backend.fill_rect(r.x, r.y, 1, r.h, color)?;
@@ -99,6 +119,12 @@ impl PaintApp {
         self.draw_palette(&l, backend, &colors)?;
         if self.picker.is_some() {
             self.draw_picker(&l, backend, at, &colors)?;
+        }
+        if self.prompt_open {
+            backend.push_clip_rect(cx, cy, cw, ch)?;
+            let drawn = self.draw_prompt(&l, backend, at, &colors);
+            backend.pop_clip_rect()?;
+            drawn?;
         }
         // Drop-down floats above everything else.
         if self.menu.is_open() {
@@ -198,21 +224,31 @@ impl PaintApp {
         )?;
         backend.fill_rect(c.x, c.y, c.w, c.h, colors.canvas_backdrop)?;
 
-        // Canvas pixels, one batched rect per non-transparent pixel.
+        // Canvas pixels, batched; transparent ones show the backdrop.
         let w = self.canvas.width();
-        let mut rects = Vec::with_capacity(self.canvas.pixels.len());
-        for (i, px) in self.canvas.pixels.iter().enumerate() {
-            if px.a == 0 {
-                continue;
+        let pixels = self.shown_pixels();
+        let mut rects: Vec<BatchRect> = Vec::new();
+        for (y, row) in pixels.chunks(w.max(1) as usize).enumerate() {
+            let mut x = 0;
+            while x < row.len() {
+                let px = row[x];
+                let run = if pixels.len() > MAX_SINGLE_PIXELS {
+                    row[x..].iter().take_while(|p| **p == px).count()
+                } else {
+                    1
+                };
+                if px.a != 0 {
+                    let r = l.pixel_rect(x as i32, y as i32);
+                    rects.push(BatchRect {
+                        x: r.x,
+                        y: r.y,
+                        w: r.w * run as u32,
+                        h: r.h,
+                        color: Color::rgb(px.r, px.g, px.b),
+                    });
+                }
+                x += run;
             }
-            let r = l.pixel_rect((i as u32 % w) as i32, (i as u32 / w) as i32);
-            rects.push(BatchRect {
-                x: r.x,
-                y: r.y,
-                w: r.w,
-                h: r.h,
-                color: Color::rgb(px.r, px.g, px.b),
-            });
         }
 
         // Grid overlay (only once cells are big enough to see).
@@ -238,11 +274,7 @@ impl PaintApp {
         }
         backend.submit_rect_batch(&rects)?;
 
-        // Shape start marker + cursor outline.
-        if let Some((sx, sy)) = self.drag_start {
-            let r = l.pixel_rect(sx, sy);
-            backend.fill_rect(r.x, r.y, r.w, r.h, colors.cursor)?;
-        }
+        // Cursor outline.
         let r = l.pixel_rect(self.cursor_x, self.cursor_y);
         let cursor = Rect {
             x: r.x - 1,

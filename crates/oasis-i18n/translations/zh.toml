@@ -314,3 +314,11 @@ name_invalid = "\"{name}\" 不是有效名称"
 name_chars = "名称不能包含 / 或 \\"
 name_long = "名称超过 {n} 个字符"
 hint = "□=菜单  Select=视图"
+
+[unsaved]
+question = "保存对 {name} 的更改？"
+discard = "放弃"
+hint = "确认: 保存  □: 放弃  取消: 返回"
+
+[paint]
+new_size = "新建 {w} x {h}"

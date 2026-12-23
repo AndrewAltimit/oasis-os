@@ -204,6 +204,8 @@ pub struct OasisWasm {
     shader_bridge: Option<shader_bridge::WasmShaderBridge>,
     /// Window id of the currently fullscreen-kiosk app (if any).
     fullscreen_app: Option<String>,
+    /// App window that got the pointer press still being held.
+    pointer_app: Option<String>,
     /// Drops the gamepad-style twin of a key press already consumed as a
     /// shortcut or as typing (see `oasis_types::input::KeyTwinFilter`).
     key_filter: oasis_core::input::KeyTwinFilter,
@@ -444,6 +446,7 @@ impl OasisWasm {
             pending_tv_tune: None,
             shader_bridge: shader_bridge::WasmShaderBridge::new(width, height),
             fullscreen_app: None,
+            pointer_app: None,
             key_filter: oasis_core::input::KeyTwinFilter::default(),
             #[cfg(feature = "wasm-youtube")]
             pending_youtube_search: None,

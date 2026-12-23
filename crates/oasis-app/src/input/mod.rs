@@ -126,6 +126,7 @@ pub fn end_drags_on_mode_change(
     }
     *seen = state.mode;
     icon_drag::end_in_place(state, vfs);
+    desktop::end_app_drag(state, vfs);
     if state.wm.is_dragging() {
         // The WM has no cancel: a release ends the drag in place.
         state

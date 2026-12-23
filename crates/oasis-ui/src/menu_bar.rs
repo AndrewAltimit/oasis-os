@@ -13,7 +13,8 @@
 //! F10 opens the first menu (Alt belongs to the window manager), Left /
 //! Right switch menus, Up / Down / Home / End pick an item (the highlight
 //! is [`MenuBar::hovered_item`]), Enter or Space runs it, Esc or F10
-//! closes.
+//! closes. Gamepad hosts open the bar with [`MenuBar::open_first`] and send
+//! buttons to [`MenuBar::handle_button`] while it is open.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -21,7 +22,7 @@ use std::collections::HashMap;
 
 use oasis_types::backend::{Color, SdiBackend, bitmap_measure_text};
 use oasis_types::error::Result;
-use oasis_types::input::Key;
+use oasis_types::input::{Button, Key};
 
 /// An entry inside a drop-down. Either a clickable action with an
 /// `id` the host recognises, or a horizontal separator.
@@ -510,6 +511,29 @@ impl MenuBar {
             _ => self.close(),
         }
         MenuKey::Handled
+    }
+
+    /// Open the first menu from a gamepad (F10's twin).
+    pub fn open_first(&mut self, bar_w: u32) {
+        self.close();
+        self.handle_key(Key::F(10), bar_w);
+    }
+
+    /// Route a gamepad button to the open menu: d-pad moves, Confirm runs
+    /// the highlighted item, anything else closes. Ignored while closed.
+    pub fn handle_button(&mut self, button: &Button, bar_w: u32) -> MenuKey {
+        if !self.is_open() {
+            return MenuKey::Ignored;
+        }
+        let key = match button {
+            Button::Up => Key::Up,
+            Button::Down => Key::Down,
+            Button::Left => Key::Left,
+            Button::Right => Key::Right,
+            Button::Confirm => Key::Enter,
+            _ => Key::Escape,
+        };
+        self.handle_key(key, bar_w)
     }
 
     /// Natural width of a drop-down listing `menu`.
