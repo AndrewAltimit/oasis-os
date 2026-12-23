@@ -947,15 +947,15 @@ fn cross_skin_palette_snapshot() {
     let expected: &[(&str, &str)] = &[
         (
             "classic",
-            "#18182C50|#18182C5A|#7CABDBFF|#4488CC1E|#E0E0F0FF|#E0E0F0FF|#4488CC50|#E0E0F0FF|#141423DC|#4488CCC8|#121220FF|#21212EFF|#4488CCDC",
+            "#18182C50|#18182C5A|#7CABDBFF|#4488CC1E|#E0E0F0FF|#E0E0F0FF|#4488CC50|#243860FF|#141423DC|#4488CCC8|#121220FF|#21212EFF|#4488CCDC",
         ),
         (
             "corrupted",
-            "#1A001A50|#1A001A5A|#FF4CFFFF|#FF00FF1E|#CC00CCFF|#CC00CCFF|#FF00FF50|#CC00CCFF|#141423DC|#FF00FFC8|#0A050AFF|#191419FF|#FF00FFDC",
+            "#1A001A50|#1A001A5A|#FF4CFFFF|#FF00FF1E|#CC00CCFF|#CC00CCFF|#FF00FF50|#CC00CCFF|#141423DC|#2A002AFF|#05000590|#191419FF|#FF00FFDC",
         ),
         (
             "desktop",
-            "#22223350|#2222335A|#6F92D8FF|#3264C81E|#FFFFFFFF|#FFFFFFFF|#3264C850|#FFFFFFFF|#141423DC|#3264C8C8|#1E1E31FF|#2C2C3DFF|#3264C8DC",
+            "#22223350|#2222335A|#6F92D8FF|#3264C81E|#FFFFFFFF|#FFFFFFFF|#7FA6E860|#18224AFF|#141423DC|#3264C8C8|#1E1E31FF|#2C2C3DFF|#3264C8DC",
         ),
         (
             "modern",
@@ -963,11 +963,11 @@ fn cross_skin_palette_snapshot() {
         ),
         (
             "xp",
-            "#1F3E7BFF|#1F3E7BFF|#FFFFFFFF|#0033991E|#FFFFFFFF|#FFFFFFFF|#0A2F8090|#ECE9D8FF|#1F3E7BFF|#309E30FF|#ECE9D8FF|#1443A1FF|#003399DC",
+            "#1F3E7BFF|#1F3E7BFF|#FFFFFFFF|#0033991E|#FFFFFFFF|#FFFFFFFF|#316AC570|#ECE9D8FF|#1F3E7BFF|#309E30FF|#ECE9D8FF|#1443A1FF|#003399DC",
         ),
         (
             "macos",
-            "#F5F5F780|#2C2C2EFF|#1D1D1FFF|#007AFF1E|#86868BFF|#F5F5F7FF|#FFFFFF50|#FFFFFFFF|#F5F5F7FF|#007AFFFF|#FFFFFFFF|#E8E8E8FF|#007AFFDC",
+            "#F5F5F7D0|#2C2C2EFF|#1D1D1FFF|#007AFF1E|#86868BFF|#1D1D1FFF|#FFFFFF50|#FFFFFFFF|#F5F5F7FF|#007AFFFF|#FFFFFFFF|#E8E8E8FF|#007AFFDC",
         ),
         (
             "gnome",
@@ -1263,24 +1263,24 @@ fn from_skin_full_derivation_pinned() {
     use crate::builtin::{builtin_names, load_builtin};
 
     const EXPECTED: &[(&str, u64)] = &[
-        ("<default>", 0xc779f8ed6d74d9ab),
-        ("classic", 0x9a772f66d4085d20),
-        ("altimit", 0x8b2a4ca2730b8ed2),
-        ("balatro", 0x96cc424cdff86303),
-        ("corrupted", 0x0d77a6f895661cba),
-        ("desktop", 0x7a0fd0268aee582c),
-        ("gnome", 0x5e2bf28687b0882e),
-        ("highcontrast", 0x157a6dcece71da10),
-        ("macos", 0xcbb85df456cdadad),
-        ("modern", 0x611d74031085eec0),
+        ("<default>", 0x8a94af3c7ace28de),
+        ("classic", 0x62f914aa07f841f3),
+        ("altimit", 0xfa41f11472937077),
+        ("balatro", 0x3c46aed4ad4f6366),
+        ("corrupted", 0x97fbae3bc013369c),
+        ("desktop", 0x5e38b08f17d0244d),
+        ("gnome", 0x89750ea500ca6c16),
+        ("highcontrast", 0x40de03d277093780),
+        ("macos", 0xa7912712ab6f846e),
+        ("modern", 0xaf56b599ab09916f),
         ("paper", 0x63d08f60a6caeea1),
-        ("psix-hifi", 0x2a5711d24adb6d1d),
-        ("psix-tribute", 0xfb572c392c6de9ba),
-        ("retro-cga", 0x9c3b946ff3762e5f),
-        ("solarized", 0x019efa3dafa8c680),
-        ("vaporwave", 0x9e696206abad8272),
-        ("win95", 0x229762d4f1f92233),
-        ("xp", 0xdda8ad85118d9c1a),
+        ("psix-hifi", 0x6b1a04dac7b88e4c),
+        ("psix-tribute", 0x42ddb14d48da048a),
+        ("retro-cga", 0xc2f06b403cf2d041),
+        ("solarized", 0x8c4d9e8876df942a),
+        ("vaporwave", 0x7d9f909a9b7d86a1),
+        ("win95", 0x357148bdb96551c3),
+        ("xp", 0x4d11f985978f91ae),
     ];
 
     let mut cases: Vec<(String, SkinTheme)> = vec![("<default>".into(), SkinTheme::default())];

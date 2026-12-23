@@ -292,7 +292,7 @@ impl BottomBar {
             &self.clock_display,
             at.bar.clock_color,
         );
-        cx
+        crate::statusbar::tray_left(sdi, at).map_or(cx, |tray| tray.min(cx))
     }
 
     /// Hide all bottom bar SDI objects.

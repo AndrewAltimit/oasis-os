@@ -65,38 +65,30 @@ fn solid_terminal(color: Color) -> IconDef {
 
 /// Solid globe: filled disc with a longitude wedge cut by a crosshair.
 fn solid_browser(color: Color) -> IconDef {
+    // Knocked-out graticule, so that the filled disc reads as a globe.
+    let cut = Color::rgba(0, 0, 0, 120);
     IconDef {
         name: "solid_browser",
         ops: vec![
-            VectorOp::FillCircle {
-                cx: 12,
-                cy: 12,
-                radius: 10,
-                color,
-            },
-            // Knock-out longitudes / equator so the filled disc reads as a globe.
-            VectorOp::Line {
-                x1: 2,
-                y1: 12,
-                x2: 22,
-                y2: 12,
-                width: 2,
-                color: Color::rgba(0, 0, 0, 110),
-            },
-            VectorOp::Line {
-                x1: 12,
-                y1: 2,
-                x2: 12,
-                y2: 22,
-                width: 2,
-                color: Color::rgba(0, 0, 0, 110),
-            },
-            VectorOp::StrokeCircle {
-                cx: 12,
-                cy: 12,
-                radius: 5,
-                width: 2,
-                color: Color::rgba(0, 0, 0, 110),
+            disc(12, 12, 10, color),
+            line(2, 12, 22, 12, STROKE, cut),
+            line(4, 7, 20, 7, STROKE, cut),
+            line(4, 17, 20, 17, STROKE, cut),
+            VectorOp::StrokePolygon {
+                points: vec![
+                    (12, 2),
+                    (15, 5),
+                    (17, 9),
+                    (17, 15),
+                    (15, 19),
+                    (12, 22),
+                    (9, 19),
+                    (7, 15),
+                    (7, 9),
+                    (9, 5),
+                ],
+                width: STROKE,
+                color: cut,
             },
         ],
         width: SIZE,

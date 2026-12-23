@@ -108,7 +108,12 @@ impl DashboardConfig {
             // so a column skin with small icons still packs several rows.
             (at.icon_height + at.icon_label_pad as u32 + (at.font_small as u32 + 1) * 2 + 8).max(48)
         } else {
-            (at.icon_height * 2).max(48)
+            // Twice a small icon does not leave room for two label lines.
+            let labelled = at.icon_height
+                + at.icon_label_pad.max(0) as u32
+                + 2 * (u32::from(at.font_small) + 1)
+                + 6;
+            (at.icon_height * 2).max(labelled).max(48)
         };
 
         // Column mode caps auto-flow to `free_icon_cols` columns, defaulting
