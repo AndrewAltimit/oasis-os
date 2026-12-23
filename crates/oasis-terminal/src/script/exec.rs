@@ -79,6 +79,9 @@ fn outputs_to_lines(outputs: Vec<CommandOutput>, lines: &mut Vec<String>) {
     }
 }
 
+/// Puts back what a subshell changed.
+type LeaveSubshell = Box<dyn FnOnce(&CommandRegistry, &mut Environment<'_>)>;
+
 impl CommandRegistry {
     /// Built-in `run` implementation that executes scripts through the registry.
     pub(crate) fn execute_run(
@@ -467,10 +470,7 @@ impl CommandRegistry {
     /// frame of [`in_subshell`](Self::in_subshell) recurses through
     /// `$(...)`, on a small stack on the PSP.)
     #[inline(never)]
-    fn enter_subshell(
-        &self,
-        env: &Environment<'_>,
-    ) -> Box<dyn FnOnce(&CommandRegistry, &mut Environment<'_>)> {
+    fn enter_subshell(&self, env: &Environment<'_>) -> LeaveSubshell {
         let cwd = env.cwd.clone();
         let variables = self.variables.borrow().clone();
         let aliases = self.aliases.borrow().clone();
