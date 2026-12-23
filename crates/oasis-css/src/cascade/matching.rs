@@ -485,6 +485,7 @@ pub(super) fn resolve_pseudo_style_indexed(
         }
         super::apply::apply_matched(&mut style, parent, &matched, i, pseudo_font_size);
     }
+    super::unfloat_positioned(&mut style);
 
     crate::content::set_content(&mut style, content_value, doc, node_id).then_some(style)
 }

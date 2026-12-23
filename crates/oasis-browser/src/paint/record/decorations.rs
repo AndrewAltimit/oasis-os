@@ -1,4 +1,4 @@
-//! Box decorations: backgrounds, gradients, borders, outlines and
+//! Box decorations: backgrounds, borders, outlines and
 //! box shadows.
 
 use super::*;
@@ -134,6 +134,9 @@ fn borders_cover(b: &LayoutBox) -> bool {
 /// Most tiles of a gradient: each is several items.
 const MAX_GRADIENT_TILES: u64 = 512;
 
+/// About how many items all tiles of a gradient may take.
+const MAX_GRADIENT_ITEMS: usize = 1 << 16;
+
 /// Paint the `background-image` of `source`, sized and placed by
 /// `placed_by`, over `area` (both `(x, y, w, h)` on the screen).
 fn record_background_image(
@@ -184,13 +187,14 @@ fn record_background_image(
         let (x, y, w, h) = area;
         dl.push(DisplayItem::PushClip { x, y, w, h });
     }
+    let budget = MAX_GRADIENT_ITEMS / tiles.len().max(1);
     for t in tiles {
         match (&style.background_image, source.background_texture) {
             (BackgroundImage::Gradient(grad), _) => {
-                record_linear_gradient(dl, t.x, t.y, t.w, t.h, grad, opacity);
+                record_linear_gradient(dl, (t.x, t.y, t.w, t.h), grad, opacity, budget);
             },
             (BackgroundImage::RadialGradient(grad), _) => {
-                record_radial_gradient(dl, t.x, t.y, t.w, t.h, grad, opacity);
+                record_radial_gradient(dl, (t.x, t.y, t.w, t.h), grad, opacity, budget);
             },
             (_, Some(texture)) => dl.push(DisplayItem::Blit {
                 texture,
@@ -205,262 +209,6 @@ fn record_background_image(
     }
     if clipped {
         dl.push(DisplayItem::PopClip);
-    }
-}
-
-pub(super) fn record_linear_gradient(
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    grad: &crate::css::values::LinearGradient,
-    opacity: f32,
-) {
-    use crate::css::values::{GradientDirection, GradientStop};
-    use crate::paint::background::lerp_color;
-    use oasis_types::backend::GradientStyle;
-
-    if grad.stops.len() < 2 || w == 0 || h == 0 {
-        return;
-    }
-
-    let angle_deg = match grad.direction {
-        GradientDirection::ToBottom => 180.0,
-        GradientDirection::ToTop => 0.0,
-        GradientDirection::ToRight => 90.0,
-        GradientDirection::ToLeft => 270.0,
-        GradientDirection::Angle(deg) => deg,
-    };
-    let norm = ((angle_deg % 360.0) + 360.0) % 360.0;
-
-    let is_vertical =
-        (norm - 0.0).abs() < 0.5 || (norm - 180.0).abs() < 0.5 || (norm - 360.0).abs() < 0.5;
-    let is_horizontal = (norm - 90.0).abs() < 0.5 || (norm - 270.0).abs() < 0.5;
-
-    if is_vertical || is_horizontal {
-        let to_end = is_vertical && (norm - 0.0).abs() < 1.0 || (norm - 360.0).abs() < 1.0;
-        let reverse = if is_vertical {
-            to_end
-        } else {
-            (norm - 270.0).abs() < 1.0
-        };
-
-        let total_len = if is_vertical { h } else { w } as f32;
-        let mut stops = std::borrow::Cow::Borrowed(&grad.stops);
-        if !grad.repeating {
-            // The first and last colours go on to the edges.
-            let (first, last) = (stops[0].clone(), stops[stops.len() - 1].clone());
-            if first.position > 0.0 {
-                stops.to_mut().insert(
-                    0,
-                    GradientStop {
-                        position: 0.0,
-                        ..first
-                    },
-                );
-            }
-            if last.position < 1.0 {
-                stops.to_mut().push(GradientStop {
-                    position: 1.0,
-                    ..last
-                });
-            }
-        }
-
-        let last_pos = stops.last().map(|s| s.position).unwrap_or(1.0);
-        let first_pos = stops.first().map(|s| s.position).unwrap_or(0.0);
-        let pattern_range = last_pos - first_pos;
-        // A pattern narrower than a pixel can't add detail, so at most
-        // one repetition per pixel: `blue 1e-9%` would otherwise ask for
-        // ~4e9 repetitions.
-        let repetitions = if grad.repeating && pattern_range > 0.0 {
-            (1.0 / pattern_range)
-                .ceil()
-                .min(total_len.max(0.0).ceil() + 1.0) as u32
-        } else {
-            1
-        };
-
-        for rep in 0..repetitions {
-            let rep_offset = if grad.repeating {
-                rep as f32 * pattern_range
-            } else {
-                0.0
-            };
-
-            for i in 0..stops.len() - 1 {
-                let (s0, s1) = if reverse {
-                    let ri = stops.len() - 1 - i;
-                    (&stops[ri], &stops[ri - 1])
-                } else {
-                    (&stops[i], &stops[i + 1])
-                };
-
-                let start_frac = if reverse {
-                    1.0 - s0.position
-                } else {
-                    s0.position
-                } + rep_offset;
-                let end_frac = if reverse {
-                    1.0 - s1.position
-                } else {
-                    s1.position
-                } + rep_offset;
-                if start_frac >= 1.0 {
-                    break;
-                }
-                if end_frac <= 0.0 {
-                    continue;
-                }
-                // The part of a segment outside the box is cut off.
-                let at = |frac: f32| {
-                    let t = (frac - start_frac) / (end_frac - start_frac).max(f32::EPSILON);
-                    let color = lerp_color(s0.color, s1.color, t.clamp(0.0, 1.0));
-                    apply_opacity(color, opacity)
-                };
-                let (c0, c1) = (at(start_frac.max(0.0)), at(end_frac.min(1.0)));
-                let (start_frac, end_frac) = (start_frac.max(0.0), end_frac.min(1.0));
-
-                let start_px = (start_frac * total_len) as i32;
-                let end_px = ((end_frac * total_len) as i32).min(total_len as i32);
-                let seg_len = (end_px - start_px).max(0) as u32;
-                if seg_len == 0 {
-                    continue;
-                }
-
-                if is_vertical {
-                    dl.push(DisplayItem::Gradient {
-                        x,
-                        y: y + start_px,
-                        w,
-                        h: seg_len,
-                        style: GradientStyle::Vertical {
-                            top: c0,
-                            bottom: c1,
-                        },
-                    });
-                } else {
-                    dl.push(DisplayItem::Gradient {
-                        x: x + start_px,
-                        y,
-                        w: seg_len,
-                        h,
-                        style: GradientStyle::Horizontal {
-                            left: c0,
-                            right: c1,
-                        },
-                    });
-                }
-            }
-        }
-    } else {
-        // Diagonal gradient: render with horizontal bands matching background.rs.
-        let rad = norm.to_radians();
-        let dx = rad.sin();
-        let dy = -rad.cos();
-        let wf = w as f32;
-        let hf = h as f32;
-
-        let half_w = wf / 2.0;
-        let half_h = hf / 2.0;
-        let mut min_proj = f32::MAX;
-        let mut max_proj = f32::MIN;
-        for &(cx, cy) in &[(0.0, 0.0), (wf, 0.0), (0.0, hf), (wf, hf)] {
-            let proj = (cx - half_w) * dx + (cy - half_h) * dy;
-            if proj < min_proj {
-                min_proj = proj;
-            }
-            if proj > max_proj {
-                max_proj = proj;
-            }
-        }
-        let proj_range = max_proj - min_proj;
-        if proj_range < 0.001 {
-            return;
-        }
-
-        let num_bands = (h as usize).clamp(1, 32);
-        let band_h_f = hf / num_bands as f32;
-
-        for band in 0..num_bands {
-            let by = band as f32 * band_h_f;
-            let band_cy = by + band_h_f / 2.0;
-
-            let t_left = ((0.0 - half_w) * dx + (band_cy - half_h) * dy - min_proj) / proj_range;
-            let t_right = ((wf - half_w) * dx + (band_cy - half_h) * dy - min_proj) / proj_range;
-
-            let c_left = crate::paint::background::sample_gradient(&grad.stops, t_left, opacity);
-            let c_right = crate::paint::background::sample_gradient(&grad.stops, t_right, opacity);
-
-            let start_y = by as i32;
-            let end_y = if band == num_bands - 1 {
-                h as i32
-            } else {
-                ((band + 1) as f32 * band_h_f) as i32
-            };
-            let band_h_px = (end_y - start_y).max(0) as u32;
-            if band_h_px == 0 {
-                continue;
-            }
-
-            dl.push(DisplayItem::Gradient {
-                x,
-                y: y + start_y,
-                w,
-                h: band_h_px,
-                style: GradientStyle::Horizontal {
-                    left: c_left,
-                    right: c_right,
-                },
-            });
-        }
-    }
-}
-
-pub(super) fn record_radial_gradient(
-    dl: &mut DisplayList,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    grad: &crate::css::values::RadialGradient,
-    opacity: f32,
-) {
-    if grad.stops.len() < 2 || w == 0 || h == 0 {
-        return;
-    }
-
-    let hw = w as f32 / 2.0;
-    let hh = h as f32 / 2.0;
-    let max_radius = if grad.shape_circle {
-        hw.max(hh)
-    } else {
-        (hw * hw + hh * hh).sqrt()
-    };
-
-    let bands = (max_radius as u32).clamp(8, 48);
-
-    for i in 0..bands {
-        let frac = i as f32 / bands as f32;
-        let t = 1.0 - frac;
-        let color = crate::paint::background::sample_gradient(&grad.stops, t, opacity);
-        let color = Color::rgba(color.r, color.g, color.b, 255);
-
-        let bw = (w as f32 * (1.0 - frac)).max(1.0) as u32;
-        let bh = (h as f32 * (1.0 - frac)).max(1.0) as u32;
-        let bx = x + ((w - bw) / 2) as i32;
-        let by = y + ((h - bh) / 2) as i32;
-        let r = (bw.min(bh) / 2).max(1) as u16;
-
-        dl.push(DisplayItem::FillRoundedRect {
-            x: bx,
-            y: by,
-            w: bw,
-            h: bh,
-            radius: r,
-            color,
-        });
     }
 }
 

@@ -28,13 +28,14 @@ mod controls;
 mod decorations;
 #[cfg(test)]
 mod form_tests;
+mod gradient;
 mod replaced;
 mod text;
 
 // The component recorders see each other (and this module's private
 // context types) through these.
 #[allow(unused_imports)]
-use {controls::*, decorations::*, replaced::*, text::*};
+use {controls::*, decorations::*, gradient::*, replaced::*, text::*};
 
 // -------------------------------------------------------------------
 // Internal recording context
@@ -786,14 +787,18 @@ fn push_layer(
         }
         return None;
     }
-    // The margin box covers box shadow, borders and contents; it is
-    // in screen space like every other item.
-    let mb = layout_box.dimensions.margin_box();
+    // The margin box covers box shadow, borders and contents. A mask is
+    // sized by the border box, and hides what is outside. Like every
+    // other item it is in screen space.
+    let covered = if matches!(style.mask_image, crate::css::values::BackgroundImage::None) {
+        layout_box.dimensions.margin_box()
+    } else {
+        layout_box.dimensions.border_box()
+    };
     let bounds = Rect {
-        x: mb.x - ctx.scroll_x + offset_x as f32,
-        y: mb.y - ctx.scroll_y + offset_y as f32,
-        width: mb.width,
-        height: mb.height,
+        x: covered.x - ctx.scroll_x + offset_x as f32,
+        y: covered.y - ctx.scroll_y + offset_y as f32,
+        ..covered
     };
     let mask = match &style.mask_image {
         crate::css::values::BackgroundImage::None => None,

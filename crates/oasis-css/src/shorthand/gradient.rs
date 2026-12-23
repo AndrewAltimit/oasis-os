@@ -10,9 +10,9 @@ use crate::tokenizer::CssToken;
 /// Supports:
 /// - Direction keywords: `to top`, `to right`, `to bottom`, `to left`
 /// - Angle values: `180deg`, `0.5turn`
-/// - Color stops with optional positions: `red 0%`, `#fff 50%`, `blue`
+/// - Color stops with up to two positions: `red 0%`, `#fff 5px 50%`, `blue`
 pub fn parse_linear_gradient(inner_tokens: &[CssToken]) -> Option<crate::values::LinearGradient> {
-    use crate::values::{GradientStop, LinearGradient};
+    use crate::values::LinearGradient;
 
     // Skip the Function token and trailing CloseParen.
     let args = match inner_tokens.first() {
@@ -39,22 +39,7 @@ pub fn parse_linear_gradient(inner_tokens: &[CssToken]) -> Option<crate::values:
         return None;
     }
 
-    // Parse color stops.
-    let mut stops = Vec::new();
-    for (i, group) in color_groups.iter().enumerate() {
-        let (color, position) = parse_gradient_stop(group)?;
-        let pos = position.unwrap_or_else(|| {
-            if color_groups.len() <= 1 {
-                0.0
-            } else {
-                i as f32 / (color_groups.len() - 1) as f32
-            }
-        });
-        stops.push(GradientStop {
-            color: oasis_types::backend::Color::rgba(color.r, color.g, color.b, color.a),
-            position: pos,
-        });
-    }
+    let stops = color_stops(color_groups)?;
 
     Some(LinearGradient {
         direction,
@@ -118,7 +103,7 @@ pub fn parse_repeating_linear_gradient(
 ///
 /// The center is always 50% 50% (center of the element).
 pub fn parse_radial_gradient(inner_tokens: &[CssToken]) -> Option<crate::values::RadialGradient> {
-    use crate::values::{GradientStop, RadialGradient};
+    use crate::values::RadialGradient;
 
     // Strip wrapping Function / CloseParen tokens.
     let args = match inner_tokens.first() {
@@ -145,22 +130,7 @@ pub fn parse_radial_gradient(inner_tokens: &[CssToken]) -> Option<crate::values:
         return None;
     }
 
-    // Parse color stops.
-    let mut stops = Vec::new();
-    for (i, group) in color_groups.iter().enumerate() {
-        let (color, position) = parse_gradient_stop(group)?;
-        let pos = position.unwrap_or_else(|| {
-            if color_groups.len() <= 1 {
-                0.0
-            } else {
-                i as f32 / (color_groups.len() - 1) as f32
-            }
-        });
-        stops.push(GradientStop {
-            color: oasis_types::backend::Color::rgba(color.r, color.g, color.b, color.a),
-            position: pos,
-        });
-    }
+    let stops = color_stops(color_groups)?;
 
     Some(RadialGradient {
         shape_circle,
@@ -187,8 +157,7 @@ fn parse_radial_shape(group: &[&CssToken]) -> (bool, usize) {
     // If the first group doesn't look like a color, it might be a
     // shape descriptor we don't fully parse (e.g. "closest-side").
     // Try treating it as a color; if it fails, skip it.
-    let color_tokens: Vec<CssToken> = group.iter().map(|t| (*t).clone()).collect();
-    if try_parse_color(&color_tokens).is_some() {
+    if parse_gradient_stop(group).is_some() {
         return (false, 0); // default ellipse, first group is a color
     }
     (false, 1) // skip unrecognised shape descriptor
@@ -204,29 +173,80 @@ fn argument_groups(args: &[CssToken]) -> Vec<Vec<&CssToken>> {
         .collect()
 }
 
-fn parse_gradient_stop(group: &[&CssToken]) -> Option<(CssColor, Option<f32>)> {
-    // Try to parse the color from the tokens.
-    let color_tokens: Vec<CssToken> = group.iter().map(|t| (*t).clone()).collect();
+/// Where a stop is: a fraction of the gradient line, and px on top.
+type StopPosition = (f32, f32);
 
-    // Try to get color from first token(s).
-    // (A functional colour ends itself.)
-    let color = try_parse_color(&color_tokens).or_else(|| try_parse_color(&color_tokens[..1]))?;
+/// The color stops of a gradient, each with a position (CSS Images 3,
+/// section 3.4.3). Those without one share out the space between their
+/// neighbours evenly. A position alone (a hint where the middle of the
+/// blend is) is skipped.
+fn color_stops(groups: &[Vec<&CssToken>]) -> Option<Vec<crate::values::GradientStop>> {
+    let mut stops: Vec<(CssColor, Option<StopPosition>)> = Vec::new();
+    for group in groups {
+        if group.len() == 1 && stop_position(group[0]).is_some() {
+            continue;
+        }
+        let (color, [first, second]) = parse_gradient_stop(group)?;
+        stops.push((color, first));
+        if second.is_some() {
+            stops.push((color, second));
+        }
+    }
+    if stops.len() < 2 {
+        return None;
+    }
+    stops[0].1.get_or_insert((0.0, 0.0));
+    let last = stops.len() - 1;
+    stops[last].1.get_or_insert((1.0, 0.0));
 
-    // Check for position (percentage or length) in remaining tokens.
-    // (Not in the arguments of `hsl(0 100% 50%)`.)
-    let after = group
-        .iter()
-        .rposition(|t| matches!(t, CssToken::CloseParen));
-    let rest = &group[after.map_or(0, |i| i + 1)..];
-    let position = rest.iter().find_map(|tok| match tok {
-        CssToken::Percentage(p) => Some(*p / 100.0),
-        CssToken::Dimension(v, unit) if unit.eq_ignore_ascii_case("px") => {
-            // Position in px -- can't resolve without knowing box size,
-            // treat as percentage of a typical box (approximate).
-            Some((*v / 100.0).clamp(0.0, 1.0))
-        },
+    let mut out = Vec::with_capacity(stops.len());
+    let mut before = (0.0, 0.0);
+    for i in 0..stops.len() {
+        let (c, position) = stops[i];
+        let (position, px) = position.unwrap_or_else(|| {
+            // One of the steps from `before` to the next with a position.
+            let ahead = stops[i..]
+                .iter()
+                .zip(1..)
+                .find_map(|(s, n)| Some((s.1?, n)));
+            let ((position, px), steps) = ahead.unwrap_or(((1.0, 0.0), 1));
+            let step = |from: f32, to: f32| from + (to - from) / steps as f32;
+            (step(before.0, position), step(before.1, px))
+        });
+        before = (position, px);
+        out.push(crate::values::GradientStop {
+            color: oasis_types::backend::Color::rgba(c.r, c.g, c.b, c.a),
+            position,
+            px,
+        });
+    }
+    Some(out)
+}
+
+fn stop_position(token: &CssToken) -> Option<StopPosition> {
+    match token {
+        CssToken::Percentage(p) => Some((*p / 100.0, 0.0)),
+        CssToken::Dimension(v, unit) if unit.eq_ignore_ascii_case("px") => Some((0.0, *v)),
+        CssToken::Number(0.0) => Some((0.0, 0.0)),
         _ => None,
-    });
+    }
+}
 
-    Some((color, position))
+/// A color and up to two positions: the ends of a stretch of it.
+fn parse_gradient_stop(group: &[&CssToken]) -> Option<(CssColor, [Option<StopPosition>; 2])> {
+    // The color is one token or one function call.
+    let mut depth = 0i32;
+    let end = group.iter().position(|t| {
+        match t {
+            CssToken::Function(_) | CssToken::OpenParen => depth += 1,
+            CssToken::CloseParen => depth -= 1,
+            _ => {},
+        }
+        depth <= 0
+    });
+    let (color, rest) = group.split_at(end.map_or(group.len(), |i| i + 1));
+    let color: Vec<CssToken> = color.iter().map(|t| (*t).clone()).collect();
+    let mut positions = rest.iter().filter_map(|t| stop_position(t));
+    let positions = [positions.next(), positions.next()];
+    Some((try_parse_color(&color)?, positions))
 }

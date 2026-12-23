@@ -673,9 +673,6 @@ pub(crate) fn layout_absolute(b: &mut LayoutBox, cb: &Rect, measurer: &dyn TextM
     }
     let height = Some(cb.height);
     layout_block_in(b, cb.width, height, Flow::Contained, measurer);
-    // (A table cell stays one, and the next layout of the table reads
-    // these.)
-    (b.sizing.forced_width, b.sizing.forced_height) = (None, None);
 
     // What is left between two insets goes to the auto margins.
     let (width, height) = (

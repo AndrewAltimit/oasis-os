@@ -379,7 +379,7 @@ pub struct LayoutBox {
     /// The `<a>` this box is content of, when that is an inline one:
     /// inline boxes leave no box behind, only what is on their lines.
     pub link: Option<NodeId>,
-    /// Where the box is in its page (see [`Layering`]).
+    /// Where the box is in its page (see `Layering`).
     pub layering: Layering,
     /// On the root box, which is `<body>`: the box of `<html>`, for the
     /// background of the canvas. It has no children.

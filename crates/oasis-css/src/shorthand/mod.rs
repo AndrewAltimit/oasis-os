@@ -913,6 +913,34 @@ mod tests {
             stops("linear-gradient(hsl(0, 100%, 50%), transparent)"),
             [(255, 255, 0.0), (0, 0, 1.0)]
         );
+        // Stops without a position are evenly spaced between those with.
+        let text = "radial-gradient(circle, #100 40px, #200, #300, #400 10% 80%, #500, #600)";
+        let CssValue::RadialGradient(g) = of(&background(text), "background-image").clone() else {
+            panic!("no gradient");
+        };
+        let seen: Vec<_> = g
+            .stops
+            .iter()
+            .map(|s| {
+                (
+                    s.color.r / 0x11,
+                    (s.position * 1000.0).round(),
+                    s.px.round(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (1, 0.0, 40.0),
+                (2, 33.0, 27.0),
+                (3, 67.0, 13.0),
+                (4, 100.0, 0.0),
+                (4, 800.0, 0.0),
+                (5, 900.0, 0.0),
+                (6, 1000.0, 0.0)
+            ]
+        );
     }
 
     /// An invalid value drops the declaration, so an earlier one stays.

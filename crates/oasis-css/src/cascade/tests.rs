@@ -4062,6 +4062,21 @@ mod origins {
     }
 
     #[test]
+    fn absolutely_positioned_boxes_do_not_float() {
+        let css = "p { float: left } .a { position: absolute } .f { position: fixed } \
+                   .r { position: relative }";
+        let float = |class: &str| {
+            let html = format!(r#"<p id="t" class="{class}">x</p>"#);
+            ua_styled(&html, css, "t").float
+        };
+        use crate::values::Float;
+        assert_eq!(
+            ["", "a", "f", "r"].map(float),
+            [Float::Left, Float::None, Float::None, Float::Left]
+        );
+    }
+
+    #[test]
     fn revert_layer_finds_a_var_shorthand_in_a_lower_layer() {
         // `background: var(--bg)` stays one unexpanded shorthand until
         // computed-value time; a later longhand `revert-layer` must still

@@ -453,8 +453,19 @@ directly.
 The `background` shorthand sets every longhand: colour, image, position
 (1 to 4 values), `/ size`, repeat, origin and clip
 (`oasis-css/src/shorthand/background.rs`). Gradients are sized, placed and
-repeated like images (at most 512 tiles of one). The background is
-painted under the border by default. See the backlog for multiple layers.
+repeated like images (at most 512 tiles of one).
+
+Gradient stops take any colour function and up to two positions in % or
+px; stops without one share the space between their neighbours, two at the
+same place make a hard edge, and the first and last colours go on to the
+edges. `repeating-linear-gradient()` repeats at any angle, and `transparent`
+fades the colour beside it. Radial gradients are centred and reach the
+farthest corner. Backgrounds record them as strips of two-colour blends
+(`paint/record/gradient.rs`), masks as pixels, from the same stops
+(`resolve_stops`).
+
+The background is painted under the border by default. See the backlog for
+multiple layers.
 
 ## Page background
 

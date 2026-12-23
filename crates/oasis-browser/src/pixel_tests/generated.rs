@@ -78,6 +78,151 @@ fn background_gradients_are_tiled() {
     assert_eq!(seen, [RED, BLUE, RED, BLUE]);
 }
 
+/// The channel `c` at each of `at`, on row 20 of a 100x40 px box on white
+/// with that background, is within 6 of what is expected.
+#[track_caller]
+fn assert_gradient(background: &str, c: usize, expected: &[(u32, u8)]) {
+    let s = screen(&format!(
+        "<body style='margin:0'><div style='width:100px;height:40px;background:{background}'></div>"
+    ));
+    let seen: Vec<_> = expected.iter().map(|&(x, _)| (x, s.at(x, 20)[c])).collect();
+    let near = |(a, b): (&(u32, u8), &(u32, u8))| a.1.abs_diff(b.1) <= 6;
+    assert!(
+        seen.iter().zip(expected).all(near),
+        "{background}: {seen:?}, not {expected:?}"
+    );
+}
+
+/// Color functions, positions in % and px, several stops, stops without a
+/// position and hard edges; what is beyond the ends has their color.
+#[test]
+fn linear_gradient_stops() {
+    let at = assert_gradient;
+    at(
+        "linear-gradient(to right, rgb(0, 0, 0) 20%, #f00 80%)",
+        0,
+        &[(5, 0), (50, 128), (95, 255)],
+    );
+    at(
+        "linear-gradient(to left, rgb(0, 0, 0) 20%, #f00 80%)",
+        0,
+        &[(95, 0), (50, 128), (5, 255)],
+    );
+    // Half of black over white.
+    at(
+        "linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5))",
+        1,
+        &[(50, 127)],
+    );
+    // `transparent` does not darken.
+    at(
+        "linear-gradient(to right, #f00, transparent)",
+        0,
+        &[(20, 255), (80, 255)],
+    );
+    at(
+        "linear-gradient(to right, #f00, transparent)",
+        1,
+        &[(20, 52), (80, 205)],
+    );
+    at(
+        "linear-gradient(to right, #000 10px, #f00 30px, #000 70px, #f00 70px)",
+        0,
+        &[
+            (5, 0),
+            (20, 134),
+            (30, 252),
+            (50, 124),
+            (68, 10),
+            (72, 255),
+            (95, 255),
+        ],
+    );
+    // The one in the middle is at 60%.
+    at(
+        "linear-gradient(90deg, #000 20%, #f00, #000)",
+        0,
+        &[(10, 0), (40, 131), (60, 252)],
+    );
+    at(
+        "linear-gradient(90deg, #f00 0 50%, #000 0)",
+        0,
+        &[(2, 255), (48, 255), (52, 0)],
+    );
+    // At an angle: (0, 20) and (100, 20) are 14% and 86% of the way.
+    let hard = "linear-gradient(45deg, #f00 40%, #000 40%, #000 60%, #f00 60%)";
+    at(
+        hard,
+        0,
+        &[(20, 255), (33, 255), (39, 0), (61, 0), (67, 255), (90, 255)],
+    );
+    at(
+        "repeating-linear-gradient(90deg, #f00 0 10px, #000 10px 20px)",
+        0,
+        &[(5, 255), (15, 0), (45, 255), (55, 0), (85, 255), (95, 0)],
+    );
+    at(
+        "repeating-linear-gradient(-90deg, #f00 5px 15px, #000 15px 25px)",
+        0,
+        &[(98, 0), (90, 255), (80, 0), (10, 255), (2, 0)],
+    );
+}
+
+/// A radial gradient keeps its transparency, is round, and reaches the
+/// farthest corner.
+#[test]
+fn radial_gradient_stops() {
+    let at = assert_gradient;
+    at(
+        "radial-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5))",
+        0,
+        &[(1, 127), (50, 127), (99, 127)],
+    );
+    at(
+        "radial-gradient(circle, transparent 20px, #000 20px 30px, transparent 30px)",
+        0,
+        &[
+            (15, 255),
+            (25, 0),
+            (32, 255),
+            (50, 255),
+            (68, 255),
+            (75, 0),
+            (85, 255),
+        ],
+    );
+    // Its left end is 1 / sqrt(2) of the way to a corner.
+    at(
+        "radial-gradient(#000, #f00)",
+        0,
+        &[(0, 180), (25, 90), (50, 3), (75, 90)],
+    );
+    let s = screen(
+        "<body style='margin:0'><div style='width:80px;height:80px;\
+         background:radial-gradient(circle, #f00 30px, #00f 30px)'></div>",
+    );
+    let seen = [(40, 40), (40, 12), (40, 7), (20, 22), (16, 16), (1, 1)];
+    let seen = seen.map(|(x, y)| s.at(x, y));
+    assert_eq!(seen, [RED, RED, BLUE, RED, BLUE, BLUE]);
+}
+
+/// Masks read their stops the same way.
+#[test]
+fn gradient_mask_stops() {
+    for mask in [
+        "linear-gradient(to right, rgba(0,0,0,1) 40px, rgba(0,0,0,0) 40px)",
+        "linear-gradient(to left, transparent 60%, #000 60%)",
+        "repeating-linear-gradient(90deg, #000 0 40px, transparent 0 120px)",
+    ] {
+        let s = screen(&format!(
+            "<body style='margin:0'><div style='width:100px;height:40px;background:#f00;\
+             mask-image:{mask}'></div>"
+        ));
+        let seen = [2, 38, 42, 98].map(|x| s.at(x, 20));
+        assert_eq!(seen, [RED, RED, [255; 3], [255; 3]], "{mask}");
+    }
+}
+
 /// `background-clip` bounds what is painted: by default the border box,
 /// which shows through a dashed or translucent border.
 #[test]

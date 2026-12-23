@@ -58,6 +58,8 @@ fn position_children(
     if holds_fixed {
         blocks.fixed = blocks.absolute;
     }
+    // A table lays out its rows and cells, whatever their `position`.
+    let in_table = matches!(parent.box_type, BoxType::TableWrapper | BoxType::TableRow);
     for child in &mut parent.children {
         match child.style.position {
             Position::Relative => apply_relative_offset(child, &blocks.absolute),
@@ -68,7 +70,7 @@ fn position_children(
                 };
                 // (Text of an inline element has its `position`, but no
                 // layout of its own.)
-                if !matches!(child.box_type, BoxType::Inline) {
+                if !in_table && !matches!(child.box_type, BoxType::Inline) {
                     layout_absolute(child, cb, measurer);
                 }
                 apply_absolute_position(child, cb);

@@ -218,11 +218,41 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
     let inv = 1.0 - t;
     Color::rgba(
-        (a.r as f32 * inv + b.r as f32 * t) as u8,
-        (a.g as f32 * inv + b.g as f32 * t) as u8,
-        (a.b as f32 * inv + b.b as f32 * t) as u8,
-        (a.a as f32 * inv + b.a as f32 * t) as u8,
+        (a.r as f32 * inv + b.r as f32 * t).round() as u8,
+        (a.g as f32 * inv + b.g as f32 * t).round() as u8,
+        (a.b as f32 * inv + b.b as f32 * t).round() as u8,
+        (a.a as f32 * inv + b.a as f32 * t).round() as u8,
     )
+}
+
+/// The colours to blend between `a` and `b`. (`transparent` is the other
+/// colour fading out, not black.)
+pub(crate) fn blend_ends(a: Color, b: Color) -> (Color, Color) {
+    match (a.a, b.a) {
+        (0, _) => (Color::rgba(b.r, b.g, b.b, 0), b),
+        (_, 0) => (a, Color::rgba(a.r, a.g, a.b, 0)),
+        _ => (a, b),
+    }
+}
+
+/// The stops of a gradient whose line is `length` px long, all at
+/// fractions of it. One that is before another ahead of it in the list
+/// moves up to that (CSS Images 3, section 3.4.3).
+pub(crate) fn resolve_stops(
+    stops: &[crate::css::values::GradientStop],
+    length: f32,
+) -> Vec<crate::css::values::GradientStop> {
+    let mut last = f32::NEG_INFINITY;
+    let resolve = |stop: &crate::css::values::GradientStop| {
+        let position = stop.position + stop.px / length.max(1.0);
+        last = last.max(position.clamp(-1e6, 1e6));
+        crate::css::values::GradientStop {
+            color: stop.color,
+            position: last,
+            px: 0.0,
+        }
+    };
+    stops.iter().map(resolve).collect()
 }
 
 /// Sample the gradient color at a normalized position `t` (0.0..=1.0).
@@ -249,7 +279,8 @@ pub(crate) fn sample_gradient(
             } else {
                 0.0
             };
-            let c = lerp_color(stops[i].color, stops[i + 1].color, local_t);
+            let (from, to) = blend_ends(stops[i].color, stops[i + 1].color);
+            let c = lerp_color(from, to, local_t);
             return apply_opacity(c, opacity);
         }
     }

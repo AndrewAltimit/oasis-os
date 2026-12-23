@@ -321,10 +321,12 @@ fn gradient_background_image_applied() {
             GradientStop {
                 color: Color::rgb(255, 0, 0),
                 position: 0.0,
+                px: 0.0,
             },
             GradientStop {
                 color: Color::rgb(0, 0, 255),
                 position: 1.0,
+                px: 0.0,
             },
         ],
         repeating: false,

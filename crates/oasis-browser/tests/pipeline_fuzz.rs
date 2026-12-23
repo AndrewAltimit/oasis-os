@@ -212,6 +212,13 @@ const DECLS: &[&str] = &[
     "background:linear-gradient(red -1e30%, blue 1e30%) 0 0/7px 1e-30px repeat-y",
     "background:linear-gradient(45deg, red 20%, blue) calc(100% - 1e30px) 0/5px content-box",
     "background:linear-gradient(red, blue) -1e30px 0/1e30px 2px round",
+    "background:repeating-linear-gradient(33deg, red 1e-30px, blue 1e30px, red 2px)",
+    "background:repeating-linear-gradient(-90deg, rgb(1,2,3) -1e30%, blue calc(1px) 1px)",
+    "background:repeating-linear-gradient(red 3px, transparent 3px 4px) 0 0/9px 9px",
+    "background:radial-gradient(circle, red 1e30px, transparent -5px 50%, blue)",
+    "background:radial-gradient(red 1px, transparent 1px) 0 0/3px 3px",
+    "mask-image:repeating-linear-gradient(77deg, red 3px, transparent 1e-30% 4px)",
+    "mask-image:radial-gradient(red -1e30px, transparent 1e30px)",
     "counter-reset:c d 5",
     "counter-set:c -2147483648",
 ];
@@ -505,6 +512,16 @@ fn known_hostile_inputs() {
         // The height of a fixed table cell stayed for the next layout.
         (
             "<table><td style='position:fixed;inset:0'></td></table>",
+            "td::before { content: 'x' }",
+        ),
+        // An absolutely positioned float counted as a float.
+        (
+            "<svg style='position:absolute;float:left;height:100%'></svg>",
+            "",
+        ),
+        // ... and one that was a table itself lost its text.
+        (
+            "<table><td style='position:absolute;display:table'></td></table>",
             "td::before { content: 'x' }",
         ),
     ];

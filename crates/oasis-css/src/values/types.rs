@@ -608,8 +608,10 @@ pub enum VerticalAlign {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientStop {
     pub color: Color,
-    /// Position as a fraction 0.0 ..= 1.0.
+    /// Position as a fraction of the gradient line.
     pub position: f32,
+    /// How many px further along the line than that it is.
+    pub px: f32,
 }
 
 /// CSS linear-gradient direction.

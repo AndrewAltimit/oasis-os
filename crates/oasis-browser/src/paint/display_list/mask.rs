@@ -14,6 +14,7 @@ use crate::css::values::types::{
     BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, MaskComposite, MaskMode,
 };
 use crate::image::DecodedImage;
+use crate::paint::background::{resolve_stops, sample_gradient};
 
 /// Parameters for a CSS `mask-*` pass applied on `PopCompositingLayer`.
 ///
@@ -205,6 +206,9 @@ pub(super) fn rasterize_linear_mask(
         }
     }
     let len = (max_proj - min_proj).max(1.0);
+    let stops = resolve_stops(&grad.stops, len);
+    let first = stops[0].position;
+    let period = stops[stops.len() - 1].position - first;
     let match_alpha = grad.stops.iter().any(|s| s.color.a < 255);
     let use_alpha = match mode {
         MaskMode::Alpha => true,
@@ -215,18 +219,12 @@ pub(super) fn rasterize_linear_mask(
         for x in 0..w {
             let proj = x as f32 * dx + y as f32 * dy;
             let raw = (proj - min_proj) / len;
-            // `f32::fract()` preserves sign in Rust (unlike
-            // `rem_euclid`), so a projection that lands at `raw =
-            // -0.3` would give `fract = -0.3` and then clamp to 0 —
-            // silently collapsing the negative wrap range to the
-            // first stop. Use `rem_euclid(1.0)` so the repeat wraps
-            // properly into `[0, 1)` regardless of sign.
-            let t = if grad.repeating {
-                raw.rem_euclid(1.0)
+            let t = if grad.repeating && period > 0.0 {
+                first + (raw - first).rem_euclid(period)
             } else {
-                raw.clamp(0.0, 1.0)
+                raw
             };
-            let color = sample_gradient_stops(&grad.stops, t);
+            let color = sample_gradient(&stops, t, 1.0);
             out[(y * w + x) as usize] = color_to_mask_channel(color, use_alpha);
         }
     }
@@ -272,6 +270,7 @@ pub(super) fn rasterize_radial_mask(
         let sqrt2 = std::f32::consts::SQRT_2;
         ((fw * 0.5 * sqrt2).max(1.0), (fh * 0.5 * sqrt2).max(1.0))
     };
+    let stops = resolve_stops(&grad.stops, rx);
     let match_alpha = grad.stops.iter().any(|s| s.color.a < 255);
     let use_alpha = match mode {
         MaskMode::Alpha => true,
@@ -282,8 +281,8 @@ pub(super) fn rasterize_radial_mask(
         for x in 0..w {
             let nx = (x as f32 - cx) / rx;
             let ny = (y as f32 - cy) / ry;
-            let t = (nx * nx + ny * ny).sqrt().clamp(0.0, 1.0);
-            let color = sample_gradient_stops(&grad.stops, t);
+            let t = (nx * nx + ny * ny).sqrt();
+            let color = sample_gradient(&stops, t, 1.0);
             out[(y * w + x) as usize] = color_to_mask_channel(color, use_alpha);
         }
     }
@@ -379,46 +378,6 @@ pub(super) fn rasterize_url_mask(
     out
 }
 
-/// Linear interpolation across a sorted stop list at parametric
-/// position `t` (already clamped to `0..=1`).
-fn sample_gradient_stops(stops: &[crate::css::values::types::GradientStop], t: f32) -> Color {
-    if stops.is_empty() {
-        return Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        };
-    }
-    if t <= stops[0].position {
-        return stops[0].color;
-    }
-    if t >= stops[stops.len() - 1].position {
-        return stops[stops.len() - 1].color;
-    }
-    for pair in stops.windows(2) {
-        let a = &pair[0];
-        let b = &pair[1];
-        if t >= a.position && t <= b.position {
-            let span = (b.position - a.position).max(f32::EPSILON);
-            let u = (t - a.position) / span;
-            return Color {
-                r: lerp_u8(a.color.r, b.color.r, u),
-                g: lerp_u8(a.color.g, b.color.g, u),
-                b: lerp_u8(a.color.b, b.color.b, u),
-                a: lerp_u8(a.color.a, b.color.a, u),
-            };
-        }
-    }
-    stops[stops.len() - 1].color
-}
-
-fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    let af = a as f32;
-    let bf = b as f32;
-    (af + (bf - af) * t).round().clamp(0.0, 255.0) as u8
-}
-
 fn color_to_mask_channel(c: Color, use_alpha: bool) -> u8 {
     if use_alpha {
         c.a
@@ -445,10 +404,12 @@ mod tests {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         }
@@ -491,10 +452,12 @@ mod tests {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         };
@@ -523,10 +486,12 @@ mod tests {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         };
@@ -558,10 +523,12 @@ mod tests {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         };
@@ -742,10 +709,12 @@ mod tests {
                 GradientStop {
                     color: Color::rgba(0, 0, 0, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         };

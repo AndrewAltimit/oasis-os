@@ -47,6 +47,11 @@ small enough for a focused PR.
   `background-clip: text` paints the border box; `round` and `space`
   repeat without adjusting. `data:` images do not load. An image under a
   rounded border keeps its square corners.
+- **Gradient details.** Radial gradients ignore a size and `at
+  <position>`, and `repeating-radial-gradient()` is not painted. Linear
+  ones take `to top left` for `to top`. A stop position is a percentage
+  or in px (other units count as none), and hints between two colours are
+  skipped.
 - **Generated content** knows strings, `attr()`, `counter()` and
   `counters()`: not `url()` or the quote keywords, nor the implicit
   `list-item` counter. A name defined by `@counter-style` counts in

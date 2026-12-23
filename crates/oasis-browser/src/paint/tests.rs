@@ -1132,10 +1132,12 @@ fn mask_image_triggers_compositing_layer() {
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 255),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgba(255, 255, 255, 0),
                     position: 1.0,
+                    px: 0.0,
                 },
             ],
         }),
@@ -1673,10 +1675,12 @@ fn degenerate_gradient_and_inset_shadow_record_in_bounded_time() {
                 GradientStop {
                     color: Color::rgb(255, 0, 0),
                     position: 0.0,
+                    px: 0.0,
                 },
                 GradientStop {
                     color: Color::rgb(0, 0, 255),
                     position: 1e-11,
+                    px: 0.0,
                 },
             ],
         }),
