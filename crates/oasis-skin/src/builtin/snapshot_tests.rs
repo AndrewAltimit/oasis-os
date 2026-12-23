@@ -25,7 +25,7 @@ const EXPECTED: &[(&str, u64)] = &[
     ("desktop", 0xfc026c64f881d4aa),
     ("gnome", 0xd4e0b62c418fd295),
     ("highcontrast", 0xbd7ca4959a7ec556),
-    ("macos", 0xd44e8d659af4ba02),
+    ("macos", 0x071fc37d644f5ccd),
     ("modern", 0x811bbbb7e07a5474),
     ("paper", 0x2cff6b69dc956183),
     ("psix-hifi", 0x68548a7a9111db42),

@@ -87,9 +87,22 @@ impl IframeOverlay {
         }
     }
 
+    /// Give the keyboard back to the shell when the page in the iframe had
+    /// it: a hidden iframe would swallow every key.
+    fn return_focus(&self) {
+        let active = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.active_element());
+        let iframe: &web_sys::Element = self.iframe.as_ref();
+        if active.as_ref() == Some(iframe) {
+            let _ = self.canvas.focus();
+        }
+    }
+
     /// Hide the iframe and stop loading.
     pub fn hide(&mut self) {
         if self.visible {
+            self.return_focus();
             let _ = self.iframe.style().set_property("display", "none");
             self.iframe.set_src("about:blank");
             self.current_src = None;
@@ -103,6 +116,7 @@ impl IframeOverlay {
     /// next [`Self::show`] resumes instead of restarting.
     pub fn soft_hide(&mut self) {
         if self.visible {
+            self.return_focus();
             let _ = self.iframe.style().set_property("display", "none");
             self.visible = false;
         }

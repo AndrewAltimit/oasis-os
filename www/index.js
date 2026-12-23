@@ -89,6 +89,14 @@ async function boot() {
   const canvas = document.getElementById("oasis");
   if (canvas) canvas.focus();
 
+  // The shell saves files and settings every couple of seconds; these are
+  // the last chances before the page goes away (a phone may never send
+  // pagehide for a tab it drops in the background).
+  window.addEventListener("pagehide", () => oasis.save_state());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") oasis.save_state();
+  });
+
   requestAnimationFrame(tick);
 }
 

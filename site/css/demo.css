@@ -165,7 +165,7 @@
   transition: opacity 0.3s, transform 0.3s var(--ease);
 }
 .instructions[hidden] { display: none; }
-.instructions.is-leaving { opacity: 0; transform: translate(-50%, 8px); }
+.instructions.is-leaving { opacity: 0; pointer-events: none; transform: translate(-50%, 8px); }
 .instructions h2 {
   font-size: 0.72rem; font-family: var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--accent); margin-bottom: 0.75rem;
@@ -185,6 +185,11 @@
 .instructions__note {
   margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--line);
   font-size: 0.8rem; color: var(--faint);
+}
+.instructions__note + .instructions__note { margin-top: 0.5rem; padding-top: 0; border-top: 0; }
+.instructions .linklike {
+  padding: 0; border: 0; background: none; font: inherit; cursor: pointer;
+  color: var(--sky); text-decoration: underline;
 }
 .instructions__rotate { display: none; }
 @media (orientation: portrait) and (max-width: 600px) {

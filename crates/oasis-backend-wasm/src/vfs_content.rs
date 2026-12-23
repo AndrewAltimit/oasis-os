@@ -1,11 +1,13 @@
 //! VFS population and helper functions for the WASM backend.
 
 use oasis_core::active_theme::ActiveTheme;
-use oasis_core::apps::AppRunner;
+use oasis_core::apps::{AppRegistry, AppRunner};
 use oasis_core::terminal::{populate_man_pages, populate_motd, populate_profile};
 use oasis_core::terminal_sdi;
 use oasis_core::vfs::{MemoryVfs, Vfs};
 
+/// Sample picture for the Photo Viewer.
+const SAMPLE_PHOTO: &[u8] = include_bytes!("../../oasis-app/assets/samples/oasis_sample.png");
 /// Sample track for the Music Player, shared with the desktop shell's demo
 /// VFS (`oasis-app/assets/samples`). About 200 KB of the `.wasm`.
 const SAMPLE_AMBIENT_MP3: &[u8] = include_bytes!("../../oasis-app/assets/samples/ambient_dawn.mp3");
@@ -45,8 +47,21 @@ pub(crate) fn tv_preview_rect(at: &ActiveTheme) -> (i32, i32, u32, u32) {
     (0, at.statusbar_height as i32, at.screen_w, usable_h)
 }
 
-/// Populate the WASM VFS with demo content.
-pub(crate) fn populate_wasm_vfs(vfs: &mut MemoryVfs) {
+/// Titles of the apps installed under `/apps`: those of the registry that
+/// have a dashboard tile plus the host's Browser, as on the desktop shell.
+/// (Video Embed has no directory there; `dashboard_apps` adds its tile.)
+pub(crate) fn installed_apps(apps: &AppRegistry) -> Vec<&str> {
+    let titles = apps
+        .iter()
+        .filter(|reg| reg.on_dashboard)
+        .map(|reg| reg.title.as_str());
+    #[cfg(feature = "wasm-youtube")]
+    let titles = titles.filter(|t| *t != oasis_apps::titles::VIDEO_EMBED);
+    titles.chain([oasis_apps::titles::BROWSER]).collect()
+}
+
+/// Populate the WASM VFS with demo content and the installed `apps`.
+pub(crate) fn populate_wasm_vfs(vfs: &mut MemoryVfs, apps: &[&str]) {
     // Core directory structure.
     let _ = vfs.mkdir("/home");
     let _ = vfs.mkdir("/home/user");
@@ -63,7 +78,10 @@ pub(crate) fn populate_wasm_vfs(vfs: &mut MemoryVfs) {
 
     // System metadata.
     let _ = vfs.write("/etc/hostname", b"oasis-wasm");
-    let _ = vfs.write("/etc/version", b"1.0.0-wasm");
+    let _ = vfs.write(
+        "/etc/version",
+        concat!(env!("CARGO_PKG_VERSION"), "-wasm").as_bytes(),
+    );
 
     // Demo user files.
     let _ = vfs.write(
@@ -71,7 +89,7 @@ pub(crate) fn populate_wasm_vfs(vfs: &mut MemoryVfs) {
         b"OASIS_OS is running in your browser!\n\
           \n\
           This is a retro operating system shell originally built for the PSP.\n\
-          It now runs on desktop (SDL2), Unreal Engine 5, and WebAssembly.\n\
+          It now runs on desktop (SDL3), Unreal Engine 5, and WebAssembly.\n\
           \n\
           Try these commands:\n\
             help        Show available commands\n\
@@ -94,17 +112,18 @@ pub(crate) fn populate_wasm_vfs(vfs: &mut MemoryVfs) {
     let _ = vfs.mkdir("/home/user/music");
     let _ = vfs.write("/home/user/music/ambient_dawn.mp3", SAMPLE_AMBIENT_MP3);
     let _ = vfs.mkdir("/var/audio");
+    let _ = vfs.mkdir("/var/app");
 
-    // Demo app directories (discovered by the dashboard).
-    // Names must match the title strings in AppRunner::init_content().
+    // Photo Viewer library, and where the Text Editor and Paint save.
+    let _ = vfs.mkdir("/home/user/photos");
+    let _ = vfs.write("/home/user/photos/oasis_sample.png", SAMPLE_PHOTO);
+    let _ = vfs.mkdir("/home/user/documents");
+
+    // App directories (discovered by the dashboard).
     let _ = vfs.mkdir("/apps");
-    let _ = vfs.mkdir("/apps/File Manager");
-    let _ = vfs.mkdir("/apps/Settings");
-    let _ = vfs.mkdir("/apps/Browser");
-    let _ = vfs.mkdir("/apps/Music Player");
-    let _ = vfs.mkdir("/apps/Internet Radio");
-    let _ = vfs.mkdir("/apps/Terminal");
-    let _ = vfs.mkdir("/apps/TV Guide");
+    for app in apps {
+        let _ = vfs.mkdir(&format!("/apps/{app}"));
+    }
 
     // Radio configuration directory and default station list.
     let _ = vfs.mkdir("/etc/radio");
@@ -340,7 +359,7 @@ mod tests {
     #[test]
     fn populate_creates_expected_directories_and_files() {
         let mut vfs = MemoryVfs::new();
-        populate_wasm_vfs(&mut vfs);
+        populate_wasm_vfs(&mut vfs, &["Terminal"]);
 
         // Check key files exist.
         assert!(vfs.read("/etc/hostname").is_ok());
@@ -360,23 +379,30 @@ mod tests {
 
         // Check version content.
         let version = vfs.read("/etc/version").unwrap();
-        assert_eq!(version, b"1.0.0-wasm");
+        assert_eq!(
+            version,
+            concat!(env!("CARGO_PKG_VERSION"), "-wasm").as_bytes()
+        );
     }
 
     #[test]
-    fn populate_creates_app_directories() {
+    fn every_dashboard_app_of_the_registry_gets_a_tile() {
+        let apps = oasis_apps::builtin_registry(&oasis_apps::HostInfo::new("t", "t"));
         let mut vfs = MemoryVfs::new();
-        populate_wasm_vfs(&mut vfs);
-
-        // The VFS should have app directories (readdir returns entries).
-        let entries = vfs.readdir("/apps").unwrap_or_default();
-        assert!(!entries.is_empty());
+        populate_wasm_vfs(&mut vfs, &installed_apps(&apps));
+        let theme = ActiveTheme::default();
+        let tiles = crate::dashboard_apps(&vfs, &apps, &theme);
+        for reg in apps.iter().filter(|reg| reg.on_dashboard) {
+            let n = tiles.iter().filter(|t| t.title == reg.title).count();
+            assert_eq!(n, 1, "{}", reg.title);
+        }
+        assert!(tiles.iter().any(|t| t.title == oasis_apps::titles::BROWSER));
     }
 
     #[test]
     fn populate_creates_browser_pages() {
         let mut vfs = MemoryVfs::new();
-        populate_wasm_vfs(&mut vfs);
+        populate_wasm_vfs(&mut vfs, &["Terminal"]);
 
         assert!(vfs.read("/sites/home/index.html").is_ok());
         assert!(vfs.read("/sites/home/about.html").is_ok());
@@ -386,7 +412,7 @@ mod tests {
     #[test]
     fn populate_creates_tv_config() {
         let mut vfs = MemoryVfs::new();
-        populate_wasm_vfs(&mut vfs);
+        populate_wasm_vfs(&mut vfs, &["Terminal"]);
 
         assert!(vfs.read("/etc/tv/channels.toml").is_ok());
     }

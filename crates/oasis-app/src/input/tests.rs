@@ -525,7 +525,7 @@ fn dashboard_pointer_move_updates_hover() {
     move_to(&mut state, -10, -10);
     assert_eq!(state.ui.dashboard.hover_index, None);
     // An open start menu takes the pointer.
-    state.ui.start_menu.open = true;
+    state.ui.start_menu.toggle();
     move_to(&mut state, x + w as i32 / 2, y + h as i32 / 2);
     assert_eq!(state.ui.dashboard.hover_index, None);
 }

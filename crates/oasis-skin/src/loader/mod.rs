@@ -105,7 +105,7 @@ fn ms_to_frames(ms: u32) -> u32 {
 /// Unknown keys never fail the parse — they are recorded as `"{file}:
 /// unknown key `{path}`"` warnings so authors get feedback instead of
 /// silently dead configuration.
-fn parse_toml_lint<T: serde::de::DeserializeOwned>(
+pub(crate) fn parse_toml_lint<T: serde::de::DeserializeOwned>(
     content: &str,
     file: &str,
     warnings: &mut Vec<String>,
