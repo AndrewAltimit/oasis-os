@@ -26,6 +26,14 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
+if (process.argv.includes("--help")) {
+  console.log("usage: node scripts/wasm-smoke.mjs [--skins a,b] [--flows a,b] [--shots DIR] [--jobs N]");
+  process.exit(0);
+}
+if (!existsSync(join(ROOT, "pkg", "oasis_backend_wasm_bg.wasm"))) {
+  console.error("no web build in pkg/: run ./scripts/build-wasm.sh --release first");
+  process.exit(1);
+}
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : undefined;
