@@ -75,15 +75,21 @@
     });
   }
 
-  // Controls card: dismissible, re-openable, auto-hides after a while. It
-  // lies over the lower part of the canvas, so it goes away as soon as the
-  // shell is used, and does not come back on later visits by itself.
+  // Controls card: dismissible, re-openable. Where it lies over the canvas
+  // it goes away as soon as the shell is used, or after a while when nobody
+  // is reading it; on a phone held upright it sits below and stays. Once
+  // gone it does not come back on later visits by itself.
   var card = document.getElementById("instructions");
   var dismiss = document.getElementById("dismiss-btn");
   var help = document.getElementById("help-btn");
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var autoHide = null;
 
+  function coversShell() {
+    var shell = document.getElementById("oasis");
+    return !!card && !!shell &&
+      card.getBoundingClientRect().top < shell.getBoundingClientRect().bottom;
+  }
   function hideCard(focusCanvas) {
     if (!card || card.hidden) return;
     clearTimeout(autoHide);
@@ -117,12 +123,15 @@
       card.hidden = true;
       if (help) help.setAttribute("aria-expanded", "false");
     } else {
-      autoHide = setTimeout(function () { hideCard(false); }, 10000);
+      autoHide = setTimeout(function () { if (coversShell()) hideCard(false); }, 15000);
+      ["pointerenter", "focusin"].forEach(function (kind) {
+        card.addEventListener(kind, function () { clearTimeout(autoHide); });
+      });
     }
     var shell = document.getElementById("oasis");
     if (shell) {
       ["pointerdown", "keydown"].forEach(function (kind) {
-        shell.addEventListener(kind, function () { hideCard(false); });
+        shell.addEventListener(kind, function () { if (coversShell()) hideCard(false); });
       });
     }
     card.addEventListener("click", function (e) {
@@ -132,6 +141,25 @@
       if (e.key === "Escape") { e.stopPropagation(); hideCard(true); }
     });
   }
+
+  // "Things to try": open the app in the running shell; before it runs, as
+  // soon as it does (the poll below).
+  var wanted = null;
+  function openWanted() {
+    if (!wanted || !window.__oasis) return;
+    window.__oasis.launch_app(wanted);
+    wanted = null;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-app]"), function (link) {
+    link.addEventListener("click", function (e) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab or window
+      e.preventDefault();
+      wanted = link.getAttribute("data-app");
+      openWanted();
+      if (coversShell()) hideCard(true);
+      else document.getElementById("oasis").focus();
+    });
+  });
 
   // Forget the files and settings the shell saved in this browser.
   function reset() {
@@ -216,6 +244,7 @@
       if (window.__oasisReady) {
         boot.classList.add("is-done");
         pick(window.__oasis.skin_name());
+        openWanted();
         // A late start after the "slow" card still wins.
         if (failed) boot.innerHTML = "";
         return;

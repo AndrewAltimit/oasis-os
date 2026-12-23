@@ -1481,20 +1481,21 @@ impl OasisWasm {
 
     /// Launch an app by title (e.g. "TV Guide", "Browser", "File Manager";
     /// ASCII case-insensitive): any registered app, with or without a
-    /// dashboard tile, or the Browser.
+    /// dashboard tile, the Browser, or the name shown on an icon.
     pub fn launch_app(&mut self, title: &str) {
         self.frame.touch();
         let entry = if title.eq_ignore_ascii_case(oasis_apps::titles::BROWSER) {
             AppEntry::for_title(oasis_apps::titles::BROWSER)
         } else if let Some(reg) = self.apps.find(title) {
             reg.to_app_entry()
-        } else if let Some(tile) = self
-            .dashboard
-            .apps
-            .iter()
-            .find(|a| a.title.eq_ignore_ascii_case(title))
-        {
-            // A VFS-discovered app the registry doesn't know (placeholder).
+        } else if let Some(tile) = self.dashboard.apps.iter().find(|a| {
+            let shown = oasis_core::i18n::translate_app_title(&a.title);
+            [&a.title, shown]
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(title))
+        }) {
+            // Named as its icon is ("YouTube", "Radio"), or a VFS-discovered
+            // app the registry doesn't know (placeholder).
             tile.clone()
         } else {
             log::warn!("App not found: {title}");

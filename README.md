@@ -2,7 +2,9 @@
 
 An embeddable operating system framework in Rust. One codebase renders a full desktop environment -- window manager, browser engine, terminal, 15 apps, 17 skins -- to a 333 MHz PSP handheld, a desktop window, a web page, and an Unreal Engine 5 viewport. Give it a pixel buffer and an input stream and it runs anywhere.
 
-**[Try it in your browser](https://andrewaltimit.github.io/oasis-os/demo/)** -- no install required. | **[Project site](https://andrewaltimit.github.io/oasis-os/)** | **[Developer's Journal](https://andrewaltimit.github.io/oasis-os/journal/)** | **[All 17 skins](SCREENSHOTS.md)**
+**[Try it in your browser](https://andrewaltimit.github.io/oasis-os/demo/)** -- no install required; files and settings stay in your browser. | **[Project site](https://andrewaltimit.github.io/oasis-os/)** | **[Developer's Journal](https://andrewaltimit.github.io/oasis-os/journal/)** | **[All 17 skins](SCREENSHOTS.md)**
+
+Straight into the web demo: [a game](https://andrewaltimit.github.io/oasis-os/demo/?skin=xp&app=Games) (six, from Snake to 2048), [the terminal](https://andrewaltimit.github.io/oasis-os/demo/?skin=gnome&app=Terminal), [Paint](https://andrewaltimit.github.io/oasis-os/demo/?skin=win95&app=Paint), [the TV Guide](https://andrewaltimit.github.io/oasis-os/demo/?skin=classic&app=TV+Guide), [the Music Player](https://andrewaltimit.github.io/oasis-os/demo/?skin=altimit&app=Music+Player).
 
 https://github.com/user-attachments/assets/8e12988e-fb1a-4a4e-a0e5-e1f04d8cd433
 
@@ -49,7 +51,7 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 - Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks), Minefield and 2048, with keyboard, gamepad and mouse control and saved best results
 - File Manager with two panes, sorting, filtering and multi-select; System Monitor with CPU, memory and frame-time graphs
 - Terminal with ~100 commands plus 33 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
-- Window manager with drag/resize, edge snapping with previews, Alt+Tab, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
+- Window manager with drag/resize, edge snapping with previews, a window switcher (Alt+Tab), right-click menus, a start menu that finds apps as you type, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
 - TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags and cover pictures, seeks, shuffles, repeats and plays on through a folder
 
 **Browser engine** ([feature catalogue](docs/browser-engine.md))
