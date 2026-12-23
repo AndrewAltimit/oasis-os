@@ -322,3 +322,6 @@ hint = "확인: 저장  □: 저장 안 함  취소: 뒤로"
 
 [paint]
 new_size = "새로 만들기 {w} x {h}"
+
+[editor]
+replace_file = "{name}이(가) 이미 있습니다. 바꿀까요?  [Y] 예 / [Esc] 아니요"

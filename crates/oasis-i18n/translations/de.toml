@@ -322,3 +322,6 @@ hint = "OK: Speichern  Viereck: Verwerfen  X: Zurück"
 
 [paint]
 new_size = "Neu {w} x {h}"
+
+[editor]
+replace_file = "{name} existiert. Ersetzen?  [Y] Ja / [Esc] Nein"

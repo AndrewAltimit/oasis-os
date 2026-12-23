@@ -13,6 +13,7 @@ oasis-types = { workspace = true }
 oasis-skin = { workspace = true }
 oasis-ui = { workspace = true }
 oasis-vfs = { workspace = true }
+oasis-i18n = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

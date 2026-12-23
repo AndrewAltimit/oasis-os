@@ -322,3 +322,6 @@ hint = "OK : Enregistrer  Carré : Ignorer  X : Retour"
 
 [paint]
 new_size = "Nouveau {w} x {h}"
+
+[editor]
+replace_file = "{name} existe. Remplacer ?  [Y] Oui / [Esc] Non"

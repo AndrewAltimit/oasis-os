@@ -322,3 +322,6 @@ hint = "決定: 保存  □: 破棄  キャンセル: 戻る"
 
 [paint]
 new_size = "新規 {w} x {h}"
+
+[editor]
+replace_file = "{name} は既にあります。置き換えますか?  [Y] はい / [Esc] いいえ"

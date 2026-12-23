@@ -23,6 +23,10 @@ pub const RADIO_REQUEST_PATH: &str = "/var/radio/request";
 /// Status published by the host's internet-radio controller.
 pub const RADIO_STATUS_PATH: &str = "/var/radio/status";
 
+/// Text clipboard shared by apps and terminal commands (plain text, no
+/// framing). Writers replace the file.
+pub const CLIPBOARD_PATH: &str = "/var/clipboard";
+
 /// Requests for the window manager, one [`WmRequest`] per line (producers
 /// append, the host applies every line it finds): `close [--force] <id>`,
 /// `focus <id>`, `minimize <id>`, `maximize <id>`, `open <app>[\t<file>]`.

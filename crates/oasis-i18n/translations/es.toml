@@ -322,3 +322,6 @@ hint = "OK: Guardar  Cuadrado: Descartar  X: Volver"
 
 [paint]
 new_size = "Nuevo {w} x {h}"
+
+[editor]
+replace_file = "{name} ya existe. ¿Reemplazarlo?  [Y] Sí / [Esc] No"

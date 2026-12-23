@@ -6,6 +6,8 @@ use super::TextEditorApp;
 use oasis_app_core::App;
 use oasis_app_core::AppAction;
 use oasis_app_core::testing::click_at;
+use oasis_skin::ActiveTheme;
+use oasis_types::backend::Color;
 use oasis_types::input::Button;
 use oasis_vfs::MemoryVfs;
 
@@ -866,25 +868,29 @@ fn mode_getter() {
 }
 
 #[test]
-fn ltrigger_undo_in_normal() {
+fn square_undoes_in_normal() {
     let vfs = make_vfs();
     let mut app = TextEditorApp::open_file("/test.txt", "ab");
     app.cursor_col = 2;
     app.insert_char('c');
     app.mode = EditorMode::Normal;
-    app.handle_input(&Button::Select, &vfs);
+    app.handle_input(&Button::Square, &vfs);
     assert_eq!(app.buffer.get_line(0), Some("ab"));
 }
 
 #[test]
-fn rtrigger_redo_in_normal() {
+fn gamepad_redoes_through_the_menu() {
     let vfs = make_vfs();
     let mut app = TextEditorApp::open_file("/test.txt", "ab");
     app.cursor_col = 2;
     app.insert_char('c');
     app.undo();
     app.mode = EditorMode::Normal;
-    app.handle_input(&Button::Square, &vfs);
+    app.layout(460, 240, &ActiveTheme::default());
+    // Select opens File; Edit > Redo is one right, one down.
+    for b in [Button::Select, Button::Right, Button::Down, Button::Confirm] {
+        app.handle_input(&b, &vfs);
+    }
     assert_eq!(app.buffer.get_line(0), Some("abc"));
 }
 
@@ -1032,4 +1038,46 @@ fn click_hit_testing_uses_the_backend_font_widths() {
     assert_eq!(app.cursor_col, 6);
     click_at(&mut app, 8 + 120 - 1, 26, 400, 300, &vfs);
     assert_eq!(app.cursor_col, 12);
+}
+
+#[test]
+fn a_large_paste_keeps_every_line_and_its_tail() {
+    let mut buf = EditorBuffer::from_text("head\nab");
+    let end = buf.insert_text((1, 1), "1\n2\n3");
+    assert_eq!(buf.text(), "head\na1\n2\n3b");
+    assert_eq!(end, (3, 1));
+}
+
+#[test]
+fn find_ignores_case_unless_asked() {
+    let mut app = TextEditorApp::open_file("/t.txt", "one\nTwo two\n\u{c9}t\u{e9}");
+    assert!(app.find("TWO"));
+    assert_eq!(app.selected_text().as_deref(), Some("Two"));
+    assert!(app.find("\u{e9}T\u{c9}"));
+    assert_eq!(app.selected_text().as_deref(), Some("\u{c9}t\u{e9}"));
+    app.toggle_match_case();
+    assert!(!app.find("TWO"));
+    assert!(app.find("two"));
+    assert_eq!(app.cursor_position(), (1, 4));
+}
+
+#[test]
+fn replace_all_ignores_case_and_steps_over_its_own_output() {
+    let mut app = TextEditorApp::open_file("/t.txt", "Cat cat CAT");
+    app.find_query = "cat".into();
+    app.replace_text = "catcat".into();
+    assert_eq!(app.replace_all(), 3);
+    assert_eq!(app.buffer.text(), "catcat catcat catcat");
+    app.undo();
+    assert_eq!(app.buffer.text(), "Cat cat CAT");
+}
+
+#[test]
+fn syntax_colours_are_readable_on_a_light_page() {
+    let mut at = ActiveTheme::default();
+    at.app.bg = Color::rgb(192, 192, 192);
+    at.ansi.colors[2] = Color::rgb(150, 230, 150);
+    let colors = crate::colors::EditorColors::from_theme(&at);
+    let ratio = oasis_skin::theme::contrast_ratio(colors.syntax.string_literal, colors.bg);
+    assert!(ratio >= 4.0, "{ratio}");
 }

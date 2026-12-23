@@ -4,14 +4,14 @@
 //! `TextEditorApp` is a Notepad-style editor. Keyboard hosts drive it
 //! through `App::handle_key` (Ctrl+N/S/Shift+S/Z/Y/X/C/V/A/F/H/G, arrows
 //! with Shift selection, Ctrl word jumps, Home/End, PageUp/PageDown,
-//! Delete); gamepad hosts reach every feature through `handle_input`
+//! Delete) and dragging selects; gamepad hosts reach every feature through `handle_input`
 //! (Normal / Insert / Find / Replace / prompt modes).
 
 use oasis_app_core::{App, AppAction, AppRequest, ContentState, MAX_WHEEL_STEPS};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{InMemoryClipboard, SdiBackend};
 use oasis_types::input::{Button, Key, Modifiers};
-use oasis_ui::menu_bar::{Menu, MenuBar, MenuEntry, MenuHit};
+use oasis_ui::menu_bar::{Menu, MenuBar, MenuEntry, MenuHit, MenuKey};
 use oasis_vfs::Vfs;
 
 pub mod buffer;
@@ -53,6 +53,20 @@ pub enum EditorMode {
     Saving,
     /// "Unsaved changes: Save / Discard / Cancel" prompt.
     ConfirmDiscard,
+    /// "The file exists. Replace it?" prompt after Save As.
+    ConfirmReplace,
+}
+
+/// A write waiting for the host's mutable VFS.
+#[derive(Debug)]
+pub(crate) struct PendingSave {
+    path: String,
+    data: String,
+    /// Buffer generation and content hash of `data`.
+    generation: u64,
+    hash: u64,
+    /// The user agreed to replace an existing file.
+    replace: bool,
 }
 
 /// What to do once unsaved changes are resolved.
@@ -116,9 +130,18 @@ pub struct TextEditorApp {
     pub(crate) group_open: bool,
     pub(crate) clipboard: InMemoryClipboard,
     pub(crate) file_type: FileType,
-    /// Queued write `(path, data, buffer generation, content hash)`,
-    /// flushed by `apply_vfs_ops`.
-    pub(crate) pending_save: Option<(String, String, u64, u64)>,
+    /// The clipboard holds a copy not yet written to the shared file.
+    pub(crate) clipboard_dirty: bool,
+    /// Find / Replace tell upper from lower case.
+    pub(crate) match_case: bool,
+    /// Show line numbers left of the text.
+    pub(crate) line_numbers: bool,
+    /// Where a held pointer press started selecting.
+    pub(crate) drag_anchor: Option<Pos>,
+    /// Queued write, flushed by `apply_vfs_ops`.
+    pub(crate) pending_save: Option<PendingSave>,
+    /// The write the "Replace it?" prompt is about.
+    pub(crate) replace_save: Option<PendingSave>,
     /// Close / New waiting on the unsaved-changes prompt or a save.
     pub(crate) pending_close: Option<PendingClose>,
     /// Set once "Save & close" finished; every input hook returns Exit.
@@ -166,11 +189,15 @@ fn default_menu_bar() -> MenuBar {
                 MenuEntry::Separator,
                 MenuEntry::action("Find…", "edit.find").with_shortcut("Ctrl+F"),
                 MenuEntry::action("Find Next", "edit.find_next").with_shortcut("F3"),
+                MenuEntry::action("Match Case", "edit.match_case").with_shortcut("Alt+C"),
                 MenuEntry::action("Replace…", "edit.replace").with_shortcut("Ctrl+H"),
                 MenuEntry::action("Go To Line…", "edit.goto").with_shortcut("Ctrl+G"),
             ],
         ),
-        Menu::new("View", vec![MenuEntry::action("Status Bar", "view.status")]),
+        Menu::new(
+            "View",
+            vec![MenuEntry::action("Line Numbers", "view.line_numbers")],
+        ),
         Menu::new("Help", vec![MenuEntry::action("About", "help.about")]),
     ])
 }
@@ -204,7 +231,12 @@ impl TextEditorApp {
             group_open: false,
             clipboard: InMemoryClipboard::new(),
             file_type: path.map_or(FileType::Plain, detect_file_type),
+            clipboard_dirty: false,
+            match_case: false,
+            line_numbers: false,
+            drag_anchor: None,
             pending_save: None,
+            replace_save: None,
             pending_close: None,
             close_requested: false,
             close_reported: false,
@@ -289,10 +321,8 @@ impl TextEditorApp {
             },
             "edit.replace" => self.enter_mode(EditorMode::Replace),
             "edit.goto" => self.enter_mode(EditorMode::GoToLine),
-            "view.status" => {
-                self.status_message = Some("Status bar is always visible.".into());
-                self.rebuild_display_lines();
-            },
+            "edit.match_case" => self.toggle_match_case(),
+            "view.line_numbers" => self.line_numbers = !self.line_numbers,
             "help.about" => {
                 self.status_message =
                     Some("OASIS_OS Text Editor — Ctrl+S save, Ctrl+F find, Ctrl+H replace.".into());
@@ -301,6 +331,52 @@ impl TextEditorApp {
             _ => {},
         }
         AppAction::None
+    }
+}
+
+impl TextEditorApp {
+    /// A yes / no style prompt is up: the text cannot be clicked into.
+    fn prompt_is_modal(&self) -> bool {
+        matches!(
+            self.mode,
+            EditorMode::ConfirmDiscard | EditorMode::ConfirmReplace
+        )
+    }
+
+    /// Buffer position nearest to content-local `(lx, ly)`: measured with
+    /// the advances the backend reported while drawing (there is no backend
+    /// here; the bitmap font's before the first draw) under the same
+    /// horizontal scroll `draw_notepad` applies.
+    fn pos_at(&self, lx: i32, ly: i32) -> Pos {
+        let cw = self.content_size.0;
+        let line_h = match self.viewport_line_h {
+            0 => 14,
+            h => h,
+        };
+        let relative_y = ly - render::NP_MENU_H as i32 - render::NP_PAD_TOP;
+        let clicked_line = (relative_y / line_h).max(0) as usize;
+        let target_line =
+            (self.content.scroll + clicked_line).min(self.buffer.line_count().saturating_sub(1));
+        let advances = self.advances.borrow();
+        let measure = |s: &str| advances.width(s);
+        let caret_line = self.buffer.get_line(self.cursor_line).unwrap_or("");
+        let caret_px = measure(&caret_line[..caret_line.floor_char_boundary(self.cursor_col)]);
+        let gutter = self.gutter_width(advances.advance('0'));
+        let x = (lx - render::NP_PAD_LEFT - gutter as i32).max(0) as u32
+            + render::h_scroll(caret_px, cw.saturating_sub(gutter));
+        let line_text = self.buffer.get_line(target_line).unwrap_or("");
+        let mut target_col = line_text.len();
+        let mut acc = 0u32;
+        for (i, c) in line_text.char_indices() {
+            let adv = advances.advance(c);
+            // Nearest boundary: past a glyph's midpoint means after it.
+            if x < acc + adv / 2 {
+                target_col = i;
+                break;
+            }
+            acc += adv;
+        }
+        (target_line, target_col)
     }
 }
 
@@ -317,19 +393,24 @@ impl App for TextEditorApp {
         &self.content.app_path
     }
 
-    fn handle_input(&mut self, button: &Button, _vfs: &dyn Vfs) -> AppAction {
-        // An open drop-down absorbs every key press — it's a modal
-        // widget. Any button closes it (Win95-style: Esc cancels,
-        // anything else is treated as "cancel and continue").
+    fn handle_input(&mut self, button: &Button, vfs: &dyn Vfs) -> AppAction {
+        // An open drop-down takes every button.
         if self.menu.is_open() {
-            self.menu.close();
-            return AppAction::None;
+            self.read_shared_clipboard(vfs);
         }
-        self.handle_button(button)
+        match self.menu.handle_button(button, self.content_size.0) {
+            MenuKey::Ignored => self.handle_button(button),
+            MenuKey::Handled => AppAction::None,
+            MenuKey::Activate(id) => self.run_menu_action(&id),
+        }
     }
 
-    fn handle_key(&mut self, key: &Key, mods: Modifiers, _vfs: &dyn Vfs) -> Option<AppAction> {
+    fn handle_key(&mut self, key: &Key, mods: Modifiers, vfs: &dyn Vfs) -> Option<AppAction> {
         self.swallow_text = None;
+        // Ctrl+V, or Edit > Paste from the keyboard.
+        if self.menu.is_open() || (mods.has_command() && matches!(key, Key::Char('v' | 'V'))) {
+            self.read_shared_clipboard(vfs);
+        }
         let result = self.handle_key_impl(key, mods);
         if result.is_some() && !mods.has_command() {
             // The host still delivers the key's TextInput after a consumed
@@ -377,6 +458,11 @@ impl App for TextEditorApp {
     }
 
     fn handle_backspace(&mut self) {
+        // Like typing: an open drop-down is closed, not edited behind.
+        if self.menu.is_open() {
+            self.menu.close();
+            return;
+        }
         self.handle_backspace_impl();
     }
 
@@ -405,7 +491,11 @@ impl App for TextEditorApp {
         changed
     }
 
-    fn handle_click(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> AppAction {
+    fn handle_click(&mut self, lx: i32, ly: i32, vfs: &dyn Vfs) -> AppAction {
+        self.drag_anchor = None;
+        if self.menu.is_open() {
+            self.read_shared_clipboard(vfs);
+        }
         if self.close_requested {
             return AppAction::Exit;
         }
@@ -456,48 +546,48 @@ impl App for TextEditorApp {
 
         // Clicks in the title / menu-bar / status strips outside the
         // menu labels are ignored, as are clicks while a prompt is up.
-        if ly < area_top || ly >= area_bottom || self.mode == EditorMode::ConfirmDiscard {
+        if ly < area_top || ly >= area_bottom || self.prompt_is_modal() {
             return AppAction::None;
         }
 
-        // Clicks in the text area: place the caret at the nearest character
-        // boundary, measured with the advances the backend reported while
-        // drawing (there is no backend here; the bitmap font's before the
-        // first draw) under the same horizontal scroll `draw_notepad`
-        // applies.
-        let pad_top = 6i32;
-        let line_h = match self.viewport_line_h {
-            0 => 14,
-            h => h,
-        };
-        let relative_y = ly - area_top - pad_top;
-        let clicked_line = (relative_y / line_h).max(0) as usize;
-        let target_line =
-            (self.content.scroll + clicked_line).min(self.buffer.line_count().saturating_sub(1));
-        let advances = self.advances.borrow();
-        let measure = |s: &str| advances.width(s);
-        let caret_line = self.buffer.get_line(self.cursor_line).unwrap_or("");
-        let caret_px = measure(&caret_line[..caret_line.floor_char_boundary(self.cursor_col)]);
-        let x = (lx - render::NP_PAD_LEFT).max(0) as u32 + render::h_scroll(caret_px, cw);
-        let line_text = self.buffer.get_line(target_line).unwrap_or("");
-        let mut target_col = line_text.len();
-        let mut acc = 0u32;
-        for (i, c) in line_text.char_indices() {
-            let adv = advances.advance(c);
-            // Nearest boundary: past a glyph's midpoint means after it.
-            if x < acc + adv / 2 {
-                target_col = i;
-                break;
-            }
-            acc += adv;
-        }
-        drop(advances);
-
+        let target = self.pos_at(lx, ly);
         if matches!(self.mode, EditorMode::Normal | EditorMode::Saving) {
             self.mode = EditorMode::Insert;
         }
-        self.move_to((target_line, target_col), false);
+        self.move_to(target, false);
+        self.drag_anchor = Some(target);
         AppAction::None
+    }
+
+    /// Dragging selects from where the button went down; past the top or
+    /// bottom edge the view scrolls along.
+    fn handle_drag(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> bool {
+        let Some(anchor) = self.drag_anchor else {
+            return false;
+        };
+        if self.prompt_is_modal() {
+            self.drag_anchor = None;
+            return false;
+        }
+        let (scroll, page) = (self.content.scroll, self.page_lines());
+        let mut pos = self.pos_at(lx, ly);
+        if ly < render::NP_MENU_H as i32 {
+            pos.0 = scroll.saturating_sub(1);
+        } else {
+            pos.0 = pos.0.min(scroll + page);
+        }
+        if pos == self.cursor() {
+            return false;
+        }
+        self.move_to(pos, false);
+        self.anchor = Some(anchor);
+        self.rebuild_display_lines();
+        true
+    }
+
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        self.drag_anchor = None;
+        false
     }
 
     fn draw_windowed(
@@ -521,6 +611,7 @@ impl App for TextEditorApp {
     }
 
     fn apply_vfs_ops(&mut self, vfs: &mut dyn Vfs) -> bool {
+        self.publish_clipboard(vfs);
         self.flush_save(vfs)
     }
 

@@ -37,7 +37,7 @@ pub fn composite_over(fg: Color, bg: Color) -> Color {
 /// returned -- the hue is kept as far as the contrast allows. Explicit skin
 /// colors are never passed through this: authors keep what they wrote, and
 /// `skin lint` reports it instead.
-pub(crate) fn readable_on(fg: Color, bg: Color, min: f64) -> Color {
+pub fn readable_on(fg: Color, bg: Color, min: f64) -> Color {
     let bg = Color::rgb(bg.r, bg.g, bg.b);
     let opaque = composite_over(fg, bg);
     if contrast_ratio(opaque, bg) >= min {

@@ -322,3 +322,6 @@ hint = "Confirm: Save  Square: Discard  Cancel: Back"
 
 [paint]
 new_size = "New {w} x {h}"
+
+[editor]
+replace_file = "{name} exists. Replace it?  [Y]es / [Esc] No"
