@@ -819,7 +819,7 @@ fn a_zoomed_photo_is_dragged_not_clicked() {
     // It stops at the picture's edge.
     h.drag(&[(240, 120), (5000, 120)]);
     let (x, ..) = photo_rect(&mut h);
-    assert_eq!(x, 8, "left edge at the window's left edge");
+    assert_eq!(x, 0, "left edge at the window's left edge");
     // Pressing without moving still zooms, on release.
     h.click(240, 120);
     assert_eq!(browsing(&h).zoom_level(), 2);
