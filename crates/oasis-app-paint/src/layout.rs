@@ -16,7 +16,7 @@ const PAD: u32 = 4;
 /// Row height of the Open picker list.
 pub(crate) const PICKER_ROW_H: u32 = 12;
 /// Size of the unsaved-changes prompt and height of its buttons.
-const PROMPT_W: u32 = 280;
+const PROMPT_W: u32 = 316;
 const PROMPT_H: u32 = 58;
 const PROMPT_BUTTON_H: u32 = 18;
 /// Number of palette swatches.

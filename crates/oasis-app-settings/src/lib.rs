@@ -40,11 +40,12 @@ use rows::{Row, row_of_item, scroll_for};
 // state from, plus the resolution grammar, live in `oasis_types::ipc`
 // (shared with the host shell); re-exported here for existing callers.
 pub use oasis_types::ipc::{
-    BACKEND_STATE_PATH, FONT_SCALE_REQUEST_PATH, FONT_SCALE_STATE_PATH, HIGH_CONTRAST_REQUEST_PATH,
-    LOCALE_CHANGE_REQUEST_PATH, LOCALE_STATE_PATH, REDUCED_MOTION_REQUEST_PATH,
-    REDUCED_MOTION_STATE_PATH, RESOLUTION_CHANGE_REQUEST_PATH, RESOLUTION_STATE_PATH,
-    SKIN_APPLY_THEME_REQUEST_PATH, SKIN_CHANGE_REQUEST_PATH, SKIN_SAVE_CUSTOM_REQUEST_PATH,
-    SKIN_STATE_PATH, VOLUME_CHANGE_REQUEST_PATH, VOLUME_STATE_PATH, parse_resolution,
+    BACKEND_STATE_PATH, CUSTOM_SKINS_STATE_PATH, FONT_SCALE_REQUEST_PATH, FONT_SCALE_STATE_PATH,
+    HIGH_CONTRAST_REQUEST_PATH, LOCALE_CHANGE_REQUEST_PATH, LOCALE_STATE_PATH,
+    REDUCED_MOTION_REQUEST_PATH, REDUCED_MOTION_STATE_PATH, RESOLUTION_CHANGE_REQUEST_PATH,
+    RESOLUTION_STATE_PATH, SKIN_APPLY_THEME_REQUEST_PATH, SKIN_CHANGE_REQUEST_PATH,
+    SKIN_SAVE_CUSTOM_REQUEST_PATH, SKIN_STATE_PATH, VOLUME_CHANGE_REQUEST_PATH, VOLUME_STATE_PATH,
+    parse_resolution,
 };
 
 /// Built-in skin used by the Accessibility high-contrast shortcut.
@@ -131,6 +132,10 @@ pub struct SettingsApp {
     content_size: (u32, u32),
     /// Appearance editor state (base palette, edit mode).
     appearance: AppearanceState,
+    /// Installed skins beyond the built-in ones, as the shell lists them.
+    custom_skins: Vec<String>,
+    /// Slider item the pointer is holding.
+    slider_drag: Option<usize>,
 }
 
 impl SettingsApp {
@@ -158,6 +163,8 @@ impl SettingsApp {
             visible_rows: 1,
             content_size: (0, 0),
             appearance: AppearanceState::default(),
+            custom_skins: Vec::new(),
+            slider_drag: None,
         };
         // Align the cursor with the currently active skin so the highlight
         // starts on the running skin rather than always on the first entry.
@@ -186,9 +193,10 @@ impl SettingsApp {
         let backend =
             read_utf8(vfs, BACKEND_STATE_PATH).unwrap_or_else(|| default_backend.to_string());
         let mut app = Self::new(path, &skin, width, height, &backend);
-        if app.sync_prefs(vfs) {
-            app.refresh_lines();
-        }
+        app.sync_custom_skins(vfs);
+        app.item_cursor = app.cursor_for_category(app.category);
+        app.sync_prefs(vfs);
+        app.refresh_lines();
         app
     }
 
@@ -256,10 +264,16 @@ impl SettingsApp {
         self.content.lines = self.build_lines();
     }
 
+    /// Skins the Display category offers.
+    fn skin_names(&self) -> impl Iterator<Item = &str> {
+        let custom = self.custom_skins.iter().map(String::as_str);
+        builtin_names().iter().copied().chain(custom)
+    }
+
     /// Number of selectable items in the current category.
     fn item_count(&self) -> usize {
         match self.category {
-            Category::Display => builtin_names().len(),
+            Category::Display => self.skin_names().count(),
             Category::Appearance => BASE_COLOR_LABELS.len() + APPEARANCE_ACTIONS,
             Category::Resolution => RESOLUTION_PRESETS.len(),
             Category::Language => Locale::all().len(),
@@ -274,9 +288,9 @@ impl SettingsApp {
     /// Index of the cursor to start at when entering the given category.
     fn cursor_for_category(&self, c: Category) -> usize {
         match c {
-            Category::Display => builtin_names()
-                .iter()
-                .position(|n| *n == self.current_skin)
+            Category::Display => self
+                .skin_names()
+                .position(|n| n == self.current_skin)
                 .unwrap_or(0),
             Category::Resolution => self.current_resolution_index().unwrap_or(0),
             Category::Language => Locale::all()
@@ -390,15 +404,14 @@ impl SettingsApp {
         match self.category {
             Category::Appearance => self.appearance_confirm(),
             Category::Display => {
-                let names = builtin_names();
-                if self.item_cursor < names.len() {
-                    let selected = names[self.item_cursor];
-                    if selected != self.current_skin {
-                        // Don't mutate current_skin yet — wait for the shell
-                        // to publish the new state back. This makes the UI
-                        // accurately reflect whether the swap actually took.
-                        self.post(SKIN_CHANGE_REQUEST_PATH, selected.to_string());
-                    }
+                let selected = self.skin_names().nth(self.item_cursor);
+                if let Some(selected) = selected.map(str::to_string)
+                    && selected != self.current_skin
+                {
+                    // Don't mutate current_skin yet — wait for the shell
+                    // to publish the new state back. This makes the UI
+                    // accurately reflect whether the swap actually took.
+                    self.post(SKIN_CHANGE_REQUEST_PATH, selected);
                 }
             },
             Category::Resolution if self.item_cursor < RESOLUTION_PRESETS.len() => {
@@ -505,20 +518,26 @@ impl SettingsApp {
             Row::Slider { min, max, .. } => {
                 let track = l.control_rect(l.row_rect(vis));
                 if track.contains(lx, ly) {
-                    let frac = (lx - track.x) as f32 / track.w.max(1) as f32;
-                    let value = min + (max - min) * frac.clamp(0.0, 1.0);
-                    match self.category {
-                        Category::Audio => {
-                            let v = (value / VOLUME_STEP as f32).round() as u32 * VOLUME_STEP;
-                            self.set_volume(v);
-                        },
-                        _ => self.set_font_scale(FONT_SCALE_PRESETS[nearest_preset(value)]),
-                    }
+                    self.slider_drag = Some(item);
+                    self.set_slider(track, (*min, *max), lx);
                 }
             },
             _ => self.handle_confirm(),
         }
         self.refresh_lines();
+    }
+
+    /// Set the current category's slider from pointer position `lx`.
+    fn set_slider(&mut self, track: layout::Rect, (min, max): (f32, f32), lx: i32) {
+        let frac = (lx - track.x) as f32 / track.w.max(1) as f32;
+        let value = min + (max - min) * frac.clamp(0.0, 1.0);
+        match self.category {
+            Category::Audio => {
+                let v = (value / VOLUME_STEP as f32).round() as u32 * VOLUME_STEP;
+                self.set_volume(v);
+            },
+            _ => self.set_font_scale(FONT_SCALE_PRESETS[nearest_preset(value)]),
+        }
     }
 }
 
@@ -674,7 +693,35 @@ impl App for SettingsApp {
         }
     }
 
+    /// A held slider follows the pointer.
+    fn handle_drag(&mut self, lx: i32, _ly: i32, _vfs: &dyn Vfs) -> bool {
+        // Font scale resizes this very window: it is set by the click, as a
+        // track moving under the pointer would make it jump about.
+        if self.slider_drag.is_none() || self.category != Category::Audio {
+            return false;
+        }
+        let (cw, ch) = self.content_size;
+        let l = self.settings_layout(0, 0, cw, ch);
+        let rows = self.rows();
+        let Some(Row::Slider { min, max, .. }) = rows.iter().find(|r| r.item() == self.slider_drag)
+        else {
+            return false;
+        };
+        let before = self.volume;
+        // Sliders share their column, whatever row they are in.
+        let track = l.control_rect(l.row_rect(0));
+        self.set_slider(track, (*min, *max), lx);
+        self.refresh_lines();
+        self.volume != before
+    }
+
+    fn handle_drag_end(&mut self, _vfs: &dyn Vfs) -> bool {
+        self.slider_drag = None;
+        false
+    }
+
     fn handle_click(&mut self, lx: i32, ly: i32, _vfs: &dyn Vfs) -> AppAction {
+        self.slider_drag = None;
         let (cw, ch) = self.content_size;
         self.handle_windowed_click(lx, ly, cw, ch);
         AppAction::None

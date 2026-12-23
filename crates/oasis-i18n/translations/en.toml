@@ -318,7 +318,7 @@ hint = "□=menu  Select=view"
 [unsaved]
 question = "Save changes to {name}?"
 discard = "Discard"
-hint = "Confirm: Save  Square: Discard  Cancel: Back"
+hint = "OK: Save  □: Discard  X: Back"
 
 [paint]
 new_size = "New {w} x {h}"

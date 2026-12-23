@@ -350,6 +350,19 @@ fn custom_skin_save_stays_out_of_the_working_directory() {
     assert!(root.starts_with(std::env::temp_dir()), "{root:?}");
     assert!(root.join(name).join("skin.toml").is_file());
     assert!(!std::path::Path::new("skins").join(name).exists());
+    // Settings lists it, and choosing it again works.
+    use oasis_core::ipc::{CUSTOM_SKINS_STATE_PATH, SKIN_CHANGE_REQUEST_PATH};
+    assert_eq!(
+        h.vfs().read(CUSTOM_SKINS_STATE_PATH).unwrap(),
+        name.as_bytes()
+    );
+    for skin in ["xp", name] {
+        h.vfs_mut()
+            .write(SKIN_CHANGE_REQUEST_PATH, skin.as_bytes())
+            .unwrap();
+        h.settle();
+        assert_eq!(h.state().skin.manifest.name, skin);
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

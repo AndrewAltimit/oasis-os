@@ -318,7 +318,7 @@ hint = "□=menú  Select=vista"
 [unsaved]
 question = "¿Guardar cambios en {name}?"
 discard = "Descartar"
-hint = "OK: Guardar  Cuadrado: Descartar  X: Volver"
+hint = "OK: Guardar  □: Descartar  X: Volver"
 
 [paint]
 new_size = "Nuevo {w} x {h}"

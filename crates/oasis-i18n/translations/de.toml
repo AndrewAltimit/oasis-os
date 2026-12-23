@@ -318,7 +318,7 @@ hint = "□=Menü  Select=Ansicht"
 [unsaved]
 question = "Änderungen an {name} speichern?"
 discard = "Verwerfen"
-hint = "OK: Speichern  Viereck: Verwerfen  X: Zurück"
+hint = "OK: Speichern  □: Verwerfen  X: Zurück"
 
 [paint]
 new_size = "Neu {w} x {h}"

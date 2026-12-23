@@ -220,7 +220,7 @@ fn about_up_scrolls_back_immediately_after_overscrolling_down() {
     // the last page, so the next Up presses had no visible effect.
     let vfs = make_vfs();
     let mut app = app_in(Category::About, &vfs);
-    app.layout(CW, CH, &ActiveTheme::default());
+    app.layout(CW, CH / 2, &ActiveTheme::default());
     let rows = app.rows().len();
     let max = rows.saturating_sub(app.visible_rows);
     assert!(max > 0, "About must overflow the test window");
@@ -988,4 +988,51 @@ fn appearance_palette_reload_on_external_skin_change() {
     app.handle_input(&Button::Down, &vfs);
     assert_eq!(app.appearance.loaded_for, "paper");
     assert_ne!(app.appearance.colors[0], before);
+}
+
+/// Skins saved with "Save as custom skin" could not be chosen again.
+#[test]
+fn installed_custom_skins_are_listed_and_selectable() {
+    let mut vfs = make_vfs();
+    vfs.mkdir("/system/state").unwrap();
+    vfs.write(CUSTOM_SKINS_STATE_PATH, b"mine\nother\n")
+        .unwrap();
+    vfs.write(SKIN_STATE_PATH, b"other").unwrap();
+    let mut app = SettingsApp::from_vfs("/apps/Settings", &vfs, "classic", 480, 272, "Test");
+    let lines = app.lines().join("\n");
+    assert!(
+        lines.contains("mine") && lines.contains("other *"),
+        "{lines}"
+    );
+    app.handle_input(&Button::Up, &vfs);
+    app.handle_input(&Button::Confirm, &vfs);
+    let (path, payload) = take_req(&mut app).expect("a skin change is requested");
+    assert_eq!(
+        (path.as_str(), payload.as_str()),
+        (SKIN_CHANGE_REQUEST_PATH, "mine")
+    );
+}
+
+#[test]
+fn volume_slider_follows_a_drag_until_released() {
+    let vfs = make_vfs();
+    let mut app = app_in(Category::Audio, &vfs);
+    app.layout(CW, CH, &ActiveTheme::default());
+    let l = app.settings_layout(0, 0, CW, CH);
+    let row = rows::row_of_item(&app.rows(), 0).unwrap();
+    let track = l.control_rect(l.row_rect(row));
+    let y = track.y + track.h as i32 / 2;
+    app.handle_click(track.x + 1, y, &vfs);
+    assert_eq!(app.volume, 0);
+    // The pointer may leave the row, and the track.
+    assert!(app.handle_drag(track.x + track.w as i32 / 2, y + 90, &vfs));
+    assert_eq!(app.volume, 50);
+    assert!(app.handle_drag(track.x + track.w as i32 + 500, y, &vfs));
+    assert_eq!(app.volume, 100);
+    app.handle_drag_end(&vfs);
+    assert!(!app.handle_drag(track.x, y, &vfs));
+    // A drag that did not start on the slider leaves it alone.
+    app.handle_click(track.x, l.row_rect(0).y + 1, &vfs);
+    assert!(!app.handle_drag(track.x, y, &vfs));
+    assert_eq!(app.volume, 100);
 }

@@ -85,6 +85,8 @@ pub const HIGH_CONTRAST_REQUEST_PATH: &str = "/system/ipc/high-contrast";
 
 /// Active skin name, published by the host.
 pub const SKIN_STATE_PATH: &str = "/system/state/skin";
+/// Names of the installed skins that are not built in, one per line.
+pub const CUSTOM_SKINS_STATE_PATH: &str = "/system/state/custom-skins";
 /// Current resolution (`"WxH"`), published by the host.
 pub const RESOLUTION_STATE_PATH: &str = "/system/state/resolution";
 /// Rendering backend name, published by the host.

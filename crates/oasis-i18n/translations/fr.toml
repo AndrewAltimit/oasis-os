@@ -318,7 +318,7 @@ hint = "□=menu  Select=vue"
 [unsaved]
 question = "Enregistrer {name} ?"
 discard = "Ignorer"
-hint = "OK : Enregistrer  Carré : Ignorer  X : Retour"
+hint = "OK: Enregistrer  □: Ignorer  X: Retour"
 
 [paint]
 new_size = "Nouveau {w} x {h}"
