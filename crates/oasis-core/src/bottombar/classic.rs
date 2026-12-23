@@ -12,8 +12,18 @@ use crate::sdi::helpers::{ensure_rounded_fill, hide_bezel, hide_objects};
 use crate::skin::SkinFeatures;
 
 /// Page dot names; length matches `theme::MAX_PAGE_DOTS`.
-pub(super) const PAGE_DOT_NAMES: [&str; 4] =
-    ["bar_page_0", "bar_page_1", "bar_page_2", "bar_page_3"];
+pub(super) const PAGE_DOT_NAMES: [&str; 8] = [
+    "bar_page_0",
+    "bar_page_1",
+    "bar_page_2",
+    "bar_page_3",
+    "bar_page_4",
+    "bar_page_5",
+    "bar_page_6",
+    "bar_page_7",
+];
+/// Distance between two page dots.
+pub(super) const PAGE_DOT_PITCH: i32 = 12;
 const _: () = assert!(PAGE_DOT_NAMES.len() == theme::MAX_PAGE_DOTS);
 
 impl BottomBar {
@@ -82,22 +92,6 @@ impl BottomBar {
         self.taskbar_span.set((start, end.max(start)));
     }
 
-    /// The dashboard page whose dot is at `(x, y)`, on the bar as last drawn
-    /// into `sdi`. A dot answers over the bar's full height and up to
-    /// halfway to its neighbours: the dots themselves are only 6 px.
-    pub fn page_dot_at(&self, sdi: &SdiRegistry, x: i32, y: i32) -> Option<usize> {
-        let bar = sdi.get("bar_bottom").ok().filter(|bar| bar.visible)?;
-        if y < bar.y || y >= bar.y + bar.h as i32 {
-            return None;
-        }
-        PAGE_DOT_NAMES.iter().position(|name| {
-            sdi.get(name).is_ok_and(|dot| {
-                let reach = (dot_step(dot.w as i32) - dot.w as i32) / 2;
-                dot.visible && x >= dot.x - reach && x < dot.x + dot.w as i32 + reach
-            })
-        })
-    }
-
     /// Page dots (rounded for circular appearance, with lerp transition).
     ///
     /// Only rendered when there's actual pagination to indicate — a single
@@ -121,8 +115,6 @@ impl BottomBar {
             hide_objects(sdi, &PAGE_DOT_NAMES);
             return dots_x;
         }
-        let size = dot_size(at);
-        let step = dot_step(size);
         let shown = self.total_pages.min(theme::MAX_PAGE_DOTS);
         for (i, name) in PAGE_DOT_NAMES.iter().enumerate().take(shown) {
             // Proximity: 1.0 when this dot is the visual page, 0.0 when far.
@@ -131,25 +123,15 @@ impl BottomBar {
             ensure_rounded_fill(
                 sdi,
                 name,
-                dots_x + (i as i32) * step,
-                geo.y + (geo.h as i32 - size) / 2,
-                size as u32,
-                size as u32,
+                dots_x + (i as i32) * PAGE_DOT_PITCH,
+                geo.y + (geo.h as i32 - 6) / 2,
+                6,
+                6,
                 dot_color,
-                size as u16 / 2,
+                3,
             );
         }
         hide_objects(sdi, &PAGE_DOT_NAMES[shown..]);
-        dots_x + (shown as i32 - 1) * step + size
+        dots_x + (shown as i32 - 1) * PAGE_DOT_PITCH + 6
     }
-}
-
-/// Dot diameter: 6 px at the 8 px bar font.
-fn dot_size(at: &ActiveTheme) -> i32 {
-    (i32::from(at.font_small) * 3 / 4).max(6)
-}
-
-/// Distance between the left edges of neighbouring dots.
-fn dot_step(size: i32) -> i32 {
-    size * 2
 }

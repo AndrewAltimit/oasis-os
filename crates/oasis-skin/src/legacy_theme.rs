@@ -54,7 +54,7 @@ pub const TAB_GAP: i32 = 4;
 /// Pipe gap between media category labels (pixels).
 pub const PIPE_GAP: i32 = 5;
 /// Maximum number of page dots displayed.
-pub const MAX_PAGE_DOTS: usize = 4;
+pub const MAX_PAGE_DOTS: usize = 8;
 /// Width reserved for the "R>" shoulder hint.
 pub const R_HINT_W: i32 = 28;
 

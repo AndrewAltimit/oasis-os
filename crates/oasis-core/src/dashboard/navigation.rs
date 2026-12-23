@@ -4,6 +4,9 @@ use super::DashboardState;
 use super::animation::PageSlideAnim;
 use crate::input::Button;
 
+/// How long a page has to have been up before the wheel turns to another.
+const PAGE_SETTLE_MS: u32 = 250;
+
 impl DashboardState {
     /// Handle a button press for cursor navigation.
     pub fn handle_input(&mut self, button: &Button) {
@@ -82,16 +85,6 @@ impl DashboardState {
         }
     }
 
-    /// Switch to page `page`, sliding from the side it is on.
-    pub fn go_to_page(&mut self, page: usize) {
-        if page == self.page || page >= self.page_count() {
-            return;
-        }
-        let direction = if page > self.page { -1 } else { 1 };
-        self.page = page;
-        self.enter_page(direction);
-    }
-
     /// Put every icon back in its default place (free layouts). Returns
     /// whether any had been moved.
     pub fn arrange_icons(&mut self) -> bool {
@@ -124,6 +117,36 @@ impl DashboardState {
         self.enter_page(1); // slide right (prev)
     }
 
+    /// Switch to `page` (a click on its dot). Returns whether it changed.
+    pub fn go_to_page(&mut self, page: usize) -> bool {
+        if page == self.page || page >= self.page_count() {
+            return false;
+        }
+        let direction = if page > self.page { -1 } else { 1 };
+        self.page = page;
+        self.enter_page(direction);
+        true
+    }
+
+    /// A mouse wheel notch over the icons: down shows the next page, up the
+    /// previous one, stopping at the ends. Notches that arrive while a page
+    /// is still coming in are dropped, so one swipe on a trackpad is one
+    /// page. Returns whether the page changed.
+    pub fn wheel_page(&mut self, delta: i32) -> bool {
+        let arriving = self.page_anim.is_some()
+            || self
+                .entrance_elapsed_ms
+                .is_some_and(|ms| ms < PAGE_SETTLE_MS);
+        if arriving || delta == 0 {
+            return false;
+        }
+        if delta > 0 {
+            self.go_to_page(self.page + 1)
+        } else {
+            self.page > 0 && self.go_to_page(self.page - 1)
+        }
+    }
+
     /// Shared page-change bookkeeping after `page` moved: clamp the
     /// selection to the new page, start the slide (unless the skin fades
     /// pages) and the entrance animation, and drop stale hover state.
@@ -142,5 +165,6 @@ impl DashboardState {
         // Icon indices are per page: a pressed icon does not carry over.
         self.icon_drag = None;
         self.drag_index = None;
+        self.swipe_from = None;
     }
 }

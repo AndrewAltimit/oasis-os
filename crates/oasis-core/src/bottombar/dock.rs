@@ -83,7 +83,9 @@ impl BottomBar {
     ///
     /// Draws transport pills (prev / play / next) with primitive triangle
     /// glyphs, a progress track + fill, a volume track + fill, and keeps the
-    /// right-aligned media tab strip + USB indicator + clock. Progress and
+    /// right-aligned media tab strip + USB indicator + clock. With more than
+    /// one dashboard page the page dots sit between the pills and the
+    /// tracks: they are how a pointer reaches the other pages. Progress and
     /// volume use static placeholder levels — the dock carries no audio
     /// binding.
     pub(super) fn update_sdi_dock(
@@ -123,12 +125,14 @@ impl BottomBar {
             None => url_offset + 8,
         };
         let pills_end = draw_transport(sdi, at, geo, left + 4);
-        // Page dots after the pills: with a few icons per page they are the
-        // only sign that there are more, and the way there with the mouse.
-        let pills_end = self.sync_page_dots(sdi, at, features, geo, pills_end + 4);
+        let dots_x = pills_end + 4;
+        let left_end = match self.sync_page_dots(sdi, at, features, geo, dots_x) {
+            end if end == dots_x => pills_end,
+            end => end + 4,
+        };
         // With windows open the taskbar buttons take the left half of the
         // track area (they were drawn over the transport pills).
-        let tracks_x = pills_end + 6;
+        let tracks_x = left_end + 6;
         let tracks_end = usb_x - 12;
         if self.reserve_taskbar {
             // At least one minimum-width (40 px) button, at most leaving

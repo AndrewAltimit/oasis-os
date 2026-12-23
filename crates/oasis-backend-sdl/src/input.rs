@@ -82,8 +82,8 @@ pub(crate) fn map_sdl_event(event: Event, state: &mut InputState, out: &mut Vec<
             x: x as i32,
             y: y as i32,
         }),
-        // The right button asks for a context menu (it used to click, so a
-        // right click on an icon launched it).
+        // The right button asks for a context menu; only the left one
+        // clicks.
         Event::MouseButtonDown {
             mouse_btn: MouseButton::Right,
             x,
@@ -93,15 +93,21 @@ pub(crate) fn map_sdl_event(event: Event, state: &mut InputState, out: &mut Vec<
             x: x as i32,
             y: y as i32,
         }),
-        Event::MouseButtonUp {
-            mouse_btn: MouseButton::Right,
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
             ..
-        } => None,
-        Event::MouseButtonDown { x, y, .. } => Some(InputEvent::PointerClick {
+        } => Some(InputEvent::PointerClick {
             x: x as i32,
             y: y as i32,
         }),
-        Event::MouseButtonUp { x, y, .. } => Some(InputEvent::PointerRelease {
+        Event::MouseButtonUp {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
+            ..
+        } => Some(InputEvent::PointerRelease {
             x: x as i32,
             y: y as i32,
         }),
@@ -635,5 +641,32 @@ mod tests {
             key_down(Keycode::Tab, Mod::RSHIFTMOD).last(),
             Some(&InputEvent::ShiftTab)
         );
+    }
+
+    #[test]
+    fn only_the_left_button_clicks() {
+        let press = |mouse_btn| {
+            let mut out = Vec::new();
+            let event = Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 0,
+                which: 0,
+                mouse_btn,
+                clicks: 1,
+                x: 10.0,
+                y: 20.0,
+            };
+            map_sdl_event(event, &mut InputState::default(), &mut out);
+            out
+        };
+        assert_eq!(
+            press(MouseButton::Left),
+            [InputEvent::PointerClick { x: 10, y: 20 }]
+        );
+        assert_eq!(
+            press(MouseButton::Right),
+            [InputEvent::ContextClick { x: 10, y: 20 }]
+        );
+        assert!(press(MouseButton::Middle).is_empty());
     }
 }

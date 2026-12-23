@@ -11,11 +11,14 @@ pub enum Tool {
     FilledCircle,
     Eraser,
     Fill,
+    /// Take the colour of the clicked pixel, then return to the previous
+    /// tool.
+    PickColor,
 }
 
 impl Tool {
     /// All tool variants in cycle order.
-    pub(crate) const ALL: [Tool; 8] = [
+    pub(crate) const ALL: [Tool; 9] = [
         Tool::Pencil,
         Tool::Line,
         Tool::Rectangle,
@@ -24,6 +27,7 @@ impl Tool {
         Tool::FilledCircle,
         Tool::Eraser,
         Tool::Fill,
+        Tool::PickColor,
     ];
 
     /// Advance to the next tool in cycle order.
@@ -37,13 +41,19 @@ impl Tool {
         match self {
             Tool::Pencil => "Pencil",
             Tool::Line => "Line",
-            Tool::Rectangle => "Rect",
-            Tool::FilledRectangle => "FillRect",
+            Tool::Rectangle => "Rectangle",
+            Tool::FilledRectangle => "Filled Rectangle",
             Tool::Circle => "Circle",
-            Tool::FilledCircle => "FillCircle",
+            Tool::FilledCircle => "Filled Circle",
             Tool::Eraser => "Eraser",
             Tool::Fill => "Fill",
+            Tool::PickColor => "Pick Colour",
         }
+    }
+
+    /// Freehand tools: they paint where the pointer moves.
+    pub(crate) fn is_freehand(self) -> bool {
+        matches!(self, Tool::Pencil | Tool::Eraser)
     }
 }
 

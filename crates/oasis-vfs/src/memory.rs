@@ -44,6 +44,23 @@ impl MemoryVfs {
     }
 }
 
+impl MemoryVfs {
+    /// Every node below directory `dir` (normalized, not `/`), parents
+    /// before children: its path, and a file's contents (`None` for a
+    /// directory). Borrows, and ignores permissions: for hosts that save
+    /// and restore a tree.
+    pub fn walk<'a>(&'a self, dir: &str) -> impl Iterator<Item = (&'a str, Option<&'a [u8]>)> {
+        let prefix = format!("{dir}/");
+        self.nodes
+            .range(prefix.clone()..)
+            .take_while(move |(path, _)| path.starts_with(&prefix))
+            .map(|(path, node)| match node {
+                Node::File(data) => (path.as_str(), Some(data.as_slice())),
+                Node::Dir => (path.as_str(), None),
+            })
+    }
+}
+
 impl Default for MemoryVfs {
     fn default() -> Self {
         Self::new()
@@ -370,6 +387,19 @@ mod tests {
     fn root_exists() {
         let vfs = MemoryVfs::new();
         assert!(vfs.exists("/"));
+    }
+
+    #[test]
+    fn walk_visits_a_subtree_parents_first() {
+        let mut vfs = MemoryVfs::new();
+        for dir in ["/a", "/a/b", "/a-c", "/z"] {
+            vfs.mkdir(dir).unwrap();
+        }
+        vfs.write("/a/b/f", b"x").unwrap();
+        vfs.write("/a-c/g", b"y").unwrap();
+        let seen: Vec<_> = vfs.walk("/a").collect();
+        assert_eq!(seen, [("/a/b", None), ("/a/b/f", Some(&b"x"[..]))]);
+        assert_eq!(vfs.walk("/a/b/f").count(), 0);
     }
 
     #[test]

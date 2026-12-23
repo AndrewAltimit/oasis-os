@@ -7,7 +7,7 @@
 
 use crate::active_theme::ActiveTheme;
 use crate::backend::Color;
-use crate::input::Button;
+use crate::input::{Button, InputEvent};
 use crate::sdi::SdiRegistry;
 use crate::sdi::helpers::{ensure_rounded_fill, ensure_text, hide_objects};
 use crate::text_fit::{ellipsize, text_width};
@@ -269,6 +269,25 @@ impl PopupList {
         }
         self.scroll_to_selected();
         PopupEvent::Open
+    }
+
+    /// Feed an input event to the open list. `None` when the event is not
+    /// one a list takes (releases, raw keys, ...).
+    pub fn handle_event(&mut self, event: &InputEvent) -> Option<PopupEvent> {
+        match event {
+            InputEvent::CursorMove { x, y } => self.hover(*x, *y),
+            InputEvent::PointerClick { x, y } => return Some(self.click(*x, *y)),
+            InputEvent::MouseWheel { delta } => self.wheel(*delta),
+            InputEvent::ButtonPress(btn) => return Some(self.button(*btn)),
+            // Not meant for the window behind the list.
+            InputEvent::TextInput(_)
+            | InputEvent::Backspace
+            | InputEvent::Tab
+            | InputEvent::ShiftTab
+            | InputEvent::TriggerPress(_) => {},
+            _ => return None,
+        }
+        Some(PopupEvent::Open)
     }
 
     /// Draw the list.

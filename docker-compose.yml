@@ -20,6 +20,27 @@ services:
     profiles:
       - ci
 
+  # -- Browser build and smoke test ---------------------------------------
+  # wasm-pack + Chromium + Node.
+  # Use: docker compose --profile ci run --rm wasm-ci \
+  #        bash -c 'scripts/build-wasm.sh --release && node scripts/wasm-smoke.mjs'
+  wasm-ci:
+    build:
+      context: .
+      dockerfile: docker/wasm-ci.Dockerfile
+    user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
+    volumes:
+      - .:/app
+      - cargo-registry-cache:/tmp/cargo
+    environment:
+      - CI=true
+    working_dir: /app
+    command: ["/bin/bash"]
+    stdin_open: true
+    tty: true
+    profiles:
+      - ci
+
   # -- PSP build environment ----------------------------------------------
   # pspdev toolchain + pinned nightly + cargo-psp, as the CI runner has them.
   # Build: docker compose --profile psp-build build psp-build

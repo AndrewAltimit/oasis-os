@@ -47,7 +47,7 @@ pub(crate) fn validate_name(name: &str) -> Result<&str, String> {
 
 /// Split `name` into stem and extension (including the dot). Dotfiles
 /// (`.bashrc`) and extension-less names have an empty extension.
-fn split_ext(name: &str) -> (&str, &str) {
+pub(crate) fn split_ext(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),

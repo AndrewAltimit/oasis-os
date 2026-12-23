@@ -325,3 +325,14 @@ name_invalid = "\"{name}\" no es un nombre válido"
 name_chars = "El nombre no puede contener / ni \\"
 name_long = "El nombre supera {n} caracteres"
 hint = "□=menú  Select=vista"
+
+[unsaved]
+question = "¿Guardar cambios en {name}?"
+discard = "Descartar"
+hint = "OK: Guardar  □: Descartar  X: Volver"
+
+[paint]
+new_size = "Nuevo {w} x {h}"
+
+[editor]
+replace_file = "{name} ya existe. ¿Reemplazarlo?  [Y] Sí / [Esc] No"

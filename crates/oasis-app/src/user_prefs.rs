@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use crate::settings::{self, SettingsStore, UserPrefs, pref_keys};
+use crate::settings::{self, SettingsStore, UserPrefs};
 use oasis_core::i18n::{self, Locale};
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::skin::resolve_skin_request;
@@ -128,7 +128,7 @@ fn rebuild_theme(state: &mut AppState) {
 /// Rebuild the start menu (its labels and geometry come from the theme and
 /// the active locale).
 pub fn rebuild_start_menu(state: &mut AppState) {
-    let open = state.ui.start_menu.open;
+    let open = state.ui.start_menu.is_open();
     state.ui.start_menu = StartMenuState::new_with_theme(
         StartMenuState::default_items(&state.active_theme),
         &state.active_theme,
@@ -212,26 +212,13 @@ pub fn poll_prefs_ipc(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut Mem
 
     if let Some(req) = take_request(vfs, s::HIGH_CONTRAST_REQUEST_PATH) {
         let current_skin = state.skin.manifest.name.clone();
-        // "off" only leaves the high-contrast skin: on any other skin it
-        // is a no-op (it used to swap to the saved / classic skin).
-        let target = if req != "on" && current_skin != HIGH_CONTRAST_SKIN {
-            current_skin.clone()
-        } else if req == "on" {
-            if current_skin != HIGH_CONTRAST_SKIN {
-                state
-                    .settings
-                    .set_string(pref_keys::SKIN_BEFORE_HIGH_CONTRAST, current_skin.clone());
-            }
-            HIGH_CONTRAST_SKIN.to_string()
-        } else {
-            state
-                .settings
-                .get_string(pref_keys::SKIN_BEFORE_HIGH_CONTRAST)
-                .filter(|n| *n != HIGH_CONTRAST_SKIN)
-                .unwrap_or("classic")
-                .to_string()
-        };
-        if target != current_skin {
+        let on = req == "on";
+        if let Some(target) = settings::high_contrast_target(
+            &mut state.settings,
+            &current_skin,
+            HIGH_CONTRAST_SKIN,
+            on,
+        ) {
             crate::commands::apply_skin_swap(&target, state, sdi, vfs);
             let applied = state.skin.manifest.name.clone();
             update(state, vfs, |p| p.skin = Some(applied));
@@ -251,6 +238,7 @@ fn state_time(state: &AppState) -> Option<oasis_core::platform::SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::pref_keys;
 
     #[test]
     fn disk_mirror_writes_only_on_change() {

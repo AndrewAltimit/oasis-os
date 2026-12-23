@@ -3,11 +3,11 @@
 //! (taskbar, page dots, media tabs), pop-up lists, the window switcher and
 //! the shell's own shortcuts.
 
-use oasis_core::bottombar::MediaTab;
+use oasis_core::bottombar::BarHit;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers};
 use oasis_core::popup::{PopupAnchor, PopupChoice, PopupEvent, PopupItem, PopupList};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::{StartMenuAction, StartMenuState};
+use oasis_core::startmenu::StartMenuState;
 use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::MemoryVfs;
 use oasis_core::window_switcher;
@@ -18,7 +18,7 @@ use crate::launch::{self, LaunchOpts};
 use crate::ui_sound::UiSound;
 use crate::windows::{CloseHow, close_app_window, exit_kiosk};
 
-use super::{InputResult, desktop, handle_start_menu_action, launch_dashboard_icon};
+use super::{InputResult, bar_press, desktop, launch_dashboard_icon, start_menu_press};
 
 /// Frames within which a second Escape on the dashboard quits although
 /// windows are open.
@@ -30,17 +30,22 @@ fn chrome_active(state: &AppState) -> bool {
     matches!(state.mode, Mode::Dashboard | Mode::Desktop) && state.content.fullscreen_app.is_none()
 }
 
-/// Offer every launchable app in the start menu, then open or close it.
-pub(super) fn toggle_start_menu(state: &mut AppState, from_keyboard: bool) {
-    let menu = &state.ui.start_menu;
-    if !menu.accepts_input() {
+/// Give the start menu the list of launchable apps before it opens.
+pub(super) fn offer_apps(state: &mut AppState) {
+    if !state.ui.start_menu.is_open() {
         let titles = launch::launchable_titles(state);
         let titles = titles.iter().map(String::as_str);
         let apps = StartMenuState::app_items(titles, &state.active_theme);
         state.ui.start_menu.set_apps(apps);
     }
-    state.ui.start_menu.toggle();
-    if from_keyboard && state.ui.start_menu.accepts_input() {
+}
+
+/// Open or close the start menu from the keyboard.
+fn toggle_start_menu(state: &mut AppState) {
+    offer_apps(state);
+    if state.ui.start_menu.is_open() {
+        state.ui.start_menu.close();
+    } else {
         state.ui.start_menu.open_with_keyboard();
     }
     state.ui.popup = None;
@@ -74,9 +79,9 @@ pub(super) fn shell_shortcut(
         _ if is_switch_key(key, mods) => {
             switch_window(!mods.shift(), state, sdi);
         },
-        Key::F(1) if alt && state.skin.features.start_menu => toggle_start_menu(state, true),
+        Key::F(1) if alt && state.skin.features.start_menu => toggle_start_menu(state),
         Key::Escape if mods.only(Modifiers::CTRL) && state.skin.features.start_menu => {
-            toggle_start_menu(state, true);
+            toggle_start_menu(state);
         },
         Key::F(4) if alt => {
             if state.wm.window_count() == 0 {
@@ -101,9 +106,15 @@ pub(super) fn shell_shortcut(
             if mods.is_empty()
                 && state.mode == Mode::Dashboard
                 && state.ui.popup.is_none()
-                && !state.ui.start_menu.accepts_input() =>
+                && !state.ui.start_menu.is_open() =>
         {
-            turn_page(if key == Key::PageDown { 1 } else { -1 }, state);
+            let step = if key == Key::PageDown { 1 } else { -1 };
+            let page = state.ui.dashboard.page.checked_add_signed(step);
+            if crate::render::dashboard_icons_visible(state)
+                && page.is_some_and(|page| state.ui.dashboard.go_to_page(page))
+            {
+                icon_drag::page_changed(state);
+            }
         },
         _ => return None,
     }
@@ -130,29 +141,6 @@ fn close_active(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &MemoryVfs) {
     if let Some(id) = state.wm.active_window().map(str::to_string) {
         close_app_window(state, sdi, vfs, &id, CloseHow::UserChrome);
     }
-}
-
-/// Turn the dashboard by `delta` pages (no wrap-around).
-fn turn_page(delta: isize, state: &mut AppState) {
-    if !crate::render::dashboard_icons_visible(state) {
-        return;
-    }
-    let page = state.ui.dashboard.page.saturating_add_signed(delta);
-    go_to_page(page, state);
-}
-
-fn go_to_page(page: usize, state: &mut AppState) {
-    let before = state.ui.dashboard.page;
-    state.ui.dashboard.go_to_page(page);
-    if state.ui.dashboard.page != before {
-        state.ui_sounds.push_nav(state.frame_counter);
-        super::dashboard::apply_page_change_fade(state);
-    }
-}
-
-/// The wheel over the dashboard turns its pages.
-pub(super) fn dashboard_wheel(delta: i32, state: &mut AppState) {
-    turn_page(delta.signum() as isize, state);
 }
 
 /// Escape on the dashboard quits, but not at once while (minimized) windows
@@ -191,19 +179,9 @@ pub(super) fn chrome_click(
         return Some(InputResult::Continue);
     }
     // The start menu takes priority over everything else so it stays
-    // reachable while app windows are open. A skin without one never draws
-    // it: its button's hit box must not open an invisible menu.
-    if state.skin.features.start_menu && state.ui.start_menu.hit_test_button(x, y) {
-        toggle_start_menu(state, false);
-        return Some(InputResult::Continue);
-    }
-    if state.ui.start_menu.accepts_input() {
-        let action = state.ui.start_menu.handle_click(x, y);
-        if action == StartMenuAction::Exit {
-            return Some(InputResult::Quit);
-        }
-        handle_start_menu_action(&action, state, sdi, vfs);
-        return Some(InputResult::Continue);
+    // reachable while app windows are open.
+    if let Some(result) = start_menu_press(x, y, state, sdi, vfs) {
+        return Some(result);
     }
     // Desktop indicator (prev/next arrows).
     if let Some(hit) = state.ui.taskbar.desktop_hit_test(x, y) {
@@ -222,25 +200,16 @@ pub(super) fn chrome_click(
         desktop::taskbar_click(&id, state, sdi);
         return Some(InputResult::Continue);
     }
-    if crate::render::dashboard_icons_visible(state)
-        && let Some(page) = state.ui.bottom_bar.page_dot_at(sdi, x, y)
-    {
-        go_to_page(page, state);
-        return Some(InputResult::Continue);
+    match state.ui.bottom_bar.hit_test(sdi, x, y) {
+        // The media tabs' pages only show without windows; the icons behind
+        // the windows are live.
+        Some(BarHit::Tab(_)) if state.mode == Mode::Desktop => None,
+        Some(hit) => {
+            bar_press(hit, state);
+            Some(InputResult::Continue)
+        },
+        None => None,
     }
-    if state.mode == Mode::Dashboard
-        && let Some(tab) = state.ui.bottom_bar.media_tab_at(sdi, x, y)
-    {
-        select_media_tab(tab, state);
-        return Some(InputResult::Continue);
-    }
-    None
-}
-
-fn select_media_tab(tab: MediaTab, state: &mut AppState) {
-    state.ui.bottom_bar.toggle_tab(tab);
-    state.ui_sounds.push(UiSound::Click);
-    state.active_transition = Some(launch::fade_transition(state));
 }
 
 /// Input while a pop-up list is open. `None` when the event is not for it.
@@ -251,34 +220,15 @@ pub(super) fn popup_event(
     vfs: &mut MemoryVfs,
 ) -> Option<InputResult> {
     let popup = state.ui.popup.as_mut()?;
-    let outcome = match event {
-        InputEvent::CursorMove { x, y } => {
-            popup.hover(*x, *y);
-            PopupEvent::Open
-        },
-        InputEvent::PointerClick { x, y } => popup.click(*x, *y),
-        InputEvent::MouseWheel { delta } => {
-            popup.wheel(*delta);
-            PopupEvent::Open
-        },
-        InputEvent::ButtonPress(btn) => {
-            if matches!(btn, Button::Up | Button::Down) {
-                state.ui_sounds.push_nav(state.frame_counter);
-            }
-            popup.button(*btn)
-        },
-        InputEvent::TextInput(_)
-        | InputEvent::Backspace
-        | InputEvent::Tab
-        | InputEvent::ShiftTab
-        | InputEvent::TriggerPress(_) => PopupEvent::Open,
-        // A right click elsewhere opens the menu there instead.
-        InputEvent::ContextClick { .. } => {
-            state.ui.popup = None;
-            return None;
-        },
-        _ => return None,
-    };
+    // A right click elsewhere opens the menu there instead.
+    if matches!(event, InputEvent::ContextClick { .. }) {
+        state.ui.popup = None;
+        return None;
+    }
+    let outcome = popup.handle_event(event)?;
+    if matches!(event, InputEvent::ButtonPress(Button::Up | Button::Down)) {
+        state.ui_sounds.push_nav(state.frame_counter);
+    }
     match outcome {
         PopupEvent::Open => {},
         PopupEvent::Dismissed => state.ui.popup = None,

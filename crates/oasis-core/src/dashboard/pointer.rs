@@ -10,11 +10,17 @@
 //!   [`DRAG_THRESHOLD_PX`] the icon follows it, and the release drops it
 //!   (snapped and clamped); a release before that is a click. How long the
 //!   button was held does not matter: a slow click is still a click.
+//! - A press beside the icons that moves [`SWIPE_THRESHOLD_PX`] sideways
+//!   turns the page (a finger has no wheel, and page dots are small).
 
 use super::DashboardState;
 
 /// Pointer movement (pixels) that turns a press into a drag.
 pub const DRAG_THRESHOLD_PX: i32 = 4;
+
+/// Sideways movement (pixels) that turns a press on the bare desktop into a
+/// page swipe.
+pub const SWIPE_THRESHOLD_PX: i32 = 40;
 
 /// A pressed (armed) or dragged icon in a free layout.
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +44,8 @@ pub enum IconRelease {
     None,
     /// A click: launch the app at this page index.
     Launch(usize),
+    /// A swipe across the bare desktop turned the page.
+    PageChanged,
     /// A drop: the app at `path` now sits at `pos` (persist it if the host
     /// keeps icon positions).
     Moved {
@@ -55,7 +63,11 @@ impl DashboardState {
     /// layouts); a free layout arms a drag instead and answers on
     /// [`Self::release_icon`].
     pub fn press_icon(&mut self, x: i32, y: i32) -> Option<usize> {
-        let index = self.icon_at(x, y)?;
+        self.swipe_from = None;
+        let Some(index) = self.icon_at(x, y) else {
+            self.swipe_from = Some((x, y));
+            return None;
+        };
         let was_selected = self.selected == index;
         self.selected = index;
         if !self.config.free_layout {
@@ -70,6 +82,12 @@ impl DashboardState {
             moved: false,
         });
         None
+    }
+
+    /// Whether the pointer went down on the dashboard and has not come up:
+    /// the release belongs to [`Self::release_icon`].
+    pub fn pointer_down(&self) -> bool {
+        self.icon_drag.is_some() || self.swipe_from.is_some()
     }
 
     /// Whether an icon is pressed or being dragged.
@@ -107,6 +125,9 @@ impl DashboardState {
         // The last motion event may be older than the release (or missing,
         // as for touch): a far release is a drop, not a click.
         self.drag_icon_to(x, y);
+        if let Some(from) = self.swipe_from.take() {
+            return self.swipe(from, (x, y));
+        }
         let Some(drag) = self.icon_drag.take() else {
             return IconRelease::None;
         };
@@ -125,6 +146,7 @@ impl DashboardState {
     /// moved icon is dropped where it is, a press that never moved is
     /// forgotten. Never answers [`IconRelease::Launch`].
     pub fn end_icon_drag(&mut self) -> IconRelease {
+        self.swipe_from = None;
         let Some(drag) = self.icon_drag.take() else {
             return IconRelease::None;
         };
@@ -134,6 +156,23 @@ impl DashboardState {
                 self.drop_icon(drag, ox + drag.grab.0, oy + drag.grab.1)
             },
             _ => IconRelease::None,
+        }
+    }
+
+    fn swipe(&mut self, from: (i32, i32), to: (i32, i32)) -> IconRelease {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        if dx.abs() < SWIPE_THRESHOLD_PX || dx.abs() < 2 * dy.abs() {
+            return IconRelease::None;
+        }
+        let changed = if dx < 0 {
+            self.go_to_page(self.page + 1)
+        } else {
+            self.page > 0 && self.go_to_page(self.page - 1)
+        };
+        if changed {
+            IconRelease::PageChanged
+        } else {
+            IconRelease::None
         }
     }
 
@@ -262,6 +301,44 @@ mod tests {
         dash.drag_icon_to(x + 80, y);
         assert!(matches!(dash.end_icon_drag(), IconRelease::Moved { .. }));
         assert_eq!(dash.release_icon(x, y, true), IconRelease::None);
+    }
+
+    /// Three icons a page, as on psix-hifi: a pointer reaches every page.
+    #[test]
+    fn swipe_wheel_and_dots_turn_pages() {
+        let mut dash = free();
+        dash.config.icons_per_page = 3;
+        assert_eq!(dash.page_count(), 2);
+        let swipe = |dash: &mut DashboardState, dx: i32, dy: i32| {
+            assert_eq!(dash.press_icon(300, 200), None);
+            assert!(dash.pointer_down() && !dash.icon_drag_active());
+            let r = dash.release_icon(300 + dx, 200 + dy, true);
+            assert!(!dash.pointer_down());
+            r
+        };
+        assert_eq!(swipe(&mut dash, -60, 5), IconRelease::PageChanged);
+        assert_eq!(dash.page, 1);
+        assert_eq!(swipe(&mut dash, -60, 5), IconRelease::None, "last page");
+        for (dx, dy) in [(3, 0), (20, 0), (50, 50)] {
+            assert_eq!(swipe(&mut dash, dx, dy), IconRelease::None);
+        }
+        assert_eq!(swipe(&mut dash, 60, -5), IconRelease::PageChanged);
+        assert_eq!(dash.page, 0);
+
+        // A burst of notches is one page.
+        for _ in 0..60 {
+            dash.tick_animation();
+        }
+        assert!(!dash.wheel_page(-1), "first page");
+        assert!(dash.wheel_page(1));
+        assert!(!dash.wheel_page(-1));
+        assert_eq!(dash.page, 1);
+        for _ in 0..60 {
+            dash.tick_animation();
+        }
+        assert!(dash.wheel_page(-1));
+
+        assert!(dash.go_to_page(1) && !dash.go_to_page(1) && !dash.go_to_page(2));
     }
 
     #[test]

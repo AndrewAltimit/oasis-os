@@ -39,30 +39,7 @@ pub struct TrackFetchResult {
     pub source: Box<dyn RadioSource + Send>,
 }
 
-/// The UI modes the desktop shell supports. Apps always run in windows
-/// (a "fullscreen" app is a kiosk window, see
-/// [`ContentLayer::fullscreen_app`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Dashboard,
-    Terminal,
-    Osk,
-    Desktop,
-}
-
-impl Mode {
-    /// The mode a skin rests in with no window on screen: the dashboard,
-    /// or the fullscreen terminal on a terminal-only skin (no dashboard
-    /// and no window manager, e.g. `corrupted`), which has nothing else
-    /// to show.
-    pub fn idle_for(features: &oasis_core::skin::SkinFeatures) -> Self {
-        if !features.dashboard && !features.window_manager && features.terminal {
-            Mode::Terminal
-        } else {
-            Mode::Dashboard
-        }
-    }
-}
+pub use oasis_core::mode::Mode;
 
 /// Dashboard, status/bottom bars, taskbar, start menu, and mouse cursor.
 pub struct UiLayer {
@@ -180,6 +157,9 @@ pub struct ContentLayer {
     pub browser: Option<BrowserWidget>,
     /// Window id of the app in kiosk fullscreen, if any.
     pub fullscreen_app: Option<String>,
+    /// App window that got the pointer press still being held: motion and
+    /// the release go to it wherever the pointer is.
+    pub pointer_app: Option<String>,
     /// Runners of apps closed this frame, waiting for the shell to release
     /// their backend resources (`AppRunner::release_resources`) before
     /// they are dropped. Input handlers have no backend access.

@@ -742,6 +742,8 @@ fn rename_via_f2_and_typing() {
 
     assert!(key(&mut fm, &vfs, Key::F(2), Modifiers::NONE));
     assert!(fm.accepts_text());
+    // The extension is outside the preselected part.
+    assert!(key(&mut fm, &vfs, Key::End, Modifiers::NONE));
     for _ in 0.."readme.txt".len() {
         fm.handle_backspace();
     }

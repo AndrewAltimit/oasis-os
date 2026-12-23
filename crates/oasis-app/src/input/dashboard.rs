@@ -3,7 +3,6 @@
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::transition;
 use oasis_core::vfs::MemoryVfs;
 
 use crate::app_state::{AppState, Mode};
@@ -13,21 +12,8 @@ use oasis_core::terminal_sdi;
 
 use crate::{icon_drag, launch, terminal_input};
 
-use super::overlay::{chrome_click, dashboard_cancel, dashboard_wheel};
+use super::overlay::{chrome_click, dashboard_cancel};
 use super::{InputResult, home_mode, launch_dashboard_icon, update_dashboard_hover};
-
-/// Overlay a fade on dashboard page changes for skins with
-/// `[transition] page_style = "fade"` (the icon slide is suppressed by
-/// `DashboardConfig::page_style`). Default "slide" skins are untouched.
-pub(super) fn apply_page_change_fade(state: &mut AppState) {
-    if state.active_theme.transition_page_style == "fade" {
-        state.active_transition = Some(transition::fade_in_custom(
-            state.config.screen_width,
-            state.config.screen_height,
-            state.active_theme.page_slide_duration.max(1),
-        ));
-    }
-}
 
 /// Handle input in OSK mode.
 pub fn handle_osk_input(
@@ -130,10 +116,6 @@ pub fn handle_default_input(
             }
         },
 
-        InputEvent::MouseWheel { delta } if state.mode == Mode::Dashboard => {
-            dashboard_wheel(*delta, state);
-        },
-
         InputEvent::ButtonPress(Button::Start) => {
             state.mode = match state.mode {
                 Mode::Dashboard => Mode::Terminal,
@@ -176,14 +158,21 @@ pub fn handle_default_input(
         InputEvent::TriggerPress(Trigger::Right) if state.mode == Mode::Dashboard => {
             state.ui.bottom_bar.next_tab();
             state.ui.bottom_bar.r_pressed = true;
-            state.active_transition = Some(transition::fade_in_custom(
-                state.config.screen_width,
-                state.config.screen_height,
-                state.skin.features.transition_fade_frames.unwrap_or(15),
-            ));
+            state.active_transition = Some(launch::fade_transition(state));
         },
         InputEvent::TriggerRelease(Trigger::Right) => {
             state.ui.bottom_bar.r_pressed = false;
+        },
+
+        // The wheel turns the dashboard's pages.
+        InputEvent::MouseWheel { delta }
+            if state.mode == Mode::Dashboard
+                && !state.ui.start_menu.is_open()
+                && crate::render::dashboard_icons_visible(state) =>
+        {
+            if state.ui.dashboard.wheel_page(*delta) {
+                icon_drag::page_changed(state);
+            }
         },
 
         // Dashboard input: D-pad navigation.
@@ -196,13 +185,11 @@ pub fn handle_default_input(
             },
             Button::Triangle if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.next_page();
-                state.ui_sounds.push_nav(state.frame_counter);
-                apply_page_change_fade(state);
+                icon_drag::page_changed(state);
             },
             Button::Square if crate::render::dashboard_icons_visible(state) => {
                 state.ui.dashboard.prev_page();
-                state.ui_sounds.push_nav(state.frame_counter);
-                apply_page_change_fade(state);
+                icon_drag::page_changed(state);
             },
             _ => {},
         },

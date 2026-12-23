@@ -15,7 +15,7 @@ use oasis_vfs::Vfs;
 use crate::model::{
     Clipboard, Dialog, EntryKind, FileOp, NamePurpose, NavTarget, SortKey, ViewMode,
 };
-use crate::ops::{MAX_NAME_LEN, apply_file_op, batch_message, file_name, validate_name};
+use crate::ops::{MAX_NAME_LEN, apply_file_op, batch_message, file_name, split_ext, validate_name};
 use crate::state::FileManagerApp;
 
 /// What the menus show: language and active options (`None` = not built).
@@ -51,7 +51,11 @@ pub(crate) fn menus(signature: &MenuSignature) -> Vec<Menu> {
     vec![
         Menu::new(
             tr!("menu.file"),
-            vec![action("ui.close", "file.close", "Esc")],
+            vec![
+                action("menu.edit", "file.edit", "F4"),
+                MenuEntry::Separator,
+                action("ui.close", "file.close", "Esc"),
+            ],
         ),
         Menu::new(
             tr!("menu.edit"),
@@ -144,6 +148,7 @@ impl FileManagerApp {
             "edit.copy" => self.clipboard_set(false),
             "edit.paste" => self.paste(),
             "edit.delete" => self.request_delete(),
+            "file.edit" => return self.edit_selected(),
             "file.close" => return AppAction::Exit,
             _ => {},
         }
@@ -170,10 +175,8 @@ impl FileManagerApp {
     /// Open the prompt for the active panel's filter.
     pub(crate) fn begin_filter(&mut self) {
         self.status = None;
-        self.dialog = Some(Dialog::NameEntry {
-            purpose: NamePurpose::Filter,
-            text: self.active().filter.clone(),
-        });
+        let text = self.active().filter.clone();
+        self.begin_name_entry(NamePurpose::Filter, text);
     }
 
     /// Square: open the menus at the entry operations, so a gamepad
@@ -186,15 +189,7 @@ impl FileManagerApp {
 
     /// Gamepad input while a menu is open.
     pub(crate) fn handle_menu_button(&mut self, button: &Button) -> AppAction {
-        let key = match button {
-            Button::Up => Key::Up,
-            Button::Down => Key::Down,
-            Button::Left => Key::Left,
-            Button::Right => Key::Right,
-            Button::Confirm => Key::Enter,
-            _ => Key::Escape,
-        };
-        match self.menu.handle_key(key, self.content_size.0) {
+        match self.menu.handle_button(button, self.content_size.0) {
             MenuKey::Activate(id) => self.run_menu_action(&id),
             _ => AppAction::None,
         }
@@ -423,10 +418,7 @@ impl FileManagerApp {
     pub(crate) fn begin_new_folder(&mut self) {
         self.status = None;
         let dir = self.active().browse_dir.clone();
-        self.dialog = Some(Dialog::NameEntry {
-            purpose: NamePurpose::NewFolder { dir },
-            text: "new_folder".to_string(),
-        });
+        self.begin_name_entry(NamePurpose::NewFolder { dir }, "new_folder".to_string());
     }
 
     /// Open the name prompt pre-filled with the selected entry's name.
@@ -434,11 +426,26 @@ impl FileManagerApp {
         self.status = None;
         if let Some(from) = self.active().selected_path() {
             let text = file_name(&from).to_string();
-            self.dialog = Some(Dialog::NameEntry {
-                purpose: NamePurpose::Rename { from },
-                text,
-            });
+            self.begin_name_entry(NamePurpose::Rename { from }, text);
         }
+    }
+
+    /// Prompt for a name, suggesting `text`. The suggestion is selected
+    /// (a file's up to its extension), so typing replaces it.
+    fn begin_name_entry(&mut self, purpose: NamePurpose, text: String) {
+        let keep = match &purpose {
+            NamePurpose::Rename { .. } => {
+                let folder = self
+                    .active()
+                    .selected_entry()
+                    .is_some_and(|e| e.kind == EntryKind::Dir);
+                if folder { 0 } else { split_ext(&text).1.len() }
+            },
+            NamePurpose::NewFolder { .. } | NamePurpose::Filter => 0,
+        };
+        self.name_caret = text.len() - keep;
+        self.name_selected = self.name_caret > 0;
+        self.dialog = Some(Dialog::NameEntry { purpose, text });
     }
 
     /// Put the marked entries, or the selected one, on the clipboard (Cut
@@ -588,6 +595,9 @@ impl FileManagerApp {
                 // it here made the field impossible to edit from a keyboard.
                 Key::Char(_) | Key::Space if !is_confirm && !mods.has_command() => return None,
                 Key::Backspace if !is_confirm => return None,
+                Key::Left | Key::Right | Key::Home | Key::End | Key::Delete if !is_confirm => {
+                    self.edit_name(key);
+                },
                 _ => {},
             }
             // Swallow everything else so the gamepad twin (e.g. an arrow's
@@ -609,7 +619,12 @@ impl FileManagerApp {
             self.begin_new_folder();
             return Some(AppAction::None);
         }
+        if !mods.has_command() && self.move_key(key, mods.shift()) {
+            return Some(AppAction::None);
+        }
         match key {
+            Key::Char(c) if !mods.has_command() && self.select_starting_with(*c) => {},
+            Key::F(4) => return Some(self.edit_selected()),
             Key::Delete => self.request_delete(),
             Key::F(2) => self.begin_rename(),
             Key::Space if !mods.has_command() => {
@@ -628,20 +643,153 @@ impl FileManagerApp {
         Some(AppAction::None)
     }
 
-    /// Append a typed character to the name field (name entry only).
+    /// Delete the selected part of the name. Returns whether there was one.
+    fn delete_name_selection(&mut self) -> bool {
+        let Some(Dialog::NameEntry { text, .. }) = &mut self.dialog else {
+            return false;
+        };
+        if !std::mem::take(&mut self.name_selected) {
+            return false;
+        }
+        text.drain(..text.floor_char_boundary(self.name_caret));
+        self.name_caret = 0;
+        true
+    }
+
+    /// Type a character into the name field (name entry only).
     pub(crate) fn dialog_type_char(&mut self, ch: char) {
+        if ch.is_control() {
+            return;
+        }
+        self.delete_name_selection();
         if let Some(Dialog::NameEntry { text, .. }) = &mut self.dialog
-            && !ch.is_control()
             && text.chars().count() < MAX_NAME_LEN
         {
-            text.push(ch);
+            let at = text.floor_char_boundary(self.name_caret);
+            text.insert(at, ch);
+            self.name_caret = at + ch.len_utf8();
         }
     }
 
-    /// Delete the last character of the name field (name entry only).
+    /// Delete the character before the caret, or the selection.
     pub(crate) fn dialog_backspace(&mut self) {
+        if self.delete_name_selection() {
+            return;
+        }
         if let Some(Dialog::NameEntry { text, .. }) = &mut self.dialog {
-            text.pop();
+            let at = text.floor_char_boundary(self.name_caret);
+            if let Some(ch) = text[..at].chars().next_back() {
+                self.name_caret = at - ch.len_utf8();
+                text.remove(self.name_caret);
+            }
+        }
+    }
+
+    /// Caret keys and Delete in the name field.
+    fn edit_name(&mut self, key: &Key) {
+        if *key == Key::Delete && self.delete_name_selection() {
+            return;
+        }
+        let Some(Dialog::NameEntry { text, .. }) = &mut self.dialog else {
+            return;
+        };
+        let at = text.floor_char_boundary(self.name_caret);
+        let selected = std::mem::take(&mut self.name_selected);
+        self.name_caret = match key {
+            // From a selection the arrows go to its ends.
+            Key::Left if selected => 0,
+            Key::Right if selected => at,
+            Key::Left => at - text[..at].chars().next_back().map_or(0, char::len_utf8),
+            Key::Right => at + text[at..].chars().next().map_or(0, char::len_utf8),
+            Key::Home => 0,
+            Key::End => text.len(),
+            _ => {
+                if at < text.len() {
+                    text.remove(at);
+                }
+                at
+            },
+        };
+    }
+
+    /// Select entry `idx` of the active panel. With `extend` (Shift held)
+    /// everything from where the range started to `idx` is marked.
+    fn select_entry(&mut self, idx: usize, extend: bool) {
+        self.status = None;
+        let (step, page) = self.scroll_step_page();
+        let p = self.active_mut();
+        let Some(last) = p.lines.len().checked_sub(1) else {
+            return;
+        };
+        let (from, idx) = (p.scroll + p.cursor, idx.min(last));
+        p.reveal(idx, step, page);
+        if !extend {
+            self.mark_anchor = None;
+            return;
+        }
+        let anchor = *self.mark_anchor.get_or_insert(from);
+        self.active_mut()
+            .mark_range(anchor.min(idx), anchor.max(idx));
+    }
+
+    /// Home / End / Page Up / Page Down, and arrows with Shift.
+    fn move_key(&mut self, key: &Key, extend: bool) -> bool {
+        let (step, page) = self.scroll_step_page();
+        let explorer = self.view_mode == ViewMode::Explorer;
+        let p = self.active();
+        let at = p.scroll + p.cursor;
+        let last = p.lines.len().saturating_sub(1);
+        let to = match key {
+            Key::Home => 0,
+            Key::End => last,
+            // A full page of tiles keeps the column.
+            Key::PageUp => at.checked_sub(page).unwrap_or(at % step),
+            Key::PageDown => (at + page).min(last),
+            Key::Up if extend => at.checked_sub(step).unwrap_or(at),
+            Key::Down if extend => {
+                if at + step <= last {
+                    at + step
+                } else {
+                    at
+                }
+            },
+            Key::Left if extend && explorer => at.saturating_sub(1),
+            Key::Right if extend && explorer => at + 1,
+            _ => return false,
+        };
+        self.select_entry(to, extend);
+        true
+    }
+
+    /// Select the next entry whose name starts with `ch`, wrapping.
+    fn select_starting_with(&mut self, ch: char) -> bool {
+        let p = self.active();
+        let (at, n) = (p.scroll + p.cursor, p.lines.len());
+        let starts = |idx: &usize| {
+            p.entry(*idx).is_some_and(|e| {
+                let first = e.name.chars().next();
+                e.kind != EntryKind::ParentDir
+                    && first.is_some_and(|c| c.to_lowercase().eq(ch.to_lowercase()))
+            })
+        };
+        let found = (1..=n).map(|d| (at + d) % n).find(starts);
+        if let Some(idx) = found {
+            self.select_entry(idx, false);
+        }
+        found.is_some()
+    }
+
+    /// Edit the selected file: pictures Paint can save in Paint, anything
+    /// else as text.
+    fn edit_selected(&mut self) -> AppAction {
+        let p = self.active();
+        let Some(entry) = p.selected_entry().filter(|e| e.kind == EntryKind::File) else {
+            return AppAction::None;
+        };
+        let picture = split_ext(&entry.name).1.eq_ignore_ascii_case(".bmp");
+        AppAction::LaunchAppWithFile {
+            app_title: if picture { "Paint" } else { "Text Editor" }.to_string(),
+            file_path: join_path(&p.browse_dir, &entry.name),
         }
     }
 

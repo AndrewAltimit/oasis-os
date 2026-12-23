@@ -1,6 +1,6 @@
 # Testing
 
-OASIS_OS has five layers of automated tests:
+OASIS_OS has six layers of automated tests:
 
 | Layer | Where | What it catches |
 |-------|-------|-----------------|
@@ -9,6 +9,7 @@ OASIS_OS has five layers of automated tests:
 | **App end-to-end** | `crates/oasis-app-*/tests/e2e.rs` | One app driven through the `App` trait the way the shell hosts it (`AppHarness`) |
 | **Shell end-to-end** | `crates/oasis-app/tests/e2e_*.rs` | Full user flows through the real desktop shell |
 | **Backend parity** | `crates/oasis-backend-sdl/tests/backend_parity.rs`, `crates/oasis-app/tests/sdl_parity.rs` | SDL rendering differently from the software rasterizer the harness uses |
+| **Browser smoke test** | `scripts/wasm-smoke.mjs` | The WASM build not booting, and mouse / touch / keyboard flows in a real headless browser (see [wasm-backend.md](wasm-backend.md#tests)) |
 
 Unit tests alone miss *wiring* bugs: a Settings slider that updates app
 state but never reaches the audio path, a key the host swallows before the

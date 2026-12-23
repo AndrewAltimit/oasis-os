@@ -80,6 +80,34 @@ impl AppRunner {
         action
     }
 
+    /// Pointer motion with the button held since a click in this app (see
+    /// [`crate::apps::App::handle_drag`]); arguments as for
+    /// [`Self::handle_click`], but the point may lie outside the content.
+    pub fn handle_drag(
+        &mut self,
+        lx: i32,
+        ly: i32,
+        cw: u32,
+        ch: u32,
+        at: &ActiveTheme,
+        vfs: &dyn Vfs,
+    ) {
+        let (cw, ch) = content_size(cw, ch, at.ui_scale);
+        let (lx, ly) = content_point(lx, ly, at.ui_scale);
+        self.delegate.layout(cw, ch, at);
+        if self.delegate.handle_drag(lx, ly, vfs) {
+            self.redraw_pending = true;
+        }
+    }
+
+    /// The button held since a click in this app was released (see
+    /// [`crate::apps::App::handle_drag_end`]).
+    pub fn handle_drag_end(&mut self, vfs: &dyn Vfs) {
+        if self.delegate.handle_drag_end(vfs) {
+            self.redraw_pending = true;
+        }
+    }
+
     /// Let the delegate apply its queued VFS mutations (see
     /// [`crate::apps::App::apply_vfs_ops`]). Hosts call this once per frame
     /// for every open runner.

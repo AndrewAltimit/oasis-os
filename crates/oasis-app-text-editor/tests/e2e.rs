@@ -402,3 +402,129 @@ fn wheel_scrolls_the_view_not_the_caret() {
     h.type_text("X");
     assert!(text(&h).starts_with("Xrow000"), "{}", text(&h));
 }
+
+/// Content-local x just left of character `col` of a line starting
+/// `line`, and the y of row `row`.
+fn at(line: &str, col: usize, row: i32) -> (i32, i32) {
+    let w = oasis_types::backend::bitmap_measure_text(&line[..col], 12) as i32;
+    (8 + w, 18 + 6 + row * 14 + 5)
+}
+
+#[test]
+fn dragging_selects_text() {
+    let mut vfs = vfs_with_home();
+    vfs.write("/home/user/s.txt", b"hello world\nsecond line")
+        .unwrap();
+    let mut h = editor_on(vfs, "/home/user/s.txt");
+    let _ = h.draw();
+    h.drag(&[at("hello world", 6, 0), at("hello world", 11, 0)]);
+    assert_eq!(ed(&h).selected_text().as_deref(), Some("world"));
+    // Released: motion no longer selects.
+    let (x, y) = at("hello world", 1, 0);
+    assert!(!h.drag_to(x, y));
+    // Backwards and across lines.
+    h.drag(&[at("second line", 6, 1), at("hello world", 6, 0)]);
+    assert_eq!(ed(&h).selected_text().as_deref(), Some("world\nsecond"));
+    // A plain click clears it.
+    h.click(x, y);
+    h.release();
+    assert_eq!(ed(&h).selected_text(), None);
+}
+
+#[test]
+fn dragging_past_the_edge_scrolls() {
+    let mut vfs = vfs_with_home();
+    let text: Vec<String> = (0..200).map(|i| format!("line {i}")).collect();
+    vfs.write("/home/user/l.txt", text.join("\n").as_bytes())
+        .unwrap();
+    let mut h = editor_on(vfs, "/home/user/l.txt");
+    let _ = h.draw();
+    h.click(20, 30);
+    for _ in 0..50 {
+        h.drag_to(20, 5000);
+    }
+    let (line, _) = ed(&h).cursor_position();
+    assert!((50..100).contains(&line), "one line per motion: {line}");
+    for _ in 0..200 {
+        h.drag_to(20, -50);
+    }
+    assert_eq!(ed(&h).cursor_position().0, 0);
+}
+
+#[test]
+fn save_as_asks_before_replacing_a_file() {
+    let mut vfs = vfs_with_home();
+    vfs.write("/home/user/old.txt", b"precious").unwrap();
+    let mut h = AppHarness::with_vfs(Box::new(TextEditorApp::new("/apps/Text Editor")), vfs);
+    h.type_text("new");
+    let save_as_old = |h: &mut AppHarness| {
+        h.key_mods(Key::Char('s'), Modifiers::CTRL | Modifiers::SHIFT);
+        for _ in 0..40 {
+            h.key(Key::Backspace);
+        }
+        h.type_text("old.txt");
+        h.key(Key::Enter);
+        h.frame(16);
+    };
+    save_as_old(&mut h);
+    assert!(h.screen_text().contains("old.txt exists. Replace it?"));
+    assert_eq!(read(&h, "/home/user/old.txt"), "precious");
+    // No: back in the prompt with the name kept.
+    h.key(Key::Escape);
+    assert_eq!(ed(&h).mode(), EditorMode::SaveAs);
+    h.key(Key::Enter);
+    h.frame(16);
+    assert_eq!(ed(&h).mode(), EditorMode::ConfirmReplace);
+    h.key(Key::Char('y'));
+    h.frame(16);
+    assert_eq!(read(&h, "/home/user/old.txt"), "new");
+    assert!(!ed(&h).is_modified());
+    // It is this document's file now: plain Save does not ask.
+    h.type_text("er");
+    h.ctrl('s');
+    h.frame(16);
+    assert_eq!(read(&h, "/home/user/old.txt"), "newer");
+}
+
+#[test]
+fn copied_text_outlives_the_editor_window() {
+    let mut h = AppHarness::with_vfs(
+        Box::new(TextEditorApp::new("/apps/Text Editor")),
+        vfs_with_home(),
+    );
+    h.type_text("carry me");
+    h.ctrl('a');
+    h.ctrl('c');
+    h.frame(16);
+    assert_eq!(read(&h, "/var/clipboard"), "carry me");
+    h.replace_app(Box::new(TextEditorApp::new("/apps/Text Editor")));
+    h.ctrl('v');
+    assert_eq!(ed(&h).save_content(), "carry me");
+}
+
+#[test]
+fn line_numbers_shift_text_and_clicks_together() {
+    let mut vfs = vfs_with_home();
+    vfs.write("/home/user/n.txt", b"alpha\nbeta").unwrap();
+    let mut h = editor_on(vfs, "/home/user/n.txt");
+    let text_x = |h: &mut AppHarness| h.draw().find_text("alpha").unwrap().x;
+    let before = text_x(&mut h);
+    h.click_text("View");
+    h.click_text("Line Numbers");
+    let after = text_x(&mut h);
+    assert!(after > before);
+    assert!(h.screen_text().contains('2'));
+    let (x, y) = at("alpha", 3, 0);
+    h.click(x + after - before, y);
+    assert_eq!(ed(&h).cursor_position(), (0, 3));
+    h.draw_all_sizes_and_themes();
+}
+
+#[test]
+fn backspace_with_an_open_menu_only_closes_it() {
+    let mut h = AppHarness::new(Box::new(TextEditorApp::new("/apps/Text Editor")));
+    h.type_text("abc");
+    h.click_text("File");
+    h.app_mut().handle_backspace();
+    assert_eq!(ed(&h).save_content(), "abc");
+}

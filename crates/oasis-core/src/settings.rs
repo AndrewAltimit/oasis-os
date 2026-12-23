@@ -7,11 +7,15 @@
 //! [`UserPrefs`] is the typed view over the user preferences the Settings
 //! app manages (skin, resolution, volume, locale, font scale, reduced
 //! motion). Hosts restore it at boot and write it back whenever a Settings
-//! IPC request changes one of them.
+//! IPC request changes one of them. Every host mirrors the file to its own
+//! real storage (the desktop shell to disk, the browser build to
+//! `localStorage`) and keeps dropped desktop icons in it
+//! ([`store_icon_position`] / [`load_icon_positions`]).
 
-use oasis_core::active_theme::ActiveTheme;
-use oasis_core::skin::SkinFeatures;
-use oasis_core::vfs::Vfs;
+use crate::active_theme::ActiveTheme;
+use crate::dashboard::DashboardState;
+use crate::skin::SkinFeatures;
+use crate::vfs::Vfs;
 use std::collections::BTreeMap;
 
 /// Default VFS path for the settings file.
@@ -314,14 +318,14 @@ impl UserPrefs {
                 .map(str::to_string),
             resolution: store
                 .get_string(pref_keys::RESOLUTION)
-                .and_then(oasis_core::ipc::parse_resolution)
+                .and_then(crate::ipc::parse_resolution)
                 .filter(|(w, h)| *w > 0 && *h > 0),
             volume: store
                 .get_int(pref_keys::VOLUME)
                 .map_or(d.volume, |v| v.clamp(0, 100) as u8),
             locale: store
                 .get_string(pref_keys::LOCALE)
-                .and_then(oasis_core::i18n::Locale::from_code)
+                .and_then(crate::i18n::Locale::from_code)
                 .map_or(d.locale, |l| l.code().to_string()),
             font_scale: store
                 .get_float(pref_keys::FONT_SCALE)
@@ -357,9 +361,8 @@ impl UserPrefs {
     }
 
     /// The selected locale (English when the stored code is unknown).
-    pub fn locale(&self) -> oasis_core::i18n::Locale {
-        oasis_core::i18n::Locale::from_code(&self.locale)
-            .unwrap_or(oasis_core::i18n::Locale::English)
+    pub fn locale(&self) -> crate::i18n::Locale {
+        crate::i18n::Locale::from_code(&self.locale).unwrap_or(crate::i18n::Locale::English)
     }
 
     /// OR the user's reduced-motion preference into a skin's features so
@@ -393,6 +396,77 @@ impl UserPrefs {
     }
 }
 
+/// The skin the high-contrast shortcut leads to from `current` (`on`: to the
+/// skin named `high_contrast`, remembering the current one; off: back to the
+/// remembered one). `None` when nothing changes: "off" only leaves the
+/// high-contrast skin.
+pub fn high_contrast_target(
+    store: &mut SettingsStore,
+    current: &str,
+    high_contrast: &str,
+    on: bool,
+) -> Option<String> {
+    if on == (current == high_contrast) {
+        return None;
+    }
+    if on {
+        store.set_string(pref_keys::SKIN_BEFORE_HIGH_CONTRAST, current);
+        return Some(high_contrast.to_string());
+    }
+    let before = store
+        .get_string(pref_keys::SKIN_BEFORE_HIGH_CONTRAST)
+        .filter(|n| *n != high_contrast)
+        .unwrap_or("classic");
+    Some(before.to_string())
+}
+
+/// Settings key for one desktop icon's stored position.
+fn icon_position_key(skin: &str, app_path: &str) -> String {
+    format!("icon_positions.{skin}.{app_path}")
+}
+
+/// Record where the icon of the app at `app_path` was dropped on `skin`
+/// (the caller saves the store).
+pub fn store_icon_position(
+    store: &mut SettingsStore,
+    skin: &str,
+    app_path: &str,
+    (x, y): (i32, i32),
+) {
+    store.set_string(icon_position_key(skin, app_path), format!("{x},{y}"));
+}
+
+/// Forget where the icons of `skin` were dropped (the caller saves the
+/// store).
+pub fn clear_icon_positions(store: &mut SettingsStore, skin: &str) {
+    let prefix = icon_position_key(skin, "");
+    let keys: Vec<String> = store
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    for key in keys {
+        store.remove(&key);
+    }
+}
+
+/// Load persisted icon positions for `skin` into the dashboard.
+///
+/// Invalid values are skipped; off-screen positions are clamped by the
+/// layout pass, and apps without an entry auto-flow.
+pub fn load_icon_positions(store: &SettingsStore, skin: &str, dash: &mut DashboardState) {
+    let prefix = icon_position_key(skin, "");
+    for key in store.keys() {
+        if let Some(path) = key.strip_prefix(prefix.as_str())
+            && !path.is_empty()
+            && let Some((xs, ys)) = store.get_string(key).and_then(|v| v.split_once(','))
+            && let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>())
+        {
+            dash.positions.insert(path.to_string(), (x, y));
+        }
+    }
+}
+
 /// Clamp a font scale to the user-selectable range (NaN maps to 1.0).
 pub fn clamp_font_scale(f: f32) -> f32 {
     if f.is_nan() {
@@ -405,7 +479,8 @@ pub fn clamp_font_scale(f: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oasis_core::vfs::MemoryVfs;
+    use crate::dashboard::{AppEntry, DashboardConfig};
+    use crate::vfs::MemoryVfs;
 
     #[test]
     fn new_is_empty() {
@@ -541,7 +616,7 @@ mod tests {
     fn user_prefs_defaults_from_empty_store() {
         let prefs = UserPrefs::from_store(&SettingsStore::new());
         assert_eq!(prefs, UserPrefs::default());
-        assert_eq!(prefs.locale(), oasis_core::i18n::Locale::English);
+        assert_eq!(prefs.locale(), crate::i18n::Locale::English);
     }
 
     #[test]
@@ -631,5 +706,67 @@ mod tests {
         s.set_int("volume", 50);
         s.set_int("volume", 100);
         assert_eq!(s.get_int("volume"), Some(100));
+    }
+
+    #[test]
+    fn high_contrast_returns_to_the_skin_it_left() {
+        let mut s = SettingsStore::new();
+        assert_eq!(high_contrast_target(&mut s, "xp", "hc", false), None);
+        let on = high_contrast_target(&mut s, "xp", "hc", true);
+        assert_eq!(on.as_deref(), Some("hc"));
+        assert_eq!(high_contrast_target(&mut s, "hc", "hc", true), None);
+        let off = high_contrast_target(&mut s, "hc", "hc", false);
+        assert_eq!(off.as_deref(), Some("xp"));
+    }
+
+    fn free_dashboard(n: usize) -> DashboardState {
+        let features = SkinFeatures {
+            icon_layout: "free".to_string(),
+            ..Default::default()
+        };
+        let at = ActiveTheme::default();
+        let config = DashboardConfig::from_features(&features, &at);
+        let apps = (0..n)
+            .map(|i| AppEntry {
+                title: format!("App {i}"),
+                path: format!("/apps/app{i}"),
+                icon_png: Vec::new(),
+                color: crate::backend::Color::rgb(100, 100, 100),
+            })
+            .collect();
+        DashboardState::new(config, apps)
+    }
+
+    #[test]
+    fn load_positions_parses_and_filters_by_skin() {
+        let mut settings = SettingsStore::new();
+        settings.set_string("icon_positions.mytheme./apps/app0", "96, 128");
+        settings.set_string("icon_positions.other./apps/app0", "10,10");
+        settings.set_string("icon_positions.mytheme./apps/app1", "junk");
+        let mut dash = free_dashboard(2);
+        load_icon_positions(&settings, "mytheme", &mut dash);
+        assert_eq!(dash.positions.get("/apps/app0"), Some(&(96, 128)));
+        assert!(!dash.positions.contains_key("/apps/app1"));
+        assert_eq!(dash.positions.len(), 1);
+    }
+
+    #[test]
+    fn position_key_roundtrips_through_settings() {
+        let mut vfs = MemoryVfs::new();
+        let mut settings = SettingsStore::new();
+        store_icon_position(&mut settings, "mytheme", "/apps/browser", (16, 48));
+        settings.save(&mut vfs);
+
+        let mut reloaded = SettingsStore::new();
+        reloaded.load(&vfs);
+        let mut dash = free_dashboard(0);
+        dash.apps.push(AppEntry {
+            title: "Browser".to_string(),
+            path: "/apps/browser".to_string(),
+            icon_png: Vec::new(),
+            color: crate::backend::Color::rgb(1, 2, 3),
+        });
+        load_icon_positions(&reloaded, "mytheme", &mut dash);
+        assert_eq!(dash.positions.get("/apps/browser"), Some(&(16, 48)));
     }
 }

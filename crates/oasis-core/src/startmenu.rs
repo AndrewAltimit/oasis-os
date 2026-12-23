@@ -84,10 +84,23 @@ pub struct StartMenuItem {
     pub color: Color,
 }
 
+/// What a pointer press came to for the start menu
+/// ([`StartMenuState::press`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartMenuPress {
+    /// The press is not the menu's: whatever is under the pointer gets it.
+    Miss,
+    /// Used up: it opened or closed the menu, or changed what it lists.
+    Toggled,
+    /// Used up: it picked this item, and the menu is closing.
+    Picked(StartMenuAction),
+}
+
 /// Runtime state for the start menu.
 #[derive(Debug)]
 pub struct StartMenuState {
-    /// Whether the menu popup is currently visible.
+    /// Whether the menu popup is on screen, including while it fades out
+    /// after a close. Input goes by [`StartMenuState::is_open`].
     pub open: bool,
     /// The pinned items the menu opens on.
     pub items: Vec<StartMenuItem>,
@@ -367,14 +380,9 @@ impl StartMenuState {
         self.scroll_row = self.scroll_row.clamp((row + 1).saturating_sub(rows), row);
     }
 
-    /// Whether the menu is open and taking input (not closing).
-    pub fn accepts_input(&self) -> bool {
-        self.open && self.anim_target_open
-    }
-
     /// A character was typed while the menu is open: search the apps for it.
     pub fn handle_text(&mut self, ch: char) {
-        if !self.accepts_input() || self.apps.is_empty() || ch.is_control() {
+        if !self.is_open() || self.apps.is_empty() || ch.is_control() {
             return;
         }
         if ch == ' ' && self.query.is_empty() {
@@ -388,7 +396,7 @@ impl StartMenuState {
     /// Backspace while the menu is open: shorten the search, and with
     /// nothing left to delete go back to the pinned items.
     pub fn handle_backspace(&mut self) {
-        if !self.accepts_input() || !self.listing_apps {
+        if !self.is_open() || !self.listing_apps {
             return;
         }
         if self.query.pop().is_some() && !self.query.is_empty() {
@@ -411,30 +419,10 @@ impl StartMenuState {
 
     /// Open the menu from the keyboard: the first item is highlighted.
     pub fn open_with_keyboard(&mut self) {
-        if !self.accepts_input() {
+        if !self.is_open() {
             self.toggle();
         }
         self.keyboard = true;
-    }
-
-    /// A click at `(x, y)` while the menu is open: picks an item (the menu
-    /// closes and its action is returned), opens the app list, or closes the
-    /// menu when it is outside the panel.
-    pub fn handle_click(&mut self, x: i32, y: i32) -> StartMenuAction {
-        if let Some(action) = self.hit_test_item(x, y) {
-            self.close();
-            return action;
-        }
-        if self.hit_apps_row(x, y) {
-            if self.listing_apps {
-                self.show_pinned();
-            } else {
-                self.show_apps();
-            }
-        } else if !self.hit_test_panel(x, y) {
-            self.close();
-        }
-        StartMenuAction::None
     }
 
     /// Top edge of the "All apps" / search row.
@@ -517,6 +505,40 @@ impl StartMenuState {
         // Keep `open = true` so SDI still renders during close anim.
     }
 
+    /// Whether the menu is open and takes input. A menu fading out does not:
+    /// a click made in that quarter of a second belongs to what is under it.
+    pub fn is_open(&self) -> bool {
+        self.open && self.anim_target_open
+    }
+
+    /// A pointer press at `(x, y)`: the start button toggles the menu, an
+    /// open menu picks the item there, lists the apps, or -- outside its
+    /// panel -- closes. Skins without a start menu
+    /// (`features.start_menu`) never draw one: hosts must not call this.
+    pub fn press(&mut self, x: i32, y: i32) -> StartMenuPress {
+        if self.hit_test_button(x, y) {
+            self.toggle();
+            return StartMenuPress::Toggled;
+        }
+        if !self.is_open() {
+            return StartMenuPress::Miss;
+        }
+        if let Some(action) = self.hit_test_item(x, y) {
+            self.close();
+            return StartMenuPress::Picked(action);
+        }
+        if self.hit_apps_row(x, y) {
+            if self.listing_apps {
+                self.show_pinned();
+            } else {
+                self.show_apps();
+            }
+        } else if !self.hit_test_panel(x, y) {
+            self.close();
+        }
+        StartMenuPress::Toggled
+    }
+
     /// Update the hovered item based on cursor position. Sets `hovered` to
     /// the item index under the cursor, or `None` if the cursor is outside
     /// the panel or over empty space. The highlight only renders while
@@ -530,7 +552,7 @@ impl StartMenuState {
 
     /// Compute the item index for a panel-relative cell hit, or `None`.
     fn cell_index_at(&self, x: i32, y: i32) -> Option<usize> {
-        if !self.open {
+        if !self.is_open() {
             return None;
         }
         let menu_w = self.at.menu.panel_width as i32;
@@ -602,7 +624,7 @@ impl StartMenuState {
     /// Returns an action if an item was activated, or `None`.
     /// Input is ignored during close animation.
     pub fn handle_input(&mut self, button: &Button) -> StartMenuAction {
-        if !self.accepts_input() {
+        if !self.is_open() {
             return StartMenuAction::None;
         }
         let cols = self.columns();
@@ -1268,7 +1290,7 @@ mod tests {
     #[test]
     fn dpad_navigation_2col() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         sm.selected = 0;
@@ -1293,7 +1315,7 @@ mod tests {
     #[test]
     fn confirm_returns_action_and_closes() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         sm.selected = 5; // Exit item
@@ -1310,7 +1332,7 @@ mod tests {
     #[test]
     fn cancel_closes_menu() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         let action = sm.handle_input(&Button::Cancel);
@@ -1341,7 +1363,7 @@ mod tests {
     #[test]
     fn hit_test_item_when_open() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         // Click on first item area (items start after header).
         let pad = sm.at.menu.pad_inner;
         let y = sm.menu_y + sm.header_h as i32 + pad + 2;
@@ -1356,7 +1378,7 @@ mod tests {
         // compute col == columns and launch the first item of the *next*
         // row, while the hover highlight showed nothing there.
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.at.menu.columns = 2;
         sm.at.menu.pad_inner = 6;
         let y = sm.menu_y + sm.header_h as i32 + sm.at.menu.pad_inner + 2;
@@ -1424,7 +1446,7 @@ mod tests {
     #[test]
     fn update_sdi_shows_menu_when_open() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         // Simulate hover so the highlight is rendered.
@@ -1442,7 +1464,7 @@ mod tests {
     #[test]
     fn highlight_hidden_without_hover() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         // No hover set: highlight should not be visible.
@@ -1457,7 +1479,7 @@ mod tests {
     #[test]
     fn navigation_clamps_at_boundaries() {
         let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
-        sm.open = true;
+        sm.toggle();
         sm.anim_target_open = true;
         sm.anim_progress = 1.0;
         sm.selected = 0;
@@ -1479,5 +1501,32 @@ mod tests {
         assert_eq!(sm.menu_h, expected_h);
         let bar_y = (at.screen_h - at.bottombar_height) as i32;
         assert!(sm.menu_y < bar_y);
+    }
+
+    /// The menu stays on screen for about 16 frames after a close; a click
+    /// made meanwhile used to be swallowed by the fading menu.
+    #[test]
+    fn a_closing_menu_does_not_swallow_clicks() {
+        let mut sm = StartMenuState::new(StartMenuState::default_items(&ActiveTheme::default()));
+        let btn = (sm.at.menu.button_x + 1, sm.btn_y + 1);
+        assert_eq!(sm.press(300, 40), StartMenuPress::Miss, "closed");
+        assert_eq!(sm.press(btn.0, btn.1), StartMenuPress::Toggled);
+        assert!(sm.is_open());
+        let item = (
+            sm.at.menu.panel_x + sm.at.menu.pad_inner + 2,
+            sm.menu_y + sm.header_h as i32 + sm.at.menu.pad_inner + 2,
+        );
+        sm.tick_animation();
+        assert!(matches!(
+            sm.press(item.0, item.1),
+            StartMenuPress::Picked(StartMenuAction::LaunchApp(_))
+        ));
+        sm.tick_animation();
+        assert!(sm.open && !sm.is_open(), "still fading out");
+        assert_eq!(sm.press(item.0, item.1), StartMenuPress::Miss);
+        // Reopened, a click elsewhere only closes it.
+        assert_eq!(sm.press(btn.0, btn.1), StartMenuPress::Toggled);
+        assert_eq!(sm.press(300, 40), StartMenuPress::Toggled);
+        assert!(!sm.is_open());
     }
 }

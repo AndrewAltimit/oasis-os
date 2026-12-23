@@ -66,13 +66,15 @@ blanket impl -- don't write it yourself; import
 | `handle_scroll(&mut self, delta, &dyn Vfs) -> bool` | repeats `Up` / `Down` through `handle_input` (max 16 per event) | Mouse wheel over the app's window (desktop and WASM) | `delta` < 0 = toward the top. Return `true` when the view changed. Override where Up / Down isn't list movement (Games, Paint's canvas, Calculator, Settings' Audio tab) |
 | `layout(&mut self, cw, ch, &ActiveTheme)` | no-op | Right before every `draw_windowed` and `handle_click`, with the same size | Record the content size and layout metrics (visible rows, hit-test geometry) in plain fields -- no `Cell`s in `draw_windowed`. Keys / buttons / wheel see the metrics of the last drawn frame |
 | `handle_click(&mut self, lx, ly, &dyn Vfs) -> AppAction` | `AppAction::None` | Click / tap in the content area | Content-local coordinates; hit-test against the geometry `layout` just recorded, i.e. what `draw_windowed` draws (kiosk windows included). Discrete clicks only (no drag / move events). Read-only VFS follow-ups (re-list a folder, open the clicked file) happen right here. `ContentState::line_at(ly)` maps a click to a line for `ContentState` apps |
+| `handle_drag(&mut self, lx, ly, &dyn Vfs) -> bool` | `false` | Pointer moved with the button held since the last `handle_click` (`layout` first) | The app keeps the pointer until release, so `lx` / `ly` may be outside the content area. Return `true` when the view changed. Never called on gamepad hosts, so offer another way too |
+| `handle_drag_end(&mut self, &dyn Vfs) -> bool` | `false` | Button released after a `handle_click`, moved or not; also when the host ends the drag (mode switch, lost focus) | Commit the stroke / selection |
 | `draw_windowed(&self, cx, cy, cw, ch, &mut dyn SdiBackend, &ActiveTheme) -> Result<()>` | required | Every drawn frame, inside the WM's clip rect | The app's only render path: draw directly to the backend |
 | `drain_requests(&mut self, &mut Vec<AppRequest>)` | no-op | Once per frame for every open app | Move every queued VFS IPC request (`AppRequest { path, data }`) into the host's list; the host performs all of them, in order |
 | `apply_vfs_ops(&mut self, &mut dyn Vfs) -> bool` | `false` | Once per frame for every open app | The only hook with **mutable** VFS access: apply queued writes, deletes, renames, binary saves. Return `true` when something was applied |
 | `tick(&mut self, dt_ms: u32, &dyn Vfs) -> bool` | `false` | Once per frame for every open app, even on elided frames | Advance time-driven state by wall time, and poll VFS state you mirror (the Internet Radio's status, Video Embed's search results); return `true` when something you draw changed |
 | `take_close_request(&mut self) -> bool` | `false` | Once per frame, after `apply_vfs_ops` and `tick` | Close yourself outside an input handler (e.g. after a "Save & close" write) |
 | `release_resources(&mut self, &mut dyn SdiBackend)` | no-op | Once, after the app's window closed and before the app is dropped | Destroy every texture / render target the app created (e.g. the Photo Viewer's image) |
-| `on_close_requested(&mut self, &dyn Vfs) -> AppAction` | `Exit` | Titlebar close button, `wm close`, MCP `close_window` | Return `Exit` to close now; anything else keeps the window open (e.g. raise an unsaved-changes prompt, as the Text Editor does) |
+| `on_close_requested(&mut self, &dyn Vfs) -> AppAction` | `Exit` | Titlebar close button, `wm close`, MCP `close_window` | Return `Exit` to close now; anything else keeps the window open (e.g. raise an unsaved-changes prompt, as the Text Editor and Paint do) |
 | `wants_frame(&self) -> bool` | `false` | Idle-frame check | `true` only for content that changes on its own every frame (video) |
 | `lines(&self) -> &[String]` | `&[]` | Shared line-list renderers, tests, host text reads | |
 | `browse_dir` / `viewing_file` | `None` | Host queries | For file-browsing apps |
@@ -91,7 +93,7 @@ Returned from `handle_input`, `handle_key` and `handle_click`:
 | `None` | Input consumed, nothing else to do |
 | `Exit` | Close the app / window and return to the dashboard |
 | `RequestFullscreen` | Enter fullscreen kiosk mode |
-| `LaunchAppWithFile { app_title, file_path }` | Launch another app with a file pre-opened (File Manager -> Photo Viewer / Music Player / Text Editor) |
+| `LaunchAppWithFile { app_title, file_path }` | Launch another app with a file pre-opened (File Manager -> Photo Viewer / Music Player / Text Editor / Paint) |
 
 ## Lifecycle and frame order
 
@@ -108,6 +110,7 @@ Returned from `handle_input`, `handle_key` and `handle_click`:
    | Gamepad button (PSP, on-screen keyboard) | `handle_input` |
    | Typed text (IME, OSK) | `handle_text_input` / `handle_backspace` |
    | Pointer click in the content area | `layout`, then `handle_click` |
+   | Pointer moved with the button held, then released | `layout` + `handle_drag`, then `handle_drag_end` |
    | Mouse wheel | `handle_scroll` |
 
    Only `Button` presses reach apps: the shoulder triggers (L/R, Q/E)

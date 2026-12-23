@@ -325,3 +325,14 @@ name_invalid = "\"{name}\" 이름은 쓸 수 없습니다"
 name_chars = "이름에 / 또는 \\ 를 쓸 수 없습니다"
 name_long = "이름이 {n}자를 넘습니다"
 hint = "□=메뉴  Select=보기"
+
+[unsaved]
+question = "{name}의 변경 내용을 저장할까요?"
+discard = "저장 안 함"
+hint = "확인: 저장  □: 저장 안 함  취소: 뒤로"
+
+[paint]
+new_size = "새로 만들기 {w} x {h}"
+
+[editor]
+replace_file = "{name}이(가) 이미 있습니다. 바꿀까요?  [Y] 예 / [Esc] 아니요"

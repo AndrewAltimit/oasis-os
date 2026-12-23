@@ -1271,7 +1271,7 @@ fn from_skin_full_derivation_pinned() {
         ("desktop", 0x7a0fd0268aee582c),
         ("gnome", 0x5e2bf28687b0882e),
         ("highcontrast", 0x157a6dcece71da10),
-        ("macos", 0xd1021671225ad6c0),
+        ("macos", 0xcbb85df456cdadad),
         ("modern", 0x611d74031085eec0),
         ("paper", 0x05bb21e2d8f2ea88),
         ("psix-hifi", 0x2a5711d24adb6d1d),

@@ -61,8 +61,8 @@ use crate::audio_out::ShellAudio;
 use crate::launch::{BROWSER_WIN, LaunchOpts};
 use crate::shell_backend::ShellBackend;
 use crate::{
-    commands, frame_stats, icon_drag, input, launch, media_controller, radio_controller, render,
-    sysinfo, terminal_input, tv_controller, ui_ipc, ui_sfx, user_prefs, vfs_setup,
+    commands, frame_stats, input, launch, media_controller, radio_controller, render, sysinfo,
+    terminal_input, tv_controller, ui_ipc, ui_sfx, user_prefs, vfs_setup,
 };
 
 /// How often the status bar clock / battery / Wi-Fi, the System Monitor
@@ -582,7 +582,7 @@ impl<B: ShellBackend> Shell<B> {
         if let Err(e) = state.audio_backend.set_volume(prefs.volume) {
             log::warn!("Restoring volume failed: {e}");
         }
-        icon_drag::load_icon_positions(
+        crate::settings::load_icon_positions(
             &state.settings,
             &state.skin.manifest.name,
             &mut state.ui.dashboard,

@@ -211,7 +211,7 @@ fn shape_and_fill_tools_selected_from_the_menu() {
     }
     assert_eq!(drawn_pixel(&b, g, 13, 2), Some(WHITE));
 
-    menu(&mut h, "Tool", "Rect");
+    menu(&mut h, "Tool", "Rectangle");
     click_px(&mut h, g, 20, 20);
     click_px(&mut h, g, 30, 30);
     let b = h.draw();
@@ -243,9 +243,12 @@ fn gamepad_only_drawing_session() {
     h.press(Button::Confirm);
     h.press(Button::Right);
     h.press(Button::Right);
-    // Saving needs a pointer or Ctrl+S (no gamepad binding); check the
-    // canvas via the saved BMP.
-    h.ctrl('s');
+    // Select opens the menus: File > Save.
+    h.press(Button::Select);
+    for _ in 0..5 {
+        h.press(Button::Down);
+    }
+    h.press(Button::Confirm);
     h.frame(16);
     let (w, _, px) = saved_pixels(&h, "paint_001.bmp");
     let (cx, cy) = (32u32, 24u32);
@@ -344,6 +347,12 @@ fn draws_inside_window_at_all_sizes_and_themes() {
     h.draw_all_sizes_and_themes();
     h.key(Key::Escape);
     h.click_text("Tool");
+    h.draw_all_sizes_and_themes();
+    // The unsaved-changes prompt.
+    h.key(Key::Escape);
+    h.press(Button::Confirm);
+    h.ctrl('n');
+    assert!(h.screen_text().contains("Save changes to untitled?"));
     h.draw_all_sizes_and_themes();
 }
 

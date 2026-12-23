@@ -5,10 +5,12 @@
 //! `dashboard`: the dashboard, the fullscreen terminal and the OSK).
 
 use oasis_core::apps::AppAction;
+use oasis_core::bottombar::{BarHit, MediaTab};
 use oasis_core::input::{Button, InputEvent, Key, KeyTwinFilter, Modifiers};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::StartMenuAction;
+use oasis_core::startmenu::{StartMenuAction, StartMenuPress};
 use oasis_core::vfs::MemoryVfs;
+use oasis_core::wm::WmShortcut;
 
 use crate::app_state::{AppState, Mode};
 use crate::launch::{BROWSER_WIN, LaunchOpts, TERMINAL_WIN};
@@ -31,7 +33,7 @@ pub use overlay::sync_window_mode;
 /// drag also clear the hover.
 fn update_dashboard_hover(state: &mut AppState, x: i32, y: i32, reachable: bool) {
     let reachable = reachable
-        && !state.ui.start_menu.accepts_input()
+        && !state.ui.start_menu.is_open()
         && crate::render::dashboard_icons_visible(state);
     state.ui.dashboard.hover_icons(x, y, reachable);
 }
@@ -60,25 +62,54 @@ fn launch_dashboard_icon(
     launch::launch(state, sdi, vfs, &app, opts);
 }
 
-/// Where leaving the fullscreen terminal lands: back on the desktop while
-/// windows are on screen (the terminal can be entered from there, e.g. an
-/// app's "switch to terminal"), otherwise the skin's idle mode (the
-/// dashboard, or the terminal itself on a terminal-only skin). The dashboard
-/// mode does not route input to windows, so returning there with windows
-/// visible would leave them painted but unusable.
+/// Where leaving the fullscreen terminal lands (see [`Mode::home`]).
 fn home_mode(state: &AppState) -> Mode {
-    let windows_visible = state
-        .wm
-        .windows()
-        .iter()
-        .any(|w| w.state != oasis_core::wm::window::WindowState::Minimized);
-    let idle = Mode::idle_for(&state.skin.features);
-    // Without a dashboard, minimized windows are reached from the desktop's
-    // taskbar.
-    if windows_visible || (idle == Mode::Terminal && state.wm.window_count() > 0) {
-        Mode::Desktop
-    } else {
-        idle
+    Mode::home(&state.wm, &state.skin.features)
+}
+
+/// Offer a pointer press to the start menu (its button, or the open menu);
+/// `Some` when it was used up.
+fn start_menu_press(
+    x: i32,
+    y: i32,
+    state: &mut AppState,
+    sdi: &mut SdiRegistry,
+    vfs: &MemoryVfs,
+) -> Option<InputResult> {
+    // A skin without a start menu never draws it: its button's hit box must
+    // not open an invisible menu that takes the d-pad.
+    if !state.skin.features.start_menu {
+        return None;
+    }
+    let on_button = state.ui.start_menu.hit_test_button(x, y);
+    if on_button {
+        overlay::offer_apps(state);
+    }
+    match state.ui.start_menu.press(x, y) {
+        StartMenuPress::Miss => return None,
+        StartMenuPress::Picked(StartMenuAction::Exit) => return Some(InputResult::Quit),
+        StartMenuPress::Picked(action) => handle_start_menu_action(&action, state, sdi, vfs),
+        StartMenuPress::Toggled if on_button => state.ui_sounds.push(UiSound::Click),
+        StartMenuPress::Toggled => {},
+    }
+    Some(InputResult::Continue)
+}
+
+/// Carry out a click on a page dot or media tab of the bottom bar.
+fn bar_press(hit: BarHit, state: &mut AppState) {
+    match hit {
+        BarHit::Page(page) => {
+            // The dots stay up on a media tab's page: go back to the icons.
+            state.ui.bottom_bar.active_tab = MediaTab::None;
+            if state.ui.dashboard.go_to_page(page) {
+                icon_drag::page_changed(state);
+            }
+        },
+        BarHit::Tab(tab) => {
+            state.ui.bottom_bar.click_tab(tab);
+            state.ui_sounds.push(UiSound::Click);
+            state.active_transition = Some(launch::fade_transition(state));
+        },
     }
 }
 
@@ -105,7 +136,7 @@ fn start_menu_button(
 
 /// Whether the start menu is open and receiving the keyboard.
 fn start_menu_focused(state: &AppState) -> bool {
-    state.ui.start_menu.accepts_input() && matches!(state.mode, Mode::Dashboard | Mode::Desktop)
+    state.ui.start_menu.is_open() && matches!(state.mode, Mode::Dashboard | Mode::Desktop)
 }
 
 /// Result of handling a single input event.
@@ -132,6 +163,7 @@ pub fn end_drags_on_mode_change(
     }
     *seen = state.mode;
     icon_drag::end_in_place(state, vfs);
+    desktop::end_app_drag(state, vfs);
     if state.wm.is_dragging() {
         // The WM has no cancel: a release ends the drag in place.
         state
@@ -262,63 +294,33 @@ fn route_key(
     true
 }
 
-/// Keyboard window management in desktop mode. Returns `true` when the
-/// key was a window-management shortcut (and has been handled):
+/// Keyboard window management in desktop mode
+/// ([`WindowManager::handle_shortcut`]). Returns `true` when the key was a
+/// window-management shortcut (and has been handled).
 ///
-/// | Shortcut | Action |
-/// |---|---|
-/// | Super+Left/Right or Ctrl+Alt+Left/Right | Snap active window to that half (opposite half unsnaps) |
-/// | Super+Up or Ctrl+Alt+Up | Maximize active window |
-/// | Super+Down or Ctrl+Alt+Down | Restore a maximized/snapped window, else minimize |
-/// | Super+T or Ctrl+Alt+T | Cycle tiling layouts (last step returns to floating) |
-///
-/// Every combo includes Ctrl, Alt or Super, so a text-entry window keeps
-/// receiving plain Tab, arrows and letters. Ctrl+Alt+Arrow exists because
-/// desktop OSes commonly swallow Super+Arrow before it reaches the app.
+/// [`WindowManager::handle_shortcut`]: oasis_core::wm::WindowManager::handle_shortcut
 pub fn handle_wm_shortcut(
     key: &Key,
     mods: Modifiers,
     state: &mut AppState,
     sdi: &mut SdiRegistry,
 ) -> bool {
-    use oasis_core::wm::KeyboardSnapDirection as Dir;
-
-    if !mods.has_command() || !state.skin.features.window_manager {
-        return false;
-    }
     // A kiosk-fullscreen app owns the whole screen (and its keys).
-    if state.content.fullscreen_app.is_some() {
+    if !state.skin.features.window_manager || state.content.fullscreen_app.is_some() {
         return false;
     }
-    let wm_mod = mods.only(Modifiers::SUPER) || mods.only(Modifiers::CTRL | Modifiers::ALT);
-
-    match key {
-        Key::Left | Key::Right | Key::Up | Key::Down if wm_mod => {
-            let dir = match key {
-                Key::Left => Dir::Left,
-                Key::Right => Dir::Right,
-                Key::Up => Dir::Up,
-                _ => Dir::Down,
-            };
-            if let Some(active) = state.wm.active_window().map(str::to_string) {
-                state.wm.keyboard_snap_window(&active, dir, sdi);
-            }
-            true
-        },
-        Key::Char('t') if wm_mod => {
-            let msg = match state.wm.cycle_tiling(sdi) {
-                Some(layout) => format!("Tiling: {layout:?}"),
-                None => "Tiling off".to_string(),
-            };
+    match state.wm.handle_shortcut(*key, mods, sdi) {
+        WmShortcut::NotOurs => return false,
+        WmShortcut::Handled => {},
+        WmShortcut::Tiled(layout) => {
             state.toasts.show(
-                msg,
+                WmShortcut::tiling_message(layout),
                 oasis_core::toast::ToastLevel::Info,
                 state.active_theme.toast.ttl,
             );
-            true
         },
-        _ => false,
     }
+    true
 }
 
 /// Top-level per-event entry point used by the main loop.

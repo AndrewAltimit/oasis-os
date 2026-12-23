@@ -800,3 +800,29 @@ fn fuzz_music_and_photos() {
         fuzz_app(&photos, photo_vfs(), seed, 3000);
     }
 }
+
+#[test]
+fn a_zoomed_photo_is_dragged_not_clicked() {
+    let mut vfs = MemoryVfs::new();
+    mkdirs(&mut vfs, PHOTOS);
+    vfs.write(&format!("{PHOTOS}/a.png"), &png(960, 500))
+        .unwrap();
+    let mut h = photos(vfs);
+    select_row(&mut h, "a.png");
+    h.press(Button::Confirm);
+    h.press(Button::Triangle);
+    assert_eq!(browsing(&h).zoom_level(), 2);
+    let _ = h.draw();
+    h.drag(&[(240, 120), (300, 90)]);
+    assert_eq!(browsing(&h).pan(), (60, -30));
+    assert_eq!(browsing(&h).zoom_level(), 2, "a drag does not zoom");
+    // It stops at the picture's edge.
+    h.drag(&[(240, 120), (5000, 120)]);
+    let (x, ..) = photo_rect(&mut h);
+    assert_eq!(x, 0, "left edge at the window's left edge");
+    // Pressing without moving still zooms, on release.
+    h.click(240, 120);
+    assert_eq!(browsing(&h).zoom_level(), 2);
+    h.release();
+    assert_eq!(browsing(&h).zoom_level(), 4);
+}

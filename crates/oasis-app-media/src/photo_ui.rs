@@ -127,7 +127,7 @@ fn draw_footer(
 
     let dim_text = app
         .decoded_image()
-        .map(|img| format!("  {}x{}", img.width, img.height))
+        .map(|img| format!("  {}x{}", img.source_size.0, img.source_size.1))
         .unwrap_or_default();
     let zoom_text = if app.zoom_level() > 1 {
         format!("  {}x", app.zoom_level())

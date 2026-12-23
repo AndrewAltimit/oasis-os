@@ -366,9 +366,11 @@ fn dashboard_pages_turn_by_dot_wheel_key_and_dpad() {
     h.settle();
     assert_eq!(page(&h), 2);
     h.move_to(200, 120);
+    h.run_frames(30); // the wheel waits for a page to arrive
     h.scroll(1);
     h.settle();
     assert_eq!(page(&h), 3);
+    h.run_frames(30);
     h.scroll(1);
     assert_eq!(page(&h), 3, "no wrap-around");
     h.key(Key::PageUp);

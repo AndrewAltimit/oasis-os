@@ -16,20 +16,6 @@ use crate::{icon_drag, terminal_input};
 use super::overlay::{chrome_click, switch_window};
 use super::{InputResult, apply_window_action, launch_dashboard_icon, update_dashboard_hover};
 
-/// Id of the window whose titlebar close button is under `(x, y)` (only
-/// the topmost window at that point counts, and only while no other
-/// window is modal: the WM ignores clicks outside a modal).
-fn close_button_under(state: &AppState, x: i32, y: i32) -> Option<String> {
-    let id = state.wm.window_at(x, y)?;
-    if state.wm.topmost_modal().is_some_and(|m| m != id) {
-        return None;
-    }
-    let win = state.wm.get_window(id).filter(|w| !w.fullscreen_kiosk)?;
-    let (bx, by, bw, bh) = win.close_btn_rect(state.wm.theme())?;
-    let hit = x >= bx && y >= by && x < bx + bw as i32 && y < by + bh as i32;
-    hit.then(|| id.to_string())
-}
-
 /// Handle input in Desktop (windowed WM) mode: one handler per event kind.
 pub fn handle_desktop_input(
     event: &InputEvent,
@@ -39,6 +25,8 @@ pub fn handle_desktop_input(
 ) -> InputResult {
     match event {
         InputEvent::Quit => return InputResult::Quit,
+        // The window system took the pointer: no release will follow.
+        InputEvent::FocusLost => end_app_drag(state, vfs),
         InputEvent::PointerClick { x, y } => return desktop_click(*x, *y, state, sdi, vfs),
         InputEvent::CursorMove { x, y } => desktop_cursor_move(*x, *y, state, sdi, vfs),
         InputEvent::PointerRelease { x, y } => desktop_release(*x, *y, state, sdi, vfs),
@@ -96,7 +84,7 @@ fn desktop_click(
     // A titlebar close button asks the app first: an editor with unsaved
     // changes answers with its prompt instead of closing (the WM would
     // otherwise drop the window, and the edits, on the spot).
-    if let Some(id) = close_button_under(state, x, y) {
+    if let Some(id) = state.wm.close_button_at(x, y).map(str::to_string) {
         close_app_window(state, sdi, vfs, &id, CloseHow::UserChrome);
         return InputResult::Continue;
     }
@@ -172,6 +160,7 @@ fn window_content_click(
     {
         let (_, _, cw, ch) = win.content_rect(state.wm.theme());
         let action = runner.handle_click(lx, ly, cw, ch, &state.active_theme, vfs);
+        state.content.pointer_app = Some(id.to_string());
         // Clicks answer with the same actions as buttons: a double-clicked
         // file opens in its app, a File > Close menu item closes the window.
         apply_window_action(action, id.to_string(), state, sdi, vfs);
@@ -201,6 +190,20 @@ fn desktop_cursor_move(
         return;
     }
     state.wm.handle_input(&InputEvent::CursorMove { x, y }, sdi);
+    if let Some(id) = state.content.pointer_app.as_deref() {
+        // The app pressed in keeps the pointer until the release.
+        if let Some((_, runner)) = state
+            .content
+            .open_runners
+            .iter_mut()
+            .find(|(rid, _)| rid == id)
+            && let Some(win) = state.wm.get_window(id)
+        {
+            let (cx, cy, cw, ch) = win.content_rect(state.wm.theme());
+            runner.handle_drag(x - cx, y - cy, cw, ch, &state.active_theme, vfs);
+        }
+        return;
+    }
     // Hover (links, status-bar URL, JS mouseover) and wheel routing to
     // nested scroll containers need the pointer.
     if !state.wm.is_dragging()
@@ -223,15 +226,31 @@ fn desktop_release(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) {
-    if state.ui.dashboard.icon_drag_active() {
+    if state.ui.dashboard.pointer_down() {
         if let Some(idx) = icon_drag::release(state, vfs, x, y) {
             launch_dashboard_icon(state, sdi, vfs, idx, false);
         }
         return;
     }
+    end_app_drag(state, vfs);
     state
         .wm
         .handle_input(&InputEvent::PointerRelease { x, y }, sdi);
+}
+
+/// Tell the app holding the pointer (if any) that the button is up.
+pub(super) fn end_app_drag(state: &mut AppState, vfs: &MemoryVfs) {
+    let Some(id) = state.content.pointer_app.take() else {
+        return;
+    };
+    if let Some((_, runner)) = state
+        .content
+        .open_runners
+        .iter_mut()
+        .find(|(rid, _)| *rid == id)
+    {
+        runner.handle_drag_end(vfs);
+    }
 }
 
 /// Toggle kiosk fullscreen for the active window (or leave it).

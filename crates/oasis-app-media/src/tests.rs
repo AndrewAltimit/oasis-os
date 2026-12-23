@@ -272,6 +272,7 @@ fn photo_rotate() {
     assert_eq!(app.rotation(), 0);
     // The sample file is not a real PNG: give the viewer a 2x1 image.
     app.decoded_image = Some(image::DecodedImage {
+        source_size: (2, 1),
         width: 2,
         height: 1,
         rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],

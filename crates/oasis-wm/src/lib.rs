@@ -34,3 +34,4 @@ pub use tiling::{
 pub use window::{
     Geometry, TitleLayout, Window, WindowConfig, WindowId, WindowState, WindowType, WmTheme,
 };
+pub use window_ops::WmShortcut;
