@@ -82,8 +82,17 @@ pub(crate) fn map_sdl_event(event: Event, state: &mut InputState, out: &mut Vec<
             x: x as i32,
             y: y as i32,
         }),
-        // The right and middle buttons have no meaning here: they are
-        // not a click.
+        // The right button asks for a context menu; only the left one
+        // clicks.
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Right,
+            x,
+            y,
+            ..
+        } => Some(InputEvent::ContextClick {
+            x: x as i32,
+            y: y as i32,
+        }),
         Event::MouseButtonDown {
             mouse_btn: MouseButton::Left,
             x,
@@ -654,7 +663,10 @@ mod tests {
             press(MouseButton::Left),
             [InputEvent::PointerClick { x: 10, y: 20 }]
         );
-        assert!(press(MouseButton::Right).is_empty());
+        assert_eq!(
+            press(MouseButton::Right),
+            [InputEvent::ContextClick { x: 10, y: 20 }]
+        );
         assert!(press(MouseButton::Middle).is_empty());
     }
 }

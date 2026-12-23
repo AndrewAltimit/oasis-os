@@ -54,6 +54,9 @@ pub enum InputEvent {
     PointerClick { x: i32, y: i32 },
     /// Pointer released.
     PointerRelease { x: i32, y: i32 },
+    /// Right click at absolute position: asks for the menu of what is there.
+    /// Has no release event; hosts without context menus ignore it.
+    ContextClick { x: i32, y: i32 },
     /// The OS instance gained focus.
     FocusGained,
     /// The OS instance lost focus.

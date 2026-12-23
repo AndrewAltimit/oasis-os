@@ -807,6 +807,37 @@ fn close_all_removes_modal_overlay() {
 // ---- Additional cascading / tiling tests ----
 
 #[test]
+fn a_moved_window_reopens_where_it_was_and_an_untouched_one_cascades() {
+    let mut sdi = SdiRegistry::new();
+    let mut wm = WindowManager::new(800, 600);
+    let config = |id: &str| WindowConfig {
+        id: id.to_string(),
+        title: id.to_string(),
+        x: None,
+        y: None,
+        width: 100,
+        height: 80,
+        window_type: WindowType::AppWindow,
+        always_on_top: false,
+        modal: false,
+    };
+    let at = |wm: &WindowManager, id: &str| wm.get_window(id).map(|w| (w.x, w.y)).unwrap();
+    wm.create_window(&config("moved"), &mut sdi).unwrap();
+    wm.create_window(&config("still"), &mut sdi).unwrap();
+    let still = at(&wm, "still");
+    wm.move_window("moved", 150, 90, &mut sdi).unwrap();
+    let left = at(&wm, "moved");
+    // Closed while maximized: the floating place counts.
+    wm.maximize_window("moved", &mut sdi).unwrap();
+    wm.close_window("moved", &mut sdi).unwrap();
+    wm.close_window("still", &mut sdi).unwrap();
+    wm.create_window(&config("moved"), &mut sdi).unwrap();
+    wm.create_window(&config("still"), &mut sdi).unwrap();
+    assert_eq!(at(&wm, "moved"), left);
+    assert_ne!(at(&wm, "still"), still, "the cascade goes on");
+}
+
+#[test]
 fn cascade_wraps_when_near_edge() {
     let mut sdi = SdiRegistry::new();
     let mut wm = WindowManager::new(200, 200);

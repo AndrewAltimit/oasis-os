@@ -36,12 +36,15 @@ impl Mode {
     /// while windows are on screen (the terminal can be entered from
     /// there), otherwise [`Self::idle_for`]. The dashboard mode does not
     /// route input to windows, so returning there with windows visible
-    /// would leave them painted but unusable.
+    /// would leave them painted but unusable. A skin without a dashboard
+    /// also goes to the desktop for minimized windows: their taskbar is
+    /// there.
     pub fn home(wm: &WindowManager, features: &SkinFeatures) -> Self {
-        if wm.topmost_visible().is_some() {
+        let idle = Mode::idle_for(features);
+        if wm.topmost_visible().is_some() || (idle == Mode::Terminal && wm.window_count() > 0) {
             Mode::Desktop
         } else {
-            Mode::idle_for(features)
+            idle
         }
     }
 }
@@ -65,6 +68,7 @@ pub fn clear_component_objects(sdi: &mut SdiRegistry) {
         "start_btn_",       // start menu button on the taskbar
         "sm_",              // start menu panel, items, footer
         "toast_",           // toast notifications
+        "popup_",           // pop-up lists (window switcher, menus)
     ];
     let to_destroy: Vec<String> = sdi
         .names()

@@ -9,7 +9,7 @@ use oasis_types::error::{OasisError, Result, WmError};
 
 use super::manager::{CASCADE_OFFSET, WindowManager};
 use super::sdi_objects::set_window_visible;
-use super::window::{Window, WindowConfig, WindowId, WindowState};
+use super::window::{Geometry, Window, WindowConfig, WindowId, WindowState, WindowType};
 
 impl WindowManager {
     /// Change a window's title (titlebar text and taskbar label).
@@ -54,7 +54,6 @@ impl WindowManager {
                     self.theme.px(self.next_cascade_x),
                     self.theme.px(self.next_cascade_y),
                 );
-                self.advance_cascade();
                 (pos.0, pos.1, true)
             },
         };
@@ -65,7 +64,19 @@ impl WindowManager {
 
         let mut window = Window::new(config, x, y, &self.theme);
         if cascaded {
-            window = self.place_cascaded(window, config);
+            window = match self.remembered.get(&window.id).copied() {
+                Some(g) => {
+                    window.set_geometry(self.fit_remembered(g));
+                    window
+                },
+                None => {
+                    self.advance_cascade();
+                    self.place_cascaded(window, config)
+                },
+            };
+            if config.window_type == WindowType::AppWindow {
+                self.opened_at.insert(window.id.clone(), window.geometry());
+            }
         }
         let is_modal = window.modal;
 
@@ -116,6 +127,7 @@ impl WindowManager {
 
         let was_modal = self.windows[idx].modal;
         let window = self.windows.remove(idx);
+        self.remember_geometry(&window);
         let drawn = self.animating_geometry(id);
         self.anim_visual.retain(|(wid, _)| *wid != id);
         // With motion on, the SDI objects outlive the window until the
@@ -148,6 +160,46 @@ impl WindowManager {
         }
 
         Ok(())
+    }
+
+    /// Keep the floating geometry of a closing window the user moved or
+    /// resized, for the next window with its id (see [`Self::create_window`]).
+    /// An untouched one goes on cascading.
+    fn remember_geometry(&mut self, window: &Window) {
+        let Some(opened) = self.opened_at.remove(&window.id) else {
+            return;
+        };
+        // The size to float at, below the kiosk / tiled / snapped /
+        // maximized one it may have had when it closed.
+        let floating = window
+            .pre_tile_geometry
+            .or(window.pre_snap_geometry)
+            .or(window.saved_geometry)
+            .or(window.kiosk_saved_geometry)
+            .unwrap_or_else(|| window.geometry());
+        if floating != opened {
+            self.remembered.insert(window.id.clone(), floating);
+        }
+    }
+
+    /// `g` shrunk and moved so it lies on the current screen, between the
+    /// placement insets where it fits there.
+    fn fit_remembered(&self, g: Geometry) -> Geometry {
+        let (top, bottom) = self.placement_insets();
+        let w = g.w.min(self.screen_w);
+        let h = g.h.min(self.screen_h);
+        let end = self.screen_h.saturating_sub(bottom);
+        let (top, end) = if h <= end.saturating_sub(top) {
+            (top, end)
+        } else {
+            (0, self.screen_h)
+        };
+        Geometry {
+            x: fit_on_screen(g.x, w, self.screen_w),
+            y: fit_span(g.y, h, top, end),
+            w,
+            h,
+        }
     }
 
     /// Minimize a window (hide all SDI objects).

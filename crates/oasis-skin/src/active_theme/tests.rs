@@ -1267,13 +1267,13 @@ fn from_skin_full_derivation_pinned() {
         ("classic", 0x9a772f66d4085d20),
         ("altimit", 0x8b2a4ca2730b8ed2),
         ("balatro", 0x96cc424cdff86303),
-        ("corrupted", 0x0d77a6f895661cba),
+        ("corrupted", 0x8763da524acbfb6f),
         ("desktop", 0x7a0fd0268aee582c),
         ("gnome", 0x5e2bf28687b0882e),
         ("highcontrast", 0x157a6dcece71da10),
         ("macos", 0xcbb85df456cdadad),
         ("modern", 0x611d74031085eec0),
-        ("paper", 0x63d08f60a6caeea1),
+        ("paper", 0x05bb21e2d8f2ea88),
         ("psix-hifi", 0x2a5711d24adb6d1d),
         ("psix-tribute", 0xfb572c392c6de9ba),
         ("retro-cga", 0x9c3b946ff3762e5f),
@@ -1308,6 +1308,40 @@ fn from_skin_full_derivation_pinned() {
         matches,
         "ActiveTheme::from_skin output changed; new table:\n{table}"
     );
+}
+
+/// START (magenta on magenta in corrupted) and the taskbar labels (white on
+/// the near-white bar of paper) were unreadable.
+#[test]
+fn start_button_and_taskbar_labels_are_readable_in_every_skin() {
+    use crate::builtin::{builtin_names, load_builtin};
+    use crate::theme::{composite_over, contrast_ratio};
+    for name in builtin_names() {
+        let skin = load_builtin(name).expect("built-in skin loads").theme;
+        let at = ActiveTheme::from_skin(&skin);
+        let bg = skin.background_color();
+        let bar = composite_over(at.bar.bg, bg);
+        for (what, fg, over) in [
+            (
+                "start",
+                at.menu.button_text,
+                composite_over(at.menu.button_bg, bg),
+            ),
+            (
+                "taskbar",
+                at.taskbar_text_color,
+                composite_over(at.taskbar_btn_inactive, bar),
+            ),
+            (
+                "active taskbar",
+                at.taskbar_text_color,
+                composite_over(at.taskbar_btn_active, bar),
+            ),
+        ] {
+            let ratio = contrast_ratio(composite_over(fg, over), over);
+            assert!(ratio >= 2.5, "{name}: {what} label contrast {ratio:.2}");
+        }
+    }
 }
 
 // -- Wallpaper scenery / label plates / chrome scale --
