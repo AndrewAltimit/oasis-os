@@ -5,11 +5,25 @@ use core::sync::atomic::Ordering;
 
 use super::tls_http::TlsHttpReader;
 use super::video_dl_http::{HttpDataSource, http_open_with_redirect};
-use super::video_dl_parse::{find_moov_end, process_stream_chunk};
+use super::video_dl_parse::{MAX_SAMPLE_BYTES, process_stream_chunk};
 use super::{
     AudioCmd, DOWNLOAD_CANCEL, DOWNLOAD_STOPPED, IO_CMD_QUEUE, IO_RESP_QUEUE, IoResponse, io_log,
     io_log_verbose, send_audio_cmd, set_streaming_active,
 };
+
+/// Most of a file kept in memory to reach the end of its moov (sample index).
+/// An hour of 30 fps video with audio needs about 2 MB. The memory left
+/// for it is checked as well, see `moov_budget`.
+const MAX_MOOV_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Bytes the moov buffer may take right now: half of the largest free block,
+/// because the parsed sample tables, about as large again, are built while
+/// the buffer still exists. An allocation that fails ends the program on PSP.
+fn moov_budget() -> u64 {
+    // SAFETY: argument-less memory statistics query.
+    let free = unsafe { psp::sys::sceKernelMaxFreeMemSize() } as u64;
+    (free / 2).min(MAX_MOOV_BYTES)
+}
 
 // ---------------------------------------------------------------------------
 // Video download handler
@@ -31,7 +45,7 @@ pub(super) fn handle_video_download(url: String, _dest: String, tag: u32) {
 }
 
 fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
-    use oasis_video::demux_lite::Mp4Lite;
+    use oasis_video::demux_lite::{MoovScan, Mp4Lite, scan_moov};
 
     io_log(&format!("[IO-DL] starting stream: {url}"));
 
@@ -121,6 +135,7 @@ fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
     io_log(&format!("[IO-DL] content-length={content_length}"));
 
     // Phase 1: buffer data until moov atom is fully received.
+    let moov_budget = moov_budget();
     let mut moov_buf: Vec<u8> = Vec::new();
     let mut moov_end: Option<u64> = None;
     // 32KB read buffer: reduces sceHttp/TLS syscall overhead and better
@@ -164,11 +179,26 @@ fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
             last_progress = downloaded;
         }
 
-        // Try to find moov end from headers once we have enough.
-        if moov_end.is_none() && moov_buf.len() >= 32 {
-            moov_end = find_moov_end(&moov_buf);
-            if let Some(end) = moov_end {
-                io_log(&format!("[IO-DL] moov ends at byte {end}"));
+        if moov_end.is_none() {
+            match scan_moov(&moov_buf, moov_budget) {
+                MoovScan::NeedMore => {},
+                MoovScan::EndsAt(end) => {
+                    io_log(&format!("[IO-DL] moov ends at byte {end}"));
+                    moov_end = Some(end);
+                    // Room for the rest and the last read, so the buffer
+                    // never exists twice while it grows.
+                    let want = end as usize + buf.len();
+                    moov_buf.reserve_exact(want.saturating_sub(moov_buf.len()));
+                },
+                MoovScan::OutOfReach => {
+                    io_log(&format!("[IO-DL] no moov within {moov_budget} bytes"));
+                    source.cleanup();
+                    let _ = IO_RESP_QUEUE.push(IoResponse::VideoError {
+                        tag,
+                        msg: String::from("video cannot be streamed (index missing or too large)"),
+                    });
+                    return;
+                },
             }
         }
 
@@ -181,17 +211,6 @@ fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
                 ));
                 break;
             }
-        }
-
-        // Safety limit: if moov hasn't been found after 8MB, abort.
-        if moov_buf.len() > 8 * 1024 * 1024 {
-            io_log("[IO-DL] moov not found in first 8MB, aborting");
-            source.cleanup();
-            let _ = IO_RESP_QUEUE.push(IoResponse::VideoError {
-                tag,
-                msg: String::from("moov atom not found (non-faststart?)"),
-            });
-            return;
         }
     }
 
@@ -259,18 +278,18 @@ fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
     // Phase 2: stream mdat samples from HTTP(S).
     let mut v_idx = 0usize;
     let mut a_idx = 0usize;
-    let mut http_pos: u64;
 
-    // Pre-allocate sample buffers with capacity based on the largest
-    // sample sizes to avoid per-sample reallocation during streaming.
+    // Pre-allocate the sample buffers for the largest sample they will hold.
     let max_audio_sample = audio_track
         .as_ref()
         .map(|t| t.max_sample_size())
-        .unwrap_or(0) as usize;
+        .unwrap_or(0)
+        .min(MAX_SAMPLE_BYTES) as usize;
     let max_video_sample = video_track
         .as_ref()
         .map(|t| t.max_sample_size())
-        .unwrap_or(0) as usize;
+        .unwrap_or(0)
+        .min(MAX_SAMPLE_BYTES) as usize;
     let mut sample_data: Vec<u8> = Vec::with_capacity(max_audio_sample.max(4096));
     let mut video_sample_data: Vec<u8> = Vec::with_capacity(max_video_sample.max(16384));
     let mut sample_offset: u64 = 0;
@@ -278,37 +297,26 @@ fn handle_video_download_inner(url: String, _dest: String, tag: u32) {
     let mut sample_is_video = false;
     let mut have_target = false;
 
-    let moov_end_off = moov_end.unwrap_or(downloaded);
-    let leftover_start = moov_end_off as usize;
-    let leftover = if leftover_start < moov_buf.len() {
-        &moov_buf[leftover_start..]
-    } else {
-        &[]
-    };
-    http_pos = moov_end_off;
-
+    // Everything read so far, from the start of the file: usually only the
+    // bytes after moov hold samples, but a short mdat may come before it.
+    let mut http_pos = 0u64;
+    process_stream_chunk(
+        &moov_buf,
+        &mut http_pos,
+        &mut have_target,
+        &mut sample_offset,
+        &mut sample_size,
+        &mut sample_is_video,
+        &mut sample_data,
+        &mut video_sample_data,
+        &mut v_idx,
+        &mut a_idx,
+        &video_track,
+        &audio_track,
+    );
     io_log(&format!(
-        "[IO-DL] leftover={} bytes, moov_end_off={moov_end_off}",
-        leftover.len()
+        "[IO-DL] buffered part processed: v={v_idx} a={a_idx}"
     ));
-
-    if !leftover.is_empty() {
-        process_stream_chunk(
-            leftover,
-            &mut http_pos,
-            &mut have_target,
-            &mut sample_offset,
-            &mut sample_size,
-            &mut sample_is_video,
-            &mut sample_data,
-            &mut video_sample_data,
-            &mut v_idx,
-            &mut a_idx,
-            &video_track,
-            &audio_track,
-        );
-        io_log(&format!("[IO-DL] leftover processed: v={v_idx} a={a_idx}"));
-    }
 
     io_log("[IO-DL] dropping moov_buf...");
     drop(moov_buf);

@@ -1,76 +1,18 @@
-//! MP4 parsing and stream demux helpers for video downloads: moov atom
-//! detection, sample table traversal, and interleaved sample extraction.
+//! Stream demux helpers for video downloads: sample table traversal and
+//! interleaved sample extraction.
 
 use super::{AudioCmd, DOWNLOAD_CANCEL};
 use crate::video::{StreamFrame, try_push_stream_frame};
 use core::sync::atomic::Ordering;
 
 // ---------------------------------------------------------------------------
-// MP4 box parsing
-// ---------------------------------------------------------------------------
-
-/// Parse MP4 box headers from the first bytes of a download to find where
-/// the moov atom ends.  Returns `Some(moov_offset + moov_size)` for
-/// faststart files (moov before mdat), or `None` if moov wasn't found.
-pub(super) fn find_moov_end(header_bytes: &[u8]) -> Option<u64> {
-    let mut pos = 0usize;
-    while pos + 8 <= header_bytes.len() {
-        let size = u32::from_be_bytes([
-            header_bytes[pos],
-            header_bytes[pos + 1],
-            header_bytes[pos + 2],
-            header_bytes[pos + 3],
-        ]) as u64;
-        let box_type = &header_bytes[pos + 4..pos + 8];
-
-        if box_type == b"moov" {
-            if size == 0 {
-                return None; // extends to EOF, can't determine end
-            }
-            return Some(pos as u64 + size);
-        }
-
-        // 64-bit extended size
-        if size == 1 {
-            if pos + 16 > header_bytes.len() {
-                break;
-            }
-            let big = u64::from_be_bytes([
-                header_bytes[pos + 8],
-                header_bytes[pos + 9],
-                header_bytes[pos + 10],
-                header_bytes[pos + 11],
-                header_bytes[pos + 12],
-                header_bytes[pos + 13],
-                header_bytes[pos + 14],
-                header_bytes[pos + 15],
-            ]);
-            // A box is at least its 16-byte header; anything smaller is
-            // malformed (and 0 would never advance `pos`).
-            if big < 16 {
-                return None;
-            }
-            pos = advance(pos, big)?;
-        } else if size == 0 {
-            break; // box extends to EOF
-        } else if size < 8 {
-            return None; // smaller than its own header: malformed
-        } else {
-            pos = advance(pos, size)?;
-        }
-    }
-    None
-}
-
-/// `pos + size` as a buffer offset, or `None` when it overflows `usize`
-/// (32-bit on PSP; box sizes come from the network).
-fn advance(pos: usize, size: u64) -> Option<usize> {
-    usize::try_from(size).ok().and_then(|s| pos.checked_add(s))
-}
-
-// ---------------------------------------------------------------------------
 // Stream demux helpers
 // ---------------------------------------------------------------------------
+
+/// Largest sample the stream demuxer buffers. Keyframes of the 480p streams
+/// the ME can decode stay far below this; sizes come from the network, and
+/// running out of memory is fatal on PSP.
+pub(super) const MAX_SAMPLE_BYTES: u32 = 1024 * 1024;
 
 /// Determine the next sample to extract (lowest file offset among pending
 /// video and audio samples).
@@ -130,6 +72,13 @@ pub(super) fn process_stream_chunk(
         if !*have_target {
             match next_sample_target(*v_idx, *a_idx, video_track, audio_track) {
                 Some((off, sz, is_v)) => {
+                    // The stream only moves forward: a sample that starts
+                    // behind it cannot be read any more. Drop it (and any
+                    // absurdly large one) rather than decode other bytes.
+                    if off < *http_pos || sz > MAX_SAMPLE_BYTES {
+                        *(if is_v { &mut *v_idx } else { &mut *a_idx }) += 1;
+                        continue;
+                    }
                     *sample_offset = off;
                     *sample_size = sz;
                     *sample_is_video = is_v;
@@ -150,10 +99,7 @@ pub(super) fn process_stream_chunk(
 
         // Skip bytes before sample start.
         if *http_pos < *sample_offset {
-            let skip = core::cmp::min(
-                (*sample_offset - *http_pos) as usize,
-                chunk.len() - chunk_pos,
-            );
+            let skip = (*sample_offset - *http_pos).min((chunk.len() - chunk_pos) as u64) as usize;
             chunk_pos += skip;
             *http_pos += skip as u64;
             if *http_pos < *sample_offset {

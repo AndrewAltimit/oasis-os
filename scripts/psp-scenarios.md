@@ -5,9 +5,8 @@ release EBOOT in PPSSPPHeadless, presses buttons at fixed emulated times and
 saves the 480x272 screen (the PNG is 512 wide; the right 32 columns are
 padding) to `screenshots/psp/<scenario>/actual.png`.
 
-PPSSPP always provides the PSP system font, so text is drawn with it where the
-EBOOT allows; layout is measured with the bitmap font. Long labels and the clock
-can therefore run wider here than with the bitmap font.
+Text is drawn with the shared bitmap font, on hardware as well as here. Only the
+dashboard icon labels use the PSP system font, which PPSSPP always provides.
 
 ## Scenario: dashboard
 
@@ -41,6 +40,24 @@ fullscreen.
 - [ ] Terminal background fills the content area between the two bars
 - [ ] Welcome text at the top and the prompt line at the bottom are readable
 - [ ] No dashboard icons show through
+
+## Scenario: fullscreen
+
+**What it captures:** Cross opens Sys Monitor in a window, Start makes it
+fullscreen.
+
+**What to verify:**
+- [ ] The window fills the area between the two bars and has no title bar
+- [ ] The taskbar still shows it as the active window
+
+## Scenario: switcher
+
+**What it captures:** Sys Monitor is opened and minimized (Select), the terminal
+is opened fullscreen (Start), then L switches to the other window.
+
+**What to verify:**
+- [ ] Sys Monitor is shown, not the terminal
+- [ ] The taskbar lists both windows and marks Sys Monitor
 
 ---
 

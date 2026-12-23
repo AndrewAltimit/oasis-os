@@ -100,6 +100,8 @@ knots to be aware of:
 `BrowserState::widget: Option<BrowserWidget>` in
 `crates/oasis-backend-psp/src/app_states.rs` means the JS engine is
 only constructed the first time the user opens the browser app — so
-boot-time cost is zero. DOM bindings are shared code with the other
+boot-time cost is zero. Pages without scripts, inline handlers or classes the
+compatibility shims wire up get no engine at all, on every backend. DOM
+bindings are shared code with the other
 backends (`oasis-browser/src/js_dom/`) enabled via the `javascript`
 feature.
