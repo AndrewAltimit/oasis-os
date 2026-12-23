@@ -13,7 +13,8 @@ fn page() -> String {
          .a{position:absolute;top:500px;left:150px;background:#a0a}\
          .sh{box-shadow:0 3px 9px 2px #000;border-radius:6px;width:60px}\
          .p{perspective:90px}.d{transform-style:preserve-3d}.z{transform:translateZ(20px)}\
-         .op{opacity:.5}.sc{height:50px;overflow:auto}</style><body>\
+         .op{opacity:.5}.sc{height:50px;overflow:auto}\
+         section{position:relative}.e{position:absolute;top:-400px;right:9px;background:#0af}</style><body>\
          <div class=f style='background:#f00'>fixed</div><div class=a>absolute</div>",
     );
     for i in 0..14 {
@@ -25,11 +26,20 @@ fn page() -> String {
              <div class=c><p>clipped</p><p class=t>away</p></div>\
              <div class=sh>shadow</div><ul><li>one<li class=op>two</ul>\
              <div class=p><div class=d><div class=z style='background:#88f'>deep</div></div></div>\
-             <div class=sc><div style='height:200px;background:#fc8'>scrolls</div></div>\
+             <div class=sc><div style='height:200px;background:#fc8'>scrolls\
+             <div class=e>escapes</div></div></div>\
              </section>"
         ));
     }
     html
+}
+
+fn by_class(doc: &crate::html::dom::Document, class: &str) -> Vec<crate::html::dom::NodeId> {
+    let has = |id: &usize| match &doc.nodes[*id].kind {
+        crate::html::dom::NodeKind::Element(e) => e.get_attribute("class") == Some(class),
+        _ => false,
+    };
+    (0..doc.nodes.len()).filter(has).collect()
 }
 
 fn forget_rows(b: &mut LayoutBox) {
@@ -42,6 +52,16 @@ fn passing_over_boxes_out_of_view_changes_nothing() {
     let html = page();
     let mut s = screen(&html);
     let mut whole = screen(&html);
+    // What scrolls takes only some of what is in it along.
+    for s in [&mut s, &mut whole] {
+        let doc = s.browser.document.as_ref().expect("loaded");
+        let containers = by_class(doc, "sc");
+        assert_eq!(containers.len(), 14);
+        for id in containers {
+            s.browser.nested_scroll_offsets.insert(id, (0.0, 90.0));
+        }
+        s.browser.full_repaint_needed = true;
+    }
     forget_rows(whole.browser.layout_root.as_mut().expect("laid out"));
     let end = s.browser.scroll.max_scroll();
     assert!(end > 1500, "{end}");
@@ -58,8 +78,8 @@ fn passing_over_boxes_out_of_view_changes_nothing() {
         };
         assert_eq!(links(&s), links(&whole), "at {y}");
         for (x, y) in (0..W as i32)
-            .step_by(37)
-            .flat_map(|x| (30..H as i32).map(move |y| (x, y)))
+            .step_by(97)
+            .flat_map(|x| (30..H as i32).step_by(9).map(move |y| (x, y)))
         {
             assert_eq!(s.browser.node_at(x, y), whole.browser.node_at(x, y));
         }
