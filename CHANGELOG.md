@@ -37,6 +37,8 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
 - **Web JS API:** `canvas.width` / `height` are device pixels; use `screen_width()` /
   `screen_height()` for the skin's size.
 - **App crates:** `EditorMode::ConfirmReplace` (text editor); `DecodedImage::source_size` (media).
+- **Clipboard and snapping:** `oasis_core::clipboard::paste_into_terminal` is gone, use
+  `ShellSession::paste`; `draw_snap_preview` moved to `oasis_core::shell_chrome`.
 
 ### Web demo
 
@@ -55,6 +57,10 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
 - The Settings app, start menu search, window switcher, right-click menus and clipboard work as
   on the desktop, and the language follows the browser.
 - `?app=` accepts the names under the icons. Terminal-only skins start in the terminal.
+- If the shell crashes, the page says so and offers Reload; the files saved last are kept.
+- The start menu offers Terminal instead of an Exit that did nothing. Option characters are typed
+  on a Mac. The `corrupted` skin glitches, unless reduced motion is on, and dragging a window
+  shows where it will snap.
 
 ### Shell and windows
 
@@ -70,6 +76,8 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
 - The clocks show local time (they showed UTC). Dates, window titles and most app menus are
   translated. The new translations have not been reviewed by native speakers.
 - The fullscreen terminal has a close button for mouse and touch. Windows reopen where they were.
+- Hints name the keys or the gamepad buttons, whichever you used last. Prompts, tabs and status
+  lines fit at 480x272, in German and French too.
 
 ### Apps
 
@@ -86,6 +94,7 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
   mute and retry. **Radio:** favourites and a draggable volume bar.
 - **Games:** 2048 is new; Snake can be steered by swiping.
 - The Video Embed app is called YouTube.
+- A PNG with a broken palette no longer crashes the shell. Snake waits for the first direction.
 
 ### Browser
 
@@ -103,6 +112,13 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
   with DuckDuckGo (`BrowserFeatures::search_url`).
 - **Scripts:** `URL`, `FormData`, `MutationObserver`, `XMLHttpRequest`, `AbortController`,
   `pushState`, `TextEncoder` and more.
+- **Hardening:** a page can no longer freeze the shell from inside JavaScript's built-in functions,
+  and runaway recursion no longer closes it on Windows. Scripts can recurse less deeply on Windows
+  and PSP than before. QuickJS is built from a patched copy, `vendor/rquickjs-sys`, that
+  `scripts/vendor-rquickjs-sys.sh` rebuilds and checks.
+- The URL bar shows the address of the page on screen until a page-started load arrives. Local
+  paths typed there are not sent to the search engine. A click cannot reach an element that
+  replaced its target, and links, forms and `fetch` follow `<base>`.
 
 ### Terminal
 
