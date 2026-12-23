@@ -1,5 +1,6 @@
 //! File and archive utility commands: write, append, tree, du, stat, xxd, checksum.
 
+use crate::cmd_helpers::{FlagSpec, parse_flags};
 use oasis_types::error::{OasisError, Result};
 use oasis_vfs::EntryKind;
 
@@ -153,24 +154,29 @@ define_command!(
     DuCmd,
     "du",
     "Show disk usage of files/directories",
-    "du [path]",
+    "du [-hs] [path...]",
     "filesystem",
     |args, env| {
-        let root = if args.is_empty() {
-            env.cwd.clone()
-        } else {
-            resolve_path(&env.cwd, args[0])
-        };
-        let meta = env.vfs.stat(&root)?;
-        if meta.kind == EntryKind::File {
-            return Ok(CommandOutput::Text(format!(
-                "{:>8}  {root}",
-                format_size(meta.size)
-            )));
-        }
+        // -h is how sizes are shown anyway.
+        let flags = parse_flags(args, &FlagSpec::switches("hs"), "du [-hs] [path...]")?;
         let mut lines = Vec::new();
-        let total = du_recursive(env, &root, &mut lines, 0)?;
-        lines.push(format!("{:>8}  {root} (total)", format_size(total)));
+        let paths = match flags.positional.as_slice() {
+            [] => vec![env.cwd.clone()],
+            paths => paths.iter().map(|p| resolve_path(&env.cwd, p)).collect(),
+        };
+        for root in paths {
+            let meta = env.vfs.stat(&root)?;
+            if meta.kind == EntryKind::File {
+                lines.push(format!("{:>8}  {root}", format_size(meta.size)));
+                continue;
+            }
+            let from = lines.len();
+            let total = du_recursive(env, &root, &mut lines, 0)?;
+            if flags.has('s') {
+                lines.truncate(from);
+            }
+            lines.push(format!("{:>8}  {root} (total)", format_size(total)));
+        }
         Ok(CommandOutput::Text(lines.join("\n")))
     }
 );
@@ -203,7 +209,7 @@ fn du_recursive(
     Ok(total)
 }
 
-fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes}B")
     } else if bytes < 1024 * 1024 {

@@ -293,6 +293,16 @@ Delete/Home/End/PageUp/PageDown (page scrolling), and for Ctrl/Cmd+letter
 shortcuts **except Ctrl+R**, so page reload keeps working. F5 and other
 browser keys are left alone.
 
+### Clipboard
+
+Ctrl/Cmd+V, Ctrl+Shift+V and Shift+Insert are left to the browser, which
+answers with a `paste` event: its text goes to `/var/clipboard` and the shell
+then gets the paste key. That needs no permission. What an app or command puts
+on `/var/clipboard` goes to `navigator.clipboard.writeText`
+(`src/clipboard.rs`), which browsers offer only on secure pages (`https:` or
+`localhost`) and may refuse; the text can then still be pasted within the
+shell, until the page loses the focus.
+
 ## Windows and apps
 
 The WASM host runs the same `oasis-apps` bundle and window manager as the

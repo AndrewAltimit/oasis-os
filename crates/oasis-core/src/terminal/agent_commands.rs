@@ -11,6 +11,18 @@ use crate::agent::tamper;
 use crate::error::{OasisError, Result};
 use crate::terminal::{Command, CommandOutput, Environment};
 
+/// Leave `text` for the service that watches `path`. Its directory is there
+/// when the service is; without it `missing` says what the host lacks.
+fn request(env: &mut Environment<'_>, path: &str, text: &str, missing: &str) -> Result<()> {
+    let dir = path.rsplit_once('/').map_or("/", |(dir, _)| dir);
+    if !env.vfs.exists(dir) {
+        return Err(OasisError::Command(
+            format!("{missing} runs on this host ({dir} does not exist)").into(),
+        ));
+    }
+    env.vfs.write(path, text.as_bytes())
+}
+
 // ---------------------------------------------------------------------------
 // agent -- list/query AI agent status
 // ---------------------------------------------------------------------------
@@ -232,14 +244,24 @@ impl Command for TamperCmd {
             },
             "arm" => {
                 // Write arm request to gate FIFO.
-                tamper::request_disarm(env.vfs, "ARM")?;
+                request(
+                    env,
+                    tamper::TAMPER_GATE_FIFO,
+                    "ARM",
+                    "tamper: no tamper gate",
+                )?;
                 Ok(CommandOutput::Text(
                     "Arm request sent to tamper-gate.".to_string(),
                 ))
             },
             "disarm" => {
                 // Disarm requires a challenge response; for now, send the command.
-                tamper::request_disarm(env.vfs, "DISARM")?;
+                request(
+                    env,
+                    tamper::TAMPER_GATE_FIFO,
+                    "DISARM",
+                    "tamper: no tamper gate",
+                )?;
                 Ok(CommandOutput::Text(
                     "Disarm request sent to tamper-gate.".to_string(),
                 ))
@@ -305,7 +327,12 @@ impl Command for BoardCmd {
                     .map_err(|_| OasisError::Command("usage: board claim <issue_number>".into()))?;
                 // Write claim request to VFS.
                 let claim_path = "/var/board/claim";
-                env.vfs.write(claim_path, format!("{issue}").as_bytes())?;
+                request(
+                    env,
+                    claim_path,
+                    &issue.to_string(),
+                    "board: no board manager",
+                )?;
                 Ok(CommandOutput::Text(format!(
                     "Claim request written for issue #{issue}."
                 )))
@@ -320,7 +347,12 @@ impl Command for BoardCmd {
                         OasisError::Command("usage: board release <issue_number>".into())
                     })?;
                 let release_path = "/var/board/release";
-                env.vfs.write(release_path, format!("{issue}").as_bytes())?;
+                request(
+                    env,
+                    release_path,
+                    &issue.to_string(),
+                    "board: no board manager",
+                )?;
                 Ok(CommandOutput::Text(format!(
                     "Release request written for issue #{issue}."
                 )))
@@ -366,7 +398,7 @@ impl Command for CiCmd {
 
         // Write CI request to VFS for the app layer to pick up.
         let ci_path = "/var/ci/request";
-        env.vfs.write(ci_path, stage.as_bytes())?;
+        request(env, ci_path, stage, "ci: no CI runner")?;
         Ok(CommandOutput::Text(format!(
             "CI stage '{stage}' queued for execution."
         )))
@@ -644,6 +676,26 @@ tools = [
             panic!("expected CommandOutput::Text, got {__out:?}");
         };
         assert!(s.contains("Disarm request"));
+    }
+
+    /// Nothing listens on most hosts; that used to read "parent directory
+    /// does not exist".
+    #[test]
+    fn requests_nobody_would_read_say_so() {
+        let (reg, mut vfs) = setup_agent_env();
+        for (line, want) in [
+            ("tamper arm", "tamper: no tamper gate runs on this host"),
+            ("tamper disarm", "tamper: no tamper gate runs on this host"),
+            ("board claim 5", "board: no board manager runs on this host"),
+            (
+                "board release 5",
+                "board: no board manager runs on this host",
+            ),
+            ("ci run test", "ci: no CI runner runs on this host"),
+        ] {
+            let e = exec(&reg, &mut vfs, line).unwrap_err().to_string();
+            assert!(e.contains(want), "{line}: {e}");
+        }
     }
 
     // --- board command ---

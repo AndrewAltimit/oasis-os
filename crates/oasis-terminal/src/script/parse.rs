@@ -3,8 +3,9 @@
 
 use oasis_types::error::{OasisError, Result};
 
-use super::split::{find_pattern_end, first_word};
-use super::{Stmt, find_keyword};
+use super::split::{COMPOUND_KEYWORDS, find_pattern_end, first_word};
+use super::{Stmt, find_keyword, split_statements};
+use crate::nesting::{Nesting, closing_offset};
 
 /// Maximum nesting of `if` / loop / `case` blocks (the parser recurses
 /// once per level).
@@ -37,24 +38,111 @@ pub(crate) enum Node {
         word: String,
         arms: Vec<(String, Vec<Node>)>,
     },
-    /// A compound command followed on its closing line by a pipe,
-    /// redirection or and-or list: `done | sort`, `fi > out`,
-    /// `esac && echo ok` (`suffix` = the text after the keyword).
-    Redirected {
+    /// `{ LIST; }`: runs in the shell itself.
+    Group(Vec<Node>),
+    /// `( LIST )`: its `cd`s, variables, aliases and functions end with it.
+    Subshell(Vec<Node>),
+    /// Pipelines joined by `&&` / `||` in which at least one stage is a
+    /// compound command: `cat f | while read x; do ...; done > out`,
+    /// `test -f a && { b; c; }`.
+    List(Vec<Part>),
+}
+
+/// How a [`Part`] is joined to the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListOp {
+    /// The first part.
+    Start,
+    /// `|`.
+    Pipe,
+    /// `&&`.
+    And,
+    /// `||`.
+    Or,
+}
+
+/// One pipeline stage of a [`Node::List`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Part {
+    pub(crate) op: ListOp,
+    /// Preceded by `!` (on a pipeline's first stage: negate its status).
+    pub(crate) negate: bool,
+    pub(crate) stage: Stage,
+    pub(crate) line: usize,
+}
+
+/// What a [`Part`] runs.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Stage {
+    /// A simple command (with its redirections).
+    Text(String),
+    /// A compound command and the redirections after it.
+    Compound {
         node: Box<Node>,
-        suffix: String,
-        line: usize,
+        redirections: String,
     },
 }
 
-/// Whether `rest` (text after a closing `done` / `fi` / `esac`) continues
-/// the compound command: a pipe, redirection or `&&` / `||`.
+/// Whether `rest` (text after a closing `done` / `fi` / `esac` / `}` / `)`)
+/// continues the command: a pipe, redirection or `&&` / `||`.
 fn is_compound_suffix(rest: &str) -> bool {
     rest.starts_with(['|', '>', '<'])
         || rest.starts_with("&&")
         || rest.starts_with("&>")
         || rest.starts_with("2>")
         || rest.starts_with("1>")
+}
+
+/// Split a leading `!` off `text`.
+fn strip_bang(text: &str) -> (bool, &str) {
+    let text = text.trim_start();
+    match text.strip_prefix('!') {
+        Some(rest) if rest.starts_with(char::is_whitespace) => (true, rest.trim_start()),
+        _ => (false, text),
+    }
+}
+
+/// Whether a compound command starts at the start of `text` (after a `!`).
+fn starts_compound(text: &str) -> bool {
+    let (_, text) = strip_bang(text);
+    let word = first_word(text);
+    COMPOUND_KEYWORDS.contains(&word)
+        || word == "{"
+        || (text.starts_with('(') && !text.starts_with("(("))
+}
+
+/// Split `text` at its top-level `|`, `&&` and `||`.
+fn split_list(text: &str) -> Vec<(ListOp, usize, &str)> {
+    let top = crate::pipeline::scan(text).top;
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let (mut op, mut start, mut i) = (ListOp::Start, 0, 0);
+    while i < b.len() {
+        let doubled = b.get(i + 1) == Some(&b[i]) && top.get(i + 1) == Some(&true);
+        let (next, len) = match b[i] {
+            _ if !top[i] => (None, 1),
+            b'&' if doubled => (Some(ListOp::And), 2),
+            b'|' if doubled => (Some(ListOp::Or), 2),
+            b'|' => (Some(ListOp::Pipe), 1),
+            _ => (None, 1),
+        };
+        i += len;
+        if let Some(next) = next {
+            out.push((op, start, &text[start..i - len]));
+            (op, start) = (next, i);
+        }
+    }
+    out.push((op, start, &text[start..]));
+    out
+}
+
+/// Whether the statement `text` holds a compound command: at its start or
+/// after a `|`, `&&` or `||`.
+pub(super) fn holds_compound(text: &str) -> bool {
+    starts_compound(text)
+        || split_list(text)
+            .iter()
+            .any(|(_, _, stage)| starts_compound(stage))
 }
 
 fn syntax_error(msg: impl std::fmt::Display) -> OasisError {
@@ -66,9 +154,10 @@ struct Parser {
     pos: usize,
     /// Current block nesting (see `MAX_BLOCK_NESTING`).
     depth: usize,
-    /// Suffix (and its line) found after the closing keyword of the
-    /// compound command just parsed (see [`Node::Redirected`]).
-    suffix: Option<(String, usize)>,
+    /// The text on the same statement after the closing keyword or bracket
+    /// of the compound command just parsed: redirections and the rest of
+    /// its list. That statement is the one before `pos`.
+    suffix: Option<String>,
     /// Parsing failed because the text ended inside a block: more lines
     /// could complete it (see [`is_incomplete`]).
     hit_end: bool,
@@ -106,16 +195,15 @@ impl Parser {
     }
 
     /// Consume the closing keyword `kw` (`done`, `fi`, `esac`) of a
-    /// compound command, recording a pipe / redirection / and-or suffix on
-    /// the same statement (`done | sort`) in `self.suffix`.
+    /// compound command, recording what follows it on the same statement
+    /// (`done | sort`) in `self.suffix`.
     fn expect_closer(&mut self, kw: &str, construct: &str) -> Result<()> {
         if let Some(stmt) = self.stmts.get(self.pos) {
             let text = stmt.text.trim_start();
             if let Some(rest) = text.strip_prefix(kw)
-                && rest.starts_with(char::is_whitespace)
                 && is_compound_suffix(rest.trim_start())
             {
-                self.suffix = Some((rest.trim().to_string(), stmt.line));
+                self.suffix = Some(rest.trim().to_string());
                 self.pos += 1;
                 return Ok(());
             }
@@ -157,44 +245,151 @@ impl Parser {
             if terms.contains(&word) {
                 break;
             }
-            let compound = match word {
-                "if" => Some(self.parse_if()?),
-                "while" | "until" => Some(self.parse_loop()?),
-                "for" => Some(self.parse_for()?),
-                "case" => Some(self.parse_case()?),
-                _ => None,
-            };
-            if let Some(node) = compound {
-                nodes.push(match self.suffix.take() {
-                    Some((suffix, line)) => Node::Redirected {
-                        node: Box::new(node),
-                        suffix,
-                        line,
-                    },
-                    None => node,
-                });
-                continue;
+            if matches!(
+                word,
+                "then" | "do" | "done" | "fi" | "else" | "elif" | "esac" | ";;" | "}" | ")"
+            ) {
+                return Err(syntax_error(format_args!(
+                    "unexpected '{word}' (line {})",
+                    self.line()
+                )));
             }
-            let node = match word {
-                "then" | "do" | "done" | "fi" | "else" | "elif" | "esac" | ";;" => {
-                    return Err(syntax_error(format_args!(
-                        "unexpected '{word}' (line {})",
-                        self.line()
-                    )));
-                },
-                _ => {
-                    let stmt = &self.stmts[self.pos];
-                    let node = Node::Simple {
-                        text: stmt.text.clone(),
-                        line: stmt.line,
-                    };
-                    self.pos += 1;
-                    node
-                },
-            };
-            nodes.push(node);
+            nodes.push(self.parse_statement()?);
         }
         Ok(nodes)
+    }
+
+    /// Parse the statement at `pos` (more of them when a compound command
+    /// in it spans several).
+    fn parse_statement(&mut self) -> Result<Node> {
+        let mut parts: Vec<Part> = Vec::new();
+        let mut op = ListOp::Start;
+        loop {
+            let Some(stmt) = self.stmts.get_mut(self.pos) else {
+                self.hit_end = true;
+                return Err(syntax_error(format_args!(
+                    "command missing at the end (line {})",
+                    self.line()
+                )));
+            };
+            let line = stmt.line;
+            if starts_compound(&stmt.text) {
+                let (negate, text) = strip_bang(&stmt.text);
+                if negate {
+                    stmt.text = text.to_string();
+                }
+                let node = self.parse_compound()?;
+                let suffix = self.suffix.take().unwrap_or_default();
+                let stages = split_list(&suffix);
+                let redirections = stages[0].2.trim().to_string();
+                let next = stages.get(1).map(|&(op, at, _)| (op, suffix[at..].trim()));
+                if parts.is_empty() && !negate && redirections.is_empty() && next.is_none() {
+                    return Ok(node);
+                }
+                parts.push(Part {
+                    op,
+                    negate,
+                    stage: Stage::Compound {
+                        node: Box::new(node),
+                        redirections,
+                    },
+                    line,
+                });
+                let Some((next_op, rest)) = next else {
+                    return Ok(Node::List(parts));
+                };
+                op = next_op;
+                if !rest.is_empty() {
+                    // Put what follows the operator back as a statement.
+                    self.pos -= 1;
+                    self.stmts[self.pos].text = rest.to_string();
+                }
+                continue;
+            }
+            let text = stmt.text.clone();
+            let stages = split_list(&text);
+            let compound = stages.iter().position(|(_, _, s)| starts_compound(s));
+            if compound.is_none() && parts.is_empty() {
+                self.pos += 1;
+                return Ok(Node::Simple { text, line });
+            }
+            for &(stage_op, _, stage) in &stages[..compound.unwrap_or(stages.len())] {
+                let (negate, stage) = strip_bang(stage);
+                if stage.trim().is_empty() {
+                    return Err(syntax_error(format_args!("empty command (line {line})")));
+                }
+                parts.push(Part {
+                    op: if stage_op == ListOp::Start {
+                        op
+                    } else {
+                        stage_op
+                    },
+                    negate,
+                    stage: Stage::Text(stage.trim().to_string()),
+                    line,
+                });
+            }
+            let Some(at) = compound else {
+                self.pos += 1;
+                return Ok(Node::List(parts));
+            };
+            op = stages[at].0;
+            self.stmts[self.pos].text = text[stages[at].1..].trim().to_string();
+        }
+    }
+
+    fn parse_compound(&mut self) -> Result<Node> {
+        match self.peek_word().unwrap_or("") {
+            "if" => self.parse_if(),
+            "while" | "until" => self.parse_loop(),
+            "for" => self.parse_for(),
+            "case" => self.parse_case(),
+            _ => self.parse_group(),
+        }
+    }
+
+    /// `{ LIST; }` or `( LIST )`; the splitter keeps it in one statement.
+    fn parse_group(&mut self) -> Result<Node> {
+        let line = self.line();
+        let text = self.stmts[self.pos].text.clone();
+        let subshell = text.starts_with('(');
+        let Some(end) = closing_offset(Nesting::in_group(subshell), &text[1..]) else {
+            self.hit_end = true;
+            return Err(syntax_error(format_args!(
+                "missing '{}' (line {line})",
+                if subshell { ')' } else { '}' }
+            )));
+        };
+        // `end` is just past the closing bracket, counted from 1.
+        let (inner, rest) = (&text[1..end], text[end + 1..].trim());
+        if !rest.is_empty() && !is_compound_suffix(rest) {
+            return Err(syntax_error(format_args!(
+                "unexpected '{}' (line {line})",
+                first_word(rest)
+            )));
+        }
+        let mut stmts = split_statements(inner);
+        for s in &mut stmts {
+            s.line += line - 1;
+        }
+        let mut parser = Parser {
+            stmts,
+            pos: 0,
+            depth: self.depth,
+            suffix: None,
+            hit_end: false,
+        };
+        let nodes = parser.parse_block(&[])?;
+        if nodes.is_empty() {
+            return Err(syntax_error(format_args!("empty group (line {line})")));
+        }
+        self.pos += 1;
+        self.suffix = Some(rest.to_string());
+        Ok(if subshell {
+            Node::Subshell(nodes)
+        } else {
+            Node::Group(nodes)
+        })
     }
 
     /// Parse a condition list terminated by `kw` (consumed).
@@ -344,11 +539,23 @@ fn stmt_line(stmts: &[Stmt], idx: usize) -> usize {
     stmts.get(idx).map_or(0, |s| s.line)
 }
 
-/// Whether `src` stops in the middle of an `if` / loop / `case` block, so
-/// that an interactive shell should ask for more lines.
+/// Whether `src` stops in the middle of a block (`if` / loop / `case`,
+/// `( ... )`, `{ ... }` or a function body), so that an interactive shell
+/// should ask for more lines.
 pub(crate) fn is_incomplete(src: &str) -> bool {
+    let mut nesting = Nesting::new();
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        nesting.feed(c, chars.peek().copied());
+    }
+    if nesting.in_commands() {
+        return true;
+    }
+    if !super::is_compound(src) {
+        return false;
+    }
     let mut parser = Parser {
-        stmts: super::split_statements(src),
+        stmts: split_statements(src),
         pos: 0,
         depth: 0,
         suffix: None,

@@ -132,7 +132,10 @@ fn apply_wm_request(request: &str, state: &mut AppState, sdi: &mut SdiRegistry, 
         WmRequest::Open { .. } => return,
     };
     if state.wm.get_window(id).is_none() {
-        log::warn!("wm request for unknown window {id:?}");
+        state
+            .terminal
+            .print(format!("wm: no window '{id}' (see wm list)"));
+        state.terminal.dirty = true;
         return;
     }
     let result = match &req {

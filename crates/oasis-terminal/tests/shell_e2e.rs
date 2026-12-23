@@ -1120,7 +1120,7 @@ fn quoted_words_keep_globs_braces_and_empty_strings() {
     assert_eq!(sh.ok("echo \"*.txt\""), "*.txt");
     assert_eq!(sh.ok("echo '{a,b}'"), "{a,b}");
     assert_eq!(sh.ok("echo {a,b}"), "a b");
-    assert_eq!(sh.ok("echo *.txt"), "/home/user/x.txt");
+    assert_eq!(sh.ok("echo *.txt"), "x.txt");
     assert_eq!(sh.ok("echo \"\" x"), " x");
 }
 
@@ -1193,11 +1193,11 @@ fn runaway_scripts_are_bounded_inner() {
         .run("while true; do while true; do while true; do echo; done; done; done")
         .unwrap_or_else(|e| e);
     assert!(
-        text.contains("command limit"),
+        text.contains("command limit") || text.contains("10 seconds"),
         "{}",
         &text[text.len().saturating_sub(200)..]
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(120));
+    assert!(start.elapsed() < std::time::Duration::from_secs(30));
     // The next line has a fresh budget.
     assert_eq!(sh.ok("echo alive"), "alive");
     // Brace expansion past the result cap stays literal.
@@ -1499,12 +1499,12 @@ fn flags_are_parsed_consistently() {
     assert_eq!(sh.ok("head -n1 /tmp/t"), "Foo");
     assert_eq!(sh.ok("tail -n 1 /tmp/t"), "foo");
     assert!(sh.run("head -n").is_err());
-    // `+N` (from line N) is not "last N"; after `--`, `-5` is a file.
-    assert!(sh.run("tail -n +1 /tmp/t").is_err());
+    assert_eq!(sh.ok("tail -n +3 /tmp/t"), "foo");
+    // After `--`, `-5` is a file.
     sh.vfs.write("/tmp/-5", b"x\ny").unwrap();
     assert_eq!(sh.ok("cd /tmp; head -n 1 -- -5"), "x");
     assert_eq!(sh.ok("sort -ru /tmp/t"), "foo\nbar\nFoo");
-    assert_eq!(sh.ok("wc -lw /tmp/t"), "       3        3");
+    assert_eq!(sh.ok("wc -lw /tmp/t"), "       3        3 /tmp/t");
     // `--` ends the options.
     assert_eq!(sh.ok("grep -c -- -x /tmp/t || echo none"), "0\nnone");
     let err = sh.run("sort -z /tmp/t").unwrap_err();
@@ -1570,7 +1570,8 @@ fn parameter_expansion_forms() {
     assert_eq!(sh.ok("echo ${V:-def} ${NOPE:-def} ${#V}"), "val def 3");
     assert_eq!(sh.ok("echo ${NEW:=made} $NEW"), "made made");
     assert_eq!(sh.ok("echo ${NOPE:-$V}"), "val");
-    let err = sh.run("echo ${V%x}").unwrap_err();
+    assert_eq!(sh.ok("echo ${V%l}"), "va");
+    let err = sh.run("echo ${V@Q}").unwrap_err();
     assert!(err.contains("bad substitution"), "{err}");
 }
 

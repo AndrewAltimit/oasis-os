@@ -71,6 +71,7 @@ pub mod agent;
 pub mod ansi;
 pub mod apps;
 pub mod bottombar;
+pub mod clipboard;
 pub mod cursor;
 pub mod dashboard;
 pub mod image_layers;

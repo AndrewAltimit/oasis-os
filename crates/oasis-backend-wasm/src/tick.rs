@@ -50,8 +50,9 @@ impl OasisWasm {
                 log::warn!("app VFS request write failed ({}): {e}", req.path);
             }
         }
-        // `wm` / `open` commands (terminal, scripts).
+        // `wm` / `open` / `browse` commands (terminal, scripts).
         self.poll_wm_ipc();
+        self.poll_browse_ipc();
 
         // Let open apps apply queued VFS mutations (file manager
         // deletes / renames / copies, paint's binary BMP saves).

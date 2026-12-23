@@ -127,6 +127,8 @@ pub mod font;
 pub(crate) mod image_atlas;
 mod widget;
 
+pub use widget::file_url;
+
 #[cfg(feature = "javascript")]
 mod js_dom;
 

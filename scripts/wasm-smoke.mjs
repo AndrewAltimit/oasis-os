@@ -604,6 +604,35 @@ const FLOWS = {
     check(await page.eval("window.__oasis.skin_name()") === "gnome", "Settings' skin is not the next visit's");
   },
 
+  async "clipboard and browser from the terminal"(page) {
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await page.cdp.send("Browser.grantPermissions",
+      { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], browserContextId: page.context });
+    await page.boot("xp");
+    await page.openApp("Terminal");
+    const paste = async () => {
+      const key = { key: "v", code: "KeyV", modifiers: 2, windowsVirtualKeyCode: 86 };
+      await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, commands: ["paste"] });
+      await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    };
+    await page.eval("navigator.clipboard.writeText('echo pasted\\necho wait')");
+    await paste();
+    await page.until("a paste runs all lines but the last",
+      (s) => s.output.includes("pasted") && s.prompt === "echo wait");
+    await page.key("Enter");
+    await page.command("echo hi > /var/clipboard");
+    await page.until("the shell's copies reach the browser",
+      () => page.eval("navigator.clipboard.readText().then((t) => t.trim() === 'hi')"));
+    for (const [command, title] of [["open Browser /sites/home/index.html", "Browser"], ["browse bookmarks", "Browser"]]) {
+      await page.command(command);
+      const win = await page.until(`"${command}" shows the browser`,
+        (s) => s.windows.find((w) => w.active && w.title === title));
+      await page.click(...middle(win.close));
+      await page.until("the browser closes", (s) => !s.windows.some((w) => w.title === title));
+      await page.until("the terminal is active again", (s) => s.windows.some((w) => w.active));
+    }
+  },
+
   /** A terminal-only skin rests in the terminal. */
   async "corrupted"(page) {
     await page.boot("corrupted");

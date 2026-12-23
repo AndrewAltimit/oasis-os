@@ -50,7 +50,7 @@ Per-platform dependencies, feature flags (`skin-dev`, `mcp`), environment variab
 - 15 apps: File Manager, Browser, TV Guide, Internet Radio, Music Player, Photo Viewer, Paint, Games, Calculator, Text Editor, Terminal, Settings, Network, Package Manager, System Monitor
 - Games: Snake, Memory Match, Sliding Puzzle, Brickfall (falling blocks), Minefield and 2048, with keyboard, gamepad and mouse control and saved best results
 - File Manager with two panes, sorting, filtering and multi-select; System Monitor with CPU, memory and frame-time graphs
-- Terminal with ~95 commands plus 21 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
+- Terminal with ~100 commands plus 33 shell builtins: piping, globs, aliases, `$(...)`, `if`/`while`/`for`/`case` scripting, here-documents, multi-line input, background jobs, readline editing, tab completion, persistent history ([catalogue](docs/terminal-commands.md))
 - Window manager with drag/resize, edge snapping with previews, a window switcher (Alt+Tab), right-click menus, a start menu that finds apps as you type, five tiling layouts, virtual desktops and animations ([API](docs/window-manager.md))
 - TV Guide streams Internet Archive video (progressive download, CDN failover, an MP4 demuxer hardened against hostile files) with hardware H.264 decode on PSP and ffmpeg / openh264 on desktop; Internet Radio streams curated Archive collections; the Music Player reads ID3 and Vorbis tags and cover pictures, seeks, shuffles, repeats and plays on through a folder
 
@@ -99,7 +99,7 @@ Core code never calls platform APIs. Rendering, input, networking and audio go t
 
 ```mermaid
 graph TD
-    APP["<b>OASIS_OS</b><br/>oasis-core + oasis-apps (10 app crates)<br/>27 widgets, browser, terminal<br/>17 skins, ~95 commands"]
+    APP["<b>OASIS_OS</b><br/>oasis-core + oasis-apps (10 app crates)<br/>27 widgets, browser, terminal<br/>17 skins, ~100 commands"]
     TRAITS["<b>Backend Traits</b><br/>SdiCore (12 required) + 8 extension traits (45 defaults)<br/>InputBackend / NetworkBackend / AudioBackend"]
 
     SDL["<b>SDL3</b><br/>Desktop + Pi"]

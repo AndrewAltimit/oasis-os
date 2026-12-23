@@ -47,7 +47,10 @@ pub fn handle_desktop_input(
         | InputEvent::ButtonPress(_)
             if state.wm.active_window() == Some(TERMINAL_WIN)
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::TextInput(_) | InputEvent::Backspace => desktop_text(event, state, vfs),
+        InputEvent::TextInput(_)
+        | InputEvent::Backspace
+        | InputEvent::Tab
+        | InputEvent::ShiftTab => desktop_text(event, state, vfs),
         InputEvent::MouseWheel { delta } => desktop_wheel(*delta, state, vfs),
         InputEvent::ButtonPress(btn) => desktop_button(*btn, state, sdi, vfs),
         // L/R triggers switch virtual desktops, or windows while there is
@@ -288,7 +291,7 @@ fn desktop_cancel(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryV
     close_app_window(state, sdi, vfs, &active_id, CloseHow::UserChrome);
 }
 
-/// Typed text / Backspace for the focused browser or app window (the
+/// Typed text / Backspace (and for the browser Tab) for the focused browser or app window (the
 /// windowed terminal is handled before this).
 fn desktop_text(event: &InputEvent, state: &mut AppState, vfs: &mut MemoryVfs) {
     match state.wm.active_window() {

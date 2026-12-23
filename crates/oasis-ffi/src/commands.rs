@@ -53,7 +53,7 @@ fn send_command_inner(instance: &mut OasisInstance, cmd_str: &str) -> *mut c_cha
     let mut env = command_env(instance.cwd.clone(), &mut instance.vfs, &instance.platform);
     let mut output = match instance.cmd_reg.execute(cmd_str, &mut env) {
         Ok(output) => output_text(output),
-        Err(e) => format!("error: {e}"),
+        Err(e) => format!("error: {}", oasis_core::terminal::error_text(&e)),
     };
     // `2>` redirects consume stderr; what is left is the host's to see.
     let stderr = env.stderr.trim_end();

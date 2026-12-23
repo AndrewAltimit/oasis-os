@@ -6,10 +6,12 @@
 
 #[macro_use]
 mod command_macro;
+mod arith;
 mod audio_commands;
 mod builtins;
 mod commands;
 pub mod completion;
+mod cond;
 #[cfg(test)]
 mod control_flow;
 mod core_commands;
@@ -25,16 +27,19 @@ pub mod highlight;
 mod interpreter;
 pub mod jobs;
 pub mod line_edit;
+mod nesting;
 mod network_commands;
 pub(crate) mod pipeline;
 mod platform_commands;
 mod radio_commands;
 mod redirect;
+mod regex;
 mod registry;
 mod remote_commands;
 mod script;
 mod security_commands;
 pub mod session;
+mod shell_builtins;
 mod system_commands;
 mod text_commands;
 mod types;
@@ -93,7 +98,9 @@ pub use text_commands::register_text_commands;
 pub use ui_commands::register_ui_commands;
 
 pub mod cmd_helpers;
-pub use cmd_helpers::{FlagSpec, Flags, parse_flags, require_args, require_args_exact, time_seed};
+pub use cmd_helpers::{
+    FlagSpec, Flags, error_text, parse_flags, require_args, require_args_exact, time_seed,
+};
 /// How deeply shell constructs may nest (`$(...)`, function calls, scripts,
 /// `if` / loop / `case` blocks, all together).
 pub use types::MAX_EXEC_DEPTH;

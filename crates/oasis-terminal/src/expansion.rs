@@ -18,96 +18,117 @@ use std::collections::HashMap;
 
 use oasis_types::error::{OasisError, Result};
 
-use crate::expander::{Word, expand_words, split_words};
+use crate::arith;
+use crate::cmd_helpers::error_text;
+use crate::expander::{GlobPattern, Word, case_glob, expand_braces, expand_words, split_words};
 use crate::heredoc::{EXPAND_MARK, quoted_word_end};
+use crate::nesting::Nesting;
 use crate::pipeline::capture_text;
 use crate::registry::CommandRegistry;
-use crate::types::{Environment, MAX_EXPANDED_LEN};
+use crate::types::{CommandOutput, Environment, MAX_EXPANDED_LEN};
 
 /// The error for an expansion over [`MAX_EXPANDED_LEN`].
 pub(crate) fn expansion_too_long() -> OasisError {
     OasisError::Command(format!("expansion too long (over {MAX_EXPANDED_LEN} bytes)").into())
 }
 
-/// Index of the `)` closing a `$(` whose body starts at `start`, or `None`
-/// when it is unclosed. Quotes and backslash escapes are honoured and every
-/// `(` nests, matching [`crate::pipeline::scan`].
-pub(crate) fn find_subst_end(chars: &[char], start: usize) -> Option<usize> {
-    let (mut depth, mut j) = (1usize, start);
-    let (mut in_sq, mut in_dq) = (false, false);
-    while j < chars.len() {
-        let c = chars[j];
-        if in_sq {
-            in_sq = c != '\'';
-        } else if in_dq {
-            match c {
-                '"' => in_dq = false,
-                '\\' => j += 1,
-                _ => {},
-            }
-        } else {
-            match c {
-                '\'' => in_sq = true,
-                '"' => in_dq = true,
-                '\\' => j += 1,
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(j);
-                    }
-                },
-                _ => {},
-            }
-        }
-        j += 1;
-    }
-    None
+/// Index just past the construct `nesting` starts inside of, when its text
+/// starts at `chars[start]`; `None` when it is unclosed.
+fn closing_index(mut nesting: Nesting, chars: &[char], start: usize) -> Option<usize> {
+    (start..chars.len()).find_map(|j| {
+        nesting.feed(chars[j], chars.get(j + 1).copied());
+        nesting.at_top().then_some(j + 1)
+    })
 }
 
-/// Which parameter a `$` at some index names, and where it ends.
+/// Which expansion starts at some index, and where it ends.
 enum Dollar {
-    /// `$NAME`, `${NAME}`, `$?`, `$#`, `$@`, `$*`, `$0`..`$9`.
+    /// `$NAME`, `${NAME}`, `$?`, `$#`, `$@`, `$*`, `$$`, `$0`..`$9`.
     Var(String),
-    /// `${NAME<op>WORD}` / `${#NAME}`.
+    /// Any `${...}` form beyond the plain `${NAME}`.
     Param(ParamExpr),
-    /// `$(...)`: the inner command text.
+    /// `$(...)` or `` `...` ``: the inner command text.
     Subst(String),
+    /// `$((...))`: the inner expression.
+    Arith(String),
 }
 
-/// A `${...}` form beyond the plain `${NAME}`.
-enum ParamExpr {
-    /// `${NAME:-WORD}` (`colon`: also when empty) / `${NAME-WORD}`.
-    /// `quoted`: the expansion is inside double quotes, so `WORD` is
-    /// double-quoted text (`"${X:-it's}"`).
-    Default {
-        name: String,
-        word: String,
-        colon: bool,
-        quoted: bool,
-    },
+/// A `${NAME<op>...}`. `quoted`: the expansion is inside double quotes, so
+/// its words are double-quoted text (`"${X:-it's}"`).
+struct ParamExpr {
+    name: String,
+    op: ParamOp,
+    quoted: bool,
+}
+
+/// The operator of a [`ParamExpr`]. `colon`: an empty value counts as unset.
+enum ParamOp {
+    /// `${NAME:-WORD}` / `${NAME-WORD}`.
+    Default { word: String, colon: bool },
     /// `${NAME:=WORD}` / `${NAME=WORD}`: like `Default`, and assigns.
-    Assign {
-        name: String,
-        word: String,
-        colon: bool,
-        quoted: bool,
-    },
+    Assign { word: String, colon: bool },
+    /// `${NAME:+WORD}` / `${NAME+WORD}`: `WORD` when set.
+    Alternate { word: String, colon: bool },
+    /// `${NAME:?WORD}` / `${NAME?WORD}`: an error saying `WORD` when unset.
+    Require { word: String, colon: bool },
     /// `${#NAME}`: the length of the value in characters.
-    Length(String),
-    /// Anything else: a "bad substitution" error.
+    Length,
+    /// `${NAME#PAT}` / `${NAME##PAT}`, or `%` / `%%` for `suffix`.
+    Strip {
+        pattern: String,
+        suffix: bool,
+        longest: bool,
+    },
+    /// `${NAME/PAT/WITH}` (`//`: every match, `/#` / `/%`: at an end).
+    Replace {
+        pattern: String,
+        with: String,
+        place: ReplacePlace,
+    },
+    /// `${NAME:OFFSET[:LENGTH]}` (arithmetic expressions).
+    Substring {
+        offset: String,
+        length: Option<String>,
+    },
+    /// `${NAME^}` / `${NAME^^}`, or `,` / `,,` for lower case.
+    Case { upper: bool, all: bool },
+    /// Anything else: a "bad substitution" error (the whole body).
     Bad(String),
+}
+
+/// Which matches a `${NAME/PAT/WITH}` replaces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplacePlace {
+    First,
+    All,
+    Start,
+    End,
 }
 
 /// Whether `name` is a valid shell variable name (or a special parameter).
 pub(crate) fn is_param_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
-        Some('?' | '#' | '@' | '*') => name.len() == 1,
+        Some('?' | '#' | '@' | '*' | '$') => name.len() == 1,
         Some(c) if c.is_ascii_digit() => chars.all(|c| c.is_ascii_digit()),
         Some(c) if c.is_alphabetic() || c == '_' => chars.all(|c| c.is_alphanumeric() || c == '_'),
         _ => false,
     }
+}
+
+/// Split `text` at the first unquoted, unnested `sep`.
+fn split_plain(text: &str, sep: char) -> (&str, Option<&str>) {
+    // The pieces are inside `${...}`: only quoting and nesting matter.
+    let mut nesting = Nesting::in_parameter(false);
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let plain = nesting.at_parameter_level();
+        nesting.feed(c, chars.peek().map(|&(_, c)| c));
+        if c == sep && plain {
+            return (&text[..i], Some(&text[i + c.len_utf8()..]));
+        }
+    }
+    (text, None)
 }
 
 /// Parse the body of a `${...}` (`quoted`: inside double quotes).
@@ -115,103 +136,118 @@ fn parse_braced(body: &str, quoted: bool) -> Dollar {
     if is_param_name(body) {
         return Dollar::Var(body.to_string());
     }
+    let expr = |name: &str, op| {
+        Dollar::Param(ParamExpr {
+            name: name.to_string(),
+            op,
+            quoted,
+        })
+    };
     if let Some(name) = body.strip_prefix('#')
         && is_param_name(name)
     {
-        return Dollar::Param(ParamExpr::Length(name.to_string()));
+        return expr(name, ParamOp::Length);
     }
     let name_end = body
         .char_indices()
         .find(|&(_, c)| !(c.is_alphanumeric() || c == '_'))
         .map_or(body.len(), |(i, _)| i);
+    // `${@:-x}` / `${*#x}`: the special parameters are one character.
+    let name_end = if name_end == 0 && body.starts_with(['?', '@', '*']) {
+        1
+    } else {
+        name_end
+    };
     let (name, rest) = body.split_at(name_end);
-    if is_param_name(name) {
-        let (colon, op_rest) = match rest.strip_prefix(':') {
-            Some(r) => (true, r),
-            None => (false, rest),
-        };
-        let mut it = op_rest.chars();
-        let op = it.next();
-        let word = it.as_str().to_string();
-        let name = name.to_string();
-        match op {
-            Some('-') => {
-                return Dollar::Param(ParamExpr::Default {
-                    name,
-                    word,
-                    colon,
-                    quoted,
-                });
-            },
-            Some('=') => {
-                return Dollar::Param(ParamExpr::Assign {
-                    name,
-                    word,
-                    colon,
-                    quoted,
-                });
-            },
-            _ => {},
-        }
+    match is_param_name(name).then(|| parse_param_op(rest)).flatten() {
+        Some(op) => expr(name, op),
+        None => expr(name, ParamOp::Bad(body.to_string())),
     }
-    Dollar::Param(ParamExpr::Bad(body.to_string()))
 }
 
-/// Index of the `}` closing a `${` whose body starts at `start` (nested
-/// `{` / `}` balance). Braces that are quoted or backslash-escaped in the
-/// body do not count (`${X:-"}"}`, `${X:-\}}`). `in_double`: the `${` is
-/// inside double quotes, where a `'` is a plain character
-/// (`"${X:-it's}"`).
-fn find_brace_end(chars: &[char], start: usize, in_double: bool) -> Option<usize> {
-    let (mut depth, mut j) = (1usize, start);
-    let (mut in_sq, mut in_dq) = (false, false);
-    while j < chars.len() {
-        let c = chars[j];
-        if in_sq {
-            in_sq = c != '\'';
-        } else if in_dq {
-            match c {
-                '"' => in_dq = false,
-                '\\' => j += 1,
-                _ => {},
-            }
-        } else {
-            match c {
-                '\'' if !in_double => in_sq = true,
-                '"' => in_dq = true,
-                '\\' => j += 1,
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(j);
-                    }
-                },
-                _ => {},
-            }
-        }
-        j += 1;
+/// The operator `rest` (the text after the name) of a `${NAME...}`.
+fn parse_param_op(rest: &str) -> Option<ParamOp> {
+    let (colon, op_rest) = match rest.strip_prefix(':') {
+        Some(r) => (true, r),
+        None => (false, rest),
+    };
+    let mut it = op_rest.chars();
+    let op = it.next()?;
+    let word = it.as_str().to_string();
+    match op {
+        '-' => return Some(ParamOp::Default { word, colon }),
+        '=' => return Some(ParamOp::Assign { word, colon }),
+        '+' => return Some(ParamOp::Alternate { word, colon }),
+        '?' => return Some(ParamOp::Require { word, colon }),
+        _ if colon => {
+            let (offset, length) = split_plain(op_rest, ':');
+            return Some(ParamOp::Substring {
+                offset: offset.to_string(),
+                length: length.map(str::to_string),
+            });
+        },
+        _ => {},
     }
-    None
+    // A doubled operator character is its "longest" / "all" form.
+    let doubled = word.strip_prefix(op).map(str::to_string);
+    let twice = doubled.is_some();
+    match op {
+        '#' | '%' => Some(ParamOp::Strip {
+            pattern: doubled.unwrap_or(word),
+            suffix: op == '%',
+            longest: twice,
+        }),
+        '^' | ',' if doubled.as_deref().unwrap_or(&word).is_empty() => Some(ParamOp::Case {
+            upper: op == '^',
+            all: twice,
+        }),
+        '/' => {
+            let text = doubled.unwrap_or(word);
+            let (place, text) = match text.chars().next() {
+                _ if twice => (ReplacePlace::All, text.as_str()),
+                Some('#') => (ReplacePlace::Start, &text[1..]),
+                Some('%') => (ReplacePlace::End, &text[1..]),
+                _ => (ReplacePlace::First, text.as_str()),
+            };
+            let (pattern, with) = split_plain(text, '/');
+            Some(ParamOp::Replace {
+                pattern: pattern.to_string(),
+                with: with.unwrap_or("").to_string(),
+                place,
+            })
+        },
+        _ => None,
+    }
 }
 
-/// Parse the expansion starting at the `$` at `chars[i]` (`in_double`:
-/// inside double quotes). Returns it and the index just past it, or `None`
-/// for a literal `$`.
+/// Parse the expansion starting at the `$` or backtick at `chars[i]`
+/// (`in_double`: inside double quotes). Returns it and the index just past
+/// it, or `None` for a literal character.
 fn parse_dollar(chars: &[char], i: usize, in_double: bool) -> Option<(Dollar, usize)> {
+    if chars[i] == '`' {
+        return parse_backticks(chars, i);
+    }
     match *chars.get(i + 1)? {
-        c @ ('?' | '#' | '@' | '*') => Some((Dollar::Var(c.to_string()), i + 2)),
+        c @ ('?' | '#' | '@' | '*' | '$') => Some((Dollar::Var(c.to_string()), i + 2)),
         // `$1x` is `${1}x`: positional names are one digit.
         c if c.is_ascii_digit() => Some((Dollar::Var(c.to_string()), i + 2)),
         '{' => {
-            let close = find_brace_end(chars, i + 2, in_double)?;
-            let body: String = chars[i + 2..close].iter().collect();
-            Some((parse_braced(&body, in_double), close + 1))
+            let end = closing_index(Nesting::in_parameter(in_double), chars, i + 2)?;
+            let body: String = chars[i + 2..end - 1].iter().collect();
+            Some((parse_braced(&body, in_double), end))
         },
         '(' => {
-            let close = find_subst_end(chars, i + 2)?;
-            let inner = chars[i + 2..close].iter().collect();
-            Some((Dollar::Subst(inner), close + 1))
+            let arith = chars.get(i + 2) == Some(&'(');
+            let end = closing_index(Nesting::in_substitution(arith), chars, i + 2)?;
+            // `$((...))` only when the second `(` closes just before the
+            // last `)`; `$((a); b)` runs a subshell.
+            if arith && closing_index(Nesting::in_substitution(true), chars, i + 3) == Some(end - 1)
+            {
+                let inner = chars[i + 3..end - 2].iter().collect();
+                return Some((Dollar::Arith(inner), end));
+            }
+            let inner = chars[i + 2..end - 1].iter().collect();
+            Some((Dollar::Subst(inner), end))
         },
         c if c.is_alphabetic() || c == '_' => {
             let end = chars[i + 1..]
@@ -224,8 +260,28 @@ fn parse_dollar(chars: &[char], i: usize, in_double: bool) -> Option<(Dollar, us
     }
 }
 
-/// Index just past the expansion starting at the `$` at `chars[i]`, as
-/// inside double quotes, or `None` for a literal `$`.
+/// `` `...` `` at `chars[i]`: like `$(...)`, with `` \` ``, `\\` and `\$`
+/// unescaped first.
+fn parse_backticks(chars: &[char], i: usize) -> Option<(Dollar, usize)> {
+    let mut inner = String::new();
+    let mut j = i + 1;
+    loop {
+        match *chars.get(j)? {
+            '`' => return Some((Dollar::Subst(inner), j + 1)),
+            '\\' if matches!(chars.get(j + 1), Some('`' | '\\' | '$')) => {
+                inner.push(chars[j + 1]);
+                j += 2;
+            },
+            c => {
+                inner.push(c);
+                j += 1;
+            },
+        }
+    }
+}
+
+/// Index just past the expansion starting at the `$` or backtick at
+/// `chars[i]`, as inside double quotes, or `None` for a literal character.
 pub(crate) fn dollar_end(chars: &[char], i: usize) -> Option<usize> {
     parse_dollar(chars, i, true).map(|(_, end)| end)
 }
@@ -237,6 +293,21 @@ pub(crate) fn plain_parameter(chars: &[char], i: usize) -> Option<(String, usize
     match parse_dollar(chars, i, true)? {
         (Dollar::Var(name), end) => Some((name, end)),
         _ => None,
+    }
+}
+
+/// The shell's variables as [`arith::eval`] sees them.
+struct ArithVars<'a>(&'a CommandRegistry, &'a str);
+
+impl arith::Variables for ArithVars<'_> {
+    fn get(&self, name: &str) -> Option<String> {
+        Some(self.0.var_value(name, self.1))
+    }
+
+    fn set(&mut self, name: &str, value: i64) -> std::result::Result<(), String> {
+        self.0
+            .assign_variable(name, &value.to_string())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -271,6 +342,15 @@ impl CommandRegistry {
             .join(" "))
     }
 
+    /// The words of `input`, expanded but neither split nor globbed.
+    pub(crate) fn expand_unsplit(
+        &self,
+        input: &str,
+        env: &mut Environment<'_>,
+    ) -> Result<Vec<Word>> {
+        self.expand_words_with(input, env, false)
+    }
+
     /// [`expand_words_of`](Self::expand_words_of); `split`: unquoted
     /// expansions are split into fields.
     fn expand_words_with(
@@ -290,7 +370,14 @@ impl CommandRegistry {
                 Dollar::Var(name) if name == "@" && in_double => {
                     out.push_quoted_fields(&self.positional_params());
                 },
+                Dollar::Var(name) if name == "RANDOM" => {
+                    out.push_expansion(&self.random_value(env), whole);
+                },
                 Dollar::Var(name) => out.push_expansion(&self.var_value(&name, &env.cwd), whole),
+                Dollar::Arith(expr) => {
+                    let value = self.arithmetic(&expr, env)?;
+                    out.push_expansion(&value.to_string(), whole);
+                },
                 Dollar::Param(expr) => {
                     let value = self.param_value(expr, env)?;
                     out.push_expansion(&value, whole);
@@ -316,23 +403,36 @@ impl CommandRegistry {
         env: &mut Environment<'_>,
     ) -> Result<Vec<String>> {
         let aliased = self.apply_alias(input);
-        let words = self.expand_words_of(aliased.as_deref().unwrap_or(input), env)?;
+        let braced = expand_braces(aliased.as_deref().unwrap_or(input));
+        let words = self.expand_words_of(&braced, env)?;
         Ok(expand_words(words, env.vfs, &env.cwd))
     }
 
-    /// Run the body of a `$(...)` and return what it printed. Errors are
-    /// reported on stderr and substitute nothing. The pipeline's stdin is
-    /// not visible to the inner command.
+    /// Run the body of a `$(...)` in a subshell and return what it printed
+    /// (not its errors, which are shown). The pipeline's stdin is not
+    /// visible to the inner command.
     fn substitute(&self, inner: &str, env: &mut Environment<'_>) -> String {
         let stdin = env.stdin.take();
-        let text = match self.execute(inner, env) {
+        let cwd = env.cwd.clone();
+        self.subshells.set(self.subshells.get() + 1);
+        let (result, mut errors) = self.with_error_sink(|| self.execute(inner, env));
+        self.subshells.set(self.subshells.get() - 1);
+        self.exit_flag.set(false);
+        let text = match result {
             Ok(out) => capture_text(&out),
             Err(e) => {
-                env.stderr.push_str(&format!("command substitution: {e}"));
+                errors = crate::redirect::join_lines(errors, &format!("error: {}", error_text(&e)));
                 String::new()
             },
         };
+        if !errors.is_empty()
+            && let Some(CommandOutput::Text(errors)) = self.emit_error(errors)
+        {
+            let mut pending = self.pending_errors.borrow_mut();
+            *pending = crate::redirect::join_lines(std::mem::take(&mut pending), &errors);
+        }
         env.stdin = stdin;
+        env.cwd = cwd;
         text
     }
 
@@ -342,41 +442,36 @@ impl CommandRegistry {
         positional(&vars)
     }
 
-    /// The value of a `${...}` operator form. The `WORD` of `:-` / `:=`
-    /// gets variable and `$(...)` expansion and quote removal.
+    /// The value of a `${...}` operator form.
+    #[inline(never)]
     fn param_value(&self, expr: ParamExpr, env: &mut Environment<'_>) -> Result<String> {
-        let unset_or_empty = |name: &str, colon: bool| {
-            let vars = self.variables.borrow();
-            match vars.get(name) {
-                None => !matches!(name, "?" | "#" | "CWD"),
-                Some(v) => colon && v.is_empty(),
+        let ParamExpr { name, op, quoted } = expr;
+        let missing = |colon: bool| {
+            if matches!(name.as_str(), "?" | "#" | "$" | "CWD") {
+                return false;
             }
+            if matches!(name.as_str(), "@" | "*") {
+                return self.positional_params().is_empty();
+            }
+            let vars = self.variables.borrow();
+            vars.get(&name).is_none_or(|v| colon && v.is_empty())
         };
-        match expr {
-            ParamExpr::Length(name) => {
-                Ok(self.var_value(&name, &env.cwd).chars().count().to_string())
-            },
-            ParamExpr::Default {
-                name,
-                word,
-                colon,
-                quoted,
-            } => {
-                if unset_or_empty(&name, colon) {
-                    self.expand_param_word(&word, quoted, env)
-                } else {
-                    Ok(self.var_value(&name, &env.cwd))
+        let value = |env: &Environment<'_>| self.var_value(&name, &env.cwd);
+        match op {
+            ParamOp::Length => {
+                if matches!(name.as_str(), "@" | "*") {
+                    return Ok(self.positional_params().len().to_string());
                 }
+                Ok(value(env).chars().count().to_string())
             },
-            ParamExpr::Assign {
-                name,
-                word,
-                colon,
-                quoted,
-            } => {
-                if !unset_or_empty(&name, colon) {
-                    return Ok(self.var_value(&name, &env.cwd));
-                }
+            ParamOp::Default { word, colon } if missing(colon) => {
+                self.expand_param_word(&word, quoted, env)
+            },
+            ParamOp::Alternate { word, colon } if !missing(colon) => {
+                self.expand_param_word(&word, quoted, env)
+            },
+            ParamOp::Alternate { .. } => Ok(String::new()),
+            ParamOp::Assign { word, colon } if missing(colon) => {
                 if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
                     return Err(OasisError::Command(
                         format!("${{{name}}}: cannot assign in this way").into(),
@@ -386,10 +481,109 @@ impl CommandRegistry {
                 self.assign_variable(&name, &value)?;
                 Ok(value)
             },
-            ParamExpr::Bad(body) => Err(OasisError::Command(
+            ParamOp::Require { word, colon } if missing(colon) => {
+                let message = self.expand_param_word(&word, quoted, env)?;
+                let message = if message.is_empty() {
+                    "parameter not set"
+                } else {
+                    &message
+                };
+                Err(OasisError::Command(format!("{name}: {message}").into()))
+            },
+            ParamOp::Default { .. } | ParamOp::Assign { .. } | ParamOp::Require { .. } => {
+                Ok(value(env))
+            },
+            ParamOp::Strip {
+                pattern,
+                suffix,
+                longest,
+            } => {
+                let pattern = self.expand_pattern(&pattern, env)?;
+                pattern
+                    .strip(&value(env), suffix, longest)
+                    .map_err(|e| OasisError::Command(format!("{name}: {e}").into()))
+            },
+            ParamOp::Replace {
+                pattern,
+                with,
+                place,
+            } => {
+                let pattern = self.expand_pattern(&pattern, env)?;
+                let with = self.expand_param_word(&with, quoted, env)?;
+                let text = value(env);
+                match place {
+                    ReplacePlace::First => pattern.replace(&text, &with, false),
+                    ReplacePlace::All => pattern.replace(&text, &with, true),
+                    ReplacePlace::Start => pattern.replace_end(&text, &with, false),
+                    ReplacePlace::End => pattern.replace_end(&text, &with, true),
+                }
+                .map_err(|e| OasisError::Command(format!("{name}: {e}").into()))
+            },
+            ParamOp::Substring { offset, length } => {
+                let offset = self.arithmetic(&offset, env)?;
+                let length = match length {
+                    Some(l) => Some(self.arithmetic(&l, env)?),
+                    None => None,
+                };
+                substring(&value(env), offset, length)
+                    .map_err(|e| OasisError::Command(format!("{name}: {e}").into()))
+            },
+            ParamOp::Case { upper, all } => {
+                let text = value(env);
+                let split = if all {
+                    text.len()
+                } else {
+                    text.chars().next().map_or(0, char::len_utf8)
+                };
+                let (head, tail) = text.split_at(split);
+                let head = if upper {
+                    head.to_uppercase()
+                } else {
+                    head.to_lowercase()
+                };
+                Ok(head + tail)
+            },
+            ParamOp::Bad(body) => Err(OasisError::Command(
                 format!("${{{body}}}: bad substitution").into(),
             )),
         }
+    }
+
+    /// Evaluate the text of a `$((...))`: `$NAME` and `$(...)` in it are
+    /// substituted first, then plain names are variables.
+    #[inline(never)]
+    pub(crate) fn arithmetic(&self, expr: &str, env: &mut Environment<'_>) -> Result<i64> {
+        let text = if expr.contains(['$', '`', '"']) {
+            std::borrow::Cow::Owned(self.expand_case_word(expr, env)?)
+        } else {
+            std::borrow::Cow::Borrowed(expr)
+        };
+        arith::eval(&text, &mut ArithVars(self, &env.cwd))
+            .map_err(|e| OasisError::Command(format!("{}: {e}", text.trim()).into()))
+    }
+
+    /// The pattern word of `${NAME#PAT}` and friends: expanded like a
+    /// `case` pattern, so its quoted parts are literal.
+    fn expand_pattern(&self, word: &str, env: &mut Environment<'_>) -> Result<GlobPattern> {
+        let words = self.expand_words_with(word, env, false)?;
+        Ok(GlobPattern::new(&case_glob(&words)))
+    }
+
+    /// `$RANDOM`: 0 to 32767, unless the user assigned it.
+    fn random_value(&self, env: &Environment<'_>) -> String {
+        if let Some(set) = self.get_variable("RANDOM") {
+            return set;
+        }
+        let mut x = self.random.get();
+        if x == 0 {
+            x = crate::cmd_helpers::time_seed(env) | 1;
+        }
+        // xorshift64.
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.random.set(x);
+        ((x >> 32) & 0x7fff).to_string()
     }
 
     /// Expand the `WORD` of `${NAME:-WORD}` into one string (`quoted`:
@@ -494,10 +688,21 @@ impl CommandRegistry {
                     i += 2;
                     continue;
                 },
-                '$' => match parse_dollar(&chars, i, in_double) {
+                '$' | '`' => match parse_dollar(&chars, i, in_double) {
                     Some((Dollar::Var(name), end)) => {
                         let value = self.var_value(&name, cwd);
                         quote_into(&mut out, &value, in_double);
+                        i = end;
+                        continue;
+                    },
+                    Some((Dollar::Arith(expr), end)) => {
+                        // Names in it need no `$`, so evaluate it now unless
+                        // it holds something that must run with the job.
+                        let frozen = self.freeze_parameters(&expr, cwd);
+                        match arith::eval(&frozen, &mut ArithVars(self, cwd)) {
+                            Ok(n) if !frozen.contains(['$', '`']) => out.push_str(&n.to_string()),
+                            _ => out.extend(&chars[i..end]),
+                        }
                         i = end;
                         continue;
                     },
@@ -519,25 +724,79 @@ impl CommandRegistry {
 
     // -- History expansion --
 
-    /// `!!` (the previous line) and `!n` (history entry n), whole line only.
+    /// History references: `!!` (the previous line), `!n`, `!-n` (counting
+    /// back), `!text` (the last line starting with `text`) and `!$` (the
+    /// last word of the previous line). They work anywhere at the start of
+    /// a word, except inside single quotes and `[ ... ]` patterns.
     pub(crate) fn expand_history(&self, input: &str) -> Result<String> {
-        if input == "!!" {
-            let hist = self.history.borrow();
-            return hist
-                .last()
-                .cloned()
-                .ok_or_else(|| OasisError::Command("!!: no previous command".into()));
+        // The lines of a pasted block or here-document are left alone.
+        if !input.contains('!') || input.contains('\n') {
+            return Ok(input.to_string());
         }
-        if let Some(n_str) = input.strip_prefix('!')
-            && let Ok(n) = n_str.parse::<usize>()
-        {
-            let hist = self.history.borrow();
-            if n == 0 || n > hist.len() {
-                return Err(OasisError::Command(format!("!{n}: event not found").into()));
+        let hist = self.history.borrow();
+        let mut out = String::with_capacity(input.len());
+        let mut in_single = false;
+        let mut prev = ' ';
+        let mut i = 0;
+        while let Some(c) = input[i..].chars().next() {
+            let rest = &input[i + c.len_utf8()..];
+            if c == '\'' && prev != '\\' {
+                in_single = !in_single;
             }
-            return Ok(hist[n - 1].clone());
+            let starts_word = prev.is_whitespace() || matches!(prev, ';' | '&' | '|' | '(' | '"');
+            if c != '!' || in_single || !starts_word {
+                out.push(c);
+                prev = c;
+                i += c.len_utf8();
+                continue;
+            }
+            let word_len = rest
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')' | '"' | '\'')
+                })
+                .unwrap_or(rest.len());
+            let (event, len) = if rest.starts_with('!') {
+                (hist.last(), 1)
+            } else if rest.starts_with('$') && word_len == 1 {
+                let word = hist.last().and_then(|l| l.split_whitespace().next_back());
+                let word =
+                    word.ok_or_else(|| OasisError::Command("!$: no previous command".into()))?;
+                out.push_str(word);
+                prev = '$';
+                i += 2;
+                continue;
+            } else {
+                let word = &rest[..word_len];
+                let digits = word.strip_prefix('-').unwrap_or(word);
+                if word.is_empty() || word.starts_with(['=', '[']) {
+                    // `! cmd`, `!=`, `[!a]`: not a history reference.
+                    out.push(c);
+                    prev = c;
+                    i += 1;
+                    continue;
+                } else if let Ok(n) = digits.parse::<usize>() {
+                    let index = if word.starts_with('-') {
+                        hist.len().checked_sub(n)
+                    } else {
+                        n.checked_sub(1)
+                    };
+                    (index.and_then(|i| hist.get(i)), word_len)
+                } else {
+                    (hist.iter().rev().find(|l| l.starts_with(word)), word_len)
+                }
+            };
+            let event = event.ok_or_else(|| {
+                let name = &rest[..len.max(word_len)];
+                OasisError::Command(match name {
+                    "!" => "!!: no previous command".into(),
+                    _ => format!("!{name}: event not found").into(),
+                })
+            })?;
+            out.push_str(event);
+            prev = '!';
+            i += 1 + len;
         }
-        Ok(input.to_string())
+        Ok(out)
     }
 
     /// Test helper: expand `input` and join the words with spaces.
@@ -559,8 +818,38 @@ fn resolve_var(name: &str, vars: &HashMap<String, String>, cwd: &str, last: i32)
         // `?` once a pipeline finishes).
         "?" => vars.get("?").cloned().unwrap_or_else(|| last.to_string()),
         "@" | "*" => positional(vars).join(" "),
+        // There are no processes; a constant keeps `/tmp/x.$$` working.
+        "$" => "1".to_string(),
         _ => vars.get(name).cloned().unwrap_or_default(),
     }
+}
+
+/// `length` characters of `text` from `offset` (negative: from the end; a
+/// negative length counts from the end too).
+fn substring(
+    text: &str,
+    offset: i64,
+    length: Option<i64>,
+) -> std::result::Result<String, &'static str> {
+    let count = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
+    let start = if offset < 0 {
+        count.saturating_add(offset)
+    } else {
+        offset
+    };
+    if start < 0 || start > count {
+        return Ok(String::new());
+    }
+    let end = match length {
+        None => count,
+        Some(n) if n < 0 => count.saturating_add(n),
+        Some(n) => start.saturating_add(n).min(count),
+    };
+    if end < start {
+        return Err("substring end before its start");
+    }
+    let (start, len) = (start as usize, (end - start) as usize);
+    Ok(text.chars().skip(start).take(len).collect())
 }
 
 /// `$1`..`$n` from the variable table (`n` = `$#`).
@@ -598,11 +887,40 @@ mod tests {
     use oasis_vfs::MemoryVfs;
 
     #[test]
-    fn find_subst_end_nests_and_skips_quotes() {
-        let chars: Vec<char> = "echo (a) ')' \")\" $(b))x".chars().collect();
-        let end = find_subst_end(&chars, 0).unwrap();
-        assert_eq!(chars[end + 1], 'x');
-        assert!(find_subst_end(&"echo (".chars().collect::<Vec<_>>(), 0).is_none());
+    fn parameter_operators() {
+        let reg = CommandRegistry::new();
+        reg.set_variable("F", "/a/b/file.tar.gz");
+        reg.set_variable("E", "");
+        let mut vfs = MemoryVfs::new();
+        let mut env = make_env(&mut vfs);
+        for (text, want) in [
+            ("${F##*/}", "file.tar.gz"),
+            ("${F#*/}", "a/b/file.tar.gz"),
+            ("${F%.*}", "/a/b/file.tar"),
+            ("${F%%.*}", "/a/b/file"),
+            ("${F%/*}", "/a/b"),
+            ("${F%nomatch}", "/a/b/file.tar.gz"),
+            ("${F/file/dir}", "/a/b/dir.tar.gz"),
+            ("${F//\\//:}", ":a:b:file.tar.gz"),
+            ("${F//[a-c]}", "///file.tr.gz"),
+            ("${F/#\\/a/X}", "X/b/file.tar.gz"),
+            ("${F/%gz/xz}", "/a/b/file.tar.xz"),
+            ("${F:1:3}", "a/b"),
+            ("${F: -2}", "gz"),
+            ("${F:0:-3}", "/a/b/file.tar"),
+            ("${F:99}", ""),
+            ("${F^^}", "/A/B/FILE.TAR.GZ"),
+            ("${#F}", "16"),
+            ("${E:-x}${E-y}", "x"),
+            ("${F:+set}${E:+no}", "set"),
+            ("$((1 + ${#F} * 2))", "33"),
+            ("\"${F##*/}\"", "file.tar.gz"),
+        ] {
+            assert_eq!(reg.expand_joined(text, &mut env).unwrap(), want, "{text}");
+        }
+        for bad in ["${E:?is empty}", "${F!}", "${F:2:-99}", "$((1/0))", "${}"] {
+            assert!(reg.expand_joined(bad, &mut env).is_err(), "{bad}");
+        }
     }
 
     #[test]
