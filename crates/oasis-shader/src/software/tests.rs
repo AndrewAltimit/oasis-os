@@ -646,3 +646,21 @@ fn upscale_matches_per_pixel_nearest_neighbour() {
         assert_eq!(out, reference(&lo, w, h, iw, ih, scale), "{w}x{h}/{scale}");
     }
 }
+
+#[test]
+fn cells_enlarge_to_the_full_picture() {
+    let params = ShaderParams::default();
+    let mut r = SoftwareShaderRenderer::new(100, 61);
+    let full = r.render_shader("plasma", 1.5, &params).to_vec();
+    let c = r.render_cells("plasma", 1.5, &params);
+    assert_eq!(c.rgba.len(), (c.width * c.height * 4) as usize);
+    for y in 0..61u32 {
+        for x in 0..100u32 {
+            let cell = ((y / c.cell * c.width + x / c.cell) * 4) as usize;
+            let px = ((y * 100 + x) * 4) as usize;
+            assert_eq!(c.rgba[cell..cell + 4], full[px..px + 4], "({x}, {y})");
+        }
+    }
+    // The next full render enlarges again.
+    assert_eq!(r.render_shader("plasma", 1.5, &params), full);
+}

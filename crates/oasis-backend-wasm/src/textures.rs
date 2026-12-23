@@ -1,10 +1,10 @@
 //! `SdiTextures` and `SdiClipTransform` implementations for the WASM backend.
 
-use oasis_types::backend::{Color, SdiClipTransform, SdiTextures, TextureId, texture_not_found};
+use oasis_types::backend::{Color, SdiClipTransform, SdiTextures, TextureId};
 use oasis_types::error::Result;
 use oasis_types::geometry::ClipRect;
 
-use crate::renderer::{WasmBackend, cached_css_color, js_err};
+use crate::renderer::{WasmBackend, js_err};
 
 // -------------------------------------------------------------------
 // SdiTextures: Texture operations
@@ -23,25 +23,15 @@ impl SdiTextures for WasmBackend {
         dst_w: u32,
         dst_h: u32,
     ) -> Result<()> {
-        let td = self
-            .textures
-            .get(&tex.0)
-            .ok_or_else(|| texture_not_found(tex))?;
-        let (tx, ty) = self.translate(dst_x, dst_y);
-        self.ctx
-            .draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                &td.canvas,
-                src_x as f64,
-                src_y as f64,
-                src_w as f64,
-                src_h as f64,
-                tx,
-                ty,
-                dst_w as f64,
-                dst_h as f64,
-            )
-            .map_err(js_err)?;
-        Ok(())
+        let canvas = self.texture_canvas(tex)?;
+        let src = (
+            f64::from(src_x),
+            f64::from(src_y),
+            f64::from(src_w),
+            f64::from(src_h),
+        );
+        let dst = self.device_rect(dst_x, dst_y, dst_w, dst_h);
+        self.draw_image(&canvas, src, dst)
     }
 
     fn blit_tinted(
@@ -79,18 +69,13 @@ impl WasmBackend {
         dst: (i32, i32, u32, u32),
         tint: Color,
     ) -> Result<()> {
-        let source = self
-            .textures
-            .get(&tex.0)
-            .ok_or_else(|| texture_not_found(tex))?
-            .canvas
-            .clone();
+        let source = self.texture_canvas(tex)?;
         let (sx, sy, sw, sh) = src.unwrap_or_else(|| (0, 0, source.width(), source.height()));
         if tint.a == 0 || sw == 0 || sh == 0 || dst.2 == 0 || dst.3 == 0 {
             return Ok(());
         }
         let opaque = Color::rgb(tint.r, tint.g, tint.b);
-        let css = cached_css_color(&mut self.color_cache, opaque).to_owned();
+        let css = self.css(opaque).to_owned();
         let scratch = self.tint_scratch(sw, sh)?;
         let (canvas, sctx) = (scratch.canvas.clone(), scratch.ctx.clone());
         let (sx, sy, sw, sh) = (sx as f64, sy as f64, sw as f64, sh as f64);
@@ -111,25 +96,11 @@ impl WasmBackend {
         let _ = sctx.set_global_composite_operation("source-over");
         composed.map_err(js_err)?;
 
-        let (tx, ty) = self.translate(dst.0, dst.1);
-        let prev_alpha = self.ctx.global_alpha();
-        self.ctx
-            .set_global_alpha(prev_alpha * f64::from(tint.a) / 255.0);
-        let drawn = self
-            .ctx
-            .draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                &canvas,
-                0.0,
-                0.0,
-                sw,
-                sh,
-                tx,
-                ty,
-                dst.2 as f64,
-                dst.3 as f64,
-            );
-        self.ctx.set_global_alpha(prev_alpha);
-        drawn.map_err(js_err)
+        self.ctx.set_global_alpha(f64::from(tint.a) / 255.0);
+        let dst = self.device_rect(dst.0, dst.1, dst.2, dst.3);
+        let drawn = self.draw_image(&canvas, (0.0, 0.0, sw, sh), dst);
+        self.ctx.set_global_alpha(1.0);
+        drawn
     }
 }
 
@@ -139,12 +110,12 @@ impl WasmBackend {
 
 impl SdiClipTransform for WasmBackend {
     fn push_clip_rect(&mut self, x: i32, y: i32, w: u32, h: u32) -> Result<()> {
-        self.clip.push(&self.ctx, x, y, w, h);
+        self.change_clip(|clip, ctx| clip.push(ctx, x, y, w, h));
         Ok(())
     }
 
     fn pop_clip_rect(&mut self) -> Result<()> {
-        self.clip.pop(&self.ctx);
+        self.change_clip(|clip, ctx| clip.pop(ctx));
         Ok(())
     }
 
