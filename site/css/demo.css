@@ -131,7 +131,8 @@
    (and the boot panel) to the top and leave the space below for the
    controls card instead of covering the screen with it. */
 @media (orientation: portrait) and (max-width: 600px) {
-  #container { align-items: flex-start; padding-top: 0.75rem; }
+  #container { flex-direction: column; justify-content: flex-start; padding-top: 0.75rem; }
+  #oasis { flex: none; }
   .boot:not(.is-failed) { align-items: flex-start; padding-top: 2rem; }
   .boot__panel { padding: var(--space-s) var(--space-m); }
 }
@@ -158,7 +159,7 @@
 /* ---------- Controls card ---------- */
 .instructions {
   position: absolute; z-index: 5; left: 50%; bottom: clamp(0.75rem, 3vh, 1.5rem);
-  transform: translateX(-50%); width: min(560px, calc(100% - 1.5rem));
+  transform: translateX(-50%); width: min(700px, calc(100% - 1.5rem));
   max-height: calc(100% - 1.5rem); overflow-y: auto;
   padding: 1.1rem 1.25rem 1.1rem; border-radius: var(--radius);
   background: rgba(17, 20, 28, 0.95); border: 1px solid var(--line-2);
@@ -179,14 +180,23 @@
 .instructions h3 { font-size: 0.8rem; font-weight: 650; color: var(--text); margin-bottom: 0.4rem; }
 .instructions ul { display: grid; gap: 0.3rem; }
 .instructions li { display: flex; align-items: center; gap: 0.6rem; }
-.instructions .keys { display: inline-flex; gap: 0.2rem; min-width: 6.6rem; }
+.instructions .keys { display: inline-flex; gap: 0.2rem; min-width: 7rem; flex: none; }
 .instructions kbd {
   display: inline-block; min-width: 1.6em; text-align: center;
   font-family: var(--mono); font-size: 0.74rem; padding: 0.05rem 0.4rem; border-radius: 5px;
   background: var(--surface-2); border: 1px solid var(--line-2); border-bottom-width: 2px; color: var(--text);
 }
+.instructions .instructions__try { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.1rem; }
+.instructions__try a {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 0 0.85rem;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-2);
+  background: var(--accent-soft); color: var(--text); font-size: 0.82rem; font-weight: 600;
+}
+.instructions__try a:hover { border-color: var(--accent); text-decoration: none; }
+/* Phones and tablets without a mouse have no use for the key list. */
+@media (hover: none) and (pointer: coarse) { .instructions__keys { display: none; } }
 .instructions__note {
-  margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--line);
+  margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid var(--line);
   font-size: 0.8rem; color: var(--faint);
 }
 .instructions__note + .instructions__note { margin-top: 0.5rem; padding-top: 0; border-top: 0; }
@@ -196,6 +206,11 @@
 }
 .instructions__rotate { display: none; }
 @media (orientation: portrait) and (max-width: 600px) {
+  .instructions {
+    position: relative; left: auto; bottom: auto; transform: none;
+    flex: 0 1 auto; min-height: 0; margin-top: 0.75rem;
+  }
+  .instructions.is-leaving { transform: translateY(8px); }
   .instructions__rotate {
     display: block; margin-top: 0.6rem; font-size: 0.8rem; color: var(--accent-2);
   }
@@ -208,4 +223,4 @@
 }
 .instructions .dismiss:hover { border-color: var(--muted); }
 
-.page-demo noscript { padding: 2rem; text-align: center; color: var(--muted); }
+.page-demo noscript { max-width: 34rem; padding: 2rem; text-align: center; color: var(--muted); }
