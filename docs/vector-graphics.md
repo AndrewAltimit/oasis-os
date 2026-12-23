@@ -208,7 +208,7 @@ dashboard icons; use `render_scene` directly for full-viewport overlays.
 ## Where it's used
 
 - `oasis-core/src/dashboard/vector_icons.rs` — `icon_for_app` picks the
-  preset (altimit / outline / solid / pixel) based on theme config and
+  preset (altimit / outline / solid / color / pixel) based on theme config and
   invokes the right factory; `altimit_icon` maps apps by `IconCategory`
   (browser → the world, audio → audio, files → data, text editor →
   accessory, other categories → their `solid` glyph, uncategorised apps →

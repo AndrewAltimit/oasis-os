@@ -55,8 +55,9 @@ python3 -m unittest discover -s scripts -p "test_*.py"
 # UE5 FFI shared library
 cargo build --profile release-ffi -p oasis-ffi
 
-# WASM backend (requires wasm-pack)
+# WASM backend (requires wasm-pack), then boot it in headless Chromium (as CI does)
 ./scripts/build-wasm.sh --release
+node scripts/wasm-smoke.mjs
 
 # Screenshots
 cargo run -p oasis-app --bin oasis-screenshot
@@ -64,7 +65,7 @@ cargo run -p oasis-app --bin oasis-screenshot
 
 ## CI Pipeline
 
-CI runs on self-hosted runners; the Rust steps run via `docker compose --profile ci run --rm rust-ci`. The step-by-step order of `main-ci.yml` (push to `main`) and of the checks in `pr-validation.yml` is kept in one place, [CLAUDE.md § CI Pipeline Order](CLAUDE.md#ci-pipeline-order).
+CI runs on self-hosted runners; the Rust steps run via `docker compose --profile ci run --rm rust-ci` (the WASM build and smoke test via `wasm-ci`). The step-by-step order of `main-ci.yml` (push to `main`) and of the checks in `pr-validation.yml` is kept in one place, [CLAUDE.md § CI Pipeline Order](CLAUDE.md#ci-pipeline-order).
 
 **`pr-validation.yml` (pull requests):** a subset of the `main-ci.yml` checks, including the feature-set checks (`scripts/ci-feature-clippy.sh`, the same script main runs, so a PR cannot pass what breaks main) and, on manual dispatch, a benchmark regression gate; plus:
 
@@ -146,7 +147,7 @@ To re-enable at your own risk: set `CODEX_ENABLED=true` in your environment.
 ## Docker Services
 
 `docker-compose.yml` profiles:
-- **`ci`** -- rust-ci container (rust:1.99-slim + cmake + X11/audio dev libs + nightly + cargo-deny)
+- **`ci`** -- rust-ci container (rust:1.99-slim + cmake + X11/audio dev libs + nightly + cargo-deny) and wasm-ci (wasm-pack, Node, Chromium)
 - **`psp-build`** -- PSP build environment (`docker/psp-build.Dockerfile`: pspdev toolchain + pinned nightly + cargo-psp)
 - **`psp`** -- PPSSPP emulator (multi-stage build, NVIDIA GPU passthrough, X11 forwarding)
 - **`services`** -- all MCP server containers

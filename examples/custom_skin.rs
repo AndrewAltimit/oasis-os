@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. A built-in name ("classic", "modern", "xp", ...)
     // 2. A directory path containing skin.toml
     // 3. ./skins/{name}/
-    // 4. Falls back to the built-in "classic" skin (with a log warning)
+    // An unknown or broken skin is an error.
     let skin = resolve_skin(&skin_name)?;
 
     println!("Skin name:      {}", skin.manifest.name);

@@ -6,35 +6,7 @@ Common issues and solutions for building, testing, and running OASIS_OS.
 
 ## SDL3 Build Dependencies
 
-The desktop backend (`oasis-backend-sdl`) compiles SDL3 from bundled source via cmake. You need cmake, a C++ compiler, and platform development headers.
-
-**Debian / Ubuntu:**
-```bash
-sudo apt install cmake g++ make libxtst-dev libx11-dev libxext-dev \
-  libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev \
-  libwayland-dev libdecor-0-dev libasound2-dev libpulse-dev \
-  libdbus-1-dev libudev-dev
-```
-
-**Fedora:**
-```bash
-sudo dnf install cmake gcc-c++ make libXtst-devel libX11-devel \
-  libXext-devel libXrandr-devel libXcursor-devel libXi-devel \
-  libXScrnSaver-devel libxkbcommon-devel wayland-devel \
-  libdecor-devel alsa-lib-devel pulseaudio-libs-devel \
-  dbus-devel systemd-devel
-```
-
-**macOS (Homebrew):**
-```bash
-brew install cmake pkg-config ffmpeg   # ffmpeg only for the default video-decode-ffmpeg feature
-```
-
-**Arch Linux:**
-```bash
-sudo pacman -S cmake base-devel libxtst libxrandr libxcursor libxi \
-  libxss libxkbcommon wayland libdecor alsa-lib libpulse
-```
+The desktop backend (`oasis-backend-sdl`) compiles SDL3 from bundled source via cmake. You need cmake, a C++ compiler, and platform development headers: the package lists per system are in [getting-started.md](getting-started.md#build-dependencies).
 
 If cmake fails with `Couldn't find dependency package for XTEST` (or similar), install the missing X11 dev package (e.g. `libxtst-dev` on Debian/Ubuntu).
 
@@ -42,44 +14,10 @@ If cmake fails with `Couldn't find dependency package for XTEST` (or similar), i
 
 ## PSP Build Setup
 
-The PSP backend is excluded from the workspace. The easiest setup on any host
-is the `psp-build` Docker profile, which bundles everything below (see
-[getting-started.md](getting-started.md#build-in-docker-any-host)):
-
-```bash
-docker compose --profile psp-build run --rm psp-build \
-  bash -c 'cd crates/oasis-backend-psp && RUST_PSP_BUILD_STD=1 cargo psp --release'
-```
-
-A native build requires:
-
-1. **Rust nightly toolchain** -- the `mipsel-sony-psp` target uses `-Z build-std`.
-   Each PSP crate's `rust-toolchain.toml` pins the nightly (with `rust-src`);
-   rustup installs it on first build.
-2. **cargo-psp** from the rust-psp fork, at the revision the crates' `psp`
-   dependency pins (`RUST_PSP_REV` in `.github/workflows/main-ci.yml`):
-   `cargo install --git https://github.com/AndrewAltimit/rust-psp --rev <RUST_PSP_REV> cargo-psp --locked`.
-   The crates.io `cargo-psp` is upstream's and cannot find the fork's std overlay.
-   It also installs `prxgen`, `pack-pbp`, `mksfo` and `prxmin`.
-3. **The pspdev toolchain at `/opt/pspdev`** (`psp-gcc` / `psp-ld` build and
-   link QuickJS-NG into the EBOOT) and **libclang** (bindgen).
-
-Build the EBOOT:
-
-```bash
-cd crates/oasis-backend-psp
-RUST_PSP_BUILD_STD=1 cargo psp --release
-```
-
-Build the kernel PRX plugin, then strip it with `prxmin` (the unstripped PRX
-carries ~135 KB of debug sections; CI ships the stripped file and fails above
-192 KiB):
-
-```bash
-cd crates/oasis-plugin-psp
-RUST_PSP_BUILD_STD=1 cargo psp --release
-prxmin target/mipsel-sony-psp-std/release/oasis-plugin-psp.prx oasis-overlay.prx
-```
+The PSP crates are not workspace members and need a pinned nightly, the
+rust-psp fork's `cargo-psp`, pspdev and libclang. The `psp-build` Docker
+profile has all of them. Setup and build commands:
+[getting-started.md](getting-started.md#psp).
 
 ### MIPS memcpy/memset Recursion
 
@@ -209,14 +147,6 @@ cargo build -p oasis-app --no-default-features --features javascript,video-decod
 falling back to `classic`; only the boot paths (CLI argument, `OASIS_SKIN`, the
 WASM `?skin=` parameter) report the problem and boot `classic`. Check the name
 against `skin list` or point at a directory containing `skin.toml`.
-
-### SDL3 CMake Build Failure
-
-```
-CMake Error: Couldn't find dependency package for XTEST
-```
-
-Install the missing X11/system development headers for your platform (see "SDL3 Build Dependencies" above). Common missing packages on Debian/Ubuntu: `libxtst-dev`, `libasound2-dev`, `libpulse-dev`.
 
 ### Clippy Warnings as Errors
 

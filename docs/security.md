@@ -119,8 +119,9 @@ only on the VFS, never on the host filesystem.
 
 The HTML/CSS engine (`oasis-browser`) processes untrusted content:
 
-- **Scripts** -- JavaScript (feature `javascript`, on in every shipped
-  build) runs in QuickJS-NG with no host filesystem access. The only
+- **Scripts** -- JavaScript (feature `javascript`; on the desktop and the
+  PSP, absent from the web build and the C library) runs in QuickJS-NG with
+  no host filesystem access. The only
   network path is `fetch()`, which is origin-checked: CORS, `connect-src`,
   no credentials in URLs, and no requests to a more private address class
   than the page's own (public < private / link-local < loopback).

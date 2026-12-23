@@ -137,7 +137,7 @@ hosts:
 
 ## Skipping
 
-Any `ButtonPress` event (keyboard/controller) during `run_until` sets
+Any `ButtonPress` event (the arrow keys, Enter, Esc, Space, ...) during `run_until` sets
 `self.skipped = true` and returns immediately. Subsequent `run_until`
 calls short-circuit, so the remaining init work continues at full
 speed with no animation. `finish()` detects the skipped flag and

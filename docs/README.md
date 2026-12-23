@@ -13,6 +13,7 @@ live in [`examples/`](../examples/README.md).
 | Goal | Read |
 |------|------|
 | Build and run the desktop shell, WASM, UE5 library or PSP EBOOT | [getting-started.md](getting-started.md) |
+| Look up a key, button or mouse gesture | [controls.md](controls.md) |
 | Fix a build or setup problem | [troubleshooting.md](troubleshooting.md) |
 | Understand the architecture | [design.md](design.md), then the [ADRs](#architecture-decision-records) |
 | Write a dashboard app | [writing-apps.md](writing-apps.md) |
@@ -30,6 +31,7 @@ live in [`examples/`](../examples/README.md).
 | Doc | What it covers |
 |-----|----------------|
 | [getting-started.md](getting-started.md) | Dependencies per OS, build / run for desktop (incl. the ffmpeg-free Windows build), WASM, UE5 / FFI and PSP (Docker, `prxmin`); feature flags, environment variables, tests and lint |
+| [controls.md](controls.md) | Keyboard, mouse, touch and PSP button controls, shell and apps |
 | [design.md](design.md) | Technical design document: goals, layering, backend drawing-state contract, platform notes; links out to every subsystem doc |
 | [troubleshooting.md](troubleshooting.md) | Common build, Docker, PSP-toolchain and runtime problems |
 
@@ -124,7 +126,7 @@ findings about Sony firmware and hardware, not OASIS_OS behavior.
 - [`../CHANGELOG.md`](../CHANGELOG.md) -- notable changes by release / branch
 - [`../SCREENSHOTS.md`](../SCREENSHOTS.md) -- every built-in skin, a screenshot per app
 - [`../examples/README.md`](../examples/README.md) -- runnable examples
-- [`../crates/oasis-core/fuzz/README.md`](../crates/oasis-core/fuzz/README.md) -- fuzz targets (run nightly by `fuzz.yml`)
+- [`../crates/oasis-core/fuzz/README.md`](../crates/oasis-core/fuzz/README.md) -- fuzz targets (`fuzz.yml` runs these and `crates/oasis-video/fuzz`; the targets in `crates/oasis-browser/fuzz` and `crates/oasis-terminal/fuzz` are run by hand)
 - [`../docker/ppsspp-patches/README.md`](../docker/ppsspp-patches/README.md) -- where PPSSPP source patches for the emulator image go
 - [`../tools/cli/containers/README.md`](../tools/cli/containers/README.md) -- running the OpenCode agent in a container
 

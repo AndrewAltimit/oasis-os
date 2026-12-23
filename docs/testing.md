@@ -409,7 +409,7 @@ test that draws from real names and hostile values instead of random
 bytes (random strings almost never reach the interesting arms).
 
 **Suite health.** `cargo nextest run --workspace --profile ci` runs about
-9 300 tests in under two minutes on a 32-core host. Check flakiness by
+10,400 tests in under two minutes on a 32-core host. Check flakiness by
 archiving once and replaying (`cargo nextest archive ...` then
 `cargo nextest run --archive-file ...` a few times). Sockets bind
 `127.0.0.1:0`; network waits poll under a deadline. The slowest tests are

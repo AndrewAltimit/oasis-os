@@ -107,14 +107,15 @@ Returned from `handle_input`, `handle_key` and `handle_click`:
    | Input | Hooks |
    |---|---|
    | Keyboard key | `handle_key`; if it returns `None`, the key's gamepad twin (`handle_input`, or `handle_backspace`) -- dropped for typing keys while `accepts_text()`; then `handle_text_input` for printable keys |
-   | Gamepad button (PSP, on-screen keyboard) | `handle_input` |
+   | Button event without a key (PSP pad, a C host, tests) | `handle_input` |
    | Typed text (IME, OSK) | `handle_text_input` / `handle_backspace` |
    | Pointer click in the content area | `layout`, then `handle_click` |
    | Pointer moved with the button held, then released | `layout` + `handle_drag`, then `handle_drag_end` |
    | Mouse wheel | `handle_scroll` |
 
    Only `Button` presses reach apps: the shoulder triggers (L/R, Q/E)
-   switch virtual desktops / dashboard tabs, and `Tab` is the host's.
+   switch virtual desktops (with one desktop, windows) or dashboard tabs,
+   and `Tab` is the host's.
 3. **Per frame, for every open app** (focused or not):
    `drain_requests`, `apply_vfs_ops(&mut vfs)`, `tick(dt_ms, &vfs)`,
    `take_close_request`; then closed apps get `release_resources`.
@@ -176,8 +177,9 @@ map a click to a line with `render::windowed_line_at`. The shared
 renderer ellipsizes every row to the window width.
 
 Text must fit the window at every skin size, from a 320x200 window in a
-PSP-size skin to XGA, under large-font skins too (`oasis-apps`'
-`text_fits_window` test checks every built-in app). Helpers in
+PSP-size skin to 1024x768, under large-font skins too
+(`crates/oasis-apps/tests/text_fits_window.rs` checks every built-in app).
+Helpers in
 `oasis_app_core::render`:
 
 - `backend.draw_text_ellipsis(text, x, y, size, color, max_w)` draws a
@@ -319,9 +321,10 @@ way a host does: a `Confirm`, 90 ticks of 16 ms, a lap, `Ctrl+S` through
 
 ## Registering the app
 
-1. Create `crates/oasis-app-<name>/` (start from
-   [`stopwatch_app.rs`](../crates/oasis-app-core/examples/stopwatch_app.rs)),
-   add it to the workspace `members` and `[workspace.dependencies]` in
+1. Create `crates/oasis-app-<name>/`: copy the `Cargo.toml` of a small app
+   such as `oasis-app-calculator` and start `src/lib.rs` from
+   [`stopwatch_app.rs`](../crates/oasis-app-core/examples/stopwatch_app.rs)
+   without its `main`. Add the crate to the workspace `members` and `[workspace.dependencies]` in
    the root `Cargo.toml`, and add it as a dependency of `oasis-apps`
    (not `oasis-core`).
 2. Register it in `builtin_registry` in
@@ -340,9 +343,11 @@ way a host does: a `Confirm`, 90 ticks of 16 ms, a lap, `Ctrl+S` through
    from the registry), `.open_file(|path, file, vfs| ...)` ("open this
    file with me": `AppAction::LaunchAppWithFile` hand-offs and
    `open <app> <file>`), `.owns_media(OwnedMedia::Music | Radio)`.
-3. Make sure the title maps to its own dashboard icon category
-   (`oasis_vector::icon_set::IconCategory::from_app_title`, a title
-   keyword classifier). The `oasis-apps` tests run every registered
+3. Give the title its own dashboard icon. `IconCategory::from_app_title`
+   (`crates/oasis-vector/src/icon_set/mod.rs`) picks one by keywords in the
+   title ("calc", "paint", ...). "Stopwatch" matches none, so it gets the
+   generic icon: add an `IconCategory` variant, its keyword, and a drawing in
+   the `outline`, `solid`, `color` and `pixel` files next to it. The `oasis-apps` tests run every registered
    title through it and through the dashboard label layout of every
    built-in skin, so a title with no category, a category clash or a
    label that overflows its cell fails there.
