@@ -1273,7 +1273,7 @@ fn from_skin_full_derivation_pinned() {
         ("highcontrast", 0x40de03d277093780),
         ("macos", 0xa7912712ab6f846e),
         ("modern", 0xaf56b599ab09916f),
-        ("paper", 0x63d08f60a6caeea1),
+        ("paper", 0x05bb21e2d8f2ea88),
         ("psix-hifi", 0x6b1a04dac7b88e4c),
         ("psix-tribute", 0x42ddb14d48da048a),
         ("retro-cga", 0xc2f06b403cf2d041),
@@ -1308,6 +1308,40 @@ fn from_skin_full_derivation_pinned() {
         matches,
         "ActiveTheme::from_skin output changed; new table:\n{table}"
     );
+}
+
+/// START (magenta on magenta in corrupted) and the taskbar labels (white on
+/// the near-white bar of paper) were unreadable.
+#[test]
+fn start_button_and_taskbar_labels_are_readable_in_every_skin() {
+    use crate::builtin::{builtin_names, load_builtin};
+    use crate::theme::{composite_over, contrast_ratio};
+    for name in builtin_names() {
+        let skin = load_builtin(name).expect("built-in skin loads").theme;
+        let at = ActiveTheme::from_skin(&skin);
+        let bg = skin.background_color();
+        let bar = composite_over(at.bar.bg, bg);
+        for (what, fg, over) in [
+            (
+                "start",
+                at.menu.button_text,
+                composite_over(at.menu.button_bg, bg),
+            ),
+            (
+                "taskbar",
+                at.taskbar_text_color,
+                composite_over(at.taskbar_btn_inactive, bar),
+            ),
+            (
+                "active taskbar",
+                at.taskbar_text_color,
+                composite_over(at.taskbar_btn_active, bar),
+            ),
+        ] {
+            let ratio = contrast_ratio(composite_over(fg, over), over);
+            assert!(ratio >= 2.5, "{name}: {what} label contrast {ratio:.2}");
+        }
+    }
 }
 
 // -- Wallpaper scenery / label plates / chrome scale --

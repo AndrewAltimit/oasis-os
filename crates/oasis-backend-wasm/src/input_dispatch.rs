@@ -18,6 +18,7 @@ use oasis_core::bottombar::{BarHit, MediaTab};
 use oasis_core::dashboard::IconRelease;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers, Trigger};
 use oasis_core::osk::{OskConfig, OskState};
+use oasis_core::popup::{PopupChoice, PopupEvent};
 use oasis_core::settings::store_icon_position;
 use oasis_core::startmenu::{StartMenuAction, StartMenuPress};
 use oasis_core::terminal::{CONTINUATION_PROMPT, PROMPT, SessionEvent};
@@ -225,6 +226,16 @@ impl OasisWasm {
                             self.desktops.switch_next();
                         },
                     }
+                    return;
+                }
+
+                // Windows without a button of their own are in a list.
+                if let Some(left) = self.taskbar.overflow_hit(*x, *y) {
+                    self.popup = oasis_core::window_switcher::window_list(
+                        &self.wm,
+                        left,
+                        &self.active_theme,
+                    );
                     return;
                 }
 
@@ -915,6 +926,10 @@ impl OasisWasm {
             if self.start_menu.is_open() && matches!(self.mode, Mode::Dashboard | Mode::Desktop) {
                 return;
             }
+            // So does an open pop-up list.
+            if self.popup.is_some() {
+                return;
+            }
             // Terminal line-editing shortcuts (Home/End/Delete, Ctrl+A/E/K/
             // ..., Ctrl+R search); their twins are dropped.
             if self.terminal_focused() && self.terminal_key(*key, *mods) {
@@ -936,6 +951,9 @@ impl OasisWasm {
             self.bottom_bar.r_pressed = false;
             return;
         }
+        if self.popup_event(event) {
+            return;
+        }
         let mode = self.mode;
         match mode {
             Mode::Osk => self.handle_osk_input(event),
@@ -948,6 +966,28 @@ impl OasisWasm {
         if self.mode != mode {
             self.abandon_drags();
         }
+    }
+
+    /// Input while the list of windows is open; `false` when `event` is not
+    /// for it.
+    fn popup_event(&mut self, event: &InputEvent) -> bool {
+        let Some(outcome) = self.popup.as_mut().and_then(|p| p.handle_event(event)) else {
+            return false;
+        };
+        if outcome != PopupEvent::Open {
+            self.popup = None;
+        }
+        if let PopupEvent::Picked(PopupChoice::RaiseWindow(id)) = outcome {
+            if self
+                .wm
+                .get_window(&id)
+                .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
+            {
+                let _ = self.wm.restore_window(&id, &mut self.sdi);
+            }
+            let _ = self.wm.focus_window(&id, &mut self.sdi);
+        }
+        true
     }
 
     // -----------------------------------------------------------------------

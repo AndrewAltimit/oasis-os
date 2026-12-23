@@ -53,6 +53,7 @@ use oasis_core::dashboard::{AppEntry, DashboardConfig, DashboardState, discover_
 use oasis_core::media_page;
 use oasis_core::mode::Mode;
 use oasis_core::osk::OskState;
+use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::settings::{self, SettingsStore, UserPrefs};
 use oasis_core::skin::Skin;
@@ -151,6 +152,8 @@ pub struct OasisWasm {
     status_bar: StatusBar,
     bottom_bar: BottomBar,
     taskbar: oasis_core::taskbar::Taskbar,
+    /// The list of windows opened from the taskbar's "+N" button.
+    popup: Option<PopupList>,
     desktops: oasis_wm::DesktopManager,
     start_menu: StartMenuState,
     mouse_cursor: CursorState,
@@ -448,6 +451,7 @@ impl OasisWasm {
             status_bar: StatusBar::new(),
             bottom_bar,
             taskbar: oasis_core::taskbar::Taskbar::new(),
+            popup: None,
             desktops: oasis_wm::DesktopManager::new(1),
             start_menu,
             mouse_cursor,
@@ -895,6 +899,14 @@ impl OasisWasm {
             },
         }
 
+        if self.mode != Mode::Desktop || self.fullscreen_app.is_some() {
+            self.popup = None;
+        }
+        match &self.popup {
+            Some(list) => list.update_sdi(&mut self.sdi, &self.active_theme),
+            None => PopupList::hide_sdi(&mut self.sdi),
+        }
+
         // Update cursor SDI position (always on top).
         self.mouse_cursor.update_sdi(&mut self.sdi);
 
@@ -1213,6 +1225,7 @@ impl OasisWasm {
         settings::load_icon_positions(&self.settings, &name, &mut self.dashboard);
         self.bottom_bar.total_pages = self.dashboard.page_count();
         self.bottom_bar.current_page = 0;
+        self.popup = None;
         self.start_menu = StartMenuState::new_with_theme(
             StartMenuState::default_items(&self.active_theme),
             &self.active_theme,
@@ -1334,8 +1347,9 @@ impl OasisWasm {
     /// What is on screen, as JSON, in virtual screen pixels: `mode`, the
     /// `icons` of the current dashboard page (empty when the skin shows
     /// none), the `page` number, the page `dots`, the open `windows`, bottom
-    /// to top, the `start_button`, the `start_items` of an open start menu
-    /// and the terminal's prompt and last lines. For automated tests
+    /// to top, the `start_button`, the `start_items` of an open start menu,
+    /// the taskbar's `more_button` ("+N"), the rows of the `popup` list it
+    /// opens, and the terminal's prompt and last lines. For automated tests
     /// (`scripts/wasm-smoke.mjs`), which click where this says things are.
     pub fn ui_state(&self) -> String {
         let icons: Vec<_> = if self.dashboard_icons_visible() {
@@ -1376,6 +1390,10 @@ impl OasisWasm {
             .filter_map(|i| shown(&format!("sm_item_label_{i}")))
             .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
             .collect();
+        let popup: Vec<_> = (0..self.popup.as_ref().map_or(0, |p| p.items().len()))
+            .filter_map(|i| shown(&format!("popup_row_{i}")))
+            .map(|o| serde_json::json!({ "title": o.text, "at": [o.x, o.y] }))
+            .collect();
         let tail = self.output_lines.len().saturating_sub(5);
         serde_json::json!({
             "mode": format!("{:?}", self.mode),
@@ -1387,6 +1405,8 @@ impl OasisWasm {
             "windows": windows,
             "start_button": shown("start_btn_bg").map(|o| (o.x, o.y, o.w, o.h)),
             "start_items": start_items,
+            "more_button": shown("taskbar_more").map(|o| (o.x, o.y, o.w, o.h)),
+            "popup": popup,
             "prompt": self.shell.buffer(),
             "output": &self.output_lines[tail..],
         })

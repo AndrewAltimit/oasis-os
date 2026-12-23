@@ -3,6 +3,7 @@ use oasis_core::apps::AppRunner;
 use oasis_core::backend::{Color, SdiBackend};
 use oasis_core::bottombar::{BottomBar, MediaTab};
 use oasis_core::browser::BrowserWidget;
+use oasis_core::popup::PopupList;
 use oasis_core::sdi::SdiRegistry;
 use oasis_core::statusbar::StatusBar;
 use oasis_core::toast::ToastManager;
@@ -32,6 +33,49 @@ fn sync_dashboard_icons(state: &mut AppState, sdi: &mut SdiRegistry) {
     }
 }
 
+/// Status bar, bottom bar with the taskbar, and start menu. The taskbar is
+/// there whenever a window is open, minimized ones on the dashboard included:
+/// it is the way back to them.
+fn sync_bars(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let at = &state.active_theme;
+    let features = &state.skin.features;
+    let windows = state.wm.windows();
+    let ui = &mut state.ui;
+    ui.status_bar.update_sdi(sdi, at, features);
+    // The bar lays out first and leaves the taskbar its span (clear of the
+    // URL plate, USB label and media dock).
+    ui.bottom_bar.reserve_taskbar = !windows.is_empty();
+    ui.bottom_bar.update_sdi(sdi, at, features);
+    ui.taskbar.update_sdi_in(
+        sdi,
+        at,
+        windows,
+        state.wm.active_window(),
+        ui.bottom_bar.taskbar_span(),
+    );
+    if state.mode == Mode::Desktop {
+        let (active, count) = (ui.desktops.active_desktop(), ui.desktops.desktop_count());
+        ui.taskbar.update_desktop_indicator(sdi, at, active, count);
+    }
+    if features.start_menu {
+        ui.start_menu.update_sdi(sdi, at);
+    }
+}
+
+/// The open pop-up list, or the window switcher's.
+fn sync_popup(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let shown = matches!(state.mode, Mode::Dashboard | Mode::Desktop)
+        && state.content.fullscreen_app.is_none();
+    if !shown {
+        state.ui.popup = None;
+        state.ui.switcher.finish();
+    }
+    match state.ui.popup.as_ref().or(state.ui.switcher.list()) {
+        Some(list) => list.update_sdi(sdi, &state.active_theme),
+        None => PopupList::hide_sdi(sdi),
+    }
+}
+
 /// Update the SDI scene graph based on the current mode.
 ///
 /// This controls which UI elements are visible and positioned correctly
@@ -43,6 +87,8 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
     state.ui.start_menu.tick_animation();
     state.ui.bottom_bar.tick_animation(&state.active_theme);
     state.toasts.tick();
+    state.ui.switcher.tick();
+    state.ui.bottom_bar.current_page = state.ui.dashboard.page;
 
     // Any frame spent outside Terminal mode may hide the terminal objects
     // or change the theme, so force a full rebuild on re-entry.
@@ -53,9 +99,6 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
     match state.mode {
         Mode::Dashboard => {
             terminal_sdi::set_terminal_visible(sdi, false);
-            state.ui.taskbar.hide_sdi(sdi);
-            state.ui.bottom_bar.reserve_taskbar = false;
-
             sync_dashboard_icons(state, sdi);
             if state.ui.bottom_bar.active_tab == MediaTab::None {
                 media_page::hide_media_page(sdi);
@@ -68,17 +111,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                 );
             }
 
-            state
-                .ui
-                .status_bar
-                .update_sdi(sdi, &state.active_theme, &state.skin.features);
-            state
-                .ui
-                .bottom_bar
-                .update_sdi(sdi, &state.active_theme, &state.skin.features);
-            if state.skin.features.start_menu {
-                state.ui.start_menu.update_sdi(sdi, &state.active_theme);
-            }
+            sync_bars(state, sdi);
         },
         Mode::Terminal => {
             state.ui.dashboard.hide_sdi(sdi);
@@ -226,33 +259,7 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
                     obj.visible = false;
                 }
             } else {
-                state
-                    .ui
-                    .status_bar
-                    .update_sdi(sdi, &state.active_theme, &state.skin.features);
-                // The bar lays out first and leaves the taskbar its span
-                // (clear of the URL plate, USB label and media dock).
-                state.ui.bottom_bar.reserve_taskbar = !state.wm.windows().is_empty();
-                state
-                    .ui
-                    .bottom_bar
-                    .update_sdi(sdi, &state.active_theme, &state.skin.features);
-                state.ui.taskbar.update_sdi_in(
-                    sdi,
-                    &state.active_theme,
-                    state.wm.windows(),
-                    state.wm.active_window(),
-                    state.ui.bottom_bar.taskbar_span(),
-                );
-                state.ui.taskbar.update_desktop_indicator(
-                    sdi,
-                    &state.active_theme,
-                    state.ui.desktops.active_desktop(),
-                    state.ui.desktops.desktop_count(),
-                );
-                if state.skin.features.start_menu {
-                    state.ui.start_menu.update_sdi(sdi, &state.active_theme);
-                }
+                sync_bars(state, sdi);
             }
         },
         Mode::Osk => {
@@ -272,6 +279,8 @@ pub fn update_sdi(state: &mut AppState, sdi: &mut SdiRegistry, vfs: &dyn Vfs) {
             ToastManager::hide_sdi(sdi);
         },
     }
+
+    sync_popup(state, sdi);
 
     // Software cursor: skins opt in via `features.software_cursor` (the
     // host pointer is hidden by `refresh_skin_assets`). Everyone else

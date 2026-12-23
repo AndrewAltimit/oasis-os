@@ -78,6 +78,7 @@ pub mod media_page;
 pub mod mode;
 pub mod osk;
 pub mod plugin;
+pub mod popup;
 pub mod script;
 pub mod settings;
 pub mod startmenu;
@@ -93,6 +94,7 @@ pub mod transition;
 pub mod update;
 pub mod vector_overlay;
 pub mod wallpaper;
+pub mod window_switcher;
 
 // -----------------------------------------------------------------------
 // Prelude -- curated public API surface

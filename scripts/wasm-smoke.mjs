@@ -358,6 +358,22 @@ const FLOWS = {
       (s) => s.windows.length === 2 && s.windows.at(-1).title !== first.title);
   },
 
+  /** Windows the taskbar has no room for are behind its "+N" button. */
+  async "full taskbar"(page) {
+    await page.boot("classic");
+    await page.eval(`["File Manager", "Settings", "Music Player", "Photo Viewer", "Text Editor",
+      "Calculator", "Paint", "Games", "TV Guide", "Network", "System Monitor", "Package Manager"]
+      .forEach((title) => window.__oasis.launch_app(title))`);
+    const more = await page.until("12 windows overflow the taskbar",
+      (s) => s.windows.length === 12 && s.more_button);
+    await page.click(...middle(more));
+    const rows = await page.until("the button lists every window", (s) => s.popup.length === 12 && s.popup);
+    const last = rows.at(-1);
+    await page.click(last.at[0] + 4, last.at[1] + 2);
+    await page.until(`"${last.title}" comes to the front`,
+      (s) => !s.popup.length && s.windows.find((w) => w.active)?.title === last.title);
+  },
+
   /** psix-hifi: three icons a page, no start menu. */
   async "turning pages"(page) {
     await page.boot("psix-hifi");

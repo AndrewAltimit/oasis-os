@@ -88,7 +88,7 @@ impl BottomBar {
         } else {
             crate::taskbar::Taskbar::taskbar_start_x(at, features.start_menu)
         };
-        let end = (right_content_x - 8).min(at.screen_w as i32 * 2 / 3);
+        let end = right_content_x - 8;
         self.taskbar_span.set((start, end.max(start)));
     }
 

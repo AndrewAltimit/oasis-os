@@ -210,7 +210,8 @@ device scale. What the events then do is decided by the same code as on the
 desktop shell where possible: icon hit test, drag and paging
 (`oasis_core::dashboard`), start menu (`StartMenuState::press`), page dots and
 media tabs (`BottomBar::hit_test`), window close buttons and shortcuts
-(`WindowManager`), modes (`oasis_core::mode`).
+(`WindowManager`), modes (`oasis_core::mode`) and the list of windows behind the
+taskbar's "+N" button (`window_switcher::window_list`).
 
 | DOM event | `InputEvent` |
 |-----------|--------------|

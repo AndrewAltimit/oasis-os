@@ -6,7 +6,7 @@
 //! settings store under `icon_positions.<skin>.<app path>`
 //! (`oasis_core::settings::store_icon_position`).
 
-use crate::settings::store_icon_position;
+use crate::settings::{clear_icon_positions, store_icon_position};
 use oasis_core::dashboard::IconRelease;
 use oasis_core::transition;
 use oasis_core::vfs::MemoryVfs;
@@ -56,6 +56,15 @@ pub fn end_in_place(state: &mut AppState, vfs: &mut MemoryVfs) {
 fn persist(state: &mut AppState, vfs: &mut MemoryVfs, released: IconRelease) {
     if let IconRelease::Moved { path, pos } = released {
         store_icon_position(&mut state.settings, &state.skin.manifest.name, &path, pos);
+        state.settings.save(vfs);
+    }
+}
+
+/// Put the icons of the current skin back in their default places and forget
+/// the persisted ones.
+pub fn arrange(state: &mut AppState, vfs: &mut MemoryVfs) {
+    if state.ui.dashboard.arrange_icons() {
+        clear_icon_positions(&mut state.settings, &state.skin.manifest.name);
         state.settings.save(vfs);
     }
 }

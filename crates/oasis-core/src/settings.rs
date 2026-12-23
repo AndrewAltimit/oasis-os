@@ -436,6 +436,20 @@ pub fn store_icon_position(
     store.set_string(icon_position_key(skin, app_path), format!("{x},{y}"));
 }
 
+/// Forget where the icons of `skin` were dropped (the caller saves the
+/// store).
+pub fn clear_icon_positions(store: &mut SettingsStore, skin: &str) {
+    let prefix = icon_position_key(skin, "");
+    let keys: Vec<String> = store
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    for key in keys {
+        store.remove(&key);
+    }
+}
+
 /// Load persisted icon positions for `skin` into the dashboard.
 ///
 /// Invalid values are skipped; off-screen positions are clamped by the

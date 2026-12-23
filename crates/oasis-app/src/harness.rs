@@ -564,6 +564,14 @@ impl Harness {
         self.step(&[InputEvent::PointerRelease { x, y }]);
     }
 
+    /// Right click at `(x, y)`.
+    pub fn right_click(&mut self, x: i32, y: i32) {
+        self.step(&[
+            InputEvent::CursorMove { x, y },
+            InputEvent::ContextClick { x, y },
+        ]);
+    }
+
     /// Press and drag from `from` to `to` in `steps` moves, then release.
     pub fn drag(&mut self, from: (i32, i32), to: (i32, i32), steps: u32) {
         let (fx, fy) = from;

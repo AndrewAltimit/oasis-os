@@ -16,6 +16,7 @@ use oasis_core::net::{RemoteClient, RemoteListener, RustlsTlsProvider, StdNetwor
 use oasis_core::osk::OskState;
 use oasis_core::platform::DesktopPlatform;
 use oasis_core::plugin::PluginManager;
+use oasis_core::popup::PopupList;
 use oasis_core::skin::Skin;
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::statusbar::StatusBar;
@@ -23,6 +24,7 @@ use oasis_core::terminal::{CommandRegistry, ShellSession};
 use oasis_core::toast::ToastManager;
 use oasis_core::transfer::FtpServer;
 use oasis_core::transition;
+use oasis_core::window_switcher::WindowSwitcher;
 use oasis_core::wm::DesktopManager;
 use oasis_core::wm::manager::WindowManager;
 
@@ -49,6 +51,12 @@ pub struct UiLayer {
     pub mouse_cursor: CursorState,
     /// Virtual desktop manager for desktop switching.
     pub desktops: DesktopManager,
+    /// The open pop-up list (window list, window / icon menu), if any.
+    pub popup: Option<PopupList>,
+    /// Alt+Tab and its list.
+    pub switcher: WindowSwitcher,
+    /// Frame Escape on the dashboard warned about windows still open.
+    pub quit_warned_at: Option<u64>,
 }
 
 /// Terminal/shell state: command registry, CWD, I/O buffers.
@@ -406,6 +414,9 @@ impl AppState {
                 start_menu: StartMenuState::new(StartMenuState::default_items(&active_theme)),
                 mouse_cursor: CursorState::default(),
                 desktops: DesktopManager::new(1),
+                popup: None,
+                switcher: WindowSwitcher::default(),
+                quit_warned_at: None,
             },
             terminal: TerminalLayer::new(CommandRegistry::new(), Vec::new()),
             net: NetworkLayer::new(),

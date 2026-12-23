@@ -117,6 +117,30 @@ impl ToastManager {
         }
     }
 
+    /// A click at `(x, y)`: dismisses the toast there, as last drawn into
+    /// `sdi`. Returns whether there was one, so the click does not also reach
+    /// what the toast covers. A toast that is already fading out lets clicks
+    /// through.
+    pub fn dismiss_at(&mut self, sdi: &SdiRegistry, at: &ActiveTheme, x: i32, y: i32) -> bool {
+        let vis_len = self.toasts.len().min(MAX_VISIBLE);
+        let start = self.toasts.len() - vis_len;
+        for (i, name) in BG_NAMES.iter().enumerate().take(vis_len) {
+            let hit = sdi.get(name).is_ok_and(|bg| {
+                bg.visible
+                    && x >= bg.x
+                    && x < bg.x + bg.w as i32
+                    && y >= bg.y
+                    && y < bg.y + bg.h as i32
+            });
+            let toast = &mut self.toasts[start + i];
+            if hit && toast.ttl > at.toast.fade_frames {
+                toast.ttl = at.toast.fade_frames;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Advance all toasts by one frame, removing expired ones.
     pub fn tick(&mut self) {
         for toast in &mut self.toasts {
@@ -207,7 +231,13 @@ impl ToastManager {
                     // painted a white box over the toast.
                     obj.color = Color::rgba(0, 0, 0, 0);
                     obj.font_size = at.font_body;
-                    obj.set_text(&toast.message);
+                    // One line: a longer message ran on past the toast and
+                    // off the screen.
+                    obj.set_text(&crate::text_fit::ellipsize(
+                        &toast.message,
+                        toast_w.saturating_sub(16),
+                        at.font_body,
+                    ));
                     obj.text_color = with_alpha(text_color, alpha);
                     obj.visible = true;
                     obj.text_shadow_offset = shadow.then_some((1, 1));
