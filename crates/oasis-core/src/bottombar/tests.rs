@@ -586,3 +586,47 @@ fn dock_glyph_rows_shrink_with_the_bar() {
     let short_rows = visible_rows(&sdi);
     assert!(short_rows < tall_rows, "{short_rows} rows vs {tall_rows}");
 }
+
+/// Every drawn dot and tab is a click target, in both bar styles.
+#[test]
+fn dots_and_tabs_hit_where_they_are_drawn() {
+    let at = crate::active_theme::ActiveTheme::default();
+    let classic = SkinFeatures {
+        show_media_tabs: true,
+        ..Default::default()
+    };
+    for feat in [classic, dock_features()] {
+        let mut bar = BottomBar::new();
+        bar.total_pages = 5;
+        let mut sdi = SdiRegistry::new();
+        assert_eq!(bar.hit_test(&sdi, 100, 260), None, "nothing drawn yet");
+        bar.update_sdi(&mut sdi, &at, &feat);
+        for i in 0..5 {
+            let dot = sdi.get(&format!("bar_page_{i}")).unwrap();
+            assert!(dot.visible, "{}: dot {i}", feat.bottombar_style);
+            let hit = bar.hit_test(&sdi, dot.x + 3, dot.y + 3);
+            assert_eq!(hit, Some(BarHit::Page(i)));
+        }
+        for (i, tab) in MediaTab::TABS.iter().enumerate() {
+            let label = sdi.get(BTAB_NAMES[i]).unwrap();
+            let hit = bar.hit_test(&sdi, label.x + 2, label.y + 2);
+            assert_eq!(hit, Some(BarHit::Tab(*tab)));
+        }
+        let above = sdi.get("bar_bottom").unwrap().y - 1;
+        let x = sdi.get("bar_page_0").unwrap().x;
+        assert_eq!(bar.hit_test(&sdi, x, above), None);
+        BottomBar::hide_sdi(&mut sdi);
+        assert_eq!(bar.hit_test(&sdi, x, above + 4), None, "hidden bar");
+    }
+}
+
+#[test]
+fn clicking_the_shown_tab_returns_to_the_icons() {
+    let mut bar = BottomBar::new();
+    bar.click_tab(MediaTab::Image);
+    assert_eq!(bar.active_tab, MediaTab::Image);
+    bar.click_tab(MediaTab::File);
+    assert_eq!(bar.active_tab, MediaTab::File);
+    bar.click_tab(MediaTab::File);
+    assert_eq!(bar.active_tab, MediaTab::None);
+}

@@ -37,30 +37,7 @@ pub struct TrackFetchResult {
     pub source: Box<dyn RadioSource + Send>,
 }
 
-/// The UI modes the desktop shell supports. Apps always run in windows
-/// (a "fullscreen" app is a kiosk window, see
-/// [`ContentLayer::fullscreen_app`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Dashboard,
-    Terminal,
-    Osk,
-    Desktop,
-}
-
-impl Mode {
-    /// The mode a skin rests in with no window on screen: the dashboard,
-    /// or the fullscreen terminal on a terminal-only skin (no dashboard
-    /// and no window manager, e.g. `corrupted`), which has nothing else
-    /// to show.
-    pub fn idle_for(features: &oasis_core::skin::SkinFeatures) -> Self {
-        if !features.dashboard && !features.window_manager && features.terminal {
-            Mode::Terminal
-        } else {
-            Mode::Dashboard
-        }
-    }
-}
+pub use oasis_core::mode::Mode;
 
 /// Dashboard, status/bottom bars, taskbar, start menu, and mouse cursor.
 pub struct UiLayer {

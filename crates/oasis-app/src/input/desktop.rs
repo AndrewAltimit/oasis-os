@@ -1,9 +1,9 @@
 //! Desktop (window manager) mode input.
 
 use oasis_core::apps::content_scale::content_point;
+use oasis_core::bottombar::BarHit;
 use oasis_core::input::{Button, InputEvent, Trigger};
 use oasis_core::sdi::SdiRegistry;
-use oasis_core::startmenu::StartMenuAction;
 use oasis_core::vfs::MemoryVfs;
 use oasis_core::wm::manager::WmEvent;
 
@@ -15,23 +15,9 @@ use crate::windows::{CloseHow, close_app_window};
 use crate::{icon_drag, terminal_input};
 
 use super::{
-    InputResult, apply_window_action, handle_start_menu_action, launch_dashboard_icon,
-    start_menu_button, update_dashboard_hover,
+    InputResult, apply_window_action, bar_press, launch_dashboard_icon, start_menu_button,
+    start_menu_press, update_dashboard_hover,
 };
-
-/// Id of the window whose titlebar close button is under `(x, y)` (only
-/// the topmost window at that point counts, and only while no other
-/// window is modal: the WM ignores clicks outside a modal).
-fn close_button_under(state: &AppState, x: i32, y: i32) -> Option<String> {
-    let id = state.wm.window_at(x, y)?;
-    if state.wm.topmost_modal().is_some_and(|m| m != id) {
-        return None;
-    }
-    let win = state.wm.get_window(id).filter(|w| !w.fullscreen_kiosk)?;
-    let (bx, by, bw, bh) = win.close_btn_rect(state.wm.theme())?;
-    let hit = x >= bx && y >= by && x < bx + bw as i32 && y < by + bh as i32;
-    hit.then(|| id.to_string())
-}
 
 /// Handle input in Desktop (windowed WM) mode: one handler per event kind.
 pub fn handle_desktop_input(
@@ -50,11 +36,11 @@ pub fn handle_desktop_input(
         InputEvent::ToggleFullscreen => toggle_fullscreen(state, sdi),
         // An open start menu owns the d-pad, Confirm and Cancel, ahead of
         // the focused window.
-        InputEvent::ButtonPress(btn) if state.ui.start_menu.open => {
+        InputEvent::ButtonPress(btn) if state.ui.start_menu.is_open() => {
             return start_menu_button(*btn, state, sdi, vfs);
         },
         // Text typed while the menu is open is not meant for the window.
-        InputEvent::TextInput(_) | InputEvent::Backspace if state.ui.start_menu.open => {},
+        InputEvent::TextInput(_) | InputEvent::Backspace if state.ui.start_menu.is_open() => {},
         InputEvent::ButtonPress(Button::Cancel) => desktop_cancel(state, sdi, vfs),
         InputEvent::ButtonPress(Button::Start) if !state.skin.features.window_manager => {
             state.mode = Mode::Terminal;
@@ -95,22 +81,8 @@ fn desktop_click(
     // reachable while app windows are open. Skipping this block in
     // desktop mode used to silently drop start-button clicks any
     // time `state.wm.window_count() > 0`.
-    if state.skin.features.start_menu && state.ui.start_menu.hit_test_button(x, y) {
-        state.ui.start_menu.toggle();
-        state.ui_sounds.push(UiSound::Click);
-        return InputResult::Continue;
-    }
-    if state.ui.start_menu.open {
-        if let Some(action) = state.ui.start_menu.hit_test_item(x, y) {
-            state.ui.start_menu.close();
-            if action == StartMenuAction::Exit {
-                return InputResult::Quit;
-            }
-            handle_start_menu_action(&action, state, sdi, vfs);
-        } else {
-            state.ui.start_menu.close();
-        }
-        return InputResult::Continue;
+    if let Some(result) = start_menu_press(x, y, state, sdi, vfs) {
+        return result;
     }
     // Check desktop indicator hit (prev/next arrows).
     if let Some(hit) = state.ui.taskbar.desktop_hit_test(x, y) {
@@ -130,10 +102,18 @@ fn desktop_click(
         taskbar_click(&win_id, state, sdi);
         return InputResult::Continue;
     }
+    // Page dots: the icons behind the windows are live too. (The media
+    // tabs' pages only show without windows.)
+    if state.content.fullscreen_app.is_none()
+        && let Some(hit @ BarHit::Page(_)) = state.ui.bottom_bar.hit_test(sdi, x, y)
+    {
+        bar_press(hit, state);
+        return InputResult::Continue;
+    }
     // A titlebar close button asks the app first: an editor with unsaved
     // changes answers with its prompt instead of closing (the WM would
     // otherwise drop the window, and the edits, on the spot).
-    if let Some(id) = close_button_under(state, x, y) {
+    if let Some(id) = state.wm.close_button_at(x, y).map(str::to_string) {
         close_app_window(state, sdi, vfs, &id, CloseHow::UserChrome);
         return InputResult::Continue;
     }
@@ -275,7 +255,7 @@ fn desktop_release(
     sdi: &mut SdiRegistry,
     vfs: &mut MemoryVfs,
 ) {
-    if state.ui.dashboard.icon_drag_active() {
+    if state.ui.dashboard.pointer_down() {
         if let Some(idx) = icon_drag::release(state, vfs, x, y) {
             launch_dashboard_icon(state, sdi, vfs, idx, false);
         }

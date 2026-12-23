@@ -352,15 +352,14 @@ pub struct LayoutBox {
     pub text: Option<String>,
     /// Whether this box or any descendant needs relayout.
     pub dirty: bool,
-    /// GPU texture for CSS `background-image`, assigned during the
-    /// texture resolution pass.
-    pub background_texture: Option<TextureId>,
-    /// Natural (intrinsic) size of the background image in pixels.
-    pub background_texture_size: Option<(u32, u32)>,
+    /// GPU texture and natural (intrinsic) size of the image in each
+    /// layer of the CSS background, assigned during the texture
+    /// resolution pass. Empty without any.
+    pub background_textures: Vec<Option<(TextureId, (u32, u32))>>,
     /// Decoded RGBA pixel data for CSS `mask-image: url(...)`. Shared
     /// via `Arc` so repeated layout rebuilds don't clone the bytes.
     /// Assigned during the texture resolution pass alongside
-    /// `background_texture`. None when the style's `mask-image` is
+    /// `background_textures`. None when the style's `mask-image` is
     /// `none` / a gradient / an unresolved URL.
     pub mask_image_data: Option<Arc<DecodedImage>>,
     /// `colspan` / `rowspan` of a table cell (`1 x 1` for other boxes).
@@ -508,8 +507,7 @@ impl LayoutBox {
             style: self.style.clone(),
             text: self.text.clone(),
             dirty: self.dirty,
-            background_texture: self.background_texture,
-            background_texture_size: self.background_texture_size,
+            background_textures: self.background_textures.clone(),
             mask_image_data: self.mask_image_data.as_ref().map(Arc::clone),
             cell_span: self.cell_span,
             sizing: self.sizing,
@@ -529,8 +527,7 @@ impl LayoutBox {
             style,
             text: None,
             dirty: true,
-            background_texture: None,
-            background_texture_size: None,
+            background_textures: Vec::new(),
             mask_image_data: None,
             cell_span: CellSpan::default(),
             sizing: SizingState::default(),

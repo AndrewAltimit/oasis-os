@@ -971,6 +971,7 @@ fn run_browser_scenario(
             // Use navigate_vfs so images are decoded from VFS.
             let vfs = make_image_test_vfs();
             browser.navigate_vfs("vfs://test/images.html", &vfs);
+            browser.load_next_image_batch(&vfs, 5000);
             String::new() // Already loaded.
         },
         "direct_image_url" => {

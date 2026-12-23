@@ -41,7 +41,6 @@ mod radio_controller;
 #[cfg(test)]
 mod radio_soak;
 mod render;
-pub mod settings;
 pub mod shell;
 pub mod shell_backend;
 mod sysinfo;
@@ -56,6 +55,7 @@ mod video_player;
 mod windows;
 
 pub use app_state::Mode;
+pub use oasis_core::settings;
 pub use shell::{BootObserver, BootOptions, NoSplash, Shell, StepOutcome};
 pub use shell_backend::ShellBackend;
 

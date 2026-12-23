@@ -73,8 +73,8 @@
 //!   (`paint/display_list/mask.rs`), also via readback.
 //! - `isolation: isolate` and `will-change` — create a stacking
 //!   context and a real compositing layer.
-//! - `backdrop-filter` — isolates the element into a layer; sampling
-//!   and filtering the backdrop is not implemented.
+//! - `backdrop-filter` — the painted surface under the box is read back,
+//!   filtered and drawn again before the box itself.
 //!
 //! PSP opts out: the backend reports `supports_render_targets() = false`
 //! so replay falls back to plain opacity stacking — pages still render,

@@ -16,6 +16,7 @@ impl OasisWasm {
         // Carry out every request the apps queued (radio tune, settings,
         // ...), then advance the open apps.
         self.tick_app_requests(delta_seconds);
+        self.poll_settings_ipc();
 
         // Internet radio, the Music Player, then the TV Guide.
         self.tick_radio();

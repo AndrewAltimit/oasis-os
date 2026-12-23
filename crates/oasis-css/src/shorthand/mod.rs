@@ -20,7 +20,9 @@ use border::{expand_border, expand_border_side};
 use box_model::expand_four_sides;
 use flex::expand_flex;
 use font::expand_font;
-pub use gradient::{parse_linear_gradient, parse_radial_gradient, parse_repeating_linear_gradient};
+pub(crate) use gradient::parse_gradient;
+#[cfg(test)]
+use gradient::parse_linear_gradient;
 use list::expand_list_style;
 
 use super::parser::{CssValue, Declaration, PropertyId};
@@ -881,16 +883,24 @@ mod tests {
         assert_eq!(*of(&d, "background-clip"), kw("border-box"));
     }
 
-    /// Of several layers the picture is painted, as its own layer says.
+    /// Every longhand gets a value for each layer that has an image or may
+    /// have one; the colour is the last layer's.
     #[test]
-    fn background_layers_keep_the_picture() {
+    fn background_layers_become_lists() {
         let d = background(
             "linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5)) repeat-x, \
              url(a.png) center/cover no-repeat, #123",
         );
-        assert_eq!(*of(&d, "background-image"), CssValue::Url("a.png".into()));
-        assert_eq!(*of(&d, "background-size"), kw("cover"));
-        assert_eq!(*of(&d, "background-repeat"), kw("no-repeat"));
+        let CssValue::Layers(images) = of(&d, "background-image") else {
+            panic!();
+        };
+        assert!(matches!(images[0], CssValue::Gradient(_)));
+        assert_eq!(images[1..], [CssValue::Url("a.png".into()), kw("none")]);
+        let list = |values: [&str; 3]| CssValue::Layers(values.map(kw).to_vec());
+        let sizes = list(["auto", "cover", "auto"]);
+        assert_eq!(*of(&d, "background-size"), sizes);
+        let repeats = list(["repeat-x", "no-repeat", "repeat"]);
+        assert_eq!(*of(&d, "background-repeat"), repeats);
         let color = CssValue::Color(CssColor::new(0x11, 0x22, 0x33, 255));
         assert_eq!(*of(&d, "background-color"), color);
     }
@@ -1583,5 +1593,90 @@ mod tests {
         assert_eq!(result[0], decl("flex-grow", num(0.0)));
         assert_eq!(result[1], decl("flex-shrink", num(1.0)));
         assert_eq!(result[2], decl("flex-basis", px(0.0)));
+    }
+
+    fn gradient_of(css: &str) -> Option<CssValue> {
+        let tokens = crate::tokenizer::CssTokenizer::new(css).tokenize();
+        let values = crate::parser::parse_value_list(&tokens);
+        values.into_iter().next().filter(|v| {
+            matches!(
+                v,
+                CssValue::Gradient(_) | CssValue::RadialGradient(_) | CssValue::ConicGradient(_)
+            )
+        })
+    }
+
+    #[test]
+    fn gradient_preludes() {
+        use crate::values::{GradientDirection, GradientLength, RadialSize};
+        let direction = |css: &str| match gradient_of(css) {
+            Some(CssValue::Gradient(g)) => Some(g.direction),
+            _ => None,
+        };
+        let corner = |right, bottom| Some(GradientDirection::ToCorner { right, bottom });
+        for (prelude, want) in [
+            ("to top left", corner(false, false)),
+            ("to right bottom", corner(true, true)),
+            ("to left in oklab", Some(GradientDirection::ToLeft)),
+            (
+                "in hsl longer hue 45deg",
+                Some(GradientDirection::Angle(45.0)),
+            ),
+            ("to left right", None),
+            ("sideways", None),
+        ] {
+            let css = format!("linear-gradient({prelude}, red, blue)");
+            assert_eq!(direction(&css), want, "{css}");
+        }
+
+        let Some(CssValue::RadialGradient(g)) =
+            gradient_of("repeating-radial-gradient(closest-side circle at 20% 5px, red, blue 9px)")
+        else {
+            panic!();
+        };
+        assert!(g.repeating && g.shape_circle);
+        assert_eq!(g.size, RadialSize::ClosestSide);
+        assert_eq!(g.center.0, GradientLength::fraction(0.2));
+        assert_eq!((g.center.1.px, g.stops[1].px), (5.0, 9.0));
+
+        let Some(CssValue::ConicGradient(g)) =
+            gradient_of("conic-gradient(from 0.25turn at left, red 90deg 50%, blue)")
+        else {
+            panic!();
+        };
+        assert_eq!((g.from, g.center.0.fraction), (90.0, 0.0));
+        let positions: Vec<f32> = g.stops.iter().map(|s| s.position).collect();
+        assert_eq!(positions, [0.25, 0.5, 1.0]);
+
+        for invalid in [
+            "radial-gradient(circle 10px 20px, red, blue)",
+            "radial-gradient(ellipse 10px, red, blue)",
+            "radial-gradient(red)",
+            "conic-gradient(from here, red, blue)",
+        ] {
+            assert_eq!(gradient_of(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn stops_without_a_position_share_the_space() {
+        let Some(CssValue::Gradient(g)) =
+            gradient_of("linear-gradient(red 1pc, lime, blue, red 80%, blue)")
+        else {
+            panic!();
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let want = [
+            (0.0, 16.0),
+            (0.8 / 3.0, 32.0 / 3.0),
+            (1.6 / 3.0, 16.0 / 3.0),
+            (0.8, 0.0),
+        ];
+        for (stop, (position, px)) in g.stops.iter().zip(want) {
+            assert!(
+                near(stop.position, position) && near(stop.px, px),
+                "{stop:?}"
+            );
+        }
     }
 }

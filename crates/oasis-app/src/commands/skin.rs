@@ -44,7 +44,7 @@ pub(super) fn rebuild_dashboard(state: &mut AppState, vfs: &MemoryVfs) {
         Vec::new()
     });
     state.ui.dashboard = DashboardState::new(dash_config, apps);
-    crate::icon_drag::load_icon_positions(
+    crate::settings::load_icon_positions(
         &state.settings,
         &state.skin.manifest.name,
         &mut state.ui.dashboard,
@@ -118,7 +118,7 @@ pub fn apply_skin_object(
     // gradient fill on the label object from a prior skin). Drop
     // those objects here so every component rebuilds them cleanly
     // on the next frame.
-    clear_component_sdi_objects(sdi);
+    oasis_core::mode::clear_component_objects(sdi);
 
     state
         .terminal
@@ -158,36 +158,6 @@ pub fn apply_skin_object(
         sw,
         sh,
     );
-}
-
-/// Destroy every SDI object owned by a UI component (dashboard icons,
-/// status/bottom bar, taskbar, start menu, toasts) so the next frame
-/// recreates them with fresh default attributes. This avoids decorative
-/// attribute bleed-through across skin swaps — the classic symptom is
-/// an icon label object keeping a gradient/shadow from the previous
-/// skin, which can render the label invisible under the new skin.
-///
-/// Layout objects owned by `skin.layout` are left alone; `Skin::swap_scaled`
-/// already destroyed them.
-fn clear_component_sdi_objects(sdi: &mut SdiRegistry) {
-    const COMPONENT_PREFIXES: &[&str] = &[
-        "icon_",            // dashboard icons (icon_label_*, icon_shadow_*, …)
-        "cursor_highlight", // dashboard selection highlight
-        "hover_highlight",  // dashboard pointer-hover highlight
-        "bar_",             // status bar + bottom bar
-        "taskbar_",         // taskbar buttons + desktop indicator
-        "start_btn_",       // start menu button on the taskbar
-        "sm_",              // start menu panel, items, footer
-        "toast_",           // toast notifications
-    ];
-    let to_destroy: Vec<String> = sdi
-        .names()
-        .filter(|n| COMPONENT_PREFIXES.iter().any(|p| n.starts_with(p)))
-        .map(|n| n.to_string())
-        .collect();
-    for name in to_destroy {
-        let _ = sdi.destroy(&name);
-    }
 }
 
 /// If `state.skin_assets.pending_refresh` is set, regenerate the wallpaper

@@ -1078,14 +1078,15 @@ fn mix_blend_mode_triggers_compositing_layer() {
 }
 
 #[test]
-fn backdrop_filter_triggers_compositing_layer() {
+fn backdrop_filter_needs_no_layer() {
     let style = ComputedStyle {
         backdrop_filters: vec![crate::css::values::FilterFunction::Blur(4.0)],
         ..Default::default()
     };
     let lb = LayoutBox::new(BoxType::Block, style, None);
     assert!(creates_stacking_context(&lb));
-    assert!(creates_compositing_layer(&lb));
+    // What is behind the box is on the surface it is painted to.
+    assert!(!creates_compositing_layer(&lb));
 }
 
 #[test]
@@ -1129,16 +1130,8 @@ fn mask_image_triggers_compositing_layer() {
             direction: GradientDirection::ToBottom,
             repeating: false,
             stops: vec![
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 255),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgba(255, 255, 255, 0),
-                    position: 1.0,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgba(255, 255, 255, 255), 0.0),
+                GradientStop::new(Color::rgba(255, 255, 255, 0), 1.0),
             ],
         }),
         ..Default::default()
@@ -1672,16 +1665,8 @@ fn degenerate_gradient_and_inset_shadow_record_in_bounded_time() {
             direction: GradientDirection::ToBottom,
             repeating: true,
             stops: vec![
-                GradientStop {
-                    color: Color::rgb(255, 0, 0),
-                    position: 0.0,
-                    px: 0.0,
-                },
-                GradientStop {
-                    color: Color::rgb(0, 0, 255),
-                    position: 1e-11,
-                    px: 0.0,
-                },
+                GradientStop::new(Color::rgb(255, 0, 0), 0.0),
+                GradientStop::new(Color::rgb(0, 0, 255), 1e-11),
             ],
         }),
         box_shadow: vec![BoxShadow {

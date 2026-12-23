@@ -8,9 +8,9 @@ use super::super::computed::ComputedStyle;
 use super::super::resolve::{as_keyword, resolve_length};
 use super::super::types::{
     Animation, AnimationDirection, AnimationFillMode, AnimationPlayState, Appearance,
-    BackgroundPosition, BackgroundRepeat, BackgroundSize, ColorScheme, Cursor, GridLine, Isolation,
-    ObjectFit, ObjectPosition, Overflow, PointerEvents, Resize, TextDecorationStyle, TextDirection,
-    TimingFunction, TouchAction, Transition, UserSelect,
+    BackgroundPosition, ColorScheme, Cursor, GridLine, Isolation, ObjectFit, ObjectPosition,
+    Overflow, PointerEvents, Resize, TextDecorationStyle, TextDirection, TimingFunction,
+    TouchAction, Transition, UserSelect,
 };
 use crate::parser::CssValue;
 
@@ -239,6 +239,7 @@ impl ComputedStyle {
                 self.background_repeat = initial.background_repeat;
                 self.background_origin = initial.background_origin;
                 self.background_clip = initial.background_clip;
+                self.more_backgrounds = None;
             },
             "font-size" => {
                 self.font_size = initial.font_size;
@@ -308,9 +309,6 @@ impl ComputedStyle {
             "grid-auto-columns" => self.grid_auto_columns = Vec::new(),
             "table-layout" => self.table_layout_fixed = false,
             "animation" => self.animations = Vec::new(),
-            "background-size" => self.background_size = BackgroundSize::Auto,
-            "background-position" => self.background_position = BackgroundPosition::default(),
-            "background-repeat" => self.background_repeat = BackgroundRepeat::Repeat,
             "text-decoration-color" => self.text_decoration.color = None,
             "text-decoration-style" => self.text_decoration.style = TextDecorationStyle::Solid,
             "border-top-left-radius" => self.border_radius.top_left = 0.0,
@@ -331,6 +329,7 @@ impl ComputedStyle {
             },
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = 0,
             "accent-color" => self.accent_color = None,
+            "-webkit-background-clip" => self.apply_initial("background-clip"),
             "caret-color" => self.caret_color = None,
             "color-scheme" => self.color_scheme = ColorScheme::Normal,
             "isolation" => self.isolation = Isolation::Auto,
@@ -360,7 +359,7 @@ impl ComputedStyle {
 
     /// Resolve a background-position value: one to four keywords, lengths
     /// and percentages (CSS Backgrounds 3, 2.6).
-    pub(super) fn resolve_bg_position(
+    pub(crate) fn resolve_bg_position(
         value: &CssValue,
         parent_font_size: f32,
     ) -> BackgroundPosition {

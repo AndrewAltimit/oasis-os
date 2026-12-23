@@ -136,7 +136,13 @@ impl crate::OasisWasm {
             WmRequest::Open { app, file } => {
                 match file {
                     Some(file) => match self.apps.find(&app).map(|r| r.title.clone()) {
-                        Some(title) => self.launch_app_window_for_file(&title, &file),
+                        Some(title) => {
+                            if !self.launch_app_window_for_file(&title, &file) {
+                                self.output_lines.push(format!(
+                                    "open: {title} is asking for confirmation; {file} not opened"
+                                ));
+                            }
+                        },
                         None => self.output_lines.push(format!("open: no app named {app}")),
                     },
                     None => self.launch_app(&app),

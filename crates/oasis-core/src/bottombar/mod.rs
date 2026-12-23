@@ -24,7 +24,7 @@ use crate::sdi::helpers::{
     BezelStyle, ensure_border, ensure_chrome_bezel, ensure_text, hide_bezel, hide_objects,
 };
 use crate::skin::SkinFeatures;
-use classic::PAGE_DOT_NAMES;
+use classic::{PAGE_DOT_NAMES, PAGE_DOT_PITCH};
 use tabs::{BPIPE_NAMES, BTAB_NAMES};
 
 /// Top edge of the bottom bar: `screen_h - bottombar_height`, saturated
@@ -114,6 +114,15 @@ fn place_label(
     }
 }
 
+/// What is under the pointer in the bottom bar ([`BottomBar::hit_test`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarHit {
+    /// The dot of this dashboard page.
+    Page(usize),
+    /// A media category tab.
+    Tab(MediaTab),
+}
+
 /// Runtime state for the bottom bar.
 #[derive(Debug)]
 pub struct BottomBar {
@@ -197,6 +206,41 @@ impl BottomBar {
     pub fn tick_animation(&mut self, at: &ActiveTheme) {
         self.dot_visual_page +=
             (self.current_page as f32 - self.dot_visual_page) * at.page_dot_lerp_speed;
+    }
+
+    /// The page dot or media tab at `(x, y)`, from the objects the last
+    /// [`Self::update_sdi`] drew. The targets are as tall as the bar and
+    /// reach halfway to their neighbours: a dot is 6 px, too small to hit.
+    pub fn hit_test(&self, sdi: &SdiRegistry, x: i32, y: i32) -> Option<BarHit> {
+        let bar = sdi.get("bar_bottom").ok().filter(|b| b.visible)?;
+        if y < bar.y || y >= bar.y + bar.h as i32 {
+            return None;
+        }
+        let hit = |name: &str, pad: i32| {
+            sdi.get(name).is_ok_and(|o| {
+                let w = match &o.text {
+                    Some(text) => text_px(text, o.font_size),
+                    None => o.w as i32,
+                };
+                o.visible && x >= o.x - pad && x < o.x + w + pad
+            })
+        };
+        let dot = |name: &&str| hit(name, (PAGE_DOT_PITCH - 6) / 2);
+        if let Some(i) = PAGE_DOT_NAMES.iter().position(dot) {
+            return Some(BarHit::Page(i));
+        }
+        let i = BTAB_NAMES.iter().position(|name| hit(name, 4))?;
+        Some(BarHit::Tab(MediaTab::TABS[i]))
+    }
+
+    /// A click on media tab `tab`: show its page, or go back to the
+    /// dashboard icons when it is already shown.
+    pub fn click_tab(&mut self, tab: MediaTab) {
+        self.active_tab = if self.active_tab == tab {
+            MediaTab::None
+        } else {
+            tab
+        };
     }
 
     /// Cycle to the next media tab.

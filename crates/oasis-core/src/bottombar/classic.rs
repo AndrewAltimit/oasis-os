@@ -12,8 +12,18 @@ use crate::sdi::helpers::{ensure_rounded_fill, hide_bezel, hide_objects};
 use crate::skin::SkinFeatures;
 
 /// Page dot names; length matches `theme::MAX_PAGE_DOTS`.
-pub(super) const PAGE_DOT_NAMES: [&str; 4] =
-    ["bar_page_0", "bar_page_1", "bar_page_2", "bar_page_3"];
+pub(super) const PAGE_DOT_NAMES: [&str; 8] = [
+    "bar_page_0",
+    "bar_page_1",
+    "bar_page_2",
+    "bar_page_3",
+    "bar_page_4",
+    "bar_page_5",
+    "bar_page_6",
+    "bar_page_7",
+];
+/// Distance between two page dots.
+pub(super) const PAGE_DOT_PITCH: i32 = 12;
 const _: () = assert!(PAGE_DOT_NAMES.len() == theme::MAX_PAGE_DOTS);
 
 impl BottomBar {
@@ -93,7 +103,7 @@ impl BottomBar {
     /// indicate either.
     ///
     /// Returns the right edge of the dots, or `dots_x` when none are shown.
-    fn sync_page_dots(
+    pub(super) fn sync_page_dots(
         &self,
         sdi: &mut SdiRegistry,
         at: &ActiveTheme,
@@ -113,7 +123,7 @@ impl BottomBar {
             ensure_rounded_fill(
                 sdi,
                 name,
-                dots_x + (i as i32) * 12,
+                dots_x + (i as i32) * PAGE_DOT_PITCH,
                 geo.y + (geo.h as i32 - 6) / 2,
                 6,
                 6,
@@ -122,6 +132,6 @@ impl BottomBar {
             );
         }
         hide_objects(sdi, &PAGE_DOT_NAMES[shown..]);
-        dots_x + (shown as i32 - 1) * 12 + 6
+        dots_x + (shown as i32 - 1) * PAGE_DOT_PITCH + 6
     }
 }

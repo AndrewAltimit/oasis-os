@@ -7,7 +7,7 @@ pub(super) fn record_inline_text(
     dl: &mut DisplayList,
     offset_x: i32,
     offset_y: i32,
-    ctx: &RecordContext,
+    ctx: &mut RecordContext,
 ) {
     // The inline box's background was already recorded by
     // `record_box` (`record_background`); recording it again here
@@ -35,7 +35,7 @@ pub(super) fn record_text(
     dl: &mut DisplayList,
     offset_x: i32,
     offset_y: i32,
-    ctx: &RecordContext,
+    ctx: &mut RecordContext,
 ) {
     // Skip empty runs (left when `trim_line_boundary_spaces` strips an
     // inter-element space at a line edge) and bare newline runs, which
@@ -50,7 +50,7 @@ pub(super) fn record_text(
     // Opacity is handled by PushLayer/PopLayer during replay — use 1.0 here
     // to avoid doubling opacity (once in recording, once during replay).
     // `filter` is applied by the compositing layer at replay.
-    let color = style.color;
+    let color = style.text_fill_color.unwrap_or(style.color);
     let bold = style.font_weight.is_bold();
     let italic = style.font_style == crate::css::values::FontStyle::Italic;
     let font_size = style.font_size as u16;
@@ -58,7 +58,7 @@ pub(super) fn record_text(
     // text-overflow: ellipsis handling.
     let display_text: std::borrow::Cow<'_, str>;
     if ctx.text_overflow_ellipsis {
-        if let Some(clip) = &ctx.clip_rect {
+        if let Some(clip) = &ctx.clip.rect {
             // The clip is in screen space, like `sx`.
             let avail = (clip.x + clip.width - sx as f32).max(0.0) as u32;
             let text_w = oasis_types::backend::bitmap_measure_text(text, font_size);
@@ -121,7 +121,7 @@ pub(super) fn record_text(
         });
     }
 
-    dl.push(DisplayItem::DrawText {
+    let run = |color| DisplayItem::DrawText {
         text: display_text.to_string(),
         x: sx,
         y: sy,
@@ -132,10 +132,21 @@ pub(super) fn record_text(
         width: text_width,
         #[cfg(feature = "web-fonts")]
         web_font_id: wf_id,
-    });
+    };
+    if let Some(paint) = &ctx.text_paint {
+        let area = (sx, sy, text_width, (style.font_size * 1.25) as u32);
+        let cells = paint.cells(area, &mut ctx.text_cells);
+        dl.push(DisplayItem::PaintedText {
+            text: Box::new(run(color)),
+            cells: cells.into(),
+        });
+    }
+    if color.a > 0 {
+        dl.push(run(color));
+    }
 
     if !style.text_decoration.line.is_none() {
-        let deco_color = style.text_decoration.color.unwrap_or(color);
+        let deco_color = style.text_decoration.color.unwrap_or(style.color);
         let positions: &[(bool, i32)] = &[
             (
                 style.text_decoration.line.has_underline(),

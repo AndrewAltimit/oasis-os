@@ -1,5 +1,6 @@
 //! Four-side shorthand expansion: `margin`, `padding`, `border-width`,
-//! `border-style`, `border-color`, `inset`.
+//! `border-style`, `border-color`, `inset`, and the four corners of
+//! `border-radius`.
 
 use crate::parser::{CssValue, Declaration, PropertyId};
 
@@ -33,6 +34,13 @@ fn side_longhands(property: &str) -> Option<[&'static str; 4]> {
             "border-left-color",
         ],
         "inset" => ["top", "right", "bottom", "left"],
+        // Clockwise too, from the top left corner.
+        "border-radius" => [
+            "border-top-left-radius",
+            "border-top-right-radius",
+            "border-bottom-right-radius",
+            "border-bottom-left-radius",
+        ],
         _ => return None,
     })
 }
@@ -46,6 +54,10 @@ pub(super) fn expand_four_sides(
     value: &CssValue,
     important: bool,
 ) -> Option<Vec<Declaration>> {
+    // (One radius for all corners is applied as it is.)
+    if property == "border-radius" && !matches!(value, CssValue::Multiple(_)) {
+        return None;
+    }
     let longhands = side_longhands(property)?;
     let values: &[CssValue] = match value {
         CssValue::Multiple(vs) => vs,

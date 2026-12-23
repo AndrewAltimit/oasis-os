@@ -16,6 +16,34 @@ pub(super) fn record_replaced(
     let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
     let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
 
+    // Rounded corners cut off what a picture has in them.
+    let picture = matches!(
+        replaced,
+        ReplacedContent::Image {
+            texture: Some(_),
+            ..
+        } | ReplacedContent::Svg { .. }
+            | ReplacedContent::Canvas { .. }
+    );
+    let d = &layout_box.dimensions;
+    let shape = corners_of(layout_box).filter(|_| picture).map(|corners| {
+        let around = [
+            d.border.top + d.padding.top,
+            d.border.right + d.padding.right,
+            d.border.bottom + d.padding.bottom,
+            d.border.left + d.padding.left,
+        ];
+        let area = (x, y, content.width as u32, content.height as u32);
+        region::rounded(area, &region::inner_corners(&corners, around))
+    });
+    let shape = shape.filter(|s| s.len() > 1);
+    let rounded = shape.is_some();
+    if let Some(shape) = shape {
+        dl.push(DisplayItem::PushClipRegion {
+            rects: shape.into(),
+        });
+    }
+
     match replaced {
         ReplacedContent::Image {
             texture: Some(tex),
@@ -35,6 +63,12 @@ pub(super) fn record_replaced(
                 x,
                 y,
             );
+            // (`cover` and `none` reach out of the box.)
+            let sticks_out = blit_w > box_w || blit_h > box_h;
+            if sticks_out {
+                let (w, h) = (box_w, box_h);
+                dl.push(DisplayItem::PushClip { x, y, w, h });
+            }
             if let Some(ar) = atlas_region {
                 dl.push(DisplayItem::BlitSub {
                     texture: *tex,
@@ -56,6 +90,9 @@ pub(super) fn record_replaced(
                     h: blit_h,
                     texture_size: (*img_w, *img_h),
                 });
+            }
+            if sticks_out {
+                dl.push(DisplayItem::PopClip);
             }
         },
         ReplacedContent::Image { alt, .. } => {
@@ -205,5 +242,8 @@ pub(super) fn record_replaced(
                 h: content.height as u32,
             });
         },
+    }
+    if rounded {
+        dl.push(DisplayItem::PopClip);
     }
 }
