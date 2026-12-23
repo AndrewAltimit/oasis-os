@@ -19,7 +19,6 @@
 //! hit-test mouse clicks and PSP button presses.
 
 mod background;
-mod clip_path;
 pub(crate) mod display_list;
 pub(crate) mod filter_chain;
 pub(crate) mod filters;
@@ -28,13 +27,15 @@ mod markers;
 pub(crate) mod projected;
 #[allow(clippy::too_many_arguments, clippy::collapsible_if)]
 pub(crate) mod record;
+pub(crate) mod region;
 mod replaced;
+mod shadow;
 mod stacking;
 #[cfg(test)]
 mod tests;
 mod transforms;
 
-pub(crate) use clip_path::{intersect_rects, resolve_clip_path_rect};
+pub(crate) use region::intersect_rects;
 #[cfg(test)]
 pub(crate) use stacking::creates_stacking_context;
 pub(crate) use stacking::{

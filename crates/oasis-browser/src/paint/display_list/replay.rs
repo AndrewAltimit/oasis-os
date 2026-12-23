@@ -25,6 +25,8 @@ use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
 use crate::paint::projected::{Projected, Projection, intersect};
+use crate::paint::region::{self, ClipBox, Region};
+use crate::paint::shadow;
 
 /// Span of surface coordinates (from 0) an oversized offscreen layer
 /// is clipped to. Covers a 4K framebuffer or a maximal parent layer.
@@ -35,8 +37,19 @@ const LAYER_PAD: i32 = 128;
 /// Longest layer side allocated as-is; longer sides are clipped.
 const MAX_LAYER_SIDE: u32 = (LAYER_SURFACE_SPAN + 2 * LAYER_PAD) as u32;
 
-/// A clip rectangle `(x, y, w, h)`.
-type ClipBox = (i32, i32, u32, u32);
+/// About how often a replay may draw an item again for another rectangle
+/// of the shape it is clipped to. Past that the box around the shape has
+/// to do.
+const MAX_SHAPED_DRAWS: usize = if cfg!(target_os = "psp") {
+    4_000
+} else {
+    100_000
+};
+/// Fewest pixel rows of a shape that is turned.
+const TURNED_ROWS: u32 = 3;
+/// How many times over a replay may filter as many pixels as the surface
+/// has for `backdrop-filter`.
+const MAX_BACKDROP_SURFACES: u64 = 4;
 
 /// The glyph renderer handed to a replay (`None` = backend bitmap text).
 #[cfg(feature = "web-fonts")]
@@ -125,7 +138,38 @@ struct OpenTransform {
     /// included.
     projection: Projection,
     /// The intersected clips pushed inside the group, in its plane.
-    clips: Vec<Rect>,
+    clips: Vec<Clip>,
+}
+
+/// An intersected clip.
+#[derive(Clone)]
+struct Clip {
+    bounds: ClipBox,
+    /// The shape inside `bounds`, when it is not all of it.
+    region: Option<Region>,
+}
+
+impl Clip {
+    /// What is in this clip and in `other`.
+    fn and(&self, other: Clip) -> Clip {
+        let bounds = intersect_clip(self.bounds, other.bounds);
+        let shape = match (&self.region, &other.region) {
+            (None, None) => None,
+            (Some(a), Some(b)) => Some(region::intersect(a, b)),
+            (Some(a), None) | (None, Some(a)) => Some(region::within(a, &bounds).collect()),
+        };
+        match shape {
+            None => Clip {
+                bounds,
+                region: None,
+            },
+            // (Down to one rectangle, it is a plain clip again.)
+            Some(shape) => Clip {
+                bounds: region::bounds(&shape),
+                region: (shape.len() > 1).then(|| shape.into()),
+            },
+        }
+    }
 }
 
 /// Mutable state of one replay walk.
@@ -144,7 +188,11 @@ struct ReplayState<'a> {
     /// and sticky applied, compositor offset not): clips pushed inside
     /// and outside an offscreen layer intersect in one coordinate space,
     /// and are translated into the bound surface only when applied.
-    clip_stack: Vec<ClipBox>,
+    clip_stack: Vec<Clip>,
+    /// How many draws are left of [`MAX_SHAPED_DRAWS`].
+    shaped_draws: usize,
+    /// How many pixels may still be filtered for `backdrop-filter`.
+    backdrop_pixels: u64,
     /// How far each open sticky group has moved since recording (its own
     /// and the enclosing groups' shifts).
     sticky_stack: Vec<(i32, i32)>,
@@ -177,6 +225,8 @@ impl DisplayList {
     ) -> Result<()> {
         let supports_rt = backend.supports_render_targets();
         let mut st = ReplayState::new(base_clip);
+        let (w, h) = backend.viewport_size();
+        st.backdrop_pixels = u64::from(w) * u64::from(h) * MAX_BACKDROP_SURFACES;
 
         let walked = self.walk(
             &mut st,
@@ -250,7 +300,7 @@ impl DisplayList {
                         opacity: *opacity,
                         blend: css_blend_to_backend(*blend),
                         filters,
-                        mask: mask.as_ref(),
+                        mask: mask.as_deref(),
                     };
                     st.push_compositing_layer(backend, supports_rt, layer);
                     continue;
@@ -298,7 +348,23 @@ impl DisplayList {
                         *w,
                         *h,
                     );
-                    st.push_clip(backend, raw)?;
+                    let clip = Clip {
+                        bounds: raw,
+                        region: None,
+                    };
+                    st.push_clip(backend, clip)?;
+                    continue;
+                },
+                DisplayItem::PushClipRegion { rects } => {
+                    st.flush(backend)?;
+                    let sticky = st.sticky();
+                    let (dx, dy) = (scroll_dx + sticky.0, scroll_dy + sticky.1);
+                    let rects = moved(rects, dx, dy);
+                    let clip = Clip {
+                        bounds: region::bounds(&rects),
+                        region: Some(rects),
+                    };
+                    st.push_clip(backend, clip)?;
                     continue;
                 },
                 DisplayItem::PushUnclipped => {
@@ -307,7 +373,10 @@ impl DisplayList {
                         let (w, h) = backend.viewport_size();
                         (-st.compositor_dx, -st.compositor_dy, w, h)
                     });
-                    st.clip_stack.push(all);
+                    st.clip_stack.push(Clip {
+                        bounds: all,
+                        region: None,
+                    });
                     st.apply_clip(backend, all)?;
                     continue;
                 },
@@ -323,23 +392,33 @@ impl DisplayList {
             // coordinates: the compositor offset maps screen space there.
             let sticky = st.sticky();
             let (dx, dy) = (scroll_dx + sticky.0, scroll_dy + sticky.1);
-            if let Some(mut through) = st.projected(backend) {
-                // (`blit` alone cannot tell how large a texture is.)
-                if let Some(image) = image_of(item, dx, dy) {
-                    through.draw_image(image.0, image.1, image.2, image.3)?;
-                    continue;
-                }
-                st.draw(&mut through, item, dx, dy, fonts)?;
-                st.flush(&mut through)?;
-                continue;
+            match item {
+                DisplayItem::PaintedText { text, cells } => {
+                    for (cell, color) in cells.iter() {
+                        let cell = (cell.0 + dx, cell.1 + dy, cell.2, cell.3);
+                        st.show(backend, text, (dx, dy), Some((cell, *color)), fonts)?;
+                    }
+                },
+                DisplayItem::Backdrop {
+                    x,
+                    y,
+                    w,
+                    h,
+                    filters,
+                    opacity,
+                } => {
+                    st.flush(backend)?;
+                    let area = (x + dx, y + dy, *w, *h);
+                    st.filter_backdrop(backend, area, filters, *opacity)?;
+                },
+                // They cannot be faded one draw at a time.
+                DisplayItem::Svg { .. } | DisplayItem::Canvas { .. }
+                    if supports_rt && layer_opacity_product(&st.opacity_stack) < 1.0 =>
+                {
+                    st.show_faded(backend, item, (dx, dy), fonts)?;
+                },
+                _ => st.show(backend, item, (dx, dy), None, fonts)?,
             }
-            st.draw(
-                backend,
-                item,
-                dx + st.compositor_dx,
-                dy + st.compositor_dy,
-                fonts,
-            )?;
         }
 
         st.flush(backend)
@@ -365,6 +444,8 @@ impl<'a> ReplayState<'a> {
             opacity_stack: Vec::new(),
             filter_stack: Vec::new(),
             clip_stack: Vec::new(),
+            shaped_draws: MAX_SHAPED_DRAWS,
+            backdrop_pixels: u64::MAX,
             sticky_stack: Vec::new(),
             transforms: Vec::new(),
             layer_stack: Vec::new(),
@@ -385,6 +466,239 @@ impl<'a> ReplayState<'a> {
     fn flush(&mut self, backend: &mut dyn SdiBackend) -> Result<()> {
         flush_rect_batch(backend, &mut self.rect_batch)?;
         flush_text_batch(backend, &mut self.text_batch, self.text_batch_key)
+    }
+
+    /// The innermost clip, in screen space.
+    fn clip(&self) -> Option<ClipBox> {
+        self.clip_stack.last().map(|c| c.bounds).or(self.base_clip)
+    }
+
+    /// Draw one item, `by` from where it was recorded, inside the open
+    /// clips and transforms. With a `cell`, only what is inside that, and
+    /// in its colour.
+    fn show(
+        &mut self,
+        backend: &mut dyn SdiBackend,
+        item: &'a DisplayItem,
+        by: (i32, i32),
+        cell: Option<(ClipBox, Color)>,
+        fonts: &mut Fonts<'_>,
+    ) -> Result<()> {
+        let shaped = self.clip_stack.last().is_some_and(|c| c.region.is_some());
+        if self.transforms.is_empty() && !shaped && cell.is_none() {
+            // Inside an offscreen layer items draw at target-local
+            // coordinates: the compositor offset maps screen space there.
+            let (dx, dy) = (by.0 + self.compositor_dx, by.1 + self.compositor_dy);
+            return self.draw(backend, item, dx, dy, None, fonts);
+        }
+        let turned = self
+            .transforms
+            .last()
+            .is_some_and(|t| !t.projection.is_upright());
+        // (Inside a transform that turns it, a cell is a clip of the
+        // element's own.)
+        let on_screen = cell
+            .filter(|_| !turned)
+            .map(|(cell, _)| self.on_screen(cell));
+        let color = cell.map(|(_, color)| color);
+        let cell = cell.filter(|_| turned).map(|(cell, _)| cell);
+
+        let shape = self.clip_stack.last().and_then(|c| c.region.clone());
+        if shape.is_none() && on_screen.is_none() {
+            return self.draw_through(backend, item, by, cell, color, fonts);
+        }
+        // One draw for each rectangle it reaches into.
+        let area = match reach(item, by) {
+            Some(area) => self.on_screen(area),
+            None => return Ok(()),
+        };
+        let area = on_screen.map_or(area, |cell| intersect_clip(cell, area));
+        let parts: Vec<ClipBox> = match &shape {
+            Some(shape) if self.shaped_draws > 0 => {
+                if on_screen.is_none() && region::holds(shape, &area) {
+                    return self.draw_through(backend, item, by, cell, color, fonts);
+                }
+                region::within(shape, &area).collect()
+            },
+            _ => vec![match self.clip() {
+                Some(clip) => intersect_clip(clip, area),
+                None => area,
+            }],
+        };
+        self.shaped_draws = self.shaped_draws.saturating_sub(parts.len());
+        // A flat fill of the parts themselves needs no clip.
+        if self.transforms.is_empty()
+            && let DisplayItem::FillRect { color, .. } = item
+        {
+            flush_text_batch(backend, &mut self.text_batch, self.text_batch_key)?;
+            let opacity = layer_opacity_product(&self.opacity_stack);
+            let color = layer_color(*color, opacity, &self.filter_stack);
+            let (dx, dy) = (self.compositor_dx, self.compositor_dy);
+            self.rect_batch
+                .extend(parts.into_iter().map(|(x, y, w, h)| BatchRect {
+                    x: x + dx,
+                    y: y + dy,
+                    w,
+                    h,
+                    color,
+                }));
+            return Ok(());
+        }
+        self.flush(backend)?;
+        for part in parts.into_iter().filter(|p| p.2 > 0 && p.3 > 0) {
+            self.apply_clip(backend, part)?;
+            self.draw_through(backend, item, by, cell, color, fonts)?;
+            self.flush(backend)?;
+        }
+        match self.clip() {
+            Some(clip) => self.apply_clip(backend, clip),
+            None => backend.reset_clip_rect(),
+        }
+    }
+
+    /// Draw one item through the open transforms, if any.
+    fn draw_through(
+        &mut self,
+        backend: &mut dyn SdiBackend,
+        item: &'a DisplayItem,
+        (dx, dy): (i32, i32),
+        cell: Option<ClipBox>,
+        color: Option<Color>,
+        fonts: &mut Fonts<'_>,
+    ) -> Result<()> {
+        let Some(mut through) = self.projected(backend) else {
+            let (dx, dy) = (dx + self.compositor_dx, dy + self.compositor_dy);
+            return self.draw(backend, item, dx, dy, color, fonts);
+        };
+        // What the clips of the element itself leave of it, in its plane.
+        let clip = self.transforms.last().and_then(|t| t.clips.last());
+        let shape = clip.and_then(|c| c.region.clone());
+        let parts: Vec<ClipBox> = match (shape, cell) {
+            (None, None) => vec![],
+            (None, Some(cell)) => vec![clip.map_or(cell, |c| intersect_clip(c.bounds, cell))],
+            (Some(shape), cell) => {
+                let area = reach(item, (dx, dy)).unwrap_or_default();
+                let area = cell.map_or(area, |cell| intersect_clip(cell, area));
+                region::within(&shape, &area).collect()
+            },
+        };
+        let shaped = clip.is_some_and(|c| c.region.is_some()) || cell.is_some();
+        self.shaped_draws = self.shaped_draws.saturating_sub(parts.len());
+        let parts = if shaped && self.shaped_draws > 0 {
+            parts.into_iter().map(|part| Some(rect_of(part))).collect()
+        } else {
+            vec![through.clip]
+        };
+        for clip in parts {
+            through.clip = clip;
+            // (`blit` alone cannot tell how large a texture is.)
+            if let Some(image) = image_of(item, dx, dy) {
+                through.draw_image(image.0, image.1, image.2, image.3)?;
+                continue;
+            }
+            self.draw(&mut through, item, dx, dy, color, fonts)?;
+            self.flush(&mut through)?;
+        }
+        Ok(())
+    }
+
+    /// Draw an SVG or canvas under a translucent layer: opaque into an
+    /// offscreen one, which is then faded.
+    fn show_faded(
+        &mut self,
+        backend: &mut dyn SdiBackend,
+        item: &'a DisplayItem,
+        by: (i32, i32),
+        fonts: &mut Fonts<'_>,
+    ) -> Result<()> {
+        self.flush(backend)?;
+        let Some(area) = reach(item, by) else {
+            return Ok(());
+        };
+        let (x, y, w, h) = self.on_screen(area);
+        let opacities = std::mem::take(&mut self.opacity_stack);
+        let layer = PendingLayer {
+            x,
+            y,
+            w,
+            h,
+            opacity: layer_opacity_product(&opacities),
+            blend: BackendBlendMode::Normal,
+            filters: &[],
+            mask: None,
+        };
+        self.push_compositing_layer(backend, true, layer);
+        let shown = self.show(backend, item, by, None, fonts);
+        let popped = self.pop_compositing_layer(backend);
+        self.opacity_stack = opacities;
+        shown.and(popped)
+    }
+
+    /// Put what is on the surface inside `area` through a filter chain.
+    fn filter_backdrop(
+        &mut self,
+        backend: &mut dyn SdiBackend,
+        area: ClipBox,
+        filters: &[FilterFunction],
+        opacity: f32,
+    ) -> Result<()> {
+        // (A turned box would need its backdrop turned back.)
+        if self
+            .transforms
+            .last()
+            .is_some_and(|t| !t.projection.is_upright())
+        {
+            return Ok(());
+        }
+        let area = self.on_screen(area);
+        let opacity = opacity * layer_opacity_product(&self.opacity_stack);
+        let (dx, dy) = (self.compositor_dx, self.compositor_dy);
+        let surface = match self.layer_stack.iter().rev().find(|l| l.id.is_some()) {
+            Some(layer) => (-dx, -dy, layer.dst_w, layer.dst_h),
+            None => {
+                let (w, h) = backend.viewport_size();
+                (0, 0, w, h)
+            },
+        };
+        let shown = intersect_clip(area, surface);
+        let shown = self.clip().map_or(shown, |c| intersect_clip(shown, c));
+        let (x, y, w, h) = shown;
+        let pixels = u64::from(w) * u64::from(h);
+        if pixels == 0 || opacity <= 0.0 || pixels > self.backdrop_pixels {
+            return Ok(());
+        }
+        self.backdrop_pixels -= pixels;
+        // The element is still painted where a backend cannot do this.
+        let Ok(mut buf) = backend.read_pixels(x + dx, y + dy, w, h) else {
+            self.backdrop_pixels = 0;
+            return Ok(());
+        };
+        if buf.len() as u64 != pixels * 4 {
+            return Ok(());
+        }
+        crate::paint::filter_chain::apply_filter_chain(&mut buf, w, h, filters);
+        if opacity < 1.0 {
+            for px in buf.as_chunks_mut::<4>().0 {
+                px[3] = (f32::from(px[3]) * opacity).round() as u8;
+            }
+        }
+        let texture = backend.load_texture(w, h, &buf)?;
+        let shape = self.clip_stack.last().and_then(|c| c.region.clone());
+        let parts = match shape {
+            Some(shape) => region::within(&shape, &shown).collect(),
+            None => vec![shown],
+        };
+        let mut drawn = Ok(());
+        for part in parts {
+            drawn = drawn
+                .and(self.apply_clip(backend, part))
+                .and_then(|()| backend.blit(texture, x + dx, y + dy, w, h));
+        }
+        let _ = backend.destroy_texture(texture);
+        match self.clip() {
+            Some(clip) => drawn.and(self.apply_clip(backend, clip)),
+            None => drawn.and(backend.reset_clip_rect()),
+        }
     }
 
     /// Apply a screen-space clip to the bound surface.
@@ -412,33 +726,68 @@ impl<'a> ReplayState<'a> {
         let (dx, dy) = (self.compositor_dx, self.compositor_dy);
         let (w, h) = backend.viewport_size();
         let surface = rect_of((0, 0, w, h));
-        let visible = match self.clip_stack.last().copied().or(self.base_clip) {
+        let visible = match self.clip() {
             Some((x, y, w, h)) => intersect(&surface, &rect_of((x + dx, y + dy, w, h))),
             None => surface,
         };
         Some(Projected {
             inner: backend,
             projection: open.projection.shown_at(dx, dy),
-            clip: open.clips.last().copied(),
+            clip: open.clips.last().map(|c| rect_of(c.bounds)),
             visible,
         })
     }
 
     /// Push a clip, intersected with the parent clip (or the base clip)
     /// for tighter bounds.
-    fn push_clip(&mut self, backend: &mut dyn SdiBackend, raw: ClipBox) -> Result<()> {
-        if let Some(open) = self.transforms.last_mut() {
-            let clip = rect_of(raw);
-            let clip = open.clips.last().map_or(clip, |o| intersect(o, &clip));
-            open.clips.push(clip);
-        }
-        let raw = self.on_screen(raw);
-        let effective = match self.clip_stack.last().copied().or(self.base_clip) {
-            Some(parent) => intersect_clip(parent, raw),
-            None => raw,
+    fn push_clip(&mut self, backend: &mut dyn SdiBackend, clip: Clip) -> Result<()> {
+        let clip = match self.transforms.last_mut() {
+            None => clip,
+            Some(open) => {
+                let own = open
+                    .clips
+                    .last()
+                    .map_or(clip.clone(), |o| o.and(clip.clone()));
+                let shown = |r: &ClipBox| open.projection.clip_box(&rect_of(*r));
+                if open.projection.is_upright() {
+                    let region = clip.region.as_ref().map(|r| r.iter().map(shown).collect());
+                    let clip = Clip {
+                        bounds: shown(&clip.bounds),
+                        region,
+                    };
+                    open.clips.push(Clip {
+                        region: None,
+                        ..own
+                    });
+                    clip
+                } else {
+                    let coarse = own
+                        .region
+                        .as_ref()
+                        .map(|r| region::coarse(r, TURNED_ROWS).into());
+                    open.clips.push(Clip {
+                        region: coarse,
+                        ..own
+                    });
+                    Clip {
+                        bounds: shown(&clip.bounds),
+                        region: None,
+                    }
+                }
+            },
         };
+        let effective = match (self.clip_stack.last(), self.base_clip) {
+            (Some(parent), _) => parent.and(clip),
+            (None, Some(bounds)) => Clip {
+                bounds,
+                region: None,
+            }
+            .and(clip),
+            (None, None) => clip,
+        };
+        let bounds = effective.bounds;
         self.clip_stack.push(effective);
-        self.apply_clip(backend, effective)
+        self.apply_clip(backend, bounds)
     }
 
     /// Pop a clip, restoring the parent clip, the base clip (browser
@@ -448,7 +797,7 @@ impl<'a> ReplayState<'a> {
         if let Some(open) = self.transforms.last_mut() {
             open.clips.pop();
         }
-        match self.clip_stack.last().copied().or(self.base_clip) {
+        match self.clip() {
             Some(clip) => self.apply_clip(backend, clip),
             None => backend.reset_clip_rect(),
         }
@@ -475,7 +824,7 @@ impl<'a> ReplayState<'a> {
         let (mut x, mut y, mut w, mut h) = (layer.x, layer.y, layer.w, layer.h);
         if !whole(layer.filters, layer.mask)
             && !self.layer_stack.iter().any(|l| whole(l.filters, l.mask))
-            && let Some(clip) = self.clip_stack.last().copied().or(self.base_clip)
+            && let Some(clip) = self.clip()
         {
             (x, y, w, h) = intersect_clip((x, y, w, h), clip);
         }
@@ -538,8 +887,17 @@ impl<'a> ReplayState<'a> {
         };
         (self.compositor_dx, self.compositor_dy) = layer.saved_compositor;
         let unbound = backend.unbind_render_target();
+        // A filter spreads the contents past the shape they were clipped
+        // to.
+        let shape = self.clip_stack.last().and_then(|c| c.region.clone());
+        let shape = shape.filter(|_| !layer.filters.is_empty() && self.shaped_draws > 0);
         let composited = if unbound.is_ok() {
-            composite_layer(backend, id, &layer)
+            let mut clip_to = |backend: &mut dyn SdiBackend, part| self.apply_clip(backend, part);
+            let done = composite_layer(backend, id, &layer, shape.as_deref(), &mut clip_to);
+            match self.clip().filter(|_| shape.is_some()) {
+                Some(clip) => done.and(self.apply_clip(backend, clip)),
+                None => done,
+            }
         } else {
             Ok(())
         };
@@ -548,13 +906,15 @@ impl<'a> ReplayState<'a> {
     }
 
     /// Draw one drawable item at offset `(dx, dy)`, batching
-    /// consecutive `FillRect`s and same-style `DrawText`s.
+    /// consecutive `FillRect`s and same-style `DrawText`s. Text is drawn
+    /// in the colour `painted`, if there is one.
     fn draw(
         &mut self,
         backend: &mut dyn SdiBackend,
         item: &'a DisplayItem,
         dx: i32,
         dy: i32,
+        painted: Option<Color>,
         fonts: &mut Fonts<'_>,
     ) -> Result<()> {
         #[cfg(not(feature = "web-fonts"))]
@@ -574,6 +934,46 @@ impl<'a> ReplayState<'a> {
                 });
                 return Ok(());
             },
+            DisplayItem::FillRegion { rects, color } => {
+                flush_text_batch(backend, &mut self.text_batch, self.text_batch_key)?;
+                let color = layer_color(*color, opacity, &self.filter_stack);
+                let rects = rects.iter().map(|&(x, y, w, h)| BatchRect {
+                    x: x + dx,
+                    y: y + dy,
+                    w,
+                    h,
+                    color,
+                });
+                self.rect_batch.extend(rects);
+                return Ok(());
+            },
+            DisplayItem::Shadow {
+                x,
+                y,
+                w,
+                h,
+                radius,
+                shadow,
+            } => {
+                flush_text_batch(backend, &mut self.text_batch, self.text_batch_key)?;
+                // (The clip is in screen space, as `dx` and `dy` are but for
+                // the origin of an offscreen layer.)
+                let by = (self.compositor_dx, self.compositor_dy);
+                let seen = self
+                    .clip()
+                    .filter(|_| self.transforms.is_empty())
+                    .map(|c| (c.0 + by.0, c.1 + by.1, c.2, c.3));
+                let base = layer_color(shadow.color, opacity, &self.filter_stack);
+                let batch = &mut self.rect_batch;
+                shadow::rects((x + dx, y + dy, *w, *h), *radius, shadow, |r, part| {
+                    let (x, y, w, h) = seen.map_or(r, |seen| intersect_clip(seen, r));
+                    let color = base.with_alpha((f32::from(base.a) * part).round() as u8);
+                    if w > 0 && h > 0 && color.a > 0 {
+                        batch.push(BatchRect { x, y, w, h, color });
+                    }
+                });
+                return Ok(());
+            },
             DisplayItem::DrawText {
                 text,
                 x,
@@ -587,7 +987,8 @@ impl<'a> ReplayState<'a> {
                 ..
             } => {
                 flush_rect_batch(backend, &mut self.rect_batch)?;
-                let c = layer_color(*color, opacity, &self.filter_stack);
+                let color = painted.unwrap_or(*color);
+                let c = layer_color(color, opacity, &self.filter_stack);
 
                 // Web font path: render glyphs via the font registry
                 // when a renderer is attached, else bitmap fallback.
@@ -680,36 +1081,18 @@ impl<'a> ReplayState<'a> {
                 *style,
                 *horizontal,
             ),
-            DisplayItem::Shadow {
-                x,
-                y,
-                w,
-                h,
-                blur,
-                spread,
-                offset_x,
-                offset_y,
-                color: c,
-                radius,
-            } => backend.fill_shadow(
-                x + dx,
-                y + dy,
-                *w,
-                *h,
-                *blur,
-                *spread,
-                *offset_x,
-                *offset_y,
-                color(*c),
-                *radius,
-            ),
             DisplayItem::Svg { .. } | DisplayItem::Canvas { .. } => {
-                replay_embedded(backend, item, dx, dy, opacity)
+                replay_embedded(backend, item, dx, dy)
             },
             // Batched above, or state items handled by the walk.
             DisplayItem::FillRect { .. }
+            | DisplayItem::FillRegion { .. }
+            | DisplayItem::Shadow { .. }
             | DisplayItem::DrawText { .. }
+            | DisplayItem::PaintedText { .. }
+            | DisplayItem::Backdrop { .. }
             | DisplayItem::PushClip { .. }
+            | DisplayItem::PushClipRegion { .. }
             | DisplayItem::PopClip
             | DisplayItem::PushLayer { .. }
             | DisplayItem::PopLayer
@@ -730,11 +1113,26 @@ impl<'a> ReplayState<'a> {
 /// the pixels run through the CPU chain (filters, mask, opacity, then a
 /// CPU blend against the destination for non-`Normal` blend modes) and
 /// are re-uploaded; otherwise the backend composites the target itself.
+/// `clip_to` applies a clip in screen space.
 fn composite_layer(
     backend: &mut dyn SdiBackend,
     id: RenderTargetId,
     layer: &ActiveLayer<'_>,
+    shape: Option<&[ClipBox]>,
+    clip_to: &mut dyn FnMut(&mut dyn SdiBackend, ClipBox) -> Result<()>,
 ) -> Result<()> {
+    // Once, or for each rectangle of the shape it is clipped to.
+    let mut each = |backend: &mut dyn SdiBackend,
+                    draw: &dyn Fn(&mut dyn SdiBackend) -> Result<()>| {
+        let Some(shape) = shape else {
+            return draw(backend);
+        };
+        for part in shape {
+            clip_to(backend, *part)?;
+            draw(backend)?;
+        }
+        Ok(())
+    };
     let (x, y, w, h) = (layer.dst_x, layer.dst_y, layer.dst_w, layer.dst_h);
     let cpu_pass = (!layer.filters.is_empty() || layer.mask.is_some())
         && backend.supports_render_target_readback();
@@ -764,13 +1162,15 @@ fn composite_layer(
                 buf = dst;
             }
             if let Ok(tex) = backend.load_texture(w, h, &buf) {
-                let _ = backend.blit(tex, x, y, w, h);
+                let _ = each(backend, &|backend| backend.blit(tex, x, y, w, h));
                 let _ = backend.destroy_texture(tex);
             }
             return Ok(());
         }
     }
-    backend.composite_render_target(id, x, y, w, h, layer.blend, layer.opacity)
+    each(backend, &|backend| {
+        backend.composite_render_target(id, x, y, w, h, layer.blend, layer.opacity)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -782,74 +1182,35 @@ fn composite_layer(
 /// `(x + dx, y + dy)`.
 ///
 /// The active clip already applies (it is backend state). Under a
-/// translucent opacity layer the content is drawn into an offscreen
-/// render target and composited back at `opacity` when the backend
-/// supports render targets; otherwise it is drawn opaque (the same
-/// degradation `PushCompositingLayer` accepts on PSP).
+/// translucent layer this is drawn into an offscreen target
+/// ([`ReplayState::show_faded`]), or opaque where the backend has none
+/// (the same degradation `PushCompositingLayer` accepts on PSP).
 fn replay_embedded(
     backend: &mut dyn SdiBackend,
     item: &DisplayItem,
     dx: i32,
     dy: i32,
-    opacity: f32,
 ) -> Result<()> {
-    let Some(bounds) = item.bounds() else {
-        return Ok(());
-    };
-    let x = bounds.x as i32 + dx;
-    let y = bounds.y as i32 + dy;
-    let w = bounds.width.max(0.0).ceil() as u32;
-    let h = bounds.height.max(0.0).ceil() as u32;
-    if w == 0 || h == 0 {
-        return Ok(());
-    }
-    // The offscreen target covers only the part that can reach the
-    // surface; the content draws shifted by the clipped-off amount.
-    let (tx, tw) = bound_layer_axis(x, w);
-    let (ty, th) = bound_layer_axis(y, h);
-    let draw = |backend: &mut dyn SdiBackend, ox: i32, oy: i32| -> Result<()> {
-        match item {
-            DisplayItem::Svg {
-                element,
-                width,
-                height,
-                ..
-            } => crate::svg::paint_svg(element, backend, ox, oy, *width, *height),
-            DisplayItem::Canvas { state, w, h, .. } => match state.try_borrow() {
-                Ok(state) => crate::canvas::paint_canvas(&state, backend, ox, oy, *w, *h),
+    match item {
+        DisplayItem::Svg {
+            element,
+            x,
+            y,
+            width,
+            height,
+        } if *width > 0.0 && *height > 0.0 => {
+            crate::svg::paint_svg(element, backend, x + dx, y + dy, *width, *height)
+        },
+        DisplayItem::Canvas { state, x, y, w, h } if *w > 0 && *h > 0 => {
+            match state.try_borrow() {
+                Ok(state) => crate::canvas::paint_canvas(&state, backend, x + dx, y + dy, *w, *h),
                 // A JS callback holding the canvas mid-replay can't
                 // happen on the UI thread; skip rather than panic.
                 Err(_) => Ok(()),
-            },
-            _ => Ok(()),
-        }
-    };
-    if opacity < 1.0
-        && backend.supports_render_targets()
-        && let Ok(id) = backend.create_render_target(tw, th)
-    {
-        if backend.bind_render_target(id).is_ok() {
-            let drawn = draw(backend, x - tx, y - ty);
-            let unbound = backend.unbind_render_target();
-            let composited = if drawn.is_ok() && unbound.is_ok() {
-                backend.composite_render_target(
-                    id,
-                    tx,
-                    ty,
-                    tw,
-                    th,
-                    BackendBlendMode::Normal,
-                    opacity,
-                )
-            } else {
-                Ok(())
-            };
-            let destroyed = backend.destroy_render_target(id);
-            return drawn.and(unbound).and(composited).and(destroyed);
-        }
-        backend.destroy_render_target(id)?;
+            }
+        },
+        _ => Ok(()),
     }
-    draw(backend, x, y)
 }
 
 /// Flush accumulated `FillRect` items as a single batched call.
@@ -900,6 +1261,40 @@ fn flush_text_batch(
 
 fn rect_of((x, y, w, h): ClipBox) -> Rect {
     Rect::new(x as f32, y as f32, w as f32, h as f32)
+}
+
+fn moved(rects: &Region, dx: i32, dy: i32) -> Region {
+    if (dx, dy) == (0, 0) {
+        return Region::clone(rects);
+    }
+    rects
+        .iter()
+        .map(|r| (r.0 + dx, r.1 + dy, r.2, r.3))
+        .collect()
+}
+
+/// The box an item draws in, moved by `(dx, dy)`: a little too large for
+/// text, whose size in the backend's font is not known.
+fn reach(item: &DisplayItem, (dx, dy): (i32, i32)) -> Option<ClipBox> {
+    let b = item.bounds()?;
+    let (left, top) = (b.x.floor() as i32, b.y.floor() as i32);
+    let right = (b.x + b.width).ceil() as i32;
+    let bottom = (b.y + b.height).ceil() as i32;
+    let (x, y) = (left.saturating_add(dx), top.saturating_add(dy));
+    let size = |from: i32, to: i32| to.saturating_sub(from).max(0) as u32;
+    let (w, h) = (size(left, right), size(top, bottom));
+    Some(match item {
+        DisplayItem::DrawText { .. } => {
+            let pad = h / 2;
+            (
+                x - pad as i32,
+                y - pad as i32,
+                w + w / 4 + 2 * pad,
+                h + 2 * pad,
+            )
+        },
+        _ => (x, y, w, h),
+    })
 }
 
 /// The texture, its size, the part of it to draw and the place, moved by

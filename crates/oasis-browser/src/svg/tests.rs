@@ -336,7 +336,7 @@ fn self_referencing_patterns_terminate() {
 #[test]
 fn hostile_path_data_flattens_to_a_bounded_point_count() {
     let d = "M0 0 ".to_string() + &"C1e39 0 0 1e39 -1e39 -1e39 ".repeat(1000);
-    let points = flatten_path_data(&d);
+    let (points, _) = flatten_path_data(&d);
     assert!(
         points.len() <= MAX_PATH_POINTS + 1001,
         "{} points",
@@ -763,4 +763,50 @@ fn current_color_is_the_inherited_css_color() {
             "{shape} != {color:?}"
         );
     }
+}
+
+/// Minified path data: numbers and arc flags run into each other, and `z`
+/// goes back to where the subpath began.
+#[test]
+fn minified_path_data() {
+    let (points, subpaths) = flatten_path_data("M1 1h2v2zm4.5.5l-.5-.5");
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-3;
+    let want = [
+        (1.0, 1.0),
+        (3.0, 1.0),
+        (3.0, 3.0),
+        (1.0, 1.0),
+        (5.5, 1.5),
+        (5.0, 1.0),
+    ];
+    assert_eq!(points.len(), want.len(), "{points:?}");
+    assert!(
+        points.iter().zip(want).all(|(a, b)| near(*a, b)),
+        "{points:?}"
+    );
+    assert_eq!(subpaths, [0, 4]);
+
+    // Two arcs with their flags glued to the numbers: a circle around
+    // (12, 12).
+    let (points, _) = flatten_path_data("M2 12a10 10 0 1120 0a10 10 0 01-20 0");
+    assert!(points.len() > 16);
+    for p in &points {
+        let r = (p.0 - 12.0).hypot(p.1 - 12.0);
+        assert!((r - 10.0).abs() < 0.05, "{p:?}");
+    }
+    let reaches = |y: f32| points.iter().any(|p| (p.1 - y).abs() < 0.3);
+    assert!(reaches(2.0) && reaches(22.0));
+}
+
+/// Only `z` closes a stroked path, and nothing joins its subpaths.
+#[test]
+fn open_paths_stay_open() {
+    let html = "<svg viewBox='0 0 40 40'><path fill='none' stroke='#000' stroke-width='2'
+        d='M5 5H35V35M5 20h10'/></svg>";
+    let svg = raster::parse_document(html).expect("an <svg>");
+    let pixels = raster::rasterize(&svg, 40, 40);
+    let alpha = |x: usize, y: usize| pixels[(y * 40 + x) * 4 + 3];
+    assert!(alpha(20, 5) > 100 && alpha(35, 20) > 100 && alpha(10, 20) > 100);
+    // From the end of the first subpath to its start, and to the second.
+    assert_eq!((alpha(21, 21), alpha(20, 27)), (0, 0));
 }

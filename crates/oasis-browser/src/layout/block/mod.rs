@@ -56,7 +56,7 @@ mod tests;
 
 // Re-export public API so external paths don't change.
 pub use tree_builder::{build_layout_tree, relayout_tree};
-pub(crate) use tree_builder::{image_size, leaves_no_box, make_anonymous_block};
+pub(crate) use tree_builder::{image_size, leaves_no_box, make_anonymous_block, resolve_img_src};
 
 use super::box_model::*;
 use super::flex::layout_flex;

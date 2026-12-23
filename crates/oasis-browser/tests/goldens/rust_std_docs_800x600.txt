@@ -137,10 +137,18 @@ fill_rect 266, 314, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 266, 195, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 266, 315, 318, 1, Color { r: 245, g: 245, b: 245, a: 255 }
 fill_rect 265, 199, 320, 114, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 265, 194, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 584, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 265, 316, 320, 1, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 265, 194, 1, 123, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 268, 194, 314, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 267, 195, 1, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 582, 195, 1, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 583, 195, 1, 2, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 584, 197, 1, 117, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 583, 314, 1, 2, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 267, 315, 1, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 582, 315, 1, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 268, 316, 314, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 266, 195, 1, 2, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 265, 197, 1, 117, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 266, 314, 1, 2, Color { r: 128, g: 128, b: 128, a: 51 }
 set_clip_rect 278, 207, 294, 97
 set_clip_rect 278, 207, 138, 19
 draw_text "let mut v = Vec::new();", 278, 207, 13, Color { r: 26, g: 26, b: 26, a: 255 }
@@ -229,4 +237,4 @@ draw_text "(&mut ", 331, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "self, ", 367, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "value: ", 403, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
 draw_text "T)", 445, 589, 14, Color { r: 26, g: 26, b: 26, a: 255 }
-# totals fill_rect=33 draw_text=185 other=12
+# totals fill_rect=41 draw_text=185 other=12

@@ -22,24 +22,7 @@ pub(super) fn record_text_input(
     } else {
         Color::rgb(255, 255, 255)
     };
-    if !style.border_radius.is_zero() {
-        dl.push(DisplayItem::FillRoundedRect {
-            x,
-            y,
-            w,
-            h,
-            radius: style.border_radius.max_radius() as u16,
-            color: bg,
-        });
-    } else {
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w,
-            h,
-            color: bg,
-        });
-    }
+    fill_rounded(dl, (x, y, w, h), corners_of(layout_box).as_ref(), bg);
     let has_css_border = style.border_top_style != BorderStyle::None;
     if has_css_border {
         let bw = style.border_top_width.max(1.0) as u32;
@@ -631,24 +614,7 @@ pub(super) fn record_submit_button(
     } else {
         Color::rgb(239, 239, 239)
     };
-    if !style.border_radius.is_zero() {
-        dl.push(DisplayItem::FillRoundedRect {
-            x,
-            y,
-            w,
-            h,
-            radius: style.border_radius.max_radius() as u16,
-            color: bg,
-        });
-    } else {
-        dl.push(DisplayItem::FillRect {
-            x,
-            y,
-            w,
-            h,
-            color: bg,
-        });
-    }
+    fill_rounded(dl, (x, y, w, h), corners_of(layout_box).as_ref(), bg);
     let has_css_border = style.border_top_style != BorderStyle::None;
     if has_css_border {
         let bw = style.border_top_width.max(1.0) as u32;
