@@ -5,8 +5,9 @@
 
 use oasis_core::bottombar::BarHit;
 use oasis_core::input::{Button, InputEvent, Key, Modifiers};
-use oasis_core::popup::{PopupAnchor, PopupChoice, PopupEvent, PopupItem, PopupList};
+use oasis_core::popup::{PopupChoice, PopupEvent};
 use oasis_core::sdi::SdiRegistry;
+use oasis_core::shell_chrome::{self, ShellShortcut};
 use oasis_core::startmenu::StartMenuState;
 use oasis_core::toast::ToastLevel;
 use oasis_core::vfs::MemoryVfs;
@@ -18,7 +19,7 @@ use crate::launch::{self, LaunchOpts};
 use crate::ui_sound::UiSound;
 use crate::windows::{CloseHow, close_app_window, exit_kiosk};
 
-use super::{InputResult, bar_press, desktop, launch_dashboard_icon, start_menu_press};
+use super::{InputResult, bar_press, launch_dashboard_icon, start_menu_press};
 
 /// Frames within which a second Escape on the dashboard quits although
 /// windows are open.
@@ -52,17 +53,8 @@ fn toggle_start_menu(state: &mut AppState) {
     state.ui_sounds.push(UiSound::Click);
 }
 
-/// The shell's shortcuts, available with and without windows:
-///
-/// | Shortcut | Action |
-/// |---|---|
-/// | Alt+Tab or Alt+\` (with Shift: backward) | Switch windows, minimized ones included |
-/// | Alt+F1 or Ctrl+Escape | Open / close the start menu |
-/// | Alt+F4, Super+W or Ctrl+Alt+W | Close the active window (the app may ask first) |
-/// | Super+Space or Ctrl+Alt+Space | Menu of the active window |
-/// | Page Up / Page Down | Dashboard pages |
-///
-/// Returns `None` when `key` is not one of them.
+/// Carry out one of the shell's shortcuts ([`shell_chrome::shell_shortcut`]).
+/// Returns `None` when `key` is not one of them here.
 pub(super) fn shell_shortcut(
     key: Key,
     mods: Modifiers,
@@ -73,42 +65,25 @@ pub(super) fn shell_shortcut(
     if !chrome_active(state) {
         return None;
     }
-    let alt = mods.only(Modifiers::ALT);
-    let wm_mod = mods.only(Modifiers::SUPER) || mods.only(Modifiers::CTRL | Modifiers::ALT);
-    match key {
-        _ if is_switch_key(key, mods) => {
-            switch_window(!mods.shift(), state, sdi);
+    match shell_chrome::shell_shortcut(key, mods)? {
+        ShellShortcut::SwitchWindow { forward } => switch_window(forward, state, sdi),
+        ShellShortcut::StartMenu if state.skin.features.start_menu => toggle_start_menu(state),
+        ShellShortcut::StartMenu => return None,
+        ShellShortcut::CloseWindow { or_quit: true } if state.wm.window_count() == 0 => {
+            return Some(InputResult::Quit);
         },
-        Key::F(1) if alt && state.skin.features.start_menu => toggle_start_menu(state),
-        Key::Escape if mods.only(Modifiers::CTRL) && state.skin.features.start_menu => {
-            toggle_start_menu(state);
-        },
-        Key::F(4) if alt => {
-            if state.wm.window_count() == 0 {
-                return Some(InputResult::Quit);
-            }
-            close_active(state, sdi, vfs);
-        },
-        Key::Char('w') if wm_mod => close_active(state, sdi, vfs),
-        Key::Space if wm_mod => {
-            if let Some(win) = state
-                .wm
-                .active_window()
-                .and_then(|id| state.wm.get_window(id))
-            {
-                let below = state.wm.theme().titlebar_height as i32;
-                let anchor = PopupAnchor::At(win.x, win.y.saturating_add(below));
-                let id = win.id.to_string();
-                open_window_menu(&id, anchor, state);
+        ShellShortcut::CloseWindow { .. } => close_active(state, sdi, vfs),
+        ShellShortcut::WindowMenu => {
+            if let Some(menu) = shell_chrome::active_window_menu(&state.wm, &state.active_theme) {
+                state.ui.popup = Some(menu);
             }
         },
-        Key::PageDown | Key::PageUp
-            if mods.is_empty()
-                && state.mode == Mode::Dashboard
+        ShellShortcut::TurnPage { forward }
+            if state.mode == Mode::Dashboard
                 && state.ui.popup.is_none()
                 && !state.ui.start_menu.is_open() =>
         {
-            let step = if key == Key::PageDown { 1 } else { -1 };
+            let step = if forward { 1 } else { -1 };
             let page = state.ui.dashboard.page.checked_add_signed(step);
             if crate::render::dashboard_icons_visible(state)
                 && page.is_some_and(|page| state.ui.dashboard.go_to_page(page))
@@ -116,15 +91,17 @@ pub(super) fn shell_shortcut(
                 icon_drag::page_changed(state);
             }
         },
-        _ => return None,
+        ShellShortcut::TurnPage { .. } => return None,
     }
     Some(InputResult::Continue)
 }
 
 /// Whether this key press steps the window switcher.
 pub(super) fn is_switch_key(key: Key, mods: Modifiers) -> bool {
-    matches!(key, Key::Tab | Key::Char('`'))
-        && (mods.only(Modifiers::ALT) || mods.only(Modifiers::ALT | Modifiers::SHIFT))
+    matches!(
+        shell_chrome::shell_shortcut(key, mods),
+        Some(ShellShortcut::SwitchWindow { .. })
+    )
 }
 
 /// Focus the next window in the order they were used, showing the list.
@@ -170,7 +147,7 @@ pub(super) fn chrome_click(
     y: i32,
     state: &mut AppState,
     sdi: &mut SdiRegistry,
-    vfs: &MemoryVfs,
+    vfs: &mut MemoryVfs,
 ) -> Option<InputResult> {
     if state.content.fullscreen_app.is_some() {
         return None;
@@ -197,7 +174,8 @@ pub(super) fn chrome_click(
         return Some(InputResult::Continue);
     }
     if let Some(id) = state.ui.taskbar.hit_test(x, y).map(str::to_string) {
-        desktop::taskbar_click(&id, state, sdi);
+        state.ui_sounds.push(UiSound::Click);
+        shell_chrome::taskbar_click(&mut state.wm, &id, sdi);
         return Some(InputResult::Continue);
     }
     match state.ui.bottom_bar.hit_test(sdi, x, y) {
@@ -205,7 +183,7 @@ pub(super) fn chrome_click(
         // the windows are live.
         Some(BarHit::Tab(_)) if state.mode == Mode::Desktop => None,
         Some(hit) => {
-            bar_press(hit, state);
+            bar_press(hit, state, sdi, vfs);
             Some(InputResult::Continue)
         },
         None => None,
@@ -247,7 +225,7 @@ fn apply_choice(
     vfs: &mut MemoryVfs,
 ) {
     match choice {
-        PopupChoice::RaiseWindow(id) => launch::raise_window(&mut state.wm, &id, sdi),
+        PopupChoice::RaiseWindow(id) => shell_chrome::raise_window(&mut state.wm, &id, sdi),
         PopupChoice::Window(id, action) => {
             exit_kiosk(state, sdi, &id);
             if !window_switcher::apply_window_action(&mut state.wm, &id, action, sdi) {
@@ -268,80 +246,27 @@ fn apply_choice(
     }
 }
 
-fn open_window_menu(id: &str, anchor: PopupAnchor, state: &mut AppState) {
-    state.ui.popup = window_switcher::window_menu(&state.wm, id, anchor, &state.active_theme);
-}
-
-/// A right click: the menu of the taskbar button, titlebar, icon or desktop
-/// under the pointer. Window content has none.
+/// A right click: open the menu of what is under the pointer, if it has one.
 pub(super) fn context_click(x: i32, y: i32, state: &mut AppState) {
     if !chrome_active(state) || state.wm.has_modal() {
         return;
     }
     state.ui.start_menu.close();
-    let at = PopupAnchor::At(x, y);
-    if let Some(id) = state.ui.taskbar.hit_test(x, y).map(str::to_string) {
-        open_window_menu(&id, at, state);
-        return;
+    let icons_shown = crate::render::dashboard_icons_visible(state);
+    if let Some(menu) = shell_chrome::context_menu(
+        (x, y),
+        &state.wm,
+        &state.ui.taskbar,
+        &mut state.ui.dashboard,
+        icons_shown,
+        &state.active_theme,
+    ) {
+        state.ui.popup = Some(menu);
     }
-    let theme = &state.active_theme;
-    let on_bars =
-        y >= oasis_core::bottombar::bottom_bar_y(theme) || y < theme.statusbar_height as i32;
-    if on_bars {
-        return;
-    }
-    if let Some(id) = state.wm.window_at(x, y).map(str::to_string) {
-        let titlebar = state
-            .wm
-            .get_window(&id)
-            .and_then(|w| w.titlebar_rect(state.wm.theme()));
-        if titlebar.is_some_and(|(tx, ty, tw, th)| {
-            x >= tx && x < tx + tw as i32 && y >= ty && y < ty + th as i32
-        }) {
-            open_window_menu(&id, at, state);
-        }
-        return;
-    }
-    if !crate::render::dashboard_icons_visible(state) {
-        return;
-    }
-    let dashboard = &mut state.ui.dashboard;
-    let mut title = String::new();
-    let mut items = Vec::new();
-    if let Some(idx) = dashboard.icon_at(x, y) {
-        dashboard.selected = idx;
-        if let Some(app) = dashboard.selected_app() {
-            title = oasis_core::i18n::translate_app_title(&app.title).to_string();
-            let open = oasis_core::i18n::tr!("ui.open");
-            items.push(PopupItem::new(open, PopupChoice::LaunchIcon(idx)));
-        }
-    }
-    if dashboard.config.free_layout && !dashboard.positions.is_empty() {
-        let label = oasis_core::i18n::tr!("shell.arrange_icons");
-        items.push(PopupItem::new(label, PopupChoice::ArrangeIcons));
-    }
-    if title.is_empty() {
-        let label = oasis_core::i18n::tr!("app.settings");
-        let choice = PopupChoice::LaunchApp("Settings".to_string());
-        items.push(PopupItem::new(label, choice));
-    }
-    state.ui.popup = Some(PopupList::new(title, items, 0, at, &state.active_theme));
 }
 
-/// Keep the mode in step with the windows on screen: the dashboard (whose
-/// icons take the d-pad and Enter) while every window is minimized, the
-/// desktop as soon as one is visible. A skin without a dashboard to go to
-/// stays on the desktop, where its taskbar is.
+/// Keep the mode in step with the windows on screen
+/// ([`shell_chrome::mode_for_windows`]).
 pub fn sync_window_mode(state: &mut AppState) {
-    let visible = state.wm.topmost_visible().is_some();
-    if state.mode == Mode::Dashboard && visible {
-        state.mode = Mode::Desktop;
-    } else if state.mode == Mode::Desktop
-        && !visible
-        && state.wm.window_count() > 0
-        && !state.wm.is_animating()
-        && Mode::idle_for(&state.skin.features) == Mode::Dashboard
-    {
-        state.mode = Mode::Dashboard;
-    }
+    state.mode = shell_chrome::mode_for_windows(state.mode, &state.wm, &state.skin.features);
 }

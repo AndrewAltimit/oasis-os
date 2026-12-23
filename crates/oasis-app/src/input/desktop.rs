@@ -8,7 +8,6 @@ use oasis_core::wm::manager::WmEvent;
 
 use crate::app_state::{AppState, Mode};
 use crate::launch::{BROWSER_WIN, TERMINAL_WIN};
-use crate::ui_sound::UiSound;
 use crate::windows::{CloseHow, close_app_window, exit_kiosk};
 
 use crate::{icon_drag, terminal_input};
@@ -115,24 +114,6 @@ fn desktop_click(
         _ => {},
     }
     InputResult::Continue
-}
-
-/// A click on the taskbar button of window `win_id`: minimize the active
-/// window, restore a minimized one, raise any other.
-pub(super) fn taskbar_click(win_id: &str, state: &mut AppState, sdi: &mut SdiRegistry) {
-    state.ui_sounds.push(UiSound::Click);
-    if state.wm.active_window() == Some(win_id) {
-        let _ = state.wm.minimize_window(win_id, sdi);
-    } else if state
-        .wm
-        .get_window(win_id)
-        .is_some_and(|w| w.state == oasis_core::wm::window::WindowState::Minimized)
-    {
-        let _ = state.wm.restore_window(win_id, sdi);
-        let _ = state.wm.focus_window(win_id, sdi);
-    } else {
-        let _ = state.wm.focus_window(win_id, sdi);
-    }
 }
 
 /// A click inside window `id`'s content area at window-local `(lx, ly)`.

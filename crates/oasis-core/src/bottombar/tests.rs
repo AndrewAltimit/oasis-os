@@ -463,7 +463,8 @@ fn media_tabs_follow_bottom_clock_width() {
 
 #[test]
 fn media_dock_draws_transport_and_tracks() {
-    let bar = BottomBar::new();
+    let mut bar = BottomBar::new();
+    bar.media.progress = 500;
     let mut sdi = SdiRegistry::new();
     let at = crate::active_theme::ActiveTheme::default();
     bar.update_sdi(&mut sdi, &at, &dock_features());
@@ -544,6 +545,70 @@ fn taskbar_span_clears_left_content() {
             );
         }
     }
+}
+
+#[test]
+fn the_dock_shows_and_drives_the_music() {
+    use oasis_audio::{AudioManager, PlaybackState};
+    use oasis_types::ipc::MediaRequest;
+
+    let mut bar = BottomBar::new();
+    let mut sdi = SdiRegistry::new();
+    let at = crate::active_theme::ActiveTheme::default();
+    bar.media = DockMedia {
+        playing: false,
+        progress: 0,
+        volume: 50,
+    };
+    bar.update_sdi(&mut sdi, &at, &dock_features());
+    assert!(hidden(&sdi, "bar_dock_progress_fill"), "nothing played yet");
+    assert!(hidden(&sdi, "bar_dock_pause_0"));
+    let width = |sdi: &SdiRegistry, name: &str| sdi.get(name).unwrap().w;
+    let volume = width(&sdi, "bar_dock_vol_track");
+    assert_eq!(width(&sdi, "bar_dock_vol_fill"), volume / 2);
+
+    bar.media.playing = true;
+    bar.media.progress = 250;
+    bar.update_sdi(&mut sdi, &at, &dock_features());
+    let track = width(&sdi, "bar_dock_progress_track");
+    assert_eq!(width(&sdi, "bar_dock_progress_fill"), track / 4);
+    assert!(sdi.get("bar_dock_pause_0").unwrap().visible);
+    assert!(hidden(&sdi, "bar_dock_play_g_0"));
+
+    let y = sdi.get("bar_bottom").unwrap().y + 1;
+    let hit = |x: i32| bar.hit_test(&sdi, x, y);
+    let edges = |name: &str| {
+        let o = sdi.get(name).unwrap();
+        (o.x, o.x + o.w as i32 - 1)
+    };
+    let (left, right) = edges("bar_dock_progress_track");
+    assert_eq!(hit(left), Some(BarHit::Dock(DockHit::Seek(0))));
+    assert_eq!(hit(right), Some(BarHit::Dock(DockHit::Seek(1000))));
+    let (left, right) = edges("bar_dock_vol_track");
+    assert_eq!(hit(left - 3), Some(BarHit::Dock(DockHit::Volume(0))));
+    assert_eq!(hit(right + 3), Some(BarHit::Dock(DockHit::Volume(100))));
+    for (name, want) in [
+        ("bar_dock_prev", DockHit::Prev),
+        ("bar_dock_play", DockHit::PlayPause),
+        ("bar_dock_next", DockHit::Next),
+    ] {
+        assert_eq!(hit(edges(name).0), Some(BarHit::Dock(want)));
+    }
+
+    // Without music only the volume means anything.
+    let audio = oasis_audio::NullAudioBackend::new();
+    let mut music = AudioManager::new();
+    assert_eq!(DockHit::PlayPause.request(&music, &audio), None);
+    assert_eq!(DockHit::Seek(500).request(&music, &audio), None);
+    let quiet = DockHit::Volume(10).request(&music, &audio);
+    assert_eq!(quiet, Some(MediaRequest::Volume(10)));
+    music.apply(&MediaRequest::PlayFile("/a.mp3".to_string()));
+    assert_eq!(music.state(), PlaybackState::Playing);
+    let press = || DockHit::PlayPause.request(&music, &audio);
+    assert_eq!(press(), Some(MediaRequest::Pause));
+    music.apply(&MediaRequest::Pause);
+    let press = DockHit::PlayPause.request(&music, &audio);
+    assert_eq!(press, Some(MediaRequest::Play));
 }
 
 #[test]

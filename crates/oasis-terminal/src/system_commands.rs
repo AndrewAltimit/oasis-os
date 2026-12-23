@@ -123,13 +123,22 @@ define_command!(
 define_command!(
     DateCmd,
     "date",
-    "Print current date and time",
-    "date",
+    "Print the local date and time (-u: UTC)",
+    "date [-u]",
     "system",
-    |_args, env| {
+    |args, env| {
+        let utc = match args {
+            [] => false,
+            ["-u" | "--utc"] => true,
+            _ => return Err(OasisError::Command("usage: date [-u]".into())),
+        };
         if let Some(time) = env.time {
             let now = time.now()?;
-            Ok(CommandOutput::Text(now.to_string()))
+            Ok(CommandOutput::Text(if utc {
+                format!("{} UTC", now.shifted(-time.utc_offset_secs()))
+            } else {
+                now.to_string()
+            }))
         } else {
             Ok(CommandOutput::Text(
                 "date: no time service available".to_string(),
@@ -172,6 +181,7 @@ mod tests {
     use super::*;
     use crate::test_helpers::assert_text;
     use crate::{CommandOutput, CommandRegistry, Environment};
+    use oasis_platform::{SystemTime, TimeService};
     use oasis_vfs::MemoryVfs;
 
     fn exec(reg: &CommandRegistry, vfs: &mut MemoryVfs, line: &str) -> Result<CommandOutput> {
@@ -237,6 +247,43 @@ mod tests {
         let mut vfs = MemoryVfs::new();
         let s = assert_text!(exec(&reg, &mut vfs, "date").unwrap());
         assert!(s.contains("no time service"));
+    }
+
+    #[test]
+    fn date_is_local_and_utc_with_a_flag() {
+        struct Berlin;
+        impl TimeService for Berlin {
+            fn now(&self) -> Result<SystemTime> {
+                Ok(SystemTime::from_unix(1_735_689_600 + 1800))
+            }
+            fn utc_offset_secs(&self) -> i32 {
+                3600
+            }
+            fn uptime_secs(&self) -> Result<u64> {
+                Ok(0)
+            }
+        }
+        let mut reg = CommandRegistry::new();
+        register_system_commands(&mut reg);
+        let mut vfs = MemoryVfs::new();
+        let mut run = |line: &str| {
+            let mut env = Environment {
+                cwd: "/".to_string(),
+                vfs: &mut vfs,
+                power: None,
+                time: Some(&Berlin),
+                usb: None,
+                network: None,
+                tls: None,
+                stdin: None,
+                stderr: String::new(),
+            };
+            reg.execute(line, &mut env)
+        };
+        assert_eq!(assert_text!(run("date").unwrap()), "2025-01-01 00:30:00");
+        let utc = assert_text!(run("date -u").unwrap());
+        assert_eq!(utc, "2024-12-31 23:30:00 UTC");
+        assert!(run("date tomorrow").is_err());
     }
 
     #[test]

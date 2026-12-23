@@ -25,7 +25,7 @@ mod render;
 pub mod tools;
 
 use oasis_app_core::{App, AppAction, ContentState};
-use oasis_i18n::tr;
+use oasis_i18n::{Locale, get_locale, tr};
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::input::{Button, Key, Modifiers};
@@ -105,6 +105,8 @@ pub struct PaintApp {
     display_lines: Vec<String>,
     /// Top menu bar (File / Edit / Tool / Brush / Layer / View).
     menu: MenuBar,
+    /// The language the menus are in.
+    menu_locale: Locale,
     /// File the canvas was loaded from / last saved to.
     file_path: Option<String>,
     /// Unsaved changes since the last new / open / save.
@@ -140,49 +142,55 @@ fn default_menu_bar() -> MenuBar {
         .map(|(i, t)| MenuEntry::action(t.name(), format!("tool.{i}")))
         .collect();
     let mut brush: Vec<MenuEntry> = (1..=5)
-        .map(|n| MenuEntry::action(format!("Size {n}"), format!("brush.size.{n}")))
+        .map(|n| MenuEntry::action(tr!("paint.size", n = n), format!("brush.size.{n}")))
         .collect();
     brush.push(MenuEntry::Separator);
-    brush.push(MenuEntry::action("Next Colour", "brush.color.next").with_shortcut("\u{25a1}"));
-    brush.push(MenuEntry::action("Prev Colour", "brush.color.prev"));
+    brush.push(
+        MenuEntry::action(tr!("paint.next_colour"), "brush.color.next").with_shortcut("\u{25a1}"),
+    );
+    brush.push(MenuEntry::action(
+        tr!("paint.prev_colour"),
+        "brush.color.prev",
+    ));
     MenuBar::new(vec![
         Menu::new(
-            "File",
+            tr!("menu.file"),
             vec![
-                MenuEntry::action("New", "file.new").with_shortcut("Ctrl+N"),
+                MenuEntry::action(tr!("ui.new"), "file.new").with_shortcut("Ctrl+N"),
                 new_sized(64, 48),
                 new_sized(128, 96),
                 new_sized(256, 192),
                 MenuEntry::Separator,
-                MenuEntry::action("Open...", "file.open").with_shortcut("Ctrl+O"),
-                MenuEntry::action("Save", "file.save").with_shortcut("Ctrl+S"),
-                MenuEntry::action("Save As", "file.save_as").with_shortcut("Ctrl+Sh+S"),
+                MenuEntry::action(format!("{}...", tr!("ui.open")), "file.open")
+                    .with_shortcut("Ctrl+O"),
+                MenuEntry::action(tr!("ui.save"), "file.save").with_shortcut("Ctrl+S"),
+                MenuEntry::action(tr!("ui.save_as"), "file.save_as").with_shortcut("Ctrl+Sh+S"),
                 MenuEntry::Separator,
-                MenuEntry::action("Exit", "file.exit").with_shortcut("Esc"),
+                MenuEntry::action(tr!("ui.exit"), "file.exit").with_shortcut("Esc"),
             ],
         ),
         Menu::new(
-            "Edit",
+            tr!("menu.edit"),
             vec![
-                MenuEntry::action("Undo", "edit.undo").with_shortcut("Ctrl+Z"),
-                MenuEntry::action("Redo", "edit.redo").with_shortcut("Ctrl+Y"),
+                MenuEntry::action(tr!("ui.undo"), "edit.undo").with_shortcut("Ctrl+Z"),
+                MenuEntry::action(tr!("ui.redo"), "edit.redo").with_shortcut("Ctrl+Y"),
                 MenuEntry::Separator,
-                MenuEntry::action("Clear Layer", "edit.clear"),
+                MenuEntry::action(tr!("paint.clear_layer"), "edit.clear"),
             ],
         ),
-        Menu::new("Tool", tools),
-        Menu::new("Brush", brush),
+        Menu::new(tr!("paint.tool"), tools),
+        Menu::new(tr!("paint.brush"), brush),
         Menu::new(
-            "Layer",
+            tr!("paint.layer"),
             vec![
-                MenuEntry::action("Add Layer", "layer.add"),
-                MenuEntry::action("Next Layer", "layer.next"),
-                MenuEntry::action("Show/Hide", "layer.toggle"),
+                MenuEntry::action(tr!("paint.add_layer"), "layer.add"),
+                MenuEntry::action(tr!("paint.next_layer"), "layer.next"),
+                MenuEntry::action(tr!("paint.toggle_layer"), "layer.toggle"),
             ],
         ),
         Menu::new(
-            "View",
-            vec![MenuEntry::action("Grid", "view.grid").with_shortcut("G")],
+            tr!("menu.view"),
+            vec![MenuEntry::action(tr!("paint.grid"), "view.grid").with_shortcut("G")],
         ),
     ])
 }
@@ -212,6 +220,7 @@ impl PaintApp {
             show_grid: false,
             display_lines: Vec::new(),
             menu: default_menu_bar(),
+            menu_locale: get_locale(),
             file_path: None,
             modified: false,
             status: None,
@@ -759,6 +768,10 @@ impl App for PaintApp {
     }
 
     fn layout(&mut self, cw: u32, ch: u32, _at: &ActiveTheme) {
+        if self.menu_locale != get_locale() {
+            self.menu = default_menu_bar();
+            self.menu_locale = get_locale();
+        }
         self.content_size = (cw, ch);
         let l = self.layout_at(0, 0, cw, ch);
         self.pan = l.pan_to_show(self.pan, self.cursor_x, self.cursor_y);

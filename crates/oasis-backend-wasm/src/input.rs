@@ -14,6 +14,7 @@ use web_sys::{
     PointerEvent, WheelEvent,
 };
 
+use oasis_core::shell_chrome::shell_shortcut;
 use oasis_types::backend::InputBackend;
 use oasis_types::input::{InputEvent, Key, Modifiers};
 
@@ -36,6 +37,8 @@ pub struct WasmInputBackend {
     tapped: Rc<Cell<bool>>,
     /// Whether the shell takes text (as of the last frame).
     wants_text: Rc<Cell<bool>>,
+    /// Whether the last press was a finger's.
+    touch: Rc<Cell<bool>>,
     // Store closures to prevent them from being dropped.
     _closures: Vec<Listener>,
 }
@@ -65,6 +68,7 @@ impl WasmInputBackend {
         let pointer_on_canvas = Rc::new(Cell::new(false));
         let tapped = Rc::new(Cell::new(false));
         let wants_text = Rc::new(Cell::new(false));
+        let last_touch = Rc::new(Cell::new(false));
         let mut closures: Vec<Listener> = Vec::new();
         let soft_keyboard = create_soft_keyboard();
 
@@ -72,6 +76,15 @@ impl WasmInputBackend {
         // Fingers draw and drag on the canvas; they do not pan or zoom the
         // page (which would cancel the drag).
         let _ = canvas.style().set_property("touch-action", "none");
+        // Nor does holding one select the canvas or open the system's menu:
+        // that is the shell's right click.
+        for name in [
+            "user-select",
+            "-webkit-user-select",
+            "-webkit-touch-callout",
+        ] {
+            let _ = canvas.style().set_property(name, "none");
+        }
 
         // -- Keyboard events (on window for global capture) --
         let window = web_sys::window().expect("no window");
@@ -90,13 +103,14 @@ impl WasmInputBackend {
                 if ke.is_composing() || !on_field && targets_page_control(&ke) {
                     return;
                 }
-                let (key_str, code) = (ke.key(), ke.code());
                 let mods = if ke.get_modifier_state("AltGraph") {
                     // AltGr types characters; Windows reports it as Ctrl+Alt.
                     mods_from_dom(ke.shift_key(), false, false, ke.meta_key())
                 } else {
                     mods_from_dom(ke.shift_key(), ke.ctrl_key(), ke.alt_key(), ke.meta_key())
                 };
+                let code = ke.code();
+                let key_str = shortcut_key(ke.key(), &code, mods);
                 let input = keydown_events(&key_str, &code, mods);
                 // Text handled here must not reach the soft-keyboard field too.
                 let typed = on_field && !input.is_empty();
@@ -154,6 +168,7 @@ impl WasmInputBackend {
         let on_canvas = Rc::clone(&pointer_on_canvas);
         let taps = Rc::clone(&tapped);
         let text = Rc::clone(&wants_text);
+        let is_touch = Rc::clone(&last_touch);
         let field = soft_keyboard.clone();
         let el = canvas.clone();
         let mut pointer = PointerState::default();
@@ -168,6 +183,7 @@ impl WasmInputBackend {
             let kind = pe.type_();
             let touch = pe.pointer_type() == "touch";
             if kind == "pointerdown" {
+                is_touch.set(touch);
                 // Every later event of this press comes here, wherever the
                 // pointer goes: a drag released over the letterbox, the
                 // iframe overlay or outside the window still ends.
@@ -185,9 +201,8 @@ impl WasmInputBackend {
                 return;
             }
             let at = scale_mouse(&el, &pe, width, height);
-            let held = pe.buttons() & 1 != 0;
             ev.borrow_mut()
-                .extend(pointer.event(pe.pointer_id(), pe.button(), held, at));
+                .extend(pointer.event(pe.pointer_id(), pe.button(), pe.buttons(), at));
             if touch && kind == "pointerup" {
                 taps.set(true);
                 // iOS only raises its keyboard from inside the event.
@@ -212,8 +227,7 @@ impl WasmInputBackend {
             },
         );
 
-        // The right button does nothing in the shell; the browser's menu
-        // over it only gets in the way (and a long press would open it).
+        // The right button opens the shell's menus, not the browser's.
         listen(
             &mut closures,
             target,
@@ -257,6 +271,7 @@ impl WasmInputBackend {
             soft_keyboard,
             tapped,
             wants_text,
+            touch: last_touch,
             _closures: closures,
         }
     }
@@ -265,6 +280,11 @@ impl WasmInputBackend {
     /// it hovers the iframe overlay or has left the page, and for touch.
     pub fn pointer_on_canvas(&self) -> bool {
         self.pointer_on_canvas.get()
+    }
+
+    /// Whether the last press was a finger's.
+    pub fn is_touch(&self) -> bool {
+        self.touch.get()
     }
 
     /// Tell the page whether the shell takes text now, once a frame after
@@ -352,8 +372,9 @@ fn create_soft_keyboard() -> Option<HtmlInputElement> {
 // ---------------------------------------------------------------------------
 
 /// Turns DOM pointer events into presses and releases of one button: the
-/// left mouse button, the pen tip, or the first finger down. Other buttons
-/// and further fingers only move the cursor or do nothing.
+/// left mouse button, the pen tip, or the first finger down. The right
+/// button makes a [`InputEvent::ContextClick`] unless the left one is held;
+/// other buttons and further fingers only move the cursor or do nothing.
 ///
 /// A DOM quirk this has to deal with: `pointerdown` / `pointerup` are only
 /// sent for the first button down and the last one up. With the right button
@@ -366,18 +387,19 @@ pub(crate) struct PointerState {
 
 impl PointerState {
     /// A `pointerdown`, `pointermove` or `pointerup` at `at`. `button` is the
-    /// button that changed (-1 for none), `held` whether the left one is
-    /// down now.
+    /// button that changed (-1 for none), `buttons` the bit mask of those
+    /// down now (1: left, 2: right).
     pub fn event(
         &mut self,
         id: i32,
         button: i16,
-        held: bool,
+        buttons: u16,
         (x, y): (i32, i32),
     ) -> Vec<InputEvent> {
         if self.down.is_some_and(|d| d != id) {
             return Vec::new();
         }
+        let held = buttons & 1 != 0;
         let mut out = vec![InputEvent::CursorMove { x, y }];
         if self.down.is_none() && held && button == 0 {
             self.down = Some(id);
@@ -385,6 +407,8 @@ impl PointerState {
         } else if self.down.is_some() && !held {
             self.down = None;
             out.push(InputEvent::PointerRelease { x, y });
+        } else if self.down.is_none() && button == 2 && buttons & 2 != 0 {
+            out.push(InputEvent::ContextClick { x, y });
         }
         out
     }
@@ -397,6 +421,75 @@ impl PointerState {
             self.down = None;
             InputEvent::FocusLost
         })
+    }
+}
+
+/// Turns holding a finger on something that has a menu into a right click.
+///
+/// Such a press is held back until it is clear what it is: a tap, delivered
+/// when the finger lifts; a drag, delivered from where it started as soon as
+/// the finger moves; or a long press. Presses on anything else (window
+/// content, buttons) pass at once.
+#[derive(Debug, Default)]
+pub(crate) struct LongPress {
+    /// Where and when (in seconds) the press held back began.
+    pending: Option<(i32, i32, f64)>,
+    /// A long press was made out of the touch that is still down.
+    swallow: bool,
+}
+
+impl LongPress {
+    /// How long to hold, in seconds.
+    const HOLD_SECS: f64 = 0.5;
+    /// How far a resting finger may stray, in screen pixels.
+    const SLOP: i32 = 6;
+
+    /// Pass on `event`, which happened at `now`; `holdable` says whether it
+    /// is a finger's press on something with a menu.
+    pub fn event(&mut self, event: InputEvent, now: f64, holdable: bool) -> Vec<InputEvent> {
+        match event {
+            InputEvent::PointerClick { x, y } => {
+                self.swallow = false;
+                if holdable {
+                    self.pending = Some((x, y, now));
+                    return Vec::new();
+                }
+                self.pending = None;
+            },
+            InputEvent::CursorMove { x, y } => {
+                if self.swallow {
+                    return Vec::new();
+                }
+                if let Some((px, py, _)) = self.pending {
+                    if (x - px).abs().max((y - py).abs()) <= Self::SLOP {
+                        return Vec::new();
+                    }
+                    self.pending = None;
+                    return vec![InputEvent::PointerClick { x: px, y: py }, event];
+                }
+            },
+            InputEvent::PointerRelease { .. } => {
+                if std::mem::take(&mut self.swallow) {
+                    return Vec::new();
+                }
+                if let Some((x, y, _)) = self.pending.take() {
+                    return vec![
+                        InputEvent::PointerClick { x, y },
+                        InputEvent::PointerRelease { x, y },
+                    ];
+                }
+            },
+            InputEvent::FocusLost => *self = Self::default(),
+            _ => {},
+        }
+        vec![event]
+    }
+
+    /// The right click a finger resting until `now` makes.
+    pub fn poll(&mut self, now: f64) -> Option<InputEvent> {
+        let (x, y, _) = self.pending.take_if(|p| now - p.2 >= Self::HOLD_SECS)?;
+        self.swallow = true;
+        Some(InputEvent::ContextClick { x, y })
     }
 }
 
@@ -573,6 +666,25 @@ pub(crate) fn key_from_dom(key: &str, code: &str) -> Option<Key> {
     Some(k)
 }
 
+/// The `key` of a `keydown`, or what its key is labelled when Alt made
+/// something else of it: macOS types other characters with Option held, and
+/// the key above Tab, which switches windows, is a dead key or a symbol on
+/// many layouts.
+fn shortcut_key(key: String, code: &str, mods: Modifiers) -> String {
+    if !mods.alt() {
+        return key;
+    }
+    match code {
+        "Backquote" => "`".to_string(),
+        "Space" => " ".to_string(),
+        _ if key.is_ascii() && key != "Dead" => key,
+        _ => match code.strip_prefix("Key") {
+            Some(letter) => letter.to_ascii_lowercase(),
+            None => key,
+        },
+    }
+}
+
 /// Build [`Modifiers`] from DOM modifier flags.
 pub(crate) fn mods_from_dom(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
     let mut mods = Modifiers::NONE;
@@ -592,10 +704,10 @@ pub(crate) fn mods_from_dom(shift: bool, ctrl: bool, alt: bool, meta: bool) -> M
 /// Whether the browser's default action for this key press should be
 /// suppressed: keys with a gamepad-style twin (arrows, Space, Tab, ...),
 /// page-scrolling navigation keys, F10 (opens app menu bars; the browser
-/// would focus its own menu), and Ctrl/Cmd+letter shortcuts (except
-/// Ctrl+R so page reload keeps working).
+/// would focus its own menu), the shell's own shortcuts, and Ctrl/Cmd+letter
+/// shortcuts (except Ctrl+R so page reload keeps working).
 pub(crate) fn should_prevent_default(key: Key, mods: Modifiers) -> bool {
-    if key.legacy_press(mods).is_some() {
+    if key.legacy_press(mods).is_some() || shell_shortcut(key, mods).is_some() {
         return true;
     }
     match key {
@@ -1229,18 +1341,23 @@ mod tests {
         let mut p = PointerState::default();
         let press = InputEvent::PointerClick { x: 1, y: 2 };
         let release = InputEvent::PointerRelease { x: 3, y: 4 };
-        // Right button down and up: motion only.
-        assert_eq!(p.event(1, 2, false, (1, 2)), [moved(1, 2)]);
-        assert_eq!(p.event(1, 2, false, (1, 2)), [moved(1, 2)]);
-        assert_eq!(p.event(1, 0, true, (1, 2)), [moved(1, 2), press.clone()]);
-        assert_eq!(p.event(1, -1, true, (3, 4)), [moved(3, 4)]);
+        // The right button asks for a menu as it goes down; the middle one
+        // only moves the cursor.
+        let menu = InputEvent::ContextClick { x: 1, y: 2 };
+        assert_eq!(p.event(1, 2, 2, (1, 2)), [moved(1, 2), menu]);
+        assert_eq!(p.event(1, -1, 2, (3, 4)), [moved(3, 4)]);
+        assert_eq!(p.event(1, 2, 0, (1, 2)), [moved(1, 2)]);
+        assert_eq!(p.event(1, 1, 4, (1, 2)), [moved(1, 2)]);
+        assert_eq!(p.event(1, 1, 0, (1, 2)), [moved(1, 2)]);
+        assert_eq!(p.event(1, 0, 1, (1, 2)), [moved(1, 2), press.clone()]);
+        assert_eq!(p.event(1, -1, 1, (3, 4)), [moved(3, 4)]);
         // The right button joins the drag, the left one lets go first: only
         // a move says so.
-        assert_eq!(p.event(1, 2, true, (3, 4)), [moved(3, 4)]);
-        assert_eq!(p.event(1, 0, false, (3, 4)), [moved(3, 4), release]);
-        assert_eq!(p.event(1, 2, false, (3, 4)), [moved(3, 4)]);
+        assert_eq!(p.event(1, 2, 3, (3, 4)), [moved(3, 4)]);
+        assert_eq!(p.event(1, 0, 2, (3, 4)), [moved(3, 4), release]);
+        assert_eq!(p.event(1, 2, 0, (3, 4)), [moved(3, 4)]);
         // Left pressed while the right is held: also only a move.
-        assert_eq!(p.event(1, 0, true, (1, 2)), [moved(1, 2), press]);
+        assert_eq!(p.event(1, 0, 3, (1, 2)), [moved(1, 2), press]);
     }
 
     /// The button came up where the page could not see it (outside the
@@ -1248,31 +1365,88 @@ mod tests {
     #[test]
     fn a_missed_release_is_made_up_for() {
         let mut p = PointerState::default();
-        p.event(1, 0, true, (1, 2));
+        p.event(1, 0, 1, (1, 2));
         let release = InputEvent::PointerRelease { x: 9, y: 9 };
-        assert_eq!(p.event(1, -1, false, (9, 9)), [moved(9, 9), release]);
+        assert_eq!(p.event(1, -1, 0, (9, 9)), [moved(9, 9), release]);
         // Dragging something in from outside the canvas is not a press.
-        assert_eq!(p.event(1, -1, true, (5, 5)), [moved(5, 5)]);
+        assert_eq!(p.event(1, -1, 1, (5, 5)), [moved(5, 5)]);
     }
 
     #[test]
     fn a_second_finger_changes_nothing() {
         let mut p = PointerState::default();
-        p.event(1, 0, true, (10, 10));
-        assert!(p.event(2, 0, true, (50, 50)).is_empty());
-        assert!(p.event(2, 0, false, (50, 50)).is_empty());
+        p.event(1, 0, 1, (10, 10));
+        assert!(p.event(2, 0, 1, (50, 50)).is_empty());
+        assert!(p.event(2, 0, 0, (50, 50)).is_empty());
         assert_eq!(p.cancel(2), None);
-        assert_eq!(p.event(1, 0, false, (11, 10)).len(), 2);
+        assert_eq!(p.event(1, 0, 0, (11, 10)).len(), 2);
     }
 
     #[test]
     fn a_cancelled_touch_ends_the_press() {
         let mut p = PointerState::default();
-        p.event(1, 0, true, (10, 10));
+        p.event(1, 0, 1, (10, 10));
         assert_eq!(p.cancel(1), Some(InputEvent::FocusLost));
         // `lostpointercapture` follows every release and cancel.
         assert_eq!(p.cancel(1), None);
-        assert_eq!(p.event(1, -1, false, (11, 10)), [moved(11, 10)]);
+        assert_eq!(p.event(1, -1, 0, (11, 10)), [moved(11, 10)]);
+    }
+
+    #[test]
+    fn a_held_finger_is_a_right_click() {
+        let click = |x, y| InputEvent::PointerClick { x, y };
+        let release = |x, y| InputEvent::PointerRelease { x, y };
+        let mut l = LongPress::default();
+        // A tap waits for the finger to lift, and lands where it began.
+        assert_eq!(l.event(click(10, 10), 0.0, true), []);
+        assert_eq!(l.event(moved(12, 9), 0.1, false), []);
+        assert_eq!(l.poll(0.2), None);
+        assert_eq!(
+            l.event(release(12, 9), 0.2, false),
+            [click(10, 10), release(10, 10)]
+        );
+        // Moving on makes it a drag from there.
+        assert_eq!(l.event(click(10, 10), 1.0, true), []);
+        assert_eq!(
+            l.event(moved(20, 10), 1.1, false),
+            [click(10, 10), moved(20, 10)]
+        );
+        assert_eq!(l.poll(9.0), None);
+        assert_eq!(l.event(release(20, 10), 9.0, false), [release(20, 10)]);
+        // Resting is a right click, and nothing of the touch is left over.
+        assert_eq!(l.event(click(10, 10), 10.0, true), []);
+        let menu = InputEvent::ContextClick { x: 10, y: 10 };
+        assert_eq!(l.poll(10.6), Some(menu));
+        assert_eq!(l.poll(10.7), None);
+        assert_eq!(l.event(moved(40, 40), 10.8, false), []);
+        assert_eq!(l.event(release(40, 40), 10.9, false), []);
+        // Things without a menu, and mice, are pressed at once.
+        assert_eq!(l.event(click(1, 1), 20.0, false), [click(1, 1)]);
+        assert_eq!(l.poll(30.0), None);
+        // A touch the browser takes away is no tap.
+        l.event(click(10, 10), 40.0, true);
+        l.event(InputEvent::FocusLost, 40.1, false);
+        assert_eq!(l.poll(41.0), None);
+    }
+
+    /// What browsers report for the shell's shortcuts on other layouts.
+    #[test]
+    fn shortcuts_go_by_the_key_not_by_what_alt_types() {
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        for (key, code, mods, want) in [
+            ("Dead", "Backquote", Modifiers::ALT, Key::Char('`')),
+            ("^", "Backquote", Modifiers::ALT, Key::Char('`')),
+            ("\u{2211}", "KeyW", ctrl_alt, Key::Char('w')),
+            ("\u{a0}", "Space", ctrl_alt, Key::Space),
+        ] {
+            let key = shortcut_key(key.to_string(), code, mods);
+            let key = key_from_dom(&key, code).unwrap();
+            assert_eq!(key, want);
+            assert!(should_prevent_default(key, mods), "{code}");
+        }
+        // Typing is left alone.
+        let typed = shortcut_key("\u{e4}".to_string(), "Quote", Modifiers::NONE);
+        assert_eq!(typed, "\u{e4}");
     }
 
     #[test]

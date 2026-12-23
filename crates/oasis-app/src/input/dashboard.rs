@@ -68,6 +68,18 @@ const DEFAULT_OSK_TITLE: &str = "On-Screen Keyboard";
 /// OSK title when it edits the terminal prompt (result returns to it).
 const TERMINAL_OSK_TITLE: &str = "Terminal Input";
 
+/// Leave the fullscreen terminal. A terminal-only skin (no dashboard, no
+/// window manager) has nowhere to go back to: hiding the terminal would
+/// blank the screen until its next change rebuilt it.
+fn leave_terminal(state: &mut AppState, sdi: &mut SdiRegistry) {
+    let home = home_mode(state);
+    if home != Mode::Terminal {
+        terminal_sdi::set_terminal_visible(sdi, false);
+        state.mode = home;
+        state.ui_sounds.push(UiSound::Close);
+    }
+}
+
 /// Handle input in Dashboard/Terminal modes and global keys.
 pub fn handle_default_input(
     event: &InputEvent,
@@ -202,18 +214,14 @@ pub fn handle_default_input(
         | InputEvent::ButtonPress(_)
             if state.mode == Mode::Terminal
                 && terminal_input::handle_event(event, state, sdi, vfs) => {},
-        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
-            // A terminal-only skin (no dashboard, no window manager) has
-            // nowhere to go back to: hiding the terminal would blank the
-            // screen until its next change rebuilt it.
-            let home = home_mode(state);
-            if home != Mode::Terminal {
-                terminal_sdi::set_terminal_visible(sdi, false);
-                state.mode = home;
-                state.ui_sounds.push(UiSound::Close);
+        InputEvent::PointerClick { x, y } if state.mode == Mode::Terminal => {
+            if terminal_sdi::close_button_at(sdi, *x, *y) {
+                leave_terminal(state, sdi);
             }
         },
-
+        InputEvent::ButtonPress(Button::Cancel) if state.mode == Mode::Terminal => {
+            leave_terminal(state, sdi);
+        },
         InputEvent::MouseWheel { delta } if state.mode == Mode::Terminal => {
             terminal_input::scroll(state, *delta);
         },

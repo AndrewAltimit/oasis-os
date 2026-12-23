@@ -56,22 +56,6 @@ pub enum IndicatorStyle {
     Text,
 }
 
-/// Month names for date display.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// Plain SDI objects owned by the bar strip (tabs and glyph slots are
 /// tracked by their modules). `bar_cpu` is a legacy object (CPU text is
 /// merged into the battery label) kept hidden.
@@ -148,12 +132,7 @@ impl StatusBar {
     pub fn update_info(&mut self, time: Option<&SystemTime>, power: Option<&PowerInfo>) {
         if let Some(t) = time {
             self.clock_text = format!("{:02}:{:02}", t.hour, t.minute);
-            let month_name = if t.month >= 1 && t.month <= 12 {
-                MONTHS[(t.month - 1) as usize]
-            } else {
-                "???"
-            };
-            self.date_text = format!("{month_name} {}, {}", t.day, t.year);
+            self.date_text = oasis_i18n::format_date(t.year, t.month, t.day);
         }
         let mut power_label = String::new();
         if let Some(p) = power {

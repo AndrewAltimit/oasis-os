@@ -80,9 +80,11 @@ impl TvGuideState {
         // The grid's font shrinks until a time fits a half hour's width
         // and a row holds two lines.
         let slot_w = (l.x_at(SLOT_DURATION) - l.label_w as i32 - ARROW_W as i32 - 3).max(0) as u32;
+        // The widest there is, in the current language.
+        let widest = schedule::format_time(22 * 3600 + 30 * 60);
         while pen.size > MIN_GRID_FONT
             && (2 * u32::from(pen.size) + 4 >= l.row_h
-                || pen.backend.measure_text("10:30 PM", pen.size) > slot_w)
+                || pen.backend.measure_text(&widest, pen.size) > slot_w)
         {
             pen.size -= 1;
         }
@@ -116,8 +118,8 @@ impl TvGuideState {
         // The text stops short of the preview box on the right.
         let x = cx + 6;
         let end = cx + l.preview.x - 4;
-        let date = schedule::format_date(self.current_time);
-        let time = schedule::format_time(self.current_time);
+        let date = schedule::format_date(self.local(self.current_time));
+        let time = schedule::format_time(self.local(self.current_time));
         // The clock matters more than the date where both do not fit.
         let full = format!("{date}  |  {time}");
         let fits = pen.backend.measure_text(&full, pen.size) as i32 <= end - x;
@@ -218,7 +220,7 @@ impl TvGuideState {
             pen.backend
                 .fill_rect(cx + x, y, 1, l.time_h, colors.grid_line)?;
             // Column labels never run into the next column, or the arrow.
-            let label = schedule::format_time(grid_start + col * SLOT_DURATION);
+            let label = schedule::format_time(self.local(grid_start + col * SLOT_DURATION));
             pen.text(&label, cx + x + 3, ty, next - x - 3, colors.time_header)?;
         }
         for (arrow, button) in [("<", l.earlier_button()), (">", later)] {
@@ -355,7 +357,7 @@ impl TvGuideState {
             let max_w = w as i32 - 6;
             let title = slot.episode.title.to_uppercase();
             pen.text(&title, cx + x + 4, ty, max_w, color)?;
-            let time = schedule::format_time(slot.start_time);
+            let time = schedule::format_time(self.local(slot.start_time));
             if two_lines && pen.backend.measure_text(&time, pen.size) as i32 <= max_w {
                 let color = if selected { color } else { colors.date_text };
                 pen.text(&time, cx + x + 4, ty + pitch, max_w, color)?;

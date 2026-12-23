@@ -60,7 +60,14 @@ impl OasisWasm {
             ),
             (ipc::BACKEND_STATE_PATH, "Browser (WASM)".to_string()),
             (ipc::VOLUME_STATE_PATH, self.audio.get_volume().to_string()),
-            (ipc::LOCALE_STATE_PATH, prefs.locale.clone()),
+            (
+                ipc::LOCALE_STATE_PATH,
+                prefs
+                    .locale
+                    .unwrap_or_else(i18n::get_locale)
+                    .code()
+                    .to_string(),
+            ),
             (ipc::FONT_SCALE_STATE_PATH, prefs.font_scale.to_string()),
             (ipc::REDUCED_MOTION_STATE_PATH, reduced_motion.to_string()),
         ] {
@@ -124,9 +131,10 @@ impl OasisWasm {
         if let Some(req) = take_request(&mut self.vfs, ipc::LOCALE_CHANGE_REQUEST_PATH) {
             match Locale::from_code(&req) {
                 Some(locale) => {
-                    self.update_prefs(|p| p.locale = locale.code().to_string());
+                    self.update_prefs(|p| p.locale = Some(locale));
                     let effective = i18n::set_ui_locale(locale);
                     self.rebuild_start_menu();
+                    self.wm.retranslate_titles(&mut self.sdi);
                     self.update_clock();
                     if effective != locale {
                         let name = locale.english_name();
@@ -195,6 +203,7 @@ impl OasisWasm {
             &self.active_theme,
         );
         if open {
+            self.offer_apps();
             self.start_menu.toggle();
         }
     }

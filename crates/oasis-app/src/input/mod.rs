@@ -95,8 +95,9 @@ fn start_menu_press(
     Some(InputResult::Continue)
 }
 
-/// Carry out a click on a page dot or media tab of the bottom bar.
-fn bar_press(hit: BarHit, state: &mut AppState) {
+/// Carry out a click on a page dot, media tab or dock control of the bottom
+/// bar.
+fn bar_press(hit: BarHit, state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryVfs) {
     match hit {
         BarHit::Page(page) => {
             // The dots stay up on a media tab's page: go back to the icons.
@@ -109,6 +110,17 @@ fn bar_press(hit: BarHit, state: &mut AppState) {
             state.ui.bottom_bar.click_tab(tab);
             state.ui_sounds.push(UiSound::Click);
             state.active_transition = Some(launch::fade_transition(state));
+        },
+        BarHit::Dock(hit) => match hit.request(&state.media, state.audio_backend.as_ref()) {
+            Some(request) => {
+                if let Err(e) = crate::media_controller::queue_request(vfs, &request.to_line()) {
+                    log::warn!("media dock: {e}");
+                }
+            },
+            None => {
+                let title = oasis_apps::titles::MUSIC_PLAYER;
+                launch::launch_title(state, sdi, vfs, title, LaunchOpts::USER_NO_FADE);
+            },
         },
     }
 }

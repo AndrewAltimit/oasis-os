@@ -840,6 +840,7 @@ dependencies = [
 name = "oasis-app-core"
 version = "1.6.1"
 dependencies = [
+ "oasis-i18n",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -854,6 +855,7 @@ dependencies = [
  "oasis-app-core",
  "oasis-audio",
  "oasis-i18n",
+ "oasis-platform",
  "oasis-skin",
  "oasis-types",
  "oasis-vfs",
@@ -1003,6 +1005,7 @@ dependencies = [
 name = "oasis-platform"
 version = "1.6.1"
 dependencies = [
+ "js-sys",
  "oasis-types",
 ]
 
@@ -1102,6 +1105,7 @@ name = "oasis-wm"
 version = "1.6.1"
 dependencies = [
  "log",
+ "oasis-i18n",
  "oasis-sdi",
  "oasis-types",
  "web-time",

@@ -4,7 +4,7 @@ use crate::catalog::{ChannelCatalog, VideoEpisode};
 use crate::channel::Channel;
 use crate::grid_layout::{
     Area, GuideLayout, SLOT_DURATION, VISIBLE_ROWS, VOLUME_LABEL_W, current_unix_time,
-    truncate_title, volume_bar_rect,
+    current_utc_offset_secs, truncate_title, volume_bar_rect,
 };
 use crate::schedule::{self, CachedSchedule, ScheduleSlot};
 use oasis_i18n::tr;
@@ -29,6 +29,10 @@ pub struct TvGuideState {
     pub tuned_channel: Option<usize>,
     /// Current Unix timestamp (updated each frame from system time).
     pub current_time: u64,
+    /// What the user's time zone is ahead of UTC by. Only what the guide
+    /// shows is local; the schedules are worked out from Unix time, so
+    /// everyone sees the same programme on.
+    pub utc_offset_secs: i32,
     /// Pre-computed shuffled playlists (rebuilt when catalogs arrive).
     pub(crate) cached_schedules: Vec<Option<CachedSchedule>>,
     /// Whether a catalog fetch has been attempted (prevents infinite retry).
@@ -88,6 +92,7 @@ impl TvGuideState {
             time_offset: 0,
             tuned_channel: None,
             current_time: current_unix_time(),
+            utc_offset_secs: current_utc_offset_secs(),
             cached_schedules: (0..channel_count).map(|_| None).collect(),
             fetch_attempted: false,
             fetch_in_progress: false,
@@ -177,6 +182,12 @@ impl TvGuideState {
     /// Update current time from system clock.
     pub fn update_time(&mut self) {
         self.current_time = current_unix_time();
+        self.utc_offset_secs = current_utc_offset_secs();
+    }
+
+    /// Unix time `time` on the user's clock, for the `format_*` functions.
+    pub(crate) fn local(&self, time: u64) -> u64 {
+        time.saturating_add_signed(self.utc_offset_secs.into())
     }
 
     /// Navigate channel selection up (auto-scrolls).
@@ -267,9 +278,11 @@ impl TvGuideState {
         self.video_expanded = false;
     }
 
-    /// Get the grid's start time (aligned to 30-min boundary, with offset).
+    /// Get the grid's start time (aligned to a half hour of the user's
+    /// clock, with offset).
     pub(crate) fn grid_start_time(&self) -> u64 {
-        let base = schedule::align_to_slot(self.current_time);
+        let local = self.local(self.current_time);
+        let base = self.current_time - (local - schedule::align_to_slot(local));
         if self.time_offset >= 0 {
             base + (self.time_offset as u64) * SLOT_DURATION
         } else {
@@ -405,8 +418,8 @@ impl TvGuideState {
         };
         format!(
             "{when}  {} - {}",
-            schedule::format_time(slot.start_time),
-            schedule::format_time(end)
+            schedule::format_time(self.local(slot.start_time)),
+            schedule::format_time(self.local(end))
         )
     }
 
@@ -765,7 +778,8 @@ mod tests {
 
     #[test]
     fn grid_start_time_no_offset() {
-        let state = default_state();
+        let mut state = default_state();
+        state.utc_offset_secs = 0;
         let start = state.grid_start_time();
         // Should be aligned to 30-minute boundary.
         assert_eq!(start % 1800, 0);
