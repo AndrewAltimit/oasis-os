@@ -492,12 +492,30 @@ pub(super) fn handle_radio_connect(url: String) {
         return;
     }
 
+    // A server that accepts and then stays silent must not hold the I/O
+    // thread, which also loads files and pages: 2 s per receive, five tries.
+    let timeout = psp::sys::timeval {
+        tv_sec: 2,
+        tv_usec: 0,
+    };
+    // SAFETY: fd is a valid socket and `timeout` outlives the call, which is
+    // given its exact size.
+    unsafe {
+        psp::sys::sceNetInetSetsockopt(
+            fd,
+            crate::network::PSP_SOL_SOCKET,
+            crate::network::PSP_SO_RCVTIMEO,
+            &timeout as *const psp::sys::timeval as *const c_void,
+            core::mem::size_of::<psp::sys::timeval>() as u32,
+        );
+    }
+
     // Read response headers (up to 4KB).
     let mut hdr_buf = vec![0u8; 4096];
     let mut hdr_len = 0usize;
     let mut attempts = 0;
-    while hdr_len < hdr_buf.len() && attempts < 200 {
-        // SAFETY: Blocking recv for header data.
+    while hdr_len < hdr_buf.len() && attempts < 5 {
+        // SAFETY: receives into the unfilled rest of `hdr_buf`.
         let n = unsafe {
             psp::sys::sceNetInetRecv(
                 fd,

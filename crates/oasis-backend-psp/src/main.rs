@@ -112,7 +112,8 @@ fn psp_main() {
     // pulling in the TOML parser + 18 embedded skin strings (~850KB).
     dbg_log("[EBOOT] creating theme...");
     let skin_key = config.get_str("skin").unwrap_or("psix");
-    let mut current_preset = skins::PspSkinPreset::from_key(skin_key);
+    let mut current_preset =
+        skins::PspSkinPreset::from_key(skin_key).unwrap_or(skins::PspSkinPreset::Psix);
     let mut active_theme = current_preset.to_active_theme();
     let skin_features = skins::PspSkinPreset::skin_features();
     dbg_log("[EBOOT] active_theme created");
@@ -148,7 +149,6 @@ fn psp_main() {
     let mut kiosk_app = KioskApp::None;
     let mut prev_kiosk_app = KioskApp::None;
 
-    let mut icons_hidden: bool = false;
     let mut viz_frame: u32 = 0;
 
     // -- Per-app state --
@@ -182,6 +182,8 @@ fn psp_main() {
     let mut radio = RadioState::new();
     let mut tv = TvGuideState::new();
     let mut settings = SettingsState::new();
+    let mut games = GamesState::new();
+    let mut triggers = input_dispatch::TriggerGesture::default();
 
     // USB storage mode handle (RAII: drop exits storage mode).
     let mut usb_storage: Option<psp::usb::UsbStorageMode> = None;
@@ -256,7 +258,7 @@ fn psp_main() {
     }
 
     loop {
-        let _dt = frame_timer.tick();
+        let dt = frame_timer.tick();
         // Log first frame only.
         if viz_frame == 0 {
             dbg_log("[EBOOT] first frame tick");
@@ -344,7 +346,9 @@ fn psp_main() {
                 &mut radio,
                 &mut tv,
                 &mut settings,
-                &mut icons_hidden,
+                &mut games,
+                &mut triggers,
+                &taskbar,
                 &mut usb_storage,
                 &mut config,
                 &mut current_preset,
@@ -363,6 +367,18 @@ fn psp_main() {
             return;
         }
 
+        // -- Play the next song when one runs out --
+        if audio.take_finished() {
+            mp.play_next(&audio);
+        }
+
+        // -- Advance the game on screen --
+        if kiosk_app == KioskApp::Games {
+            games.tick((dt * 1000.0) as u32);
+        } else {
+            games.release_all();
+        }
+
         // -- Poll video decode frames + decode-hang watchdog --
         frame::poll_video(&mut backend, &mut tv, kiosk_app, viz_frame);
 
@@ -372,14 +388,19 @@ fn psp_main() {
         // -- Poll remote skin change requests --
         if let Some(key) = oasis_backend_psp::cmd_server::take_pending_skin() {
             let preset = skins::PspSkinPreset::from_key(&key);
-            if skins::apply_skin_preset(
-                preset,
-                &mut current_preset,
-                &mut active_theme,
-                &skin_features,
-                &mut dashboard_state,
-                &mut config,
-            ) {
+            if preset.is_none() {
+                dbg_log(&format!("[SKIN] no skin '{key}'"));
+            }
+            if let Some(preset) = preset
+                && skins::apply_skin_preset(
+                    preset,
+                    &mut current_preset,
+                    &mut active_theme,
+                    &skin_features,
+                    &mut dashboard_state,
+                    &mut config,
+                )
+            {
                 dbg_log(&format!("[SKIN] changed to '{}' via TCP", preset.name()));
             }
         }
@@ -414,7 +435,20 @@ fn psp_main() {
         let fps = frame_timer.fps();
         let usb_active = usb_storage.is_some();
 
+        // Throttle kernel heap queries (~4Hz).
+        if viz_frame % 15 == 0 {
+            (cached_free_kb, cached_max_blk_kb) = oasis_backend_psp::heap_kb();
+            // Update TCP command server with current state.
+            oasis_backend_psp::cmd_server::update_status(
+                kiosk_app as u8,
+                cached_free_kb,
+                cached_max_blk_kb,
+                viz_frame as i32,
+            );
+        }
+
         // -- Unified render path --
+        let mut hints: render_classic::Hints = &[];
         if kiosk_app != KioskApp::None {
             // Hide all floating window decorations during fullscreen.
             if !video_fullscreen {
@@ -422,7 +456,7 @@ fn psp_main() {
             }
 
             // Kiosk app active: render it fullscreen using Classic renderers.
-            render_classic::render_classic(
+            hints = render_classic::render_classic(
                 &mut backend,
                 &mut sdi,
                 &mut dashboard_state,
@@ -436,6 +470,7 @@ fn psp_main() {
                 &mut radio,
                 &mut tv,
                 &settings,
+                &mut games,
                 current_preset,
                 &mut term,
                 &audio,
@@ -447,8 +482,11 @@ fn psp_main() {
             dashboard::hide_dashboard_sdi(&mut dashboard_state, &mut sdi);
             terminal_sdi::set_terminal_visible(&mut sdi, false);
 
-            // Draw desktop icons directly (bypasses SDI, cheaper on GU).
-            if !icons_hidden {
+            // Draw desktop icons directly (bypasses SDI, cheaper on GU),
+            // unless a fullscreen window hides them.
+            let covered =
+                desktop::front_window(&wm).is_some_and(|id| desktop::is_fullscreen(&wm, &id));
+            if !covered {
                 chrome::draw_dashboard(&mut backend, dashboard_state.page, &active_theme);
             }
 
@@ -457,18 +495,6 @@ fn psp_main() {
                 views_sdi::hide_all(&mut sdi);
                 wm.show_all_window_sdi(&mut sdi);
                 prev_kiosk_app = KioskApp::None;
-            }
-
-            // Throttle kernel heap queries (~4Hz).
-            if viz_frame % 15 == 0 {
-                (cached_free_kb, cached_max_blk_kb) = oasis_backend_psp::heap_kb();
-                // Update TCP command server with current state.
-                oasis_backend_psp::cmd_server::update_status(
-                    kiosk_app as u8,
-                    cached_free_kb,
-                    cached_max_blk_kb,
-                    viz_frame as i32,
-                );
             }
 
             // Render windowed WM windows (if any are open).
@@ -490,6 +516,8 @@ fn psp_main() {
                 &audio,
                 &mut br,
                 &tv,
+                &mut games,
+                &active_theme,
             );
         }
 
@@ -515,7 +543,8 @@ fn psp_main() {
         // - Base layer for kiosk apps that use SDI (file manager, terminal, etc.)
         // - Overlay layer always (status bar, bottom bar, taskbar at z=900+)
         let needs_base = if kiosk_app != KioskApp::None {
-            let is_direct_only = (kiosk_app == KioskApp::MusicPlayer && audio.is_playing())
+            let is_direct_only = kiosk_app == KioskApp::Games
+                || (kiosk_app == KioskApp::MusicPlayer && audio.is_playing())
                 || (kiosk_app == KioskApp::Radio && radio.status != RadioStatus::Stopped)
                 || (kiosk_app == KioskApp::TvGuide
                     && (tv.tuned.is_some() || !tv.error_msg.is_empty()));
@@ -526,6 +555,9 @@ fn psp_main() {
         if needs_base {
             let _ = sdi.draw_base_layer(&mut backend);
         }
+        if !hints.is_empty() && !video_fullscreen {
+            chrome::draw_button_hints(&mut backend, hints);
+        }
         // Skip overlay (status/bottom bars) during TV Guide video playback
         // to prevent Z-order flickering over the video frame.
         if !video_fullscreen {
@@ -535,19 +567,7 @@ fn psp_main() {
         }
 
         // Post-SDI overlays drawn directly on the backend.
-        if kiosk_app == KioskApp::None {
-            if !icons_hidden
-                && (active_theme.icon.style == "vector"
-                    || !active_theme.background_layers.is_empty())
-            {
-                dashboard::render_vector_overlays(
-                    &mut backend,
-                    &mut dashboard_state,
-                    &active_theme,
-                    viz_frame,
-                );
-            }
-        } else if kiosk_app == KioskApp::Terminal {
+        if kiosk_app == KioskApp::Terminal {
             let _ = terminal_sdi::paint_terminal_scrollbar(
                 &mut backend,
                 term.lines.len(),

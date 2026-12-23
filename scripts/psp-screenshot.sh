@@ -38,11 +38,15 @@ SCENARIOS=(
     [dashboard]="Boot to the dashboard"
     [window]="Cross opens the app under the cursor (Sys Monitor) in a window"
     [terminal]="Start opens the fullscreen terminal"
+    [fullscreen]="Start makes the open window fullscreen"
+    [switcher]="L switches from the fullscreen terminal to Sys Monitor"
 )
 PRESSES=(
     [dashboard]=""
     [window]="6:0x4000:0.1"
     [terminal]="6:0x0008:0.1"
+    [fullscreen]="5:0x4000:0.1,7:0x0008:0.1"
+    [switcher]="4:0x4000:0.1,5:0x0001:0.1,6:0x0008:0.1,7.5:0x0100:0.1"
 )
 
 # ---------------------------------------------------------------------------

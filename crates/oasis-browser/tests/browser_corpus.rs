@@ -23,9 +23,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use oasis_browser::internals::{
-    BoxType, CascadeContext, ComputedStyle, LayoutBox, NodeKind, PaintViewport, Stylesheet,
-    TagName, TextMeasurer, Tokenizer, TreeBuilder, build_layout_tree, default_stylesheet,
-    paint_page, style_tree,
+    BoxType, CascadeContext, LayoutBox, NodeKind, PaintViewport, SharedStyle, Stylesheet, TagName,
+    TextMeasurer, Tokenizer, TreeBuilder, build_layout_tree, default_stylesheet, paint_page,
+    style_tree,
 };
 use oasis_test_backend::MockSdiCore;
 
@@ -58,7 +58,7 @@ fn run_pipeline_sized(
 ) -> (
     LayoutBox,
     MockSdiCore,
-    Vec<Option<ComputedStyle>>,
+    Vec<Option<SharedStyle>>,
     Vec<NodeKind>,
 ) {
     let tokens = Tokenizer::new(html).tokenize();
@@ -103,7 +103,7 @@ fn run_pipeline(
 ) -> (
     LayoutBox,
     MockSdiCore,
-    Vec<Option<ComputedStyle>>,
+    Vec<Option<SharedStyle>>,
     Vec<NodeKind>,
 ) {
     run_pipeline_sized(html, 800.0, 600.0)

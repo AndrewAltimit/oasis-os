@@ -200,7 +200,7 @@ directly.
   literal), and in attributes not even those when an alphanumeric or
   `=` follows (`?a=1&copy=2`).
 - Hostile-input bounds: at most 256 attributes per tag (duplicates
-  dropped, first wins), 100 000 nodes, open elements and DOM depth both
+  dropped, first wins), 100 000 nodes (700 on PSP), open elements and DOM depth both
   capped at `MAX_NESTING_DEPTH` (256; `MAX_DOM_DEPTH` = 257 including
   children appended at the cap), and a 200 000-attribute budget for the
   formatting-element clones the adoption agency and reconstruction make.

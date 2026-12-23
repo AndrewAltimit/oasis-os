@@ -1,5 +1,7 @@
 //! `box-shadow`: a blurred box as a few rings of one opacity each.
 
+use std::rc::Rc;
+
 use crate::css::values::BoxShadow;
 use crate::paint::region::{self, ClipBox, Corners};
 
@@ -8,16 +10,87 @@ const RINGS: f32 = 12.0;
 /// Larger blurs are cut down to this.
 const MAX_BLUR: f32 = 256.0;
 
+/// The rectangles [`rects`] makes of a shadow, with the part of the opacity
+/// each gets, relative to the corner of the box.
+pub(crate) type ShadowParts = Rc<[(ClipBox, f32)]>;
+
+/// Most rectangles kept in a [`ShadowCache`] (20 bytes each). Only the last
+/// shadow may be over it.
+const MAX_CACHED_PARTS: usize = if cfg!(target_os = "psp") {
+    4_096
+} else {
+    32_768
+};
+
+/// Most shadows in one: looking for one compares them all.
+const MAX_CACHED_SHADOWS: usize = 128;
+
+/// The shadows cut into rectangles lately. A page throws the same few from
+/// many boxes of the same size (the cards of a grid, the rows of a list),
+/// and records them again when it scrolls.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShadowCache {
+    /// The latest last.
+    entries: Vec<(ShadowKey, ShadowParts)>,
+}
+
+/// All that [`rects`] depends on but the position of the box, with the
+/// floats as bits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShadowKey {
+    size: (u32, u32),
+    /// Radius of the corners, offset, blur and spread.
+    lengths: [u32; 5],
+    inset: bool,
+}
+
+impl ShadowCache {
+    pub(crate) fn parts(
+        &mut self,
+        size: (u32, u32),
+        radius: f32,
+        shadow: &BoxShadow,
+    ) -> ShadowParts {
+        // (Its color is mixed in when it is drawn.)
+        let BoxShadow {
+            offset_x,
+            offset_y,
+            blur,
+            spread,
+            color: _,
+            inset,
+        } = *shadow;
+        let key = ShadowKey {
+            size,
+            lengths: [radius, offset_x, offset_y, blur, spread].map(f32::to_bits),
+            inset,
+        };
+        if let Some((_, parts)) = self.entries.iter().rev().find(|(k, _)| *k == key) {
+            return Rc::clone(parts);
+        }
+        let mut parts = Vec::new();
+        rects((0, 0, size.0, size.1), radius, shadow, |r, opacity| {
+            parts.push((r, opacity));
+        });
+        let parts = ShadowParts::from(parts);
+        self.entries.push((key, Rc::clone(&parts)));
+        let mut kept: usize = self.entries.iter().map(|(_, p)| p.len()).sum();
+        let mut stale = 0;
+        let over = |kept, left| kept > MAX_CACHED_PARTS || left > MAX_CACHED_SHADOWS;
+        while stale + 1 < self.entries.len() && over(kept, self.entries.len() - stale) {
+            kept -= self.entries[stale].1.len();
+            stale += 1;
+        }
+        self.entries.drain(..stale);
+        parts
+    }
+}
+
 /// The pixels of `shadow`, thrown by a box with corners of `radius`, with
 /// the part of the opacity they get; no pixel is in there twice. `area` is
 /// the border box, or the padding box of an `inset` shadow. An outer shadow
 /// is not drawn under the box, an inset one only inside.
-pub(crate) fn rects(
-    area: ClipBox,
-    radius: f32,
-    shadow: &BoxShadow,
-    mut draw: impl FnMut(ClipBox, f32),
-) {
+fn rects(area: ClipBox, radius: f32, shadow: &BoxShadow, mut draw: impl FnMut(ClipBox, f32)) {
     let limit = |v: f32| v.clamp(-1e6, 1e6);
     let spread = limit(shadow.spread) as i32 * if shadow.inset { -1 } else { 1 };
     let blur = shadow.blur.clamp(0.0, MAX_BLUR);
@@ -148,6 +221,39 @@ mod tests {
             }
         });
         out
+    }
+
+    #[test]
+    fn shadows_are_cut_once_for_each_shape() {
+        let mut cache = ShadowCache::default();
+        let base = shadow((1.0, 2.0), 8.0, 1.0, false);
+        let first = cache.parts((40, 30), 4.0, &base);
+        let red = BoxShadow {
+            color: oasis_types::backend::Color::rgb(255, 0, 0),
+            ..base
+        };
+        assert!(Rc::ptr_eq(&first, &cache.parts((40, 30), 4.0, &red)));
+        // Whatever else changes gives other rectangles.
+        let others = [
+            cache.parts((41, 30), 4.0, &base),
+            cache.parts((40, 31), 4.0, &base),
+            cache.parts((40, 30), 5.0, &base),
+            cache.parts((40, 30), 4.0, &shadow((2.0, 2.0), 8.0, 1.0, false)),
+            cache.parts((40, 30), 4.0, &shadow((1.0, 3.0), 8.0, 1.0, false)),
+            cache.parts((40, 30), 4.0, &shadow((1.0, 2.0), 9.0, 1.0, false)),
+            cache.parts((40, 30), 4.0, &shadow((1.0, 2.0), 8.0, 2.0, false)),
+            cache.parts((40, 30), 4.0, &shadow((1.0, 2.0), 8.0, 1.0, true)),
+        ];
+        for other in &others {
+            assert_ne!(first, *other);
+        }
+        // It does not grow without end.
+        for w in 0..2000 {
+            cache.parts((w, 30), 4.0, &base);
+        }
+        let kept: usize = cache.entries.iter().map(|(_, p)| p.len()).sum();
+        assert!(kept <= MAX_CACHED_PARTS, "{kept}");
+        assert!(cache.entries.len() <= MAX_CACHED_SHADOWS);
     }
 
     #[test]

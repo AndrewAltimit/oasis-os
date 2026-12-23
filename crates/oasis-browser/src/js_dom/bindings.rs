@@ -15,7 +15,7 @@ use super::{
     JsNavAction, NO_NODE, SharedCsp, SharedDirty, SharedDoc, SharedNavActions, SharedStyles,
     mark_dirty,
 };
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 use crate::html::dom::{Document, ElementData, NodeId, NodeKind, TagName};
 use crate::widget::pipeline::page_csp::style_attribute_refused;
 
@@ -765,7 +765,7 @@ pub(super) fn install_computed_style_binding(
         globals.set(
             "__oasis_computed_style",
             Function::new(ctx.clone(), move |nid: i32, prop: String| -> String {
-                let styles_borrow: std::cell::Ref<'_, Vec<Option<ComputedStyle>>> =
+                let styles_borrow: std::cell::Ref<'_, Vec<Option<SharedStyle>>> =
                     styles_ref.borrow();
                 let id = nid as NodeId;
                 if id < styles_borrow.len()

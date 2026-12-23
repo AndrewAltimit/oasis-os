@@ -78,6 +78,7 @@ Run with:
 
 ```bash
 cargo bench -p oasis-browser
+cargo bench -p oasis-browser --features javascript --bench page_scenarios
 cargo bench -p oasis-css --bench css_cascade
 cargo bench -p oasis-html --bench html_parsing
 ```

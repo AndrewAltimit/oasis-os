@@ -186,6 +186,23 @@ impl Taskbar {
         }
     }
 
+    /// The window whose button comes after (`forward`) or before that of
+    /// `current`, wrapping around: for hosts that step through the open
+    /// windows. Without a current window, the first or last one. Follows the
+    /// window list of the last `update_sdi`; `None` when it was empty.
+    pub fn neighbor(&self, current: Option<&str>, forward: bool) -> Option<&str> {
+        let len = self.order.len();
+        let pos = current.and_then(|id| self.order.iter().position(|o| o == id));
+        let next = match (pos, forward) {
+            _ if len == 0 => return None,
+            (Some(pos), true) => (pos + 1) % len,
+            (Some(pos), false) => (pos + len - 1) % len,
+            (None, true) => 0,
+            (None, false) => len - 1,
+        };
+        self.order.get(next).map(String::as_str)
+    }
+
     /// Synchronize SDI objects to reflect the current window list.
     ///
     /// `windows` should be the WM's window list in z-order. `active_id` is
@@ -746,6 +763,28 @@ mod tests {
         let at = ActiveTheme::default();
         taskbar.update_sdi(&mut sdi, &at, &[], None, false);
         assert!(taskbar.buttons.is_empty());
+    }
+
+    #[test]
+    fn neighbor_steps_through_the_buttons_and_wraps() {
+        let mut taskbar = Taskbar::new();
+        assert_eq!(taskbar.neighbor(None, true), None);
+        let mut sdi = SdiRegistry::new();
+        let at = ActiveTheme::default();
+        let window = |id| make_window(id, id, WindowState::Normal);
+        let opened = [window("a"), window("b"), window("c")];
+        taskbar.update_sdi(&mut sdi, &at, &opened, Some("c"), false);
+        // Focusing a window moves it to the end of the list (z-order), but
+        // its button, and so the stepping order, stays.
+        let refocused = [window("b"), window("c"), window("a")];
+        taskbar.update_sdi(&mut sdi, &at, &refocused, Some("a"), false);
+
+        assert_eq!(taskbar.neighbor(Some("a"), true), Some("b"));
+        assert_eq!(taskbar.neighbor(Some("c"), true), Some("a"));
+        assert_eq!(taskbar.neighbor(Some("a"), false), Some("c"));
+        assert_eq!(taskbar.neighbor(None, true), Some("a"));
+        assert_eq!(taskbar.neighbor(None, false), Some("c"));
+        assert_eq!(taskbar.neighbor(Some("closed"), true), Some("a"));
     }
 
     #[test]

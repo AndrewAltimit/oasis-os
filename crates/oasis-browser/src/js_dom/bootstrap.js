@@ -418,6 +418,8 @@
   DOMTokenList.prototype._get = function() {
     var c = __oasis_getattr(this._nid, 'class');
     if (!c) return [];
+    // (One class, the usual case, needs no splitting.)
+    if (!/\s/.test(c)) return [c];
     return c.split(/\s+/).filter(function(x) { return x.length > 0; });
   };
   DOMTokenList.prototype._set = function(tokens) {
@@ -444,13 +446,13 @@
   };
   DOMTokenList.prototype.toggle = function(t, force) {
     t = __tok_check(t);
-    var has = this.contains(t);
-    if (force === true || (force === undefined && !has)) {
-      if (!has) this.add(t);
-      return true;
-    }
-    if (has) this.remove(t);
-    return false;
+    var toks = this._get(), has = toks.indexOf(t) !== -1;
+    var want = force === undefined ? !has : !!force;
+    if (want === has) return has;
+    if (want) toks.push(t);
+    else toks = toks.filter(function(x) { return x !== t; });
+    this._set(toks);
+    return want;
   };
   DOMTokenList.prototype.replace = function(oldT, newT) {
     oldT = __tok_check(oldT);

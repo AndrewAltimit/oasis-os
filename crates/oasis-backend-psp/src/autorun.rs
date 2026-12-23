@@ -21,6 +21,8 @@
 //! - `skin <key>`             -- apply a theme preset (`psix`, `classic`,
 //!                               `balatro`, `retro-cga`, `solarized`,
 //!                               `highcontrast`, `altimit`).
+//! - `browse <url>`           -- open a page in the browser; `ms0:/` paths load
+//!                               an HTML file from the Memory Stick.
 //! - `wait <frames>`          -- pause N frames before the next command.
 //! - `screenshot <ms0:/path>` -- save the displayed frame to `<path>`. In
 //!                               PPSSPPHeadless the emulator writes the file
@@ -29,6 +31,9 @@
 //!                               to capture, and the script pauses until the
 //!                               harness deletes it.
 //! - `log <message>`          -- append a line to `autorun.log`.
+//! - `stats <label>`          -- log the frame costs since the last `stats`:
+//!                               frame count, peak display-list bytes, time to
+//!                               build a frame, and the free heap.
 //! - `exit [code]`            -- write `autorun.done`, then `sceKernelExitGame`.
 //!
 //! The sentinel file is deleted after parsing so a crashed script doesn't
@@ -64,6 +69,8 @@ enum Cmd {
     Wait(u32),
     Screenshot(String),
     Log(String),
+    Browse(String),
+    Stats(String),
     Exit(i32),
 }
 
@@ -158,6 +165,10 @@ impl AutorunRunner {
                 cmd_server::request_skin_change(&key);
                 append_log(&format!("[autorun] skin {key}"));
             },
+            Cmd::Browse(url) => {
+                cmd_server::request_browse(&url);
+                append_log(&format!("[autorun] browse {url}"));
+            },
             Cmd::Wait(frames) => {
                 self.wait_frames = frames;
                 append_log(&format!("[autorun] wait {frames}"));
@@ -173,6 +184,15 @@ impl AutorunRunner {
                 }
             },
             Cmd::Log(msg) => append_log(&format!("[autorun] {msg}")),
+            Cmd::Stats(label) => {
+                let s = oasis_backend_psp::frame_stats::take();
+                let (free_kb, max_blk_kb) = oasis_backend_psp::heap_kb();
+                append_log(&format!(
+                    "[autorun] stats {label}: frames={} list_peak={} busy_avg={}us busy_max={}us \
+                     free={free_kb}KB blk={max_blk_kb}KB",
+                    s.frames, s.list_peak, s.busy_avg_us, s.busy_max_us
+                ));
+            },
             Cmd::Exit(code) => {
                 append_log(&format!("[autorun] exit {code}"));
                 touch_marker(DONE_MARKER, code);
@@ -254,6 +274,12 @@ fn parse_one(verb: &str, rest: &str) -> Result<Cmd, String> {
             }
             Ok(Cmd::Skin(rest.to_string()))
         },
+        "browse" => {
+            if rest.is_empty() {
+                return Err("browse needs a URL".into());
+            }
+            Ok(Cmd::Browse(rest.to_string()))
+        },
         "wait" => {
             let n: u32 = rest.parse().map_err(|_| "wait needs frames")?;
             Ok(Cmd::Wait(n))
@@ -271,6 +297,7 @@ fn parse_one(verb: &str, rest: &str) -> Result<Cmd, String> {
             Ok(Cmd::Screenshot(rest.to_string()))
         },
         "log" => Ok(Cmd::Log(rest.to_string())),
+        "stats" => Ok(Cmd::Stats(rest.to_string())),
         "exit" => {
             let code = if rest.is_empty() {
                 0

@@ -847,6 +847,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oasis-app-games"
+version = "1.6.1"
+dependencies = [
+ "log",
+ "oasis-app-core",
+ "oasis-i18n",
+ "oasis-platform",
+ "oasis-skin",
+ "oasis-types",
+ "oasis-vfs",
+]
+
+[[package]]
 name = "oasis-app-tv-guide"
 version = "1.6.1"
 dependencies = [
@@ -885,6 +898,7 @@ dependencies = [
  "embedded-io",
  "embedded-tls",
  "libm",
+ "oasis-app-games",
  "oasis-app-tv-guide",
  "oasis-browser",
  "oasis-core",
@@ -1058,6 +1072,7 @@ dependencies = [
  "oasis-platform",
  "oasis-types",
  "oasis-vfs",
+ "web-time",
 ]
 
 [[package]]

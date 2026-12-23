@@ -18,6 +18,11 @@ pub(crate) const BOTTOM_LOWER_Y: i32 = BOTTOMBAR_Y + BOTTOM_UPPER_H as i32;
 // Font metrics.
 pub(crate) const CHAR_W: i32 = 8;
 
+/// Width in pixels of `text` in the 8 px bitmap font (proportional).
+pub(crate) fn text_width(text: &str) -> i32 {
+    oasis_core::backend::bitmap_measure_text(text, 8) as i32
+}
+
 // Bottom bar layout.
 pub(crate) const R_HINT_W: i32 = 28;
 
@@ -33,7 +38,7 @@ pub(crate) const ICON_LABEL_PAD: i32 = 1;
 // Dashboard grid (5 columns, 3 rows = 15 icons per page).
 pub(crate) const GRID_COLS: usize = 5;
 pub(crate) const GRID_ROWS: usize = 3;
-pub(crate) const GRID_PAD_X: i32 = 8;
+pub(crate) const GRID_PAD_X: i32 = 0;
 pub(crate) const GRID_PAD_Y: i32 = 2;
 pub(crate) const CELL_W: i32 = (SCREEN_WIDTH as i32 - 2 * GRID_PAD_X) / GRID_COLS as i32;
 pub(crate) const CELL_H: i32 = (CONTENT_H as i32 - 2 * GRID_PAD_Y) / GRID_ROWS as i32;
