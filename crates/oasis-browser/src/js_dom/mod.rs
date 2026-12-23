@@ -262,6 +262,17 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
     out
 }
 
+/// Whether an element of the page gets an event handler without a script:
+/// it has an inline one ([`register_inline_handlers`], if the CSP allows
+/// it) or a site shim wires one.
+pub(crate) fn has_handlers(doc: &Document) -> bool {
+    active_elements(doc).into_iter().any(|id| {
+        matches!(&doc.nodes[id].kind, NodeKind::Element(elem)
+            if compat_shims::wire_handlers(elem)
+                || INLINE_HANDLERS.iter().any(|(attr, _)| elem.get_attribute(attr).is_some()))
+    })
+}
+
 /// Walk the DOM and register inline event handler attributes
 /// (e.g. `onclick="..."`) as `addEventListener` calls on the JS side.
 ///

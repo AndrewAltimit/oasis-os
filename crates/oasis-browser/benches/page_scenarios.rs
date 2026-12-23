@@ -230,10 +230,12 @@ fn measure(name: &str, html: &str) {
 }
 
 /// Scripts of the `script_*` rows: each fills or changes a list of 2000
-/// items the way a page would, once per call of `go`.
+/// items the way a page would, once per call of `go` (`none`: a page
+/// without scripts, `empty`: only the start of the engine).
 #[cfg(feature = "javascript")]
-const SCRIPTS: [(&str, &str); 6] = [
+const SCRIPTS: [(&str, &str); 7] = [
     ("none", ""),
+    ("empty", ""),
     (
         "create",
         "function go(){list.textContent='';for(var i=0;i<2000;i++){\
@@ -242,7 +244,7 @@ const SCRIPTS: [(&str, &str); 6] = [
     ),
     (
         "innerhtml",
-        "function go(){var h='';for(var i=0;i<2000;i++)h+='<li class=row>Item '+i+'</li>';\
+        "function go(){var h='';for(var i=0;i<2000;i++)h+='<li class=row>Entry '+i+'</li>';\
          list.innerHTML=h;}",
     ),
     (
@@ -275,13 +277,18 @@ fn measure_scripts(wanted: impl Fn(&str) -> bool) {
         if !wanted(&format!("script_{name}")) {
             continue;
         }
-        let list = if name == "none" { "" } else { rows.as_str() };
-        let html = format!(
-            "<style>.on{{color:green}}#b{{position:fixed;top:0;left:0;width:800px;\
+        let idle = matches!(name, "none" | "empty");
+        let list = if idle { "" } else { rows.as_str() };
+        let html = if name == "none" {
+            String::from("<p>A page without scripts")
+        } else {
+            format!(
+                "<style>.on{{color:green}}#b{{position:fixed;top:0;left:0;width:800px;\
              height:300px}}</style><button id=b onclick='go()'>go</button>\
              <ul id=list>{list}</ul><script>var n=0,list=document.getElementById('list');\
              {script}</script>"
-        );
+            )
+        };
         let (mut loads, mut runs, mut ticks) = (Vec::new(), Vec::new(), Vec::new());
         let mut backend = NullBackend::new(W, H);
         for _ in 0..RUNS / 4 {
@@ -292,7 +299,7 @@ fn measure_scripts(wanted: impl Fn(&str) -> bool) {
             loads.push(t.elapsed());
             browser.tick(&vfs);
             browser.paint(&mut backend).unwrap();
-            if name == "none" {
+            if idle {
                 continue;
             }
             let t = Instant::now();

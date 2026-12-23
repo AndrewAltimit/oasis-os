@@ -3461,6 +3461,29 @@ fn js_budget_comes_from_browser_config() {
     assert_eq!(engine.max_exec_ms(), 80);
 }
 
+/// Only a page with something to run gets a script engine; the one of the
+/// page before goes with it.
+#[cfg(feature = "javascript")]
+#[test]
+fn a_page_without_scripts_starts_no_engine() {
+    let mut browser = make_browser();
+    for (body, runs) in [
+        ("<script>var a = 1;</script>", true),
+        ("<p>plain</p>", false),
+        ("<p onclick='go()'>handler</p>", true),
+        ("<script src='app.js'></script>", false),
+        ("<script defer>var a = 1;</script>", true),
+        ("<script type='application/ld+json'>{}</script>", false),
+        ("<template><p onclick='go()'>inert</p></template>", false),
+        ("<body onload='go()'>", true),
+        ("<ul class='flat tabmenu'><li><a>new</a></ul>", true),
+    ] {
+        browser.load_html(body, "test://engine");
+        assert_eq!(browser.js_engine.is_some(), runs, "{body}");
+        assert_eq!(browser.js_doc.is_some(), runs, "{body}");
+    }
+}
+
 #[cfg(feature = "javascript")]
 #[test]
 fn js_click_handler_infinite_loop_is_interrupted() {

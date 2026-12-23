@@ -390,14 +390,7 @@ pub fn polygon_rows(
                 xs.push(x.clamp(cx0, cx1) as i32);
             }
         }
-        // (Two crossings, the usual case, need no sort routine.)
-        if let [a, b] = &mut xs[..] {
-            if *a > *b {
-                std::mem::swap(a, b);
-            }
-        } else {
-            xs.sort_unstable();
-        }
+        xs.sort_unstable();
         for pair in xs.as_chunks::<2>().0 {
             if pair[0] <= pair[1] {
                 win.emit(&mut f, y, pair[0] as i64, pair[1] as i64 + 1);

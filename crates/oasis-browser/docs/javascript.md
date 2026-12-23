@@ -26,6 +26,11 @@ across the FFI boundary, so the bindings use a **two-layer** trick:
 This keeps the Rust↔JS boundary minimal and avoids per-call lifetime
 gymnastics.
 
+A page gets an engine only if it has something to run: an inline script,
+an inline event handler, or an element that a shim of `compat_shims.js`
+wires (`js_dom::has_handlers`). Pages of plain HTML skip its start, its
+heap and the second copy of the document.
+
 ## Shared state
 
 The bindings need to mutate browser state from inside JS callbacks, so

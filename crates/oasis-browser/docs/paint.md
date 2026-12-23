@@ -61,7 +61,7 @@ pub enum DisplayItem {
     BlitSub { texture, src_*, dst_* },                        // atlas sprites
     Gradient { x, y, w, h, style },
     BorderEdge { x, y, w, h, color, style, horizontal },
-    Shadow { x, y, w, h, radius, shadow },
+    Shadow { x, y, w, h, shadow, parts },                     // cut once per shape
     FillRegion { rects: Rc<[ClipBox]>, color },               // a shape in one color
     PaintedText { text, cells },                              // background-clip: text
     Backdrop { x, y, w, h, filters, opacity },                // what is under the box
@@ -97,7 +97,10 @@ holds its style and size.
 Per box the recorder also:
 
 - culls boxes outside the (scroll-buffered) viewport unless their
-  descendants may overflow into it;
+  descendants may overflow into it. Layout notes the rows a box and all
+  in it can show on (`Layering::rows`, `LayoutBox::measure_rows`; none for
+  sticky, fixed and transformed content), so a subtree above or below is
+  passed over without a walk. Hit testing uses the same rows;
 - opens a `PushSticky` group for `position: sticky`, and a
   `PushTransform` group for any transform but a plain translation;
 - pushes a clip for `overflow: hidden | scroll | auto` and for
@@ -157,6 +160,11 @@ boundary, and SVG / canvas items break adjacency, so nothing is merged
 or culled across them.
 
 ## Replay
+
+Items with no row inside the clip (the buffer zone, mostly) are skipped,
+except under a transform or a compositing layer. The rectangles of a box
+shadow are kept in the list's `ShadowCache`, one entry for each size,
+radius, offset, blur and spread; its colour is not part of the shape.
 
 Replay walks the items in order and keeps:
 

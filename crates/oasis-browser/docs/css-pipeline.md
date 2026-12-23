@@ -15,7 +15,8 @@ css::tokenizer    ──▶ Token stream (idents, numbers, strings, blocks, ...)
 css::parser       ──▶ Stylesheet { rules: Vec<Rule>, ... }
   │
   ▼
-css::cascade      ──▶ for each DOM node: ComputedStyle
+css::cascade      ──▶ for each DOM node: SharedStyle (a ComputedStyle, shared
+                        copy-on-write with the boxes and words of the node)
   │
   ▼
 css::values::apply ─▶ resolve relative units (em / rem / %), inheritance, var()

@@ -363,6 +363,11 @@ Times are the software framebuffer's (UE5, harness), not SDL's GPU path. On a
 busy machine keep a copy of the old bench binary (`target/release/deps/`) and
 alternate it with the new one.
 
+`crates/oasis-browser/benches/page_scenarios.rs` does the same for whole pages:
+time to parse, style, lay out, record and draw, heap kept by the styles and the
+layout tree, allocations, a pixel hash, and (with `--features javascript`) the
+cost of starting the script engine and of scripts that change a long list.
+
 ## Coverage, hangs and suite health
 
 **Coverage.** CI's advisory job runs
