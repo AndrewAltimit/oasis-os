@@ -347,7 +347,9 @@ fn dashboard_pages_turn_by_dot_wheel_key_and_dpad() {
     let mut h = boot("psix-hifi");
     h.run_frames(200); // the bars fade in after the boot splash
     let page = |h: &Harness| h.state().ui.dashboard.page;
-    assert_eq!(h.state().ui.dashboard.page_count(), 4);
+    // Four, or five when the build includes the YouTube app.
+    let last = h.state().ui.dashboard.page_count() - 1;
+    assert!(last >= 3);
     let dots: Vec<_> = h
         .shell
         .sdi
@@ -355,25 +357,28 @@ fn dashboard_pages_turn_by_dot_wheel_key_and_dpad() {
         .filter(|n| n.starts_with("bar_page_"))
         .map(str::to_string)
         .collect();
-    assert!(dots.len() >= 4, "{dots:?}");
+    assert!(dots.len() > last, "{dots:?}");
     let mut centers: Vec<_> = dots
         .iter()
         .filter(|n| h.shell.sdi.get(n).unwrap().visible)
         .map(|n| center(h.sdi_rect(n).unwrap()))
         .collect();
     centers.sort_unstable();
-    h.click(centers[2].0, centers[2].1);
+    h.click(centers[last - 1].0, centers[last - 1].1);
     h.settle();
-    assert_eq!(page(&h), 2);
+    assert_eq!(page(&h), last - 1);
     h.move_to(200, 120);
     h.run_frames(30); // the wheel waits for a page to arrive
     h.scroll(1);
     h.settle();
-    assert_eq!(page(&h), 3);
+    assert_eq!(page(&h), last);
     h.run_frames(30);
     h.scroll(1);
-    assert_eq!(page(&h), 3, "no wrap-around");
+    assert_eq!(page(&h), last, "no wrap-around");
     h.key(Key::PageUp);
+    h.settle();
+    assert_eq!(page(&h), last - 1);
+    h.click(centers[2].0, centers[2].1);
     h.settle();
     assert_eq!(page(&h), 2);
 
