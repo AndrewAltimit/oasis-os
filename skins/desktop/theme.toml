@@ -46,8 +46,15 @@ phase = 0.05
 
 [geometry]
 font_small = 16
+# The taskbar is the only bar; the power glyph sits by its clock.
+statusbar_height = 0
+icon_width = 30
+icon_height = 30
 focus_ring_color = "#3264C8B0"
 toast_slide_in = true
+
+[app_overrides]
+text_color = "#DCDCE8"
 
 [wm_theme]
 titlebar_height = 24
@@ -67,6 +74,18 @@ titlebar_radius = 4
 frame_shadow_level = 1
 frame_border_radius = 2
 button_radius = 8
+
+[icon_overrides]
+icon_style = "vector"
+vector_preset = "solid"
+icon_container = "circle"
+body_color = "#18224A"
+outline_color = "#6C93E0"
+label_color = "#FFFFFF"
+label_shadow_color = "#00000090"
+cursor_style = "fill"
+cursor_color = "#7FA6E860"
+cursor_border_radius = 8
 
 [start_menu_overrides]
 button_width = 80

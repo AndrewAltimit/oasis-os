@@ -6,13 +6,14 @@
 //!
 //! Two styles share this module's state and chrome (background strip,
 //! XP-style clock, URL plate): the classic footer (`classic`) and the
-//! decorative media dock (`dock`, `bottombar_style = "media_dock"`).
+//! media dock (`dock`, `bottombar_style = "media_dock"`).
 //! The media category tab strip lives in `tabs`.
 
 mod classic;
 mod dock;
 mod tabs;
 
+pub use dock::{DockHit, DockMedia};
 pub use tabs::MediaTab;
 
 use oasis_types::bitmap_font::glyph_advance_scaled;
@@ -24,6 +25,7 @@ use crate::sdi::helpers::{
     BezelStyle, ensure_border, ensure_chrome_bezel, ensure_text, hide_bezel, hide_objects,
 };
 use crate::skin::SkinFeatures;
+use crate::statusbar::{clock_left, shift_tray};
 use classic::{PAGE_DOT_NAMES, PAGE_DOT_PITCH};
 use tabs::{BPIPE_NAMES, BTAB_NAMES};
 
@@ -34,22 +36,6 @@ use tabs::{BPIPE_NAMES, BTAB_NAMES};
 pub fn bottom_bar_y(at: &ActiveTheme) -> i32 {
     i32::try_from(at.screen_h.saturating_sub(at.bottombar_height)).unwrap_or(i32::MAX)
 }
-
-/// Translation keys of the month names for date display (`date.month_N`).
-const MONTH_KEYS: [&str; 12] = [
-    "date.month_1",
-    "date.month_2",
-    "date.month_3",
-    "date.month_4",
-    "date.month_5",
-    "date.month_6",
-    "date.month_7",
-    "date.month_8",
-    "date.month_9",
-    "date.month_10",
-    "date.month_11",
-    "date.month_12",
-];
 
 /// Measure the pixel width of a text string using proportional glyph metrics.
 fn text_px(s: &str, font_size: u16) -> i32 {
@@ -121,6 +107,8 @@ pub enum BarHit {
     Page(usize),
     /// A media category tab.
     Tab(MediaTab),
+    /// A control of the media dock.
+    Dock(DockHit),
 }
 
 /// Runtime state for the bottom bar.
@@ -150,6 +138,8 @@ pub struct BottomBar {
     /// only splits its track area when this is set (the shell sets it in
     /// Desktop mode while windows are open).
     pub reserve_taskbar: bool,
+    /// What the media dock's controls show.
+    pub media: DockMedia,
     /// Free `(start_x, end_x)` span for taskbar buttons, recorded by the
     /// last `update_sdi` (`update_sdi` takes `&self`).
     taskbar_span: std::cell::Cell<(i32, i32)>,
@@ -169,6 +159,7 @@ impl BottomBar {
             date_text: String::new(),
             clock_display: "00:00".to_string(),
             reserve_taskbar: false,
+            media: DockMedia::default(),
             taskbar_span: std::cell::Cell::new((0, 0)),
         }
     }
@@ -186,18 +177,7 @@ impl BottomBar {
     pub fn update_info(&mut self, time: Option<&SystemTime>) {
         if let Some(t) = time {
             self.clock_text = format!("{:02}:{:02}", t.hour, t.minute);
-            let month_name = if t.month >= 1 && t.month <= 12 {
-                oasis_i18n::tr!(MONTH_KEYS[(t.month - 1) as usize])
-            } else {
-                "???"
-            };
-            // Locale-specific order, e.g. "May 4, 2026" / "4. Mai 2026".
-            self.date_text = oasis_i18n::tr!(
-                "date.format",
-                month = month_name,
-                day = t.day,
-                year = t.year,
-            );
+            self.date_text = oasis_i18n::format_date(t.year, t.month, t.day);
             self.clock_display = format!("{} {}", self.date_text, self.clock_text);
         }
     }
@@ -208,7 +188,7 @@ impl BottomBar {
             (self.current_page as f32 - self.dot_visual_page) * at.page_dot_lerp_speed;
     }
 
-    /// The page dot or media tab at `(x, y)`, from the objects the last
+    /// The page dot, media tab or dock control at `(x, y)`, from the objects the last
     /// [`Self::update_sdi`] drew. The targets are as tall as the bar and
     /// reach halfway to their neighbours: a dot is 6 px, too small to hit.
     pub fn hit_test(&self, sdi: &SdiRegistry, x: i32, y: i32) -> Option<BarHit> {
@@ -229,8 +209,10 @@ impl BottomBar {
         if let Some(i) = PAGE_DOT_NAMES.iter().position(dot) {
             return Some(BarHit::Page(i));
         }
-        let i = BTAB_NAMES.iter().position(|name| hit(name, 4))?;
-        Some(BarHit::Tab(MediaTab::TABS[i]))
+        if let Some(i) = BTAB_NAMES.iter().position(|name| hit(name, 4)) {
+            return Some(BarHit::Tab(MediaTab::TABS[i]));
+        }
+        dock::hit_test(sdi, x).map(BarHit::Dock)
     }
 
     /// A click on media tab `tab`: show its page, or go back to the
@@ -280,6 +262,7 @@ impl BottomBar {
             hide_objects(sdi, &["bar_bottom_clock"]);
             return at.screen_w as i32;
         }
+        let before = clock_left(sdi, at);
         let cx = at.screen_w as i32 - text_px(&self.clock_display, at.font_small) - 8;
         // Skins with shaped bar art can nudge the clock into a shelf that
         // sits below the bar's midline (clock_offset_y).
@@ -292,7 +275,7 @@ impl BottomBar {
             &self.clock_display,
             at.bar.clock_color,
         );
-        cx
+        shift_tray(sdi, at, cx - before).map_or(cx, |tray| tray.min(cx))
     }
 
     /// Hide all bottom bar SDI objects.

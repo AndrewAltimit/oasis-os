@@ -340,10 +340,11 @@ fn ui_theme_slider_defaults_derive_from_legacy_slots() {
 }
 
 #[test]
-fn ui_theme_menu_defaults_are_win95_grays() {
-    // Without widget_states, the menu bar keeps the Win95 grays that
-    // `MenuStyle::default()` always hardcoded.
-    let theme = SkinTheme::default().to_ui_theme();
+fn ui_theme_menu_defaults_are_win95_grays_on_light_windows() {
+    // Without widget_states, the menu bar of a light window keeps the Win95
+    // grays that `MenuStyle::default()` always hardcoded.
+    let skin: SkinTheme = toml::from_str("[wm_theme]\ncontent_bg = \"#C0C0C0\"").unwrap();
+    let theme = skin.to_ui_theme();
     assert_eq!(theme.menu_bg, Color::rgb(240, 240, 240));
     assert_eq!(theme.menu_border, Color::rgb(180, 180, 180));
     assert_eq!(theme.menu_text, Color::rgb(30, 30, 30));
@@ -395,9 +396,10 @@ separator = "#55555C"
     assert_eq!(theme.menu_hover_text, Color::rgb(0x10, 0x10, 0x10));
     assert_eq!(theme.menu_dropdown_bg, Color::rgb(0x33, 0x33, 0x3A));
     assert_eq!(theme.menu_separator, Color::rgb(0x55, 0x55, 0x5C));
-    // Slots not overridden keep the Win95 defaults.
-    assert_eq!(theme.menu_border, Color::rgb(180, 180, 180));
-    assert_eq!(theme.menu_item_text, Color::rgb(20, 20, 20));
+    // Slots not overridden keep their derived values.
+    let plain = SkinTheme::default().to_ui_theme();
+    assert_eq!(theme.menu_border, plain.menu_border);
+    assert_eq!(theme.menu_item_text, plain.menu_item_text);
 }
 
 #[test]

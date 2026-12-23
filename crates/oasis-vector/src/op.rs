@@ -122,6 +122,15 @@ pub enum VectorOp {
         h: u32,
         gradient: GradientStyle,
     },
+    /// Fill a rounded rectangle with a gradient.
+    RoundedRectGradient {
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        radius: u16,
+        gradient: GradientStyle,
+    },
     /// Polygon with vertical gradient (top color to bottom color).
     PolygonGradient {
         points: Vec<(i32, i32)>,
@@ -200,7 +209,9 @@ impl VectorOp {
             | Self::StrokeArc { color: c, .. }
             | Self::Line { color: c, .. }
             | Self::DashedLine { color: c, .. } => *c = color,
-            Self::RectGradient { .. } | Self::PolygonGradient { .. } => {},
+            Self::RectGradient { .. }
+            | Self::RoundedRectGradient { .. }
+            | Self::PolygonGradient { .. } => {},
             Self::Group { ops, .. } => {
                 for op in ops {
                     op.recolor(color);
@@ -270,6 +281,14 @@ impl VectorOp {
                 weight(width);
             },
             Self::FillRoundedRect {
+                x,
+                y,
+                w,
+                h,
+                radius: r,
+                ..
+            }
+            | Self::RoundedRectGradient {
                 x,
                 y,
                 w,
@@ -346,7 +365,17 @@ impl VectorOp {
 
     /// Apply an alpha multiplier to this op (modulates existing alpha).
     pub fn modulate_alpha(&mut self, alpha: u8) {
-        let modulate = |c: &mut Color| *c = modulate_color(*c, alpha);
+        if let Self::Group { opacity, .. } = self {
+            *opacity = ((*opacity as u16 * alpha as u16) / 255) as u8;
+        } else {
+            self.map_colors(&|c| modulate_color(c, alpha));
+        }
+    }
+
+    /// Pass every color of this op (gradient stops and group children
+    /// included) through `f`. Unlike [`recolor`](Self::recolor) this keeps
+    /// the parts of a multi-coloured icon apart.
+    pub fn map_colors(&mut self, f: &dyn Fn(Color) -> Color) {
         match self {
             Self::FillRect { color, .. }
             | Self::FillRoundedRect { color, .. }
@@ -361,20 +390,22 @@ impl VectorOp {
             | Self::StrokeCircle { color, .. }
             | Self::StrokeArc { color, .. }
             | Self::Line { color, .. }
-            | Self::DashedLine { color, .. } => modulate(color),
-            Self::RectGradient { gradient, .. } => {
-                *gradient = modulate_gradient(*gradient, alpha);
+            | Self::DashedLine { color, .. } => *color = f(*color),
+            Self::RectGradient { gradient, .. } | Self::RoundedRectGradient { gradient, .. } => {
+                *gradient = map_gradient(*gradient, f);
             },
             Self::PolygonGradient {
                 color_start,
                 color_end,
                 ..
             } => {
-                modulate(color_start);
-                modulate(color_end);
+                *color_start = f(*color_start);
+                *color_end = f(*color_end);
             },
-            Self::Group { opacity, .. } => {
-                *opacity = ((*opacity as u16 * alpha as u16) / 255) as u8;
+            Self::Group { ops, .. } => {
+                for op in ops {
+                    op.map_colors(f);
+                }
             },
         }
     }
@@ -388,7 +419,11 @@ pub(crate) fn modulate_color(mut color: Color, alpha: u8) -> Color {
 
 /// `gradient` with every stop's alpha multiplied by `alpha / 255`.
 pub(crate) fn modulate_gradient(gradient: GradientStyle, alpha: u8) -> GradientStyle {
-    let m = |c: Color| modulate_color(c, alpha);
+    map_gradient(gradient, &|c| modulate_color(c, alpha))
+}
+
+/// `gradient` with every stop passed through `m`.
+fn map_gradient(gradient: GradientStyle, m: &dyn Fn(Color) -> Color) -> GradientStyle {
     match gradient {
         GradientStyle::Vertical { top, bottom } => GradientStyle::Vertical {
             top: m(top),

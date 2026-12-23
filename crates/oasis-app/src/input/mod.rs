@@ -21,9 +21,11 @@ use crate::{icon_drag, launch, terminal_input};
 
 mod dashboard;
 mod desktop;
+mod overlay;
 
 pub use dashboard::{handle_default_input, handle_osk_input};
 pub use desktop::handle_desktop_input;
+pub use overlay::sync_window_mode;
 
 /// Point the dashboard's hover highlight / lift at the icon under the
 /// pointer. `reachable` is false when something (a window) covers the
@@ -80,6 +82,9 @@ fn start_menu_press(
         return None;
     }
     let on_button = state.ui.start_menu.hit_test_button(x, y);
+    if on_button {
+        overlay::offer_apps(state);
+    }
     match state.ui.start_menu.press(x, y) {
         StartMenuPress::Miss => return None,
         StartMenuPress::Picked(StartMenuAction::Exit) => return Some(InputResult::Quit),
@@ -90,8 +95,9 @@ fn start_menu_press(
     Some(InputResult::Continue)
 }
 
-/// Carry out a click on a page dot or media tab of the bottom bar.
-fn bar_press(hit: BarHit, state: &mut AppState) {
+/// Carry out a click on a page dot, media tab or dock control of the bottom
+/// bar.
+fn bar_press(hit: BarHit, state: &mut AppState, sdi: &mut SdiRegistry, vfs: &mut MemoryVfs) {
     match hit {
         BarHit::Page(page) => {
             // The dots stay up on a media tab's page: go back to the icons.
@@ -104,6 +110,17 @@ fn bar_press(hit: BarHit, state: &mut AppState) {
             state.ui.bottom_bar.click_tab(tab);
             state.ui_sounds.push(UiSound::Click);
             state.active_transition = Some(launch::fade_transition(state));
+        },
+        BarHit::Dock(hit) => match hit.request(&state.media, state.audio_backend.as_ref()) {
+            Some(request) => {
+                if let Err(e) = crate::media_controller::queue_request(vfs, &request.to_line()) {
+                    log::warn!("media dock: {e}");
+                }
+            },
+            None => {
+                let title = oasis_apps::titles::MUSIC_PLAYER;
+                launch::launch_title(state, sdi, vfs, title, LaunchOpts::USER_NO_FADE);
+            },
         },
     }
 }
@@ -334,7 +351,23 @@ pub fn handle_event(
     if key_filter.should_drop(event) {
         return InputResult::Continue;
     }
+    // Anything but another step settles the window switcher.
+    let settles = match event {
+        InputEvent::Key { key, mods } => !overlay::is_switch_key(*key, *mods),
+        InputEvent::ButtonPress(_)
+        | InputEvent::TextInput(_)
+        | InputEvent::PointerClick { .. }
+        | InputEvent::ContextClick { .. } => true,
+        _ => false,
+    };
+    if settles {
+        state.ui.switcher.finish();
+    }
     if let InputEvent::Key { key, mods } = event {
+        if let Some(result) = overlay::shell_shortcut(*key, *mods, state, sdi, vfs) {
+            key_filter.suppress_twin(*key, *mods);
+            return result;
+        }
         // Window-management shortcuts win over the focused app, like an
         // OS-level hotkey. They all need Ctrl/Alt/Super, so plain keys
         // (Tab, arrows, letters) still reach text-entry windows.
@@ -344,8 +377,21 @@ pub fn handle_event(
         }
         // An open start menu takes the keyboard: the key's gamepad twin
         // (arrows, Enter, Escape) navigates it instead of the focused app.
-        if start_menu_focused(state) {
+        // Letters are typed into its search instead. An open pop-up list
+        // takes the keyboard the same way.
+        if start_menu_focused(state) || state.ui.popup.is_some() {
+            if key.produces_text(*mods) {
+                key_filter.suppress_twin(*key, *mods);
+            }
             return InputResult::Continue;
+        }
+        // Q / E are the L / R triggers, which switch windows when there is
+        // one virtual desktop: too easy to hit by accident in an app.
+        if state.mode == Mode::Desktop
+            && state.ui.desktops.desktop_count() == 1
+            && matches!(key, Key::Char('q' | 'e'))
+        {
+            key_filter.suppress_twin(*key, *mods);
         }
         // Terminal line-editing shortcuts (Home/End/Delete, Ctrl+A/E/K/...,
         // Ctrl+R search). Their twins (e.g. Ctrl+E's R-trigger) are dropped.
@@ -360,6 +406,31 @@ pub fn handle_event(
         if consumed || typing {
             key_filter.suppress_twin(*key, *mods);
         }
+        return InputResult::Continue;
+    }
+    if let Some(result) = overlay::popup_event(event, state, sdi, vfs) {
+        return result;
+    }
+    if start_menu_focused(state) {
+        match event {
+            InputEvent::ButtonPress(btn) => return start_menu_button(*btn, state, sdi, vfs),
+            InputEvent::TextInput(ch) => {
+                state.ui.start_menu.handle_text(*ch);
+                return InputResult::Continue;
+            },
+            InputEvent::Backspace => {
+                state.ui.start_menu.handle_backspace();
+                return InputResult::Continue;
+            },
+            InputEvent::MouseWheel { delta } => {
+                state.ui.start_menu.scroll(*delta);
+                return InputResult::Continue;
+            },
+            _ => {},
+        }
+    }
+    if let InputEvent::ContextClick { x, y } = event {
+        overlay::context_click(*x, *y, state);
         return InputResult::Continue;
     }
     match state.mode {

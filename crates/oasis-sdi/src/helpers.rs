@@ -13,7 +13,10 @@ pub const Z_TEXT: i32 = 902;
 
 /// Ensure an overlay text object exists and is visible.
 ///
-/// Creates the object if missing, then marks it visible each frame.
+/// Creates the object if missing, then places it at (`x`, `y`) with
+/// `font_size` and `color` and marks it visible. Every call places it, not
+/// only the first: labels move when their neighbours do (a taskbar title
+/// next to a new button) and restyle on a skin change.
 /// The caller should follow up with `sdi.get_mut(name)` to set `.text`.
 pub fn ensure_text(
     sdi: &mut SdiRegistry,
@@ -25,16 +28,16 @@ pub fn ensure_text(
 ) {
     if !sdi.contains(name) {
         let obj = sdi.create(name);
-        obj.x = x;
-        obj.y = y;
-        obj.font_size = font_size;
-        obj.text_color = color;
         obj.w = 0;
         obj.h = 0;
         obj.overlay = true;
         obj.z = Z_TEXT;
     }
     if let Ok(obj) = sdi.get_mut(name) {
+        obj.x = x;
+        obj.y = y;
+        obj.font_size = font_size;
+        obj.text_color = color;
         obj.visible = true;
     }
 }
@@ -279,6 +282,17 @@ mod tests {
         assert!(sdi.contains("test_text"));
         assert!(sdi.get("test_text").unwrap().visible);
         assert_eq!(sdi.get("test_text").unwrap().x, 10);
+    }
+
+    /// Position, size and color used to stick to the first call's.
+    #[test]
+    fn ensure_text_moves_and_recolors_existing_text() {
+        let mut sdi = SdiRegistry::new();
+        ensure_text(&mut sdi, "t", 10, 20, 8, Color::WHITE);
+        ensure_text(&mut sdi, "t", 30, 40, 16, Color::BLACK);
+        let obj = sdi.get("t").unwrap();
+        assert_eq!((obj.x, obj.y, obj.font_size), (30, 40, 16));
+        assert_eq!(obj.text_color, Color::BLACK);
     }
 
     #[test]

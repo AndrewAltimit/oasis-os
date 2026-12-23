@@ -4,6 +4,7 @@
 //! All geometry comes from [`CalcLayout`] so drawing and hit-testing
 //! agree; all colors come from the active theme via [`CalcColors`].
 
+use oasis_i18n::tr;
 use oasis_skin::ActiveTheme;
 use oasis_types::backend::{Color, SdiBackend};
 use oasis_types::color::{legible, over};
@@ -228,7 +229,7 @@ impl CalculatorApp {
         backend.stroke_rect(h.x, h.y, h.w, h.h, 1, colors.display_border)?;
         backend.fill_rect(h.x, h.y, h.w, HISTORY_ROW_H, colors.history_header_bg)?;
         backend.draw_text(
-            "History",
+            tr!("calculator.history"),
             h.x + 4,
             h.y + 2,
             font,
@@ -236,7 +237,13 @@ impl CalculatorApp {
         )?;
         if self.history.is_empty() {
             let y = h.y + HISTORY_ROW_H as i32 + 2;
-            return backend.draw_text("(empty)", h.x + 4, y, font, colors.history_text);
+            return backend.draw_text(
+                tr!("calculator.empty"),
+                h.x + 4,
+                y,
+                font,
+                colors.history_text,
+            );
         }
         let text_w = h.w.saturating_sub(8);
         // Newest first.

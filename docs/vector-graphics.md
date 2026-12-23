@@ -68,7 +68,7 @@ frame rebuilds whatever ops the caller wants to draw.
 ## Built-in icon catalog
 
 All in `crates/oasis-vector/src/icons.rs` and `icon_set/` (`outline.rs`,
-`solid.rs`, `pixel.rs`; shared helpers and `ops_bounds` in `mod.rs`).
+`solid.rs`, `color.rs`, `pixel.rs`; shared helpers and `ops_bounds` in `mod.rs`).
 
 ### Altimit dashboard set (22×22)
 
@@ -84,19 +84,24 @@ The original PSP-style dashboard icons. Current factories include:
 - `icon_data` — memory card silhouette with contact lines and an LED dot
   that blinks via `icon_data_animated(led_visible)`.
 
-### Semantic icon sets (24×24)
+### Semantic icon sets
 
-Three coordinated sets keyed by `IconCategory` (the live enum lists every
+Four sets keyed by `IconCategory` (the live enum lists every
 category; common ones include browser, files, audio, tv, radio, settings,
 video, home, network, power, gallery, weather, terminal, packages, monitor,
 calculator, paint, text editor, games, and a generic fallback; every
 built-in app maps to a non-generic category):
 
-- `outline_icon(category, color)` — 2 px stroke, transparent body.
-- `solid_icon(category, color)` — filled, high-contrast.
-- `pixel_icon(category, color)` — 32×32 with baked-in window border, title
-  band, and body. Pair with `icon_container = "none"` in the skin so the
-  chrome doesn't double up.
+- `outline_icon(category, color)` — 24×24, 2 px stroke, transparent body.
+- `solid_icon(category, color)` — 24×24, filled, high-contrast.
+- `color_icon(category, color)` — 64×64, shaded objects in their own
+  colours (folder, globe, boom box, ...).
+- `pixel_icon(category, color)` — 32×32, outlined 16-colour pixel art in the
+  style of Windows 95.
+
+In the last two `color` only tints the generic (plugin app) icon. Line and
+polygon stroke widths do not scale with an icon, so `color_icon` draws its
+bars as polygons.
 
 ### Status-bar glyphs
 

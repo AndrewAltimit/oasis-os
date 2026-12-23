@@ -1,4 +1,8 @@
-dashboard = false
+dashboard = true
+icon_layout = "free"
+icons_per_page = 15
+grid_cols = 5
+grid_rows = 3
 terminal = true
 file_browser = true
 window_manager = true

@@ -44,7 +44,8 @@ and the consumer cannot drift apart:
 
 Producers: the `music` terminal command (`oasis-terminal/src/audio_commands.rs`,
 which appends so several requests in one frame all arrive), the Music
-Player app (see below), and the MCP `play_media` tool.
+Player app (see below), the media dock of the psix-hifi skin
+(`bottombar::DockHit::request`), and the MCP `play_media` tool.
 
 The consumer is `oasis_audio::MusicController` (`controller.rs`), driven by
 each host that runs the Music Player: the **desktop shell**

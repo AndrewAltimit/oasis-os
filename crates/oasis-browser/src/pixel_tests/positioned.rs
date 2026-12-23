@@ -120,17 +120,18 @@ fn absolute_boxes_are_sized_by_their_containing_block() {
 }
 
 /// An absolutely positioned inline element is one box, which starts where
-/// it would have been in the line and takes no room there.
+/// it would have been in the line, at the top of it (CSS 2.1 §10.6.4),
+/// and takes no room there.
 #[test]
 fn absolute_inline_elements_are_blocks() {
     let s = screen(
-        "<style>body{margin:0}</style><p style='margin:0'>text \
+        "<style>body{margin:0}</style><p id=p style='margin:0'>text \
          <span id=a style='position:absolute;background:red'>two words</span>\
          <b id=b>after</b>",
     );
     let (a, b) = (s.border("a"), s.border("b"));
     assert!(a.x > 10.0 && a.width > 40.0, "{a:?}");
-    assert_eq!((a.x, a.y), (b.x, b.y));
+    assert_eq!((a.x, a.y), (b.x, s.border("p").y));
 }
 
 /// Generated boxes that are blocks show their text.
@@ -236,4 +237,75 @@ fn z_index_works_on_flex_items() {
     );
     assert_eq!((s.at(45, 10), s.id_at(45, 10)), (RED, "up"));
     assert_eq!(s.at(75, 10), BLUE);
+}
+
+/// CSS 2.1 §11.1.1: a box clips and scrolls what it is the containing
+/// block of, or that is in a box of which it is. A dropdown in a bar with
+/// `overflow: hidden` was cut off.
+#[test]
+fn absolute_boxes_escape_overflow_inside_their_containing_block() {
+    for overflow in ["hidden", "auto"] {
+        let mut s = screen(&format!(
+            "<style>body{{margin:0}} b{{position:absolute;width:40px;height:40px}}</style>\
+             <div style='position:relative'>\
+             <div id=o style='overflow:{overflow};height:20px;background:#00f'>\
+             <b id=out style='left:10px;top:10px;background:#f00'></b>\
+             <div style='position:relative;height:60px'>\
+             <b style='left:100px;top:10px;background:#0f0'></b></div></div></div>"
+        ));
+        assert_eq!((s.at(20, 15), s.at(20, 45)), (RED, RED));
+        assert_eq!((s.at(110, 15), s.at(110, 45)), (GREEN, WHITE));
+        let id_of = |s: &Screen, id: &str| {
+            let doc = s.browser.document.as_ref().expect("document");
+            doc.get_element_by_id(id).expect("element")
+        };
+        let hit = |s: &Screen, x: f32, y: f32| {
+            let view = crate::layout::sticky::ScrollView {
+                scroll: (0.0, 0.0),
+                size: (W as f32, H as f32),
+                nested: &s.browser.nested_scroll_offsets,
+            };
+            let root = s.browser.layout_root.as_ref().expect("laid out");
+            root.hit_test_in(x, y, &view)
+        };
+        let out = id_of(&s, "out");
+        assert_eq!(hit(&s, 20.0, 45.0), Some(out));
+        assert_ne!(hit(&s, 110.0, 45.0), Some(out));
+        // Scrolling the box only moves what it holds.
+        let scroller = id_of(&s, "o");
+        let offsets = &mut s.browser.nested_scroll_offsets;
+        offsets.insert(scroller, (0.0, 15.0));
+        s.browser.full_repaint_needed = true;
+        s.paint();
+        assert_eq!((s.at(20, 12), s.at(20, 45)), (RED, RED));
+        assert_eq!((s.at(110, 2), s.at(20, 5)), (GREEN, BLUE));
+        assert_eq!(hit(&s, 20.0, 45.0), Some(out));
+    }
+}
+
+/// `overflow` clips at the padding edge (CSS Overflow 3 §3).
+#[test]
+fn overflow_shows_in_the_padding() {
+    let s = screen(
+        "<style>body{margin:0}</style><div style='overflow:hidden;position:relative;\
+         padding:20px;border:5px solid #00f;height:20px'>\
+         <b style='position:absolute;top:0;left:0;width:900px;height:10px;background:#f00'></b>",
+    );
+    assert_eq!((s.at(10, 10), s.at(10, 20)), (RED, WHITE));
+    assert_eq!(s.at(2, 10), BLUE);
+}
+
+/// Rows and row groups draw their backgrounds, and 1 px collapsed borders
+/// are there: a border was split between two cells, half a pixel each.
+#[test]
+fn table_rows_and_collapsed_borders_show() {
+    let s = screen(
+        "<style>body{margin:0} table{border-collapse:collapse} td{padding:0;width:40px;\
+         height:20px;border:1px solid #00f} tr.o{background:#0f0} tbody{background:#f00}</style>\
+         <table><tr class=o><td><td><tr><td><td></table>",
+    );
+    assert_eq!((s.at(20, 10), s.at(20, 31)), (GREEN, RED));
+    let line = [0, 1, 40, 41, 42, 81, 82].map(|x| s.at(x, 10) == BLUE);
+    assert_eq!(line, [true, false, false, true, false, false, true]);
+    assert_eq!([0, 21, 42].map(|y| s.at(20, y)), [BLUE; 3]);
 }

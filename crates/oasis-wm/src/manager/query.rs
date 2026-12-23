@@ -104,6 +104,9 @@ impl WindowManager {
             for window in &mut self.windows {
                 window.rescale(&self.theme, &theme);
             }
+            // Sizes remembered at the other scale no longer fit.
+            self.opened_at.clear();
+            self.remembered.clear();
         }
         self.theme = theme;
     }

@@ -9,6 +9,7 @@ authors.workspace = true
 documentation = "https://docs.rs/oasis-wm"
 
 [dependencies]
+oasis-i18n = { workspace = true }
 oasis-types = { workspace = true }
 oasis-sdi = { workspace = true }
 log = { workspace = true }

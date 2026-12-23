@@ -1,7 +1,7 @@
 //! Conversion from `SkinTheme` to `ui::Theme` and `WmTheme`.
 
 use oasis_types::backend::Color;
-use oasis_types::color::{darken, lighten, with_alpha};
+use oasis_types::color::{darken, lighten, over, relative_luminance, with_alpha};
 use oasis_types::shadow::Shadow;
 use oasis_ui::theme::Theme;
 use oasis_wm::WmTheme;
@@ -119,8 +119,8 @@ impl SkinTheme {
             slider_track: darken(bg, 0.8),
             slider_fill: accent,
             slider_thumb: surface,
-            // Menu slots keep the MenuBar widget's classic Win95 grays
-            // until a skin overrides `[widget_states.menu]`.
+            // Menu slots are the MenuBar widget's classic Win95 grays;
+            // `darken_menu` replaces them on skins with dark windows.
             menu_bg: Color::rgb(240, 240, 240),
             menu_border: Color::rgb(180, 180, 180),
             menu_text: Color::rgb(30, 30, 30),
@@ -169,6 +169,10 @@ impl SkinTheme {
 
         if let Some(ref typo) = self.typography {
             apply_typography(&mut theme, typo);
+        }
+        let window = over(self.build_wm_theme().content_bg_color, bg);
+        if relative_luminance(window) < 0.18 {
+            darken_menu(&mut theme, window);
         }
         if let Some(ref states) = self.widget_states {
             apply_widget_states(&mut theme, states);
@@ -293,6 +297,24 @@ fn apply_typography(theme: &mut Theme, typo: &super::TypographyOverrides) {
             *slot = v;
         }
     }
+}
+
+/// Menu colours for dark windows: the gray defaults were a white strip
+/// across them.
+fn darken_menu(theme: &mut Theme, window: Color) {
+    let bar = lighten(window, 0.08);
+    let panel = lighten(window, 0.14);
+    theme.menu_bg = bar;
+    theme.menu_border = lighten(window, 0.22);
+    theme.menu_text = readable_on(theme.text_primary, bar, 4.5);
+    theme.menu_hover_bg = theme.accent;
+    theme.menu_hover_text = theme.text_on_accent;
+    theme.menu_dropdown_bg = panel;
+    theme.menu_dropdown_border_light = lighten(window, 0.30);
+    theme.menu_dropdown_border_dark = darken(window, 0.4);
+    theme.menu_item_text = readable_on(theme.text_primary, panel, 4.5);
+    theme.menu_disabled_text = theme.menu_item_text.lerp(panel, 0.55);
+    theme.menu_separator = lighten(window, 0.26);
 }
 
 /// Apply `[widget_states.*]` color overrides onto a derived `Theme`.

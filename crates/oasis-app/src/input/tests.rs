@@ -674,7 +674,7 @@ fn press(
 }
 
 #[test]
-fn alt_tab_cycles_focus_skipping_minimized() {
+fn alt_tab_visits_every_window_minimized_ones_last() {
     let (mut state, mut sdi, mut vfs) = open_window("Settings");
     launch_more(&mut state, &mut sdi, &vfs, "Calculator");
     launch_more(&mut state, &mut sdi, &vfs, "Text Editor");
@@ -702,9 +702,8 @@ fn alt_tab_cycles_focus_skipping_minimized() {
         );
         seen.push(state.wm.active_window().map(str::to_string));
     }
-    assert!(seen.iter().all(|a| a.as_deref() != Some(ids[1].as_str())));
-    assert!(seen.contains(&Some(ids[0].clone())));
-    assert!(seen.contains(&Some(ids[2].clone())));
+    let expected = [&ids[0], &ids[1], &ids[2], &ids[0]].map(|id| Some(id.clone()));
+    assert_eq!(seen, expected);
     // Alt+Shift+Tab goes back the other way.
     let before = state.wm.active_window().map(str::to_string);
     press(

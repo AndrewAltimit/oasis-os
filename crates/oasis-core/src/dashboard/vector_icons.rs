@@ -5,7 +5,7 @@
 //! icon from a preset (e.g. "altimit") that is recolored with the app's
 //! assigned color and rendered directly to the backend.
 
-use oasis_types::backend::{Color, SdiBackend};
+use oasis_types::backend::{Color, GradientStyle, SdiBackend};
 use oasis_types::error::Result;
 use oasis_vector::anim;
 use oasis_vector::icon_set::{self, IconCategory};
@@ -31,22 +31,11 @@ use super::{AppEntry, DashboardState, IconGeometry, IconNames};
 ///   derived from the app title.
 /// - "solid": app-semantic icons, filled shapes — picks by [`IconCategory`]
 ///   derived from the app title.
-/// - "pixel": Windows 2000 pixel-art tiles with baked-in window chrome (pair
-///   with `icon_container = "none"`).
+/// - "color": app-semantic full-colour objects with their own palette.
+/// - "pixel": app-semantic Windows 95-style pixel art with its own palette
+///   (never put in a container).
 ///
 /// When `frame` > 0, animated variants are used for icons that support animation.
-pub(super) fn icon_for_app(
-    preset: &str,
-    app: &AppEntry,
-    index: usize,
-    frame: u32,
-    anim_cfg: &IconTheme,
-) -> IconDef {
-    let category = IconCategory::from_app_title(&app.title);
-    icon_for_category(preset, category, app.color, index, frame, anim_cfg)
-}
-
-/// [`icon_for_app`] for an already-classified app.
 fn icon_for_category(
     preset: &str,
     category: IconCategory,
@@ -60,6 +49,7 @@ fn icon_for_category(
         "hud" => hud_icon(color, index),
         "outline" => icon_set::outline_icon(category, color),
         "solid" => icon_set::solid_icon(category, color),
+        "color" => icon_set::color_icon(category, color),
         "pixel" => icon_set::pixel_icon(category, color),
         _ => altimit_icon(category, color, index, frame, anim_cfg),
     }
@@ -489,6 +479,12 @@ fn chip_band_h(bh: u32) -> u32 {
     ((bh as f32 * 0.22) as u32).max(4).min(bh.saturating_sub(4))
 }
 
+/// Whether the glyph sits on a tile filled with the app's colour (and is
+/// therefore drawn in white).
+fn on_tile(cfg: &IconTheme) -> bool {
+    cfg.container_style == "tile" && cfg.vector_preset != "pixel"
+}
+
 /// Build the glyph (and container box) for one icon. A `chip` container
 /// (other than with the `pixel` preset, which bakes its own chrome) fits
 /// the glyph into the chip body below the accent band and separator.
@@ -510,6 +506,19 @@ fn build_icon_scenes(
         flash_color,
     );
     let (frame_w, frame_h) = (full.width, full.height);
+    if cfg.container_style == "circle" && cfg.vector_preset != "pixel" {
+        // About the square inscribed in the disc: a full-size glyph's
+        // corners stuck out of it.
+        let (w, h) = (frame_w * 3 / 4, frame_h * 3 / 4);
+        let glyph = build_icon_scene(app, global_index, frame, cfg, w, h, flash_color);
+        return IconScenes {
+            frame_w,
+            frame_h,
+            glyph_dx: (frame_w as i32 - glyph.width as i32) / 2,
+            glyph_dy: (frame_h as i32 - glyph.height as i32) / 2,
+            glyph,
+        };
+    }
     if cfg.container_style != "chip" || cfg.vector_preset == "pixel" {
         return IconScenes {
             frame_w,
@@ -547,7 +556,7 @@ fn build_icon_scenes(
 /// fall back to it) has animated variants.
 fn icon_is_animated(preset: &str, app: &AppEntry, global_index: usize, cfg: &IconTheme) -> bool {
     match preset {
-        "geometric" | "hud" | "outline" | "solid" | "pixel" => false,
+        "geometric" | "hud" | "outline" | "solid" | "color" | "pixel" => false,
         _ => {
             let any = cfg.spin_enabled || cfg.pulse_enabled || cfg.blink_enabled;
             any && match altimit_glyph(IconCategory::from_app_title(&app.title), global_index) {
@@ -572,9 +581,39 @@ fn build_icon_scene(
     icon_h: u32,
     flash_color: Option<Color>,
 ) -> VectorScene {
-    let mut icon = icon_for_app(&cfg.vector_preset, app, global_index, frame, cfg);
-    if let Some(c) = flash_color {
-        icon.recolor(c);
+    let category = IconCategory::from_app_title(&app.title);
+    let color = if on_tile(cfg) {
+        Color::WHITE
+    } else {
+        app.color
+    };
+    let preset = cfg.vector_preset.as_str();
+    let mut icon = icon_for_category(preset, category, color, global_index, frame, cfg);
+    match flash_color {
+        // One flat colour would turn these pictures into a silhouette.
+        Some(_) if matches!(preset, "color" | "pixel") => {
+            for op in &mut icon.ops {
+                op.map_colors(&|c| oasis_types::color::lighten(c, 0.4));
+            }
+        },
+        // A white glyph cannot flash lighter: its tile does.
+        Some(c) if !on_tile(cfg) => icon.recolor(c),
+        _ => {},
+    }
+    if on_tile(cfg) {
+        // Translucent white details (a prompt, a sun) vanish on a white
+        // glyph: cut them out like the dark ones.
+        for op in &mut icon.ops {
+            op.map_colors(&|c| match c {
+                Color {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                    a: 1..=254,
+                } => Color::rgba(0, 0, 0, 150),
+                _ => c,
+            });
+        }
     }
     // Icons are 22x22 base, scale to icon_w x icon_h.
     let scale_x = icon_w as f32 / icon.width.max(1) as f32;
@@ -589,6 +628,12 @@ fn build_icon_scene(
         scene.push(op);
     }
     scene
+}
+
+/// Whether a container is drawn behind the vector icons. Never behind the
+/// `pixel` preset, whose look is the bare picture on the desktop.
+pub(super) fn has_container(at: &ActiveTheme) -> bool {
+    at.icon.container_style != "none" && at.icon.vector_preset != "pixel"
 }
 
 impl DashboardState {
@@ -686,6 +731,8 @@ impl DashboardState {
         let per_page = self.config.icons_per_page as usize;
         let page_start = self.page * per_page;
         let origins = self.page_cell_origins();
+
+        self.draw_highlights(backend, at, &origins, slide_offset)?;
 
         // Draw the dragged icon last so it stays on top of its siblings.
         let mut order: Vec<usize> = (0..page_apps.len()).collect();
@@ -798,14 +845,14 @@ impl DashboardState {
 
             // Container backdrop (drawn before the glyph so it sits underneath).
             // Keeps vector icons legible on busy shader wallpapers.
-            //
-            // The `pixel` preset bakes its own chrome into the glyph, so the
-            // external backdrop is always skipped for it — otherwise you'd get
-            // two stacked containers.
-            if at.icon.container_style != "none" && preset != "pixel" {
+            if has_container(at) {
                 let backdrop = build_container_backdrop(
                     at,
-                    app.color,
+                    if flashing {
+                        oasis_types::color::lighten(app.color, at.press_flash_lighten)
+                    } else {
+                        app.color
+                    },
                     ox,
                     oy,
                     (scenes.frame_w, scenes.frame_h),
@@ -857,6 +904,9 @@ impl DashboardState {
 ///   3. A 1px separator line under the band.
 ///   4. Thin outline in `icon.outline_color`.
 ///
+/// "tile" fills the whole rounded square with the app's colour, for a white
+/// glyph on top (phone-style launcher icons).
+///
 /// "circle" paints a plain disc in `body_color` with a 1px stroke.
 ///
 /// Any other style falls through to the flat filled rect + outline.
@@ -904,33 +954,77 @@ fn build_container_backdrop(
                 ],
             }
         },
+        "tile" => VectorScene {
+            width: bw,
+            height: bh,
+            ops: vec![
+                VectorOp::RoundedRectGradient {
+                    x: bx,
+                    y: by,
+                    w: bw,
+                    h: bh,
+                    radius,
+                    gradient: GradientStyle::Vertical {
+                        top: oasis_types::color::lighten(app_color, 0.15),
+                        bottom: oasis_types::color::darken(app_color, 0.3),
+                    },
+                },
+                VectorOp::StrokeRoundedRect {
+                    x: bx,
+                    y: by,
+                    w: bw,
+                    h: bh,
+                    radius,
+                    width: 1,
+                    color: at.icon.outline_color,
+                },
+            ],
+        },
         "chip" => {
             let band_h = chip_band_h(bh);
             let band_top = oasis_types::color::lighten(app_color, 0.25);
             let band_bottom = app_color;
             let separator = oasis_types::color::darken(app_color, 0.35);
 
+            let below_band = 1 + band_h as i32;
+            let body_h = bh.saturating_sub(below_band as u32);
+            let square = u32::from(radius).min(body_h);
             let ops = vec![
-                // Body (full rounded rect — sits underneath everything).
+                // Accent band: the top of a full-size rounded gradient, so
+                // that it follows the tile's round corners.
                 VectorOp::FillRoundedRect {
                     x: bx,
                     y: by,
                     w: bw,
-                    h: bh,
+                    h: (band_h + 2 * u32::from(radius)).min(bh),
                     radius,
-                    color: at.icon.body_color,
+                    color: band_top,
                 },
-                // Accent band: vertical gradient, inset 1px from the sides
-                // so it doesn't poke past the rounded corners at the top.
                 VectorOp::RectGradient {
-                    x: bx + 1,
-                    y: by + 1,
-                    w: bw.saturating_sub(2),
-                    h: band_h,
-                    gradient: oasis_types::backend::GradientStyle::Vertical {
+                    x: bx,
+                    y: by + i32::from(radius).min(band_h as i32),
+                    w: bw,
+                    h: band_h.saturating_sub(u32::from(radius)) + 1,
+                    gradient: GradientStyle::Vertical {
                         top: band_top,
                         bottom: band_bottom,
                     },
+                },
+                // Body: round at the bottom, square where it meets the band.
+                VectorOp::FillRoundedRect {
+                    x: bx,
+                    y: by + below_band,
+                    w: bw,
+                    h: body_h,
+                    radius,
+                    color: at.icon.body_color,
+                },
+                VectorOp::FillRect {
+                    x: bx,
+                    y: by + below_band,
+                    w: bw,
+                    h: square,
+                    color: at.icon.body_color,
                 },
                 // 1px separator line under the band — picks up the Win2K
                 // "title bar shadow" feel.
@@ -992,6 +1086,17 @@ mod tests {
 
     fn default_icon_theme() -> IconTheme {
         ActiveTheme::default().icon
+    }
+
+    fn icon_for_app(
+        preset: &str,
+        app: &AppEntry,
+        index: usize,
+        frame: u32,
+        cfg: &IconTheme,
+    ) -> IconDef {
+        let category = IconCategory::from_app_title(&app.title);
+        icon_for_category(preset, category, app.color, index, frame, cfg)
     }
 
     #[test]
@@ -1170,7 +1275,7 @@ mod tests {
     fn no_category_gets_a_generic_icon() {
         let cfg = default_icon_theme();
         for cat in categories() {
-            for preset in ["outline", "solid", "pixel", "altimit"] {
+            for preset in ["outline", "solid", "color", "pixel", "altimit"] {
                 let name = icon_for_category(preset, cat, Color::WHITE, 0, 0, &cfg).name;
                 assert!(!name.ends_with("generic"), "{preset} {cat:?} -> {name}");
             }
@@ -1249,7 +1354,7 @@ mod tests {
         // edge-to-edge, so allow their centred 2px strokes 1px of overhang.
         let cfg = default_icon_theme();
         for cat in categories() {
-            for preset in ["outline", "solid", "pixel", "altimit"] {
+            for preset in ["outline", "solid", "color", "pixel", "altimit"] {
                 let icon = icon_for_category(preset, cat, Color::WHITE, 0, 0, &cfg);
                 let (x0, y0, x1, y1) = icon_set::ops_bounds(&icon.ops).expect("icon has ops");
                 let legacy = matches!(
@@ -1274,7 +1379,7 @@ mod tests {
     /// Guide's antennas used to overlap the band in macOS / GNOME).
     #[test]
     fn chip_glyph_sits_below_band() {
-        for skin in ["macos", "gnome", "modern", "solarized"] {
+        for skin in ["gnome", "paper", "vaporwave", "solarized"] {
             let skin = crate::skin::resolve_skin(skin).unwrap();
             let at = ActiveTheme::from_skin(&skin.theme)
                 .with_screen_size(skin.manifest.screen_width, skin.manifest.screen_height);
@@ -1296,6 +1401,123 @@ mod tests {
                 assert!(gy + y1 < bh, "{title}: glyph bottom {} past {bh}", gy + y1);
                 assert!(gx + x0 >= 1 && gx + x1 < bw, "{title}: glyph x out of chip");
             }
+        }
+    }
+
+    fn test_theme(preset: &str, container: &str) -> ActiveTheme {
+        let mut at = ActiveTheme::default();
+        at.icon.vector_preset = preset.to_string();
+        at.icon.container_style = container.to_string();
+        at
+    }
+
+    #[test]
+    fn tile_glyph_is_white_on_the_app_color() {
+        let mut radio = app("Radio");
+        radio.color = Color::rgb(200, 30, 30);
+        let tile = build_icon_scenes(&radio, 0, 0, &test_theme("solid", "tile"), None);
+        let plain = build_icon_scenes(&radio, 0, 0, &test_theme("solid", "none"), None);
+        let uses = |s: &IconScenes, c: Color| {
+            let c = format!("{c:?}");
+            s.glyph.ops.iter().any(|op| format!("{op:?}").contains(&c))
+        };
+        assert!(uses(&tile, Color::WHITE) && !uses(&tile, radio.color));
+        assert!(uses(&plain, radio.color));
+    }
+
+    /// Primitives the PSP submits for one icon: it has its own circles,
+    /// rounded rects and gradients, a polygon is one rect per row.
+    fn psp_cost(ops: &[VectorOp]) -> usize {
+        let rows = |points: &[(i32, i32)]| {
+            let ys = points.iter().map(|p| p.1);
+            (ys.clone().max().unwrap_or(0) - ys.min().unwrap_or(0)) as usize
+        };
+        ops.iter()
+            .map(|op| match op {
+                VectorOp::FillPolygon { points, .. } | VectorOp::PolygonGradient { points, .. } => {
+                    rows(points)
+                },
+                _ => 1,
+            })
+            .sum()
+    }
+
+    /// The PSP draws every icon anew each frame, 12 of them on `classic`.
+    #[test]
+    fn classic_icons_stay_cheap_at_psp_size() {
+        let skin = crate::skin::resolve_skin("classic").unwrap();
+        let at = skin.active_theme(480, 272);
+        let mut total = 0;
+        let mut n = 0;
+        for cat in categories() {
+            let icon = icon_for_category(&at.icon.vector_preset, cat, Color::WHITE, 0, 0, &at.icon);
+            let mut ops = icon.ops;
+            for op in &mut ops {
+                op.scale(at.icon_width as f32 / icon.width as f32);
+            }
+            let cost = psp_cost(&ops);
+            total += cost;
+            n += 1;
+        }
+        assert!(total <= 40 * n, "{} primitives per icon", total / n);
+    }
+
+    /// Hosts paint the skin's background layers after the base pass, so an
+    /// opaque layer hid the selection ring (and the PSP has no base pass on
+    /// the dashboard): it comes with the icons, moves with the selection,
+    /// and lies outside the icon's container, not under it.
+    #[test]
+    fn selection_ring_is_painted_with_the_vector_icons() {
+        use oasis_test_backend::{DrawCommand, RecordingBackend};
+        let skin = crate::skin::resolve_skin("classic").unwrap();
+        let at = skin.active_theme(480, 272);
+        let config = crate::dashboard::DashboardConfig::from_features(&skin.features, &at);
+        let apps = ["Browser", "Paint"]
+            .map(|title| AppEntry {
+                title: title.to_string(),
+                path: format!("/apps/{title}"),
+                icon_png: Vec::new(),
+                color: Color::WHITE,
+            })
+            .to_vec();
+        let mut dash = DashboardState::new(config, apps);
+        let mut sdi = crate::sdi::SdiRegistry::new();
+        let mut ring = |dash: &mut DashboardState| {
+            dash.update_sdi(&mut sdi, &at);
+            let mut icons = RecordingBackend::new(480, 272);
+            dash.render_vector_icons(&mut icons, &at, 0).unwrap();
+            let first = icons.commands().first().cloned();
+            assert!(sdi.get("cursor_highlight").unwrap().stroke_color.is_none());
+            first.expect("something drawn")
+        };
+        let before: DrawCommand = ring(&mut dash);
+        dash.selected = 1;
+        let after = ring(&mut dash);
+        assert_ne!(format!("{before:?}"), format!("{after:?}"));
+        let ring_color = format!("{:?}", at.icon.cursor_color);
+        assert!(format!("{before:?}").contains(&ring_color), "{before:?}");
+        let plate = at.icon_width + 2 * u32::from(at.icon.container_padding);
+        assert!(sdi.get("cursor_highlight").unwrap().w > plate);
+    }
+
+    /// The press flash used to repaint every op in one colour, which turned
+    /// a multi-coloured icon into a blank silhouette.
+    #[test]
+    fn press_flash_keeps_the_parts_of_a_picture_apart() {
+        for preset in ["color", "pixel"] {
+            let at = test_theme(preset, "none");
+            let s = build_icon_scenes(&app("Calculator"), 0, 0, &at, Some(Color::WHITE));
+            let mut colors = std::collections::HashSet::new();
+            for mut op in s.glyph.ops {
+                op.map_colors(&|c| {
+                    assert!(c.a > 0);
+                    c
+                });
+                if let VectorOp::FillRect { color, .. } = op {
+                    colors.insert((color.r, color.g, color.b));
+                }
+            }
+            assert!(colors.len() >= 3, "{preset}: {colors:?}");
         }
     }
 

@@ -91,7 +91,7 @@ pub fn close_app_window(
     // `wm close` typed in the fullscreen terminal must not yank the user
     // out of it: only the desktop falls back to the dashboard.
     if state.wm.window_count() == 0 && state.mode == Mode::Desktop {
-        state.mode = Mode::Dashboard;
+        state.mode = Mode::idle_for(&state.skin.features);
     }
     CloseOutcome::Closed
 }

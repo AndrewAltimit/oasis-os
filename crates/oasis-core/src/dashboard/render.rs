@@ -1,8 +1,10 @@
 //! Per-frame SDI sync: icon objects, z bands, selection/hover highlights.
 
+use super::vector_icons::has_container;
 use super::{DashboardState, IconGeometry};
 use crate::active_theme::ActiveTheme;
-use crate::backend::Color;
+use crate::backend::{Color, SdiBackend};
+use crate::error::Result;
 use crate::sdi::SdiRegistry;
 use crate::sdi::helpers::hide_objects;
 
@@ -16,6 +18,9 @@ const FREE_ICON_DRAG_Z: i32 = 60;
 const HOVER_HIGHLIGHT_ALPHA_PCT: u16 = 45;
 /// Selection and hover highlight objects.
 const HIGHLIGHT_NAMES: [&str; 2] = ["cursor_highlight", "hover_highlight"];
+
+/// `(x, y, w, h)` of a highlight.
+type HighlightRect = (i32, i32, u32, u32);
 
 impl DashboardState {
     /// Synchronize SDI objects to reflect current dashboard state.
@@ -92,19 +97,27 @@ impl DashboardState {
     /// "stroke" outlines it, "fill" paints a backdrop, "none" disables),
     /// in grid and free layouts alike so d-pad users always see the
     /// selection. A fainter copy marks the pointer-hovered icon.
-    fn update_highlights(
+    ///
+    /// Returns `(rect, color)` for the selected and the hovered icon.
+    fn highlights(
         &self,
-        sdi: &mut SdiRegistry,
         at: &ActiveTheme,
         origins: &[(i32, i32)],
         slide_offset: i32,
-    ) {
-        let highlight_rect = |i: usize| -> Option<(i32, i32, u32, u32)> {
+    ) -> [(Option<HighlightRect>, Color); 2] {
+        // A container reaches past the icon's own box; go around it.
+        let contained = at.icon.style == "vector" && has_container(at);
+        let reach = if contained {
+            i32::from(at.icon.container_padding)
+        } else {
+            0
+        };
+        let pad = self.config.cursor_pad.max(0) + reach;
+        let rect = |i: usize| -> Option<HighlightRect> {
             if at.icon.cursor_style == "none" || self.drag_index.is_some() {
                 return None;
             }
             let &(ox, oy) = origins.get(i)?;
-            let pad = self.config.cursor_pad.max(0);
             let (ix, iy) = self.icon_origin(i, (ox + slide_offset, oy), at);
             Some((
                 ix - pad,
@@ -113,21 +126,30 @@ impl DashboardState {
                 at.icon_height + 2 * pad as u32,
             ))
         };
-        let sel_rect = highlight_rect(self.selected);
-        let hover_rect = self
-            .hover_index
-            .filter(|&h| h != self.selected)
-            .and_then(highlight_rect);
-        let hover_color = {
-            let c = at.icon.cursor_color;
-            let a = (c.a as u16 * HOVER_HIGHLIGHT_ALPHA_PCT / 100) as u8;
-            Color::rgba(c.r, c.g, c.b, a)
-        };
-        let highlights = [
-            (sel_rect, at.icon.cursor_color, FREE_ICON_Z - 10),
-            (hover_rect, hover_color, FREE_ICON_Z - 11),
-        ];
-        for (name, (rect, color, z)) in HIGHLIGHT_NAMES.into_iter().zip(highlights) {
+        let hovered = self.hover_index.filter(|&h| h != self.selected);
+        let c = at.icon.cursor_color;
+        let hover_alpha = (u16::from(c.a) * HOVER_HIGHLIGHT_ALPHA_PCT / 100) as u8;
+        [
+            (rect(self.selected), c),
+            (hovered.and_then(rect), c.with_alpha(hover_alpha)),
+        ]
+    }
+
+    /// Sync the highlight objects. Vector icons are painted after the base
+    /// pass and the skin's background layers, which would cover the
+    /// highlight, so there the objects stay transparent (they still tell the
+    /// dirty tracking that the selection moved) and
+    /// [`Self::draw_highlights`] paints.
+    fn update_highlights(
+        &self,
+        sdi: &mut SdiRegistry,
+        at: &ActiveTheme,
+        origins: &[(i32, i32)],
+        slide_offset: i32,
+    ) {
+        let vector = at.icon.style == "vector";
+        let highlights = self.highlights(at, origins, slide_offset);
+        for (i, (name, (rect, color))) in HIGHLIGHT_NAMES.into_iter().zip(highlights).enumerate() {
             if !sdi.contains(name) {
                 sdi.create(name);
             }
@@ -143,19 +165,45 @@ impl DashboardState {
             cursor.y = y;
             cursor.w = w;
             cursor.h = h;
-            cursor.z = z;
+            cursor.z = FREE_ICON_Z - 10 - i as i32;
             cursor.text = None;
             cursor.border_radius = Some(at.icon.cursor_border_radius);
+            cursor.color = Color::rgba(0, 0, 0, 0);
+            cursor.stroke_width = None;
+            cursor.stroke_color = None;
+            if vector {
+                continue;
+            }
             if at.icon.cursor_style == "fill" {
                 cursor.color = color;
-                cursor.stroke_width = None;
-                cursor.stroke_color = None;
             } else {
-                cursor.color = Color::rgba(0, 0, 0, 0);
                 cursor.stroke_width = Some(at.icon.cursor_stroke_width);
                 cursor.stroke_color = Some(color);
             }
         }
+    }
+
+    /// Paint the highlights under the vector icons.
+    pub(super) fn draw_highlights(
+        &self,
+        backend: &mut dyn SdiBackend,
+        at: &ActiveTheme,
+        origins: &[(i32, i32)],
+        slide_offset: i32,
+    ) -> Result<()> {
+        let radius = at.icon.cursor_border_radius;
+        for (rect, color) in self.highlights(at, origins, slide_offset) {
+            let Some((x, y, w, h)) = rect else {
+                continue;
+            };
+            if at.icon.cursor_style == "fill" {
+                backend.fill_rounded_rect(x, y, w, h, radius, color)?;
+            } else {
+                let width = at.icon.cursor_stroke_width;
+                backend.stroke_rounded_rect(x, y, w, h, radius, width, color)?;
+            }
+        }
+        Ok(())
     }
 
     /// Hide all dashboard SDI objects.

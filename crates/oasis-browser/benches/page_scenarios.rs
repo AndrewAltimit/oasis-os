@@ -165,7 +165,7 @@ fn measure(name: &str, html: &str) {
         let doc = TreeBuilder::build(Tokenizer::new(html).tokenize());
         lap(0, t);
 
-        let sheets = [&default_stylesheet(), &Stylesheet::parse(css)];
+        let sheets = [default_stylesheet(), &Stylesheet::parse(css)];
         let (before, count) = (LIVE.load(Ordering::Relaxed), ALLOCS.load(Ordering::Relaxed));
         let t = Instant::now();
         let styles = style_tree(&doc, &sheets, &[], &CascadeContext::default());

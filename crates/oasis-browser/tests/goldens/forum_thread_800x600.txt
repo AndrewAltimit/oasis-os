@@ -1,463 +1,436 @@
 # viewport 800x600
 fill_rect 0, 0, 800, 600, Color { r: 240, g: 240, b: 240, a: 255 }
-fill_rect 0, 0, 800, 114, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 0, 114, 800, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-draw_text "Anyone ", 32, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Anyone ", 33, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "else ", 74, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "else ", 75, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "running ", 104, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "running ", 105, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Rust ", 152, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Rust ", 153, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "on ", 182, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "on ", 183, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "PSP ", 200, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "PSP ", 201, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "hardware?", 224, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "hardware?", 225, 16, 22, Color { r: 26, g: 26, b: 26, a: 255 }
-draw_text "Posted ", 32, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "in ", 74, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "help", 92, 57, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text " · ", 116, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "@altimit", 140, 57, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text " · ", 188, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "6 ", 212, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "replies ", 224, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 272, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "2.1k ", 290, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "views ", 320, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 356, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "last ", 374, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "activity ", 404, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "4 ", 458, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "hours ", 470, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "ago", 506, 57, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+fill_rect 0, 0, 800, 115, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 115, 800, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+draw_text "Anyone ", 32, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Anyone ", 33, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "else ", 74, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "else ", 75, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "running ", 104, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "running ", 105, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Rust ", 152, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Rust ", 153, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "on ", 182, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "on ", 183, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "PSP ", 200, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "PSP ", 201, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "hardware?", 224, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "hardware?", 225, 21, 22, Color { r: 26, g: 26, b: 26, a: 255 }
+draw_text "Posted ", 32, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "in ", 74, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "help", 92, 60, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text " · ", 116, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "@altimit", 140, 60, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text " · ", 188, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "6 ", 212, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "replies ", 224, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 272, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "2.1k ", 290, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "views ", 320, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 356, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "last ", 374, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "activity ", 404, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "4 ", 458, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "hours ", 470, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "ago", 506, 60, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+fill_rect 32, 83, 30, 1, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 32, 82, 30, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 32, 81, 30, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 32, 96, 30, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 33, 80, 28, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 33, 97, 28, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 32, 83, 30, 13, Color { r: 232, g: 232, b: 232, a: 255 }
-draw_text "psp", 38, 81, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 32, 97, 30, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 33, 81, 28, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 33, 98, 28, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 32, 84, 30, 13, Color { r: 232, g: 232, b: 232, a: 255 }
+draw_text "psp", 38, 84, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 66, 83, 48, 1, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 66, 82, 48, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 66, 81, 48, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 66, 96, 48, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 67, 80, 46, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 67, 97, 46, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 66, 83, 48, 13, Color { r: 232, g: 232, b: 232, a: 255 }
-draw_text "no-std", 72, 81, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 66, 97, 48, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 67, 81, 46, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 67, 98, 46, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 66, 84, 48, 13, Color { r: 232, g: 232, b: 232, a: 255 }
+draw_text "no-std", 72, 84, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 118, 83, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 118, 82, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 118, 81, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 118, 96, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 119, 80, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 119, 97, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 118, 83, 60, 13, Color { r: 232, g: 232, b: 232, a: 255 }
-draw_text "embedded", 124, 81, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 118, 97, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 119, 81, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 119, 98, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 118, 84, 60, 13, Color { r: 232, g: 232, b: 232, a: 255 }
+draw_text "embedded", 124, 84, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 182, 83, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
 fill_rect 182, 82, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 182, 81, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 182, 96, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 183, 80, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 183, 97, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
-fill_rect 182, 83, 60, 13, Color { r: 232, g: 232, b: 232, a: 255 }
-draw_text "homebrew", 188, 81, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 182, 97, 60, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 183, 81, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 183, 98, 58, 1, Color { r: 232, g: 232, b: 232, a: 255 }
+fill_rect 182, 84, 60, 13, Color { r: 232, g: 232, b: 232, a: 255 }
+draw_text "homebrew", 188, 84, 11, Color { r: 51, g: 51, b: 51, a: 255 }
+fill_rect 0, 144, 800, 1, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 0, 143, 800, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 0, 142, 800, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 0, 313, 800, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 3, 139, 794, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 3, 316, 794, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 1, 141, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 1, 314, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 1, 140, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 314, 800, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 3, 140, 794, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 3, 317, 794, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 1, 142, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 1, 315, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 0, 144, 800, 169, Color { r: 255, g: 255, b: 255, a: 255 }
-fill_rect 3, 139, 794, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 2, 140, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 797, 140, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 798, 140, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 799, 142, 1, 172, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 798, 314, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 2, 315, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 797, 315, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 3, 316, 794, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 1, 140, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 0, 142, 1, 172, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 1, 314, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 1, 141, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 1, 316, 798, 1, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 0, 145, 800, 169, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 3, 140, 794, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 2, 141, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 797, 141, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 798, 141, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 799, 143, 1, 172, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 798, 315, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 2, 316, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 797, 316, 1, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 3, 317, 794, 1, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 1, 141, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 0, 143, 1, 172, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 1, 315, 1, 2, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 17, 181, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 180, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 179, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 178, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 181, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 177, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 182, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 176, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 178, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 183, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 37, 156, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 37, 203, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 175, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 184, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 174, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 177, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 184, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 37, 157, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 37, 204, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 176, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 185, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 173, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 175, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 186, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 172, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 174, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 187, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 33, 157, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 33, 202, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 171, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 188, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 170, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 173, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 188, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 33, 158, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 33, 203, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 172, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 19, 189, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 31, 158, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 31, 201, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 169, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 190, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 168, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 171, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 190, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 31, 159, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 31, 202, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 170, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 20, 191, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 29, 159, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 29, 200, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 21, 167, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 21, 192, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 28, 160, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 28, 199, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 166, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 193, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 165, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 169, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 192, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 29, 160, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 29, 201, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 21, 168, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 21, 193, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 28, 161, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 28, 200, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 22, 167, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 22, 194, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 26, 161, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 26, 198, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 23, 164, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 23, 195, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 25, 162, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 25, 197, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 24, 163, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 24, 196, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-draw_text "altimit", 77, 156, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text "altimit", 78, 156, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text " · ", 119, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "original ", 143, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "poster ", 197, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 239, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "2 ", 257, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "days ", 269, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "ago", 299, 156, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "I've ", 77, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "been ", 107, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "hacking ", 137, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "on ", 185, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "a ", 203, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Rust ", 215, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "homebrew ", 245, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "project ", 299, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "for ", 347, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 371, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Sony ", 395, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "PSP ", 425, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "(the ", 449, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "original ", 479, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "2004 ", 533, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "handheld) ", 563, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "and ", 623, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "hit ", 647, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "a ", 671, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "wall ", 683, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "linking", 713, 182, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "QuickJS. ", 77, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "The ", 131, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "C ", 155, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "code ", 167, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "compiles ", 197, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "fine ", 251, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 281, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 311, 205, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 311, 204, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 311, 222, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 312, 203, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 312, 223, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 311, 206, 42, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "psp-gcc", 311, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ", ", 353, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "but ", 365, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "linking ", 389, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "fails ", 437, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 473, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 503, 205, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 503, 204, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 503, 222, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 504, 203, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 504, 223, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 503, 206, 48, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "invalid ", 503, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 551, 205, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 551, 204, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 551, 222, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 552, 203, 52, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 552, 223, 52, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 551, 206, 54, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "binding: ", 551, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 605, 205, 6, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 605, 204, 6, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 605, 222, 6, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 606, 203, 4, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 606, 223, 4, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 605, 206, 6, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "0", 605, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text " from ", 611, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 647, 205, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 647, 204, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 647, 222, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 648, 203, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 648, 223, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 647, 206, 48, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "rust-lld", 647, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ".", 695, 203, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Has ", 77, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "anyone ", 101, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "else ", 143, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "tried ", 173, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "mixing ", 209, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Rust ", 251, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "code ", 281, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 311, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "a ", 341, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "C ", 353, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "library ", 365, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "on ", 413, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "this ", 431, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "target? ", 461, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "I'm ", 509, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "using ", 533, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 569, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 593, 232, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 593, 231, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 593, 249, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 594, 230, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 594, 250, 46, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 593, 233, 48, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "rust-psp", 593, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text " fork ", 641, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "from", 677, 230, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "AndrewAltimit ", 77, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 161, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 191, 253, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 191, 252, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 191, 270, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 192, 251, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 192, 271, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 191, 254, 36, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "cargo ", 191, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 227, 253, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 227, 252, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 227, 270, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 228, 251, 52, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 228, 271, 52, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 227, 254, 54, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "+nightly ", 227, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 281, 253, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 252, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 270, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 282, 251, 16, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 282, 271, 16, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 281, 254, 18, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "psp", 281, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ".", 299, 251, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "reply", 77, 282, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "quote", 119, 282, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "flag", 161, 282, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+fill_rect 22, 166, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 22, 195, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 26, 162, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 26, 199, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 23, 165, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 23, 196, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 25, 163, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 25, 198, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 24, 164, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 24, 197, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+draw_text "altimit", 77, 160, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text "altimit", 78, 160, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text " · ", 119, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "original ", 143, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "poster ", 197, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 239, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "2 ", 257, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "days ", 269, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "ago", 299, 160, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "I've ", 77, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "been ", 107, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "hacking ", 137, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "on ", 185, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "a ", 203, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "Rust ", 215, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "homebrew ", 245, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "project ", 299, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "for ", 347, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 371, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "Sony ", 395, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "PSP ", 425, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "(the ", 449, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "original ", 479, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "2004 ", 533, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "handheld) ", 563, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "and ", 623, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "hit ", 647, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "a ", 671, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "wall ", 683, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "linking", 713, 187, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 311, 207, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 311, 206, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 311, 221, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 312, 205, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 312, 222, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 311, 208, 50, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 511, 207, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 511, 206, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 511, 221, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 512, 205, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 512, 222, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 511, 208, 116, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 663, 207, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 663, 206, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 663, 221, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 664, 205, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 664, 222, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 663, 208, 56, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "QuickJS. ", 77, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "The ", 131, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "C ", 155, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "code ", 167, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "compiles ", 197, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "fine ", 251, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 281, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "psp-gcc", 315, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ", ", 361, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "but ", 373, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "linking ", 397, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "fails ", 445, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 481, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "invalid ", 515, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "binding: ", 563, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "0", 617, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text " from ", 627, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "rust-lld", 667, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ".", 719, 208, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 593, 234, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 593, 233, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 593, 248, 56, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 594, 232, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 594, 249, 54, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 593, 235, 56, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "Has ", 77, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "anyone ", 101, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "else ", 143, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "tried ", 173, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "mixing ", 209, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "Rust ", 251, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "code ", 281, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 311, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "a ", 341, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "C ", 353, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "library ", 365, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "on ", 413, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "this ", 431, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "target? ", 461, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "I'm ", 509, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "using ", 533, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 569, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "rust-psp", 597, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text " fork ", 649, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "from", 685, 235, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 191, 255, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 191, 254, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 191, 269, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 192, 253, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 192, 270, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 191, 256, 116, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "AndrewAltimit ", 77, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 161, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "cargo ", 195, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "+nightly ", 231, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "psp", 285, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ".", 307, 256, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "reply", 77, 286, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "quote", 119, 286, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "flag", 161, 286, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+fill_rect 0, 334, 800, 1, Color { r: 240, g: 255, b: 244, a: 255 }
 fill_rect 0, 333, 800, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 0, 332, 800, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 0, 602, 800, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 3, 329, 794, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 3, 605, 794, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 1, 331, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 1, 603, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 1, 330, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 0, 603, 800, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 3, 330, 794, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 3, 606, 794, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 1, 332, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
 fill_rect 1, 604, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 0, 334, 800, 268, Color { r: 240, g: 255, b: 244, a: 255 }
-fill_rect 3, 329, 794, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 2, 330, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 797, 330, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 798, 330, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 799, 332, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 798, 603, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 2, 604, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 797, 604, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 3, 605, 794, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 1, 330, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 0, 332, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 1, 603, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 1, 331, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 1, 605, 798, 1, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 0, 335, 800, 268, Color { r: 240, g: 255, b: 244, a: 255 }
+fill_rect 3, 330, 794, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 2, 331, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 797, 331, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 798, 331, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 799, 333, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 798, 604, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 1, 331, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 0, 333, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 1, 604, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 17, 371, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 370, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 369, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 368, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 371, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 367, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 372, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 17, 366, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 368, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 17, 373, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 37, 346, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 37, 393, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 365, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 374, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 364, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 367, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 17, 374, 48, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 37, 347, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 37, 394, 8, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 366, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 375, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 363, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 365, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 376, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 18, 362, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 364, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 18, 377, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 33, 347, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 33, 392, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 361, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 378, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 19, 360, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 363, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 18, 378, 46, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 33, 348, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 33, 393, 16, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 362, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 19, 379, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 31, 348, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 31, 391, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 359, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 380, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 20, 358, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 361, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 19, 380, 44, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 31, 349, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 31, 392, 20, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 360, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 20, 381, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 29, 349, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 29, 390, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 21, 357, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 21, 382, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 28, 350, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 28, 389, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 356, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 383, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 22, 355, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 359, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 20, 382, 42, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 29, 350, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 29, 391, 24, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 21, 358, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 21, 383, 40, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 28, 351, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 28, 390, 26, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 22, 357, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
 fill_rect 22, 384, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 26, 351, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 26, 388, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 23, 354, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 23, 385, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 25, 352, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 25, 387, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 24, 353, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-fill_rect 24, 386, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
-draw_text "overdrive", 77, 346, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text "overdrive", 78, 346, 12, Color { r: 59, g: 141, b: 189, a: 255 }
-draw_text " · ", 131, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "regular ", 155, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 203, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "2 ", 221, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "days ", 233, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "ago ", 263, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "· ", 287, 346, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-fill_rect 305, 348, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 305, 347, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 305, 362, 48, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 306, 346, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 306, 363, 46, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 305, 349, 48, 13, Color { r: 63, g: 185, b: 80, a: 255 }
-draw_text "Solution", 305, 346, 11, Color { r: 255, g: 255, b: 255, a: 255 }
-draw_text "Switch ", 77, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 119, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "linker ", 143, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "to ", 185, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 203, 374, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 203, 373, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 203, 391, 36, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 204, 372, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 204, 392, 34, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 203, 375, 36, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "psp-ld", 203, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text " instead. ", 239, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "The ", 299, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "binutils ", 323, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "2.43 ", 377, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "that ", 407, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "ships ", 437, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "with ", 473, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "modern ", 503, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "pspdev ", 545, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "emits ", 587, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "a ", 623, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 635, 374, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 635, 373, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 635, 391, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 636, 372, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 636, 392, 40, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 635, 375, 42, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text ".symtab", 635, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text " layout ", 677, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "that", 725, 372, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "rust-lld ", 77, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "strictly ", 131, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "rejects. ", 185, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "Add ", 239, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "this ", 263, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "to ", 293, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "your ", 311, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 341, 395, 108, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 341, 394, 108, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 341, 412, 108, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 342, 393, 106, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 342, 413, 106, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 341, 396, 108, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text ".cargo/config.toml", 341, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ":", 449, 393, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 77, 428, 706, 77, Color { r: 128, g: 128, b: 128, a: 25 }
-fill_rect 77, 428, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 782, 428, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 77, 504, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 77, 428, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
-fill_rect 86, 437, 144, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 436, 144, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 454, 144, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 435, 142, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 455, 142, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 438, 144, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "[target.mipsel-sony-psp]", 86, 435, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 86, 458, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 457, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 475, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 456, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 476, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 459, 198, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "linker = \"/opt/pspdev/bin/psp-ld\"", 86, 456, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 86, 479, 126, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 478, 126, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 496, 126, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 477, 124, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 87, 497, 124, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 86, 480, 126, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "linker-flavor = \"gnu\"", 86, 477, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "You'll ", 77, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "also ", 119, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "need ", 149, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "to ", 179, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "re-play ", 197, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 245, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "target-spec ", 269, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "pre-link ", 341, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "args ", 395, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "and ", 425, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "provide ", 449, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "a ", 497, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "supplementary ", 509, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "link ", 593, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "script ", 623, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "that ", 665, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "synthesises", 695, 519, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-fill_rect 77, 542, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 77, 541, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 77, 559, 18, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 78, 540, 16, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 78, 560, 16, 1, Color { r: 245, g: 245, b: 245, a: 255 }
-fill_rect 77, 543, 18, 16, Color { r: 245, g: 245, b: 245, a: 255 }
-draw_text "_gp", 77, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text ", ", 95, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "since ", 107, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "the ", 143, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "rust-psp ", 167, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "target ", 221, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "script ", 263, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "omits ", 305, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "it ", 341, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "(rust-lld ", 359, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "computes ", 419, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "it ", 473, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "internally).", 491, 540, 14, Color { r: 34, g: 34, b: 34, a: 255 }
-draw_text "reply", 77, 571, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "quote", 119, 571, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-draw_text "flag", 161, 571, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-# totals fill_rect=274 draw_text=187 other=0
+fill_rect 22, 356, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 22, 385, 38, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 26, 352, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 26, 389, 30, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 23, 355, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 23, 386, 36, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 25, 353, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 25, 388, 32, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 24, 354, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 24, 387, 34, 1, Color { r: 192, g: 192, b: 192, a: 255 }
+fill_rect 305, 350, 60, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 305, 349, 60, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 305, 363, 60, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 306, 348, 58, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 306, 364, 58, 1, Color { r: 63, g: 185, b: 80, a: 255 }
+fill_rect 305, 351, 60, 12, Color { r: 63, g: 185, b: 80, a: 255 }
+draw_text "overdrive", 77, 350, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text "overdrive", 78, 350, 12, Color { r: 59, g: 141, b: 189, a: 255 }
+draw_text " · ", 131, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "regular ", 155, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 203, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "2 ", 221, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "days ", 233, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "ago ", 263, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "· ", 287, 350, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "Solution", 311, 351, 11, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 203, 376, 44, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 203, 375, 44, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 203, 390, 44, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 204, 374, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 204, 391, 42, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 203, 377, 44, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 643, 376, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 643, 375, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 643, 390, 50, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 644, 374, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 644, 391, 48, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 643, 377, 50, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "Switch ", 77, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 119, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "linker ", 143, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "to ", 185, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "psp-ld", 207, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text " instead. ", 247, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "The ", 307, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "binutils ", 331, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "2.43 ", 385, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "that ", 415, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "ships ", 445, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "with ", 481, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "modern ", 511, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "pspdev ", 553, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "emits ", 595, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "a ", 631, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ".symtab", 647, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text " layout ", 693, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "that", 741, 377, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 341, 397, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 341, 396, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 341, 411, 116, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 342, 395, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 342, 412, 114, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 341, 398, 116, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "rust-lld ", 77, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "strictly ", 131, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "rejects. ", 185, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "Add ", 239, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "this ", 263, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "to ", 293, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "your ", 311, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ".cargo/config.toml", 345, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ":", 457, 398, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 77, 429, 706, 77, Color { r: 128, g: 128, b: 128, a: 25 }
+fill_rect 77, 429, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 782, 429, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 77, 505, 706, 1, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 77, 429, 1, 77, Color { r: 128, g: 128, b: 128, a: 51 }
+fill_rect 86, 439, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 438, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 453, 148, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 437, 146, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 454, 146, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 440, 148, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "[target.mipsel-sony-psp]", 90, 440, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 86, 460, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 459, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 474, 198, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 458, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 475, 196, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 461, 198, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "linker = \"/opt/pspdev/bin/psp-ld\"", 86, 461, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 86, 481, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 480, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 495, 130, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 479, 128, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 87, 496, 128, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 86, 482, 130, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "linker-flavor = \"gnu\"", 86, 482, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "You'll ", 77, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "also ", 119, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "need ", 149, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "to ", 179, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "re-play ", 197, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 245, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "target-spec ", 269, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "pre-link ", 341, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "args ", 395, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "and ", 425, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "provide ", 449, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "a ", 497, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "supplementary ", 509, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "link ", 593, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "script ", 623, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "that ", 665, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "synthesises", 695, 524, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+fill_rect 77, 544, 26, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 77, 543, 26, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 77, 558, 26, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 78, 542, 24, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 78, 559, 24, 1, Color { r: 245, g: 245, b: 245, a: 255 }
+fill_rect 77, 545, 26, 13, Color { r: 245, g: 245, b: 245, a: 255 }
+draw_text "_gp", 81, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text ", ", 103, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "since ", 115, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "the ", 151, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "rust-psp ", 175, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "target ", 229, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "script ", 271, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "omits ", 313, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "it ", 349, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "(rust-lld ", 367, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "computes ", 427, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "it ", 481, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "internally).", 499, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
+draw_text "reply", 77, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "quote", 119, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+draw_text "flag", 161, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
+# totals fill_rect=247 draw_text=187 other=0

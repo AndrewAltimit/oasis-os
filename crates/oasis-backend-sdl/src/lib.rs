@@ -138,6 +138,9 @@ pub struct SdlBackend {
 impl SdlBackend {
     /// Create a new SDL3 backend with a window.
     pub fn new(title: &str, width: u32, height: u32) -> Result<Self> {
+        // Alt+F4 arrives as a key: the shell closes the active window with it,
+        // and quits when none is open.
+        sdl3::hint::set("SDL_WINDOWS_CLOSE_ON_ALT_F4", "0");
         let sdl = sdl3::init().backend_err()?;
         let video = sdl.video().backend_err()?;
         let window = video

@@ -14,6 +14,15 @@ color_stops = ["#050005", "#12000F", "#2A0026"]
 angle = 90
 wave_enabled = false
 
+# Lets the damaged logo of layout.toml show through the terminal.
+[app_overrides]
+app_bg = "#05000590"
+
+[start_menu_overrides]
+button_bg = "#2A002A"
+button_text = "#FF7AFF"
+button_gradient = false
+
 [geometry]
 toast_slide_in = false
 

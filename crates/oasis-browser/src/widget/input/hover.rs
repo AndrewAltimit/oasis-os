@@ -2,6 +2,21 @@
 //! script DOM mutations.
 
 use super::*;
+use crate::css::values::Display;
+use crate::layout::box_model::BorderEdge;
+
+/// Whether layout has to decide again who draws what: an inline element
+/// starts or stops having a box of its own on its lines (`a:hover {
+/// background: ... }`), or a border that may be collapsed changes.
+fn boxes_change(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+    use crate::layout::{block::leaves_no_box, inline::has_inline_box};
+    let part_of_table = matches!(
+        new.display,
+        Display::Table | Display::TableRowGroup | Display::TableRow | Display::TableCell
+    );
+    leaves_no_box(new) && has_inline_box(old) != has_inline_box(new)
+        || part_of_table && BorderEdge::of(old) != BorderEdge::of(new)
+}
 
 impl BrowserWidget {
     /// Handle a cursor move at window-relative coordinates.
@@ -126,6 +141,7 @@ impl BrowserWidget {
                     if !styles_geometry_equal(old_style, &new_style)
                         || !only_paint_style_differs(old_style, &new_style)
                         || (svg && old_style.color != new_style.color)
+                        || boxes_change(old_style, &new_style)
                     {
                         geometry_changed = true;
                     }
@@ -173,9 +189,15 @@ impl BrowserWidget {
                 let element = matches!(node.kind, html::dom::NodeKind::Element(_));
                 let id = if element { b.style_node } else { node.parent };
                 if let Some(new) = id.and_then(|id| styles.get(id)?.as_ref()) {
-                    // (The element's own box draws the rest.)
-                    let text_only = !element && !crate::layout::block::leaves_no_box(new);
-                    repaint.update(&mut b.style, new, text_only);
+                    let part = if element {
+                        Part::Box
+                    } else if crate::layout::block::leaves_no_box(new) {
+                        Part::InlineText
+                    } else {
+                        // (The element's own box draws the rest.)
+                        Part::Text
+                    };
+                    repaint.update(&mut b.style, new, part);
                 }
             }
             let mut moved = held_fixed != crate::paint::contains_fixed_boxes(b)
@@ -485,25 +507,38 @@ pub(super) fn start_transitions_for_change(
     }
 }
 
+/// Which of its element's paint-only properties a box shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// All: the box of the element.
+    Box,
+    /// Those that are not decorations: text of an inline element.
+    InlineText,
+    /// Those of text: text of any other element.
+    Text,
+}
+
 /// Brings the paint-only properties of the boxes' styles up to date, one
 /// box after the other. The boxes of one element (each word of its text is
 /// one) go on sharing a style.
 #[derive(Default)]
 struct Repaint {
-    /// The last update: the style a box had, the one of its element,
-    /// whether only its text is drawn, and what the box got.
-    last: Option<(SharedStyle, SharedStyle, bool, SharedStyle)>,
+    /// The last update: the style a box had, the one of its element, what
+    /// it shows of that, and what the box got.
+    last: Option<(SharedStyle, SharedStyle, Part, SharedStyle)>,
 }
 
 impl Repaint {
-    fn update(&mut self, style: &mut SharedStyle, new: &SharedStyle, text_only: bool) {
+    fn update(&mut self, style: &mut SharedStyle, new: &SharedStyle, part: Part) {
         if SharedStyle::ptr_eq(style, new)
-            || text_only && style.color == new.color && style.text_decoration == new.text_decoration
+            || part == Part::Text
+                && style.color == new.color
+                && style.text_decoration == new.text_decoration
         {
             return;
         }
-        if let Some((old, from, text, result)) = &self.last
-            && *text == text_only
+        if let Some((old, from, of, result)) = &self.last
+            && *of == part
             && SharedStyle::ptr_eq(old, style)
             && SharedStyle::ptr_eq(from, new)
         {
@@ -511,11 +546,16 @@ impl Repaint {
             return;
         }
         let mut updated = ComputedStyle::clone(style);
-        if text_only {
-            updated.color = new.color;
-            updated.text_decoration = new.text_decoration;
-        } else {
-            copy_paint_style(&mut updated, new);
+        match part {
+            Part::Box => copy_paint_style(&mut updated, new),
+            Part::InlineText => {
+                copy_paint_style(&mut updated, new);
+                crate::layout::block::strip_decorations(&mut updated);
+            },
+            Part::Text => {
+                updated.color = new.color;
+                updated.text_decoration = new.text_decoration;
+            },
         }
         let result = if updated == **style {
             style.clone()
@@ -525,7 +565,7 @@ impl Repaint {
             updated.into()
         };
         let old = std::mem::replace(style, result.clone());
-        self.last = Some((old, new.clone(), text_only, result));
+        self.last = Some((old, new.clone(), part, result));
     }
 }
 

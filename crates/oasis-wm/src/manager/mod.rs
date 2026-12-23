@@ -124,6 +124,12 @@ pub struct WindowManager {
     /// (status bar, tab row, bottom bar): cascaded windows open between
     /// them. See [`WindowManager::set_placement_insets`].
     pub(crate) placement_insets: (u32, u32),
+    /// Where each open app window was created, to tell on close whether the
+    /// user moved or resized it.
+    pub(crate) opened_at: std::collections::HashMap<WindowId, Geometry>,
+    /// Floating geometry of closed app windows the user had moved or
+    /// resized: reopening one puts it back there.
+    pub(crate) remembered: std::collections::HashMap<WindowId, Geometry>,
 }
 
 impl WindowManager {
@@ -154,6 +160,8 @@ impl WindowManager {
             anim_visual: Vec::new(),
             anim_last_tick: None,
             placement_insets: (0, 0),
+            opened_at: std::collections::HashMap::new(),
+            remembered: std::collections::HashMap::new(),
         }
     }
 
