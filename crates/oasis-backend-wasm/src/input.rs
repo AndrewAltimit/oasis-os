@@ -254,6 +254,25 @@ impl WasmInputBackend {
             }
         });
 
+        // After a tap the browser plays a mouse click for pages that know no
+        // touch, whose press would move the focus from the soft-keyboard
+        // field to the canvas. A frame may have run since the finger lifted,
+        // so `sync_keyboard` would not bring it back.
+        if let Some(field) = soft_keyboard.clone() {
+            let is_touch = Rc::clone(&last_touch);
+            listen(
+                &mut closures,
+                target,
+                &["mousedown"],
+                move |e: web_sys::Event| {
+                    let focused = field.owner_document().and_then(|d| d.active_element());
+                    if is_touch.get() && focused.as_ref() == Some(field.as_ref()) {
+                        e.prevent_default();
+                    }
+                },
+            );
+        }
+
         // The mouse left for the iframe overlay or the page around the
         // canvas, where the browser draws its own cursor. (Not fired while a
         // press holds the pointer capture.)
