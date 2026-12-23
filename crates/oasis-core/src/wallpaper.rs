@@ -155,16 +155,26 @@ fn paint_scenery(buf: &mut [u8], w: u32, h: u32, wp: &WallpaperTheme) {
         return;
     }
     let crests: Vec<Vec<f32>> = wp.ridges.iter().map(|r| ridge_crest(r, w, h)).collect();
-    if wp.clouds > 0.0 {
+    let sky_h = if wp.clouds > 0.0 {
         // Clouds end at the lowest point of the skyline.
         let sky = (0..w as usize)
             .map(|x| crests.iter().map(|c| c[x]).fold(h as f32, f32::min))
             .fold(0.0, f32::max);
-        paint_clouds(buf, w, (sky.ceil().max(0.0) as u32).min(h), h, wp);
+        (sky.ceil().max(0.0) as u32).min(h)
+    } else {
+        0
+    };
+    if sky_h == 0 && crests.is_empty() {
+        return;
     }
-    for (ridge, crest) in wp.ridges.iter().zip(&crests) {
-        paint_ridge(buf, w, h, ridge, crest);
-    }
+    for_each_row(buf, w, |y, row| {
+        if y < sky_h {
+            paint_clouds(row, y, sky_h, h, wp);
+        }
+        for (ridge, crest) in wp.ridges.iter().zip(&crests) {
+            paint_ridge(row, y, h, ridge, crest);
+        }
+    });
 }
 
 /// Crest y (fractional pixels from the top) of `ridge` for every column.
@@ -183,43 +193,40 @@ fn ridge_crest(ridge: &RidgeTheme, w: u32, h: u32) -> Vec<f32> {
         .collect()
 }
 
-/// Fill everything below `crest`, anti-aliasing the crest line.
-fn paint_ridge(buf: &mut [u8], w: u32, h: u32, ridge: &RidgeTheme, crest: &[f32]) {
+/// Fill what is below `crest` in row `y`, anti-aliasing the crest line.
+fn paint_ridge(row: &mut [u8], y: u32, h: u32, ridge: &RidgeTheme, crest: &[f32]) {
     let depth = (ridge.depth * h as f32).max(1.0);
-    for y in 0..h {
-        for (x, &top) in crest.iter().enumerate() {
-            let below = y as f32 + 1.0 - top;
-            if below <= 0.0 {
-                continue;
-            }
-            let c = lerp_color(
-                ridge.color,
-                ridge.color_bottom,
-                (below / depth).clamp(0.0, 1.0),
-            );
-            let a = (f32::from(c.a) * below.min(1.0)) as u8;
-            blend_pixel(buf, (y as usize * w as usize + x) * 4, c.r, c.g, c.b, a);
+    for (x, &top) in crest.iter().enumerate() {
+        let below = y as f32 + 1.0 - top;
+        if below <= 0.0 {
+            continue;
         }
+        let c = lerp_color(
+            ridge.color,
+            ridge.color_bottom,
+            (below / depth).clamp(0.0, 1.0),
+        );
+        let a = (f32::from(c.a) * below.min(1.0)) as u8;
+        blend_pixel(row, x * 4, c.r, c.g, c.b, a);
     }
 }
 
-/// Paint fair-weather clouds over the top `sky_h` rows: fractal value
-/// noise, stretched sideways and thinning out towards the horizon.
-fn paint_clouds(buf: &mut [u8], w: u32, sky_h: u32, h: u32, wp: &WallpaperTheme) {
+/// Paint row `y` of the fair-weather clouds over the top `sky_h` rows:
+/// fractal value noise, stretched sideways and thinning out towards the
+/// horizon.
+fn paint_clouds(row: &mut [u8], y: u32, sky_h: u32, h: u32, wp: &WallpaperTheme) {
     const EDGE: f32 = 0.22;
     let threshold = 0.78 - 0.42 * wp.clouds;
     let c = wp.cloud_color;
     let unit = 3.2 / h as f32;
-    for y in 0..sky_h {
-        let horizon = y as f32 / sky_h as f32;
-        let fade = (1.0 - horizon * horizon).clamp(0.0, 1.0);
-        for x in 0..w {
-            let n = fractal_noise(x as f32 * unit, y as f32 * unit * 2.4);
-            let t = ((n - threshold) / EDGE).clamp(0.0, 1.0);
-            let a = (f32::from(c.a) * t * t * (3.0 - 2.0 * t) * fade) as u8;
-            if a > 0 {
-                blend_pixel(buf, ((y * w + x) * 4) as usize, c.r, c.g, c.b, a);
-            }
+    let horizon = y as f32 / sky_h as f32;
+    let fade = (1.0 - horizon * horizon).clamp(0.0, 1.0);
+    for x in 0..row.len() / 4 {
+        let n = fractal_noise(x as f32 * unit, y as f32 * unit * 2.4);
+        let t = ((n - threshold) / EDGE).clamp(0.0, 1.0);
+        let a = (f32::from(c.a) * t * t * (3.0 - 2.0 * t) * fade) as u8;
+        if a > 0 {
+            blend_pixel(row, x * 4, c.r, c.g, c.b, a);
         }
     }
 }

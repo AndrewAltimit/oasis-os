@@ -55,7 +55,7 @@ use std::sync::Arc;
 use oasis_js::rquickjs::{Ctx, Result as JsResult};
 use oasis_net::tls::TlsProvider;
 
-use crate::css::values::ComputedStyle;
+use crate::css::values::SharedStyle;
 #[cfg(test)]
 use crate::html::dom::ElementData;
 use crate::html::dom::{Document, NodeId, NodeKind, TagName};
@@ -64,7 +64,7 @@ use crate::html::dom::{Document, NodeId, NodeKind, TagName};
 pub type SharedDoc = Rc<RefCell<Document>>;
 
 /// Shared, interior-mutable computed styles for `getComputedStyle()`.
-pub type SharedStyles = Rc<RefCell<Vec<Option<ComputedStyle>>>>;
+pub type SharedStyles = Rc<RefCell<Vec<Option<SharedStyle>>>>;
 
 /// Shared, interior-mutable per-origin `localStorage` / `sessionStorage`
 /// backing store that persists across page navigations within the same
@@ -260,6 +260,17 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
         stack.extend(doc.nodes[id].children.iter().rev().copied());
     }
     out
+}
+
+/// Whether an element of the page gets an event handler without a script:
+/// it has an inline one ([`register_inline_handlers`], if the CSP allows
+/// it) or a site shim wires one.
+pub(crate) fn has_handlers(doc: &Document) -> bool {
+    active_elements(doc).into_iter().any(|id| {
+        matches!(&doc.nodes[id].kind, NodeKind::Element(elem)
+            if compat_shims::wire_handlers(elem)
+                || INLINE_HANDLERS.iter().any(|(attr, _)| elem.get_attribute(attr).is_some()))
+    })
 }
 
 /// Walk the DOM and register inline event handler attributes

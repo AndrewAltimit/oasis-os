@@ -282,7 +282,8 @@ impl BrowserWidget {
 
     /// Run the page's inline scripts against `doc` and keep the engine
     /// (and its shared document) for event dispatch; returns the
-    /// document as the scripts left it.
+    /// document as the scripts left it. A page without scripts and event
+    /// handlers gets no engine.
     ///
     /// The document is wrapped in `Rc<RefCell<>>` so JS closures can
     /// mutate it. After the engine is dropped (freeing all JS-side `Rc`
@@ -294,6 +295,13 @@ impl BrowserWidget {
         self.js_engine = None;
         self.js_doc = None;
         let (scripts, deferred) = Self::collect_scripts(&doc, &self.csp);
+        // Most pages of plain HTML have nothing to run: an engine would
+        // cost them its start, its heap and a second copy of the document.
+        if scripts.is_empty() && deferred.is_empty() && !js_dom::has_handlers(&doc) {
+            self.deferred_scripts.clear();
+            self.js_dom_dirty.set(false);
+            return doc;
+        }
         // Deferred scripts run after parsing: under the full policy.
         self.deferred_scripts = deferred.into_iter().map(|(_, text)| text).collect();
         // Each script runs under the policies of the metas before it.
@@ -407,7 +415,7 @@ impl BrowserWidget {
         &mut self,
         ua_sheet: &css::parser::Stylesheet,
         author_sheets: &[css::parser::Stylesheet],
-        styles: &[Option<css::values::ComputedStyle>],
+        styles: &[Option<css::values::SharedStyle>],
     ) {
         self.animation_engine = css::animation::AnimationEngine::new();
         // Cloned once per page, not once per animated node.

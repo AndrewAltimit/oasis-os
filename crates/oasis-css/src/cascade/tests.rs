@@ -3437,7 +3437,7 @@ mod var_substitution {
         let sheet = Stylesheet::parse(css);
         let styles = style_tree(&doc, &[&sheet], &[], &ctx());
         let node = doc.get_element_by_id(id).expect("element with id");
-        styles[node].clone().expect("element style")
+        (**styles[node].as_ref().expect("element style")).clone()
     }
 
     fn one(css: &str) -> ComputedStyle {
@@ -3748,7 +3748,7 @@ mod spec_followups {
         let refs: Vec<&Stylesheet> = parsed.iter().collect();
         let styles = style_tree(&doc, &refs, &[], &ctx());
         let node = doc.get_element_by_id(id).expect("element with id");
-        styles[node].clone().expect("element style")
+        (**styles[node].as_ref().expect("element style")).clone()
     }
 
     fn color_of(html: &str, css: &str, id: &str) -> Color {
@@ -3844,7 +3844,7 @@ mod spec_followups {
         let styles = style_tree(&doc, &refs, &[], &ctx());
         let style = |id| {
             let node = doc.get_element_by_id(id).expect("element with id");
-            styles[node].clone().expect("element style")
+            (**styles[node].as_ref().expect("element style")).clone()
         };
         assert_eq!(style("t").display, Display::Block);
         // No UA value for a span's display: `revert` acts as `unset`.
@@ -3958,7 +3958,7 @@ mod origins {
         let refs = [default_stylesheet(), &author];
         let styles = style_tree(&doc, &refs, &[], &ctx());
         let node = doc.get_element_by_id(id).expect("element with id");
-        styles[node].clone().expect("element style")
+        (**styles[node].as_ref().expect("element style")).clone()
     }
 
     #[test]
@@ -4057,7 +4057,7 @@ mod origins {
             crate::parser::parse_inline_style("display: revert !important"),
         )];
         let styles = style_tree(&doc, &[default_stylesheet(), &author], &inline, &ctx());
-        let s = styles[node].clone().expect("element style");
+        let s = (**styles[node].as_ref().expect("element style")).clone();
         assert_eq!(s.display, Display::Block);
     }
 

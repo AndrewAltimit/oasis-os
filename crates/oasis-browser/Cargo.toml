@@ -56,5 +56,9 @@ harness = false
 name = "paint"
 harness = false
 
+[[bench]]
+name = "page_scenarios"
+harness = false
+
 [lints]
 workspace = true

@@ -39,7 +39,6 @@ draw_text "ago", 208, 94, 6, Color { r: 119, g: 119, b: 119, a: 255 }
 fill_rect 9, 134, 268, 167, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 8, 133, 270, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 277, 133, 1, 169, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 8, 301, 270, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 8, 133, 1, 169, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "Inside ", 17, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Inside ", 18, 145, 9, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -91,7 +90,6 @@ draw_text "workloads.", 53, 258, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 287, 134, 184, 455, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 286, 133, 186, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 471, 133, 1, 457, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 286, 589, 186, 1, Color { r: 221, g: 221, b: 221, a: 255 }
 fill_rect 286, 133, 1, 457, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "Trending", 295, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Trending", 296, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
@@ -127,7 +125,6 @@ draw_text "Newsletter", 296, 248, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 295, 269, 168, 18, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 295, 269, 168, 1, Color { r: 118, g: 118, b: 118, a: 255 }
 fill_rect 295, 269, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 295, 286, 168, 1, Color { r: 200, g: 200, b: 200, a: 255 }
 fill_rect 462, 269, 1, 18, Color { r: 200, g: 200, b: 200, a: 255 }
 draw_text "you@example.com", 298, 274, 8, Color { r: 160, g: 160, b: 160, a: 255 }
-# totals fill_rect=35 draw_text=96 other=0
+# totals fill_rect=32 draw_text=96 other=0

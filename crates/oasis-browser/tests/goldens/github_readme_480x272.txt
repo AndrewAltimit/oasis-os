@@ -60,9 +60,6 @@ fill_rect 416, 106, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 417, 107, 1, 716, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 416, 823, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 415, 824, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 27, 825, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 414, 825, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
-fill_rect 28, 826, 386, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 26, 105, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 25, 106, 1, 1, Color { r: 208, g: 215, b: 222, a: 255 }
 fill_rect 24, 107, 1, 716, Color { r: 208, g: 215, b: 222, a: 255 }
@@ -146,4 +143,4 @@ draw_text "with ", 472, 199, 13, Color { r: 87, g: 96, b: 106, a: 255 }
 draw_text "from-scratch", 442, 218, 13, Color { r: 87, g: 96, b: 106, a: 255 }
 draw_text "browser", 442, 238, 13, Color { r: 87, g: 96, b: 106, a: 255 }
 draw_text "engine.", 442, 257, 13, Color { r: 87, g: 96, b: 106, a: 255 }
-# totals fill_rect=69 draw_text=78 other=0
+# totals fill_rect=66 draw_text=78 other=0

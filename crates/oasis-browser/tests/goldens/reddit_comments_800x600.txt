@@ -117,7 +117,6 @@ draw_text "wiki", 255, 14, 12, Color { r: 51, g: 102, b: 153, a: 255 }
 fill_rect 16, 194, 473, 516, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 15, 193, 475, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 489, 193, 1, 518, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 15, 710, 475, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 15, 193, 1, 518, Color { r: 199, g: 199, b: 199, a: 255 }
 set_clip_rect 16, 194, 473, 406
 fill_rect 92, 200, 76, 1, Color { r: 206, g: 227, b: 248, a: 255 }
@@ -740,6 +739,4 @@ draw_text "▲", 103, 487, 16, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "▼", 103, 504, 16, Color { r: 135, g: 138, b: 140, a: 255 }
 set_clip_rect 68, 401, 407, 186
 set_clip_rect 0, 0, 800, 600
-set_clip_rect 16, 194, 473, 406
-set_clip_rect 0, 0, 800, 600
-# totals fill_rect=469 draw_text=254 other=20
+# totals fill_rect=468 draw_text=254 other=18

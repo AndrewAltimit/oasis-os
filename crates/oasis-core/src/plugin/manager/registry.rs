@@ -30,6 +30,7 @@ impl PluginManager {
     /// [`PLUGIN_STATUS_PATH`](crate::ipc::PLUGIN_STATUS_PATH): one line
     /// per plugin, `<name> (<version>) [<state>] <description>`.
     pub fn status_text(&self) -> String {
+        use std::fmt::Write as _;
         let mut out = String::new();
         for p in &self.plugins {
             let info = p.plugin.info();
@@ -38,10 +39,11 @@ impl PluginManager {
                 PluginState::Active => "active",
                 PluginState::Stopped => "stopped",
             };
-            out.push_str(&format!(
-                "{} ({}) [{state}] {}\n",
+            let _ = writeln!(
+                out,
+                "{} ({}) [{state}] {}",
                 info.name, info.version, info.description
-            ));
+            );
         }
         out
     }

@@ -255,9 +255,6 @@ fill_rect 797, 331, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 798, 331, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 799, 333, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 798, 604, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 2, 605, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 797, 605, 1, 1, Color { r: 63, g: 185, b: 80, a: 255 }
-fill_rect 3, 606, 794, 1, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 1, 331, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 0, 333, 1, 271, Color { r: 63, g: 185, b: 80, a: 255 }
 fill_rect 1, 604, 1, 2, Color { r: 63, g: 185, b: 80, a: 255 }
@@ -436,4 +433,4 @@ draw_text "internally).", 499, 545, 14, Color { r: 34, g: 34, b: 34, a: 255 }
 draw_text "reply", 77, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "quote", 119, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
 draw_text "flag", 161, 575, 12, Color { r: 112, g: 112, b: 112, a: 255 }
-# totals fill_rect=250 draw_text=187 other=0
+# totals fill_rect=247 draw_text=187 other=0
