@@ -348,6 +348,9 @@ impl Session {
     /// cleared fires on every frame once a frame takes longer than its
     /// interval (as on a loaded CI runner), and each firing asks for
     /// another frame: [`Session::settle`] would wait forever.
+    ///
+    /// Text already in the HTML is visible before any timer has fired:
+    /// to wait for a timer, pass a `needle` that only the timer writes.
     #[cfg(feature = "javascript")]
     #[track_caller]
     pub fn open_unsettled(&mut self, url: &str, needle: &str) {
