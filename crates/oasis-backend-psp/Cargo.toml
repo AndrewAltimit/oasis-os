@@ -90,6 +90,8 @@ rand_core = "0.6"
 # versions have RUSTSEC-2026-0709. Drop it once a release builds here.
 [patch.crates-io]
 rquickjs-core = { path = "vendor/rquickjs-core" }
+# As in the workspace: scripts can be stopped inside QuickJS's C loops.
+rquickjs-sys = { path = "../../vendor/rquickjs-sys" }
 
 [profile.release]
 lto = "thin"

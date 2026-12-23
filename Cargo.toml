@@ -48,6 +48,7 @@ members = [
 #   cd crates/oasis-backend-psp && cargo psp --release
 exclude = [
     "crates/oasis-backend-psp",
+    "vendor/rquickjs-sys",
 ]
 
 [workspace.package]
@@ -205,6 +206,13 @@ unwrap_used = "deny"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
+
+# QuickJS-NG asks the interrupt handler (oasis-js's watchdog) only between
+# bytecode steps, so one call into its C library could freeze the shell. The
+# copy asks inside the C loops too: `vendor/rquickjs-sys.patch` is the change,
+# `scripts/vendor-rquickjs-sys.sh` makes the copy from the published crate.
+[patch.crates-io]
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
 
 [profile.release]
 lto = true

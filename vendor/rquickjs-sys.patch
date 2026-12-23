@@ -1,0 +1,873 @@
+--- a/quickjs/libregexp.c
++++ b/quickjs/libregexp.c
+@@ -1404,6 +1404,8 @@
+     int c1;
+     const uint8_t *p = *pp;
+     
++    if (lre_check_timeout(s->opaque))
++        return re_parse_error(s, "interrupted");
+     if (*p == '[') {
+         if (re_parse_nested_class(s, cr, pp))
+             return -1;
+@@ -1451,6 +1453,11 @@
+     for(;;) {
+         if (*p == ']')
+             break;
++        /* OASIS: each member is merged with all the previous ones */
++        if (lre_check_timeout(s->opaque)) {
++            re_parse_error(s, "interrupted");
++            goto fail;
++        }
+         if (*p == '[' && s->unicode_sets) {
+             if (re_parse_nested_class(s, cr1, &p))
+                 goto fail;
+@@ -1899,6 +1906,9 @@
+        still be NULL: stop before computing positions inside it */
+     if (dbuf_error(&s->byte_code))
+         return re_parse_out_of_memory(s);
++    /* OASIS: one term can scan the whole pattern (named groups) */
++    if (lre_check_timeout(s->opaque))
++        return re_parse_error(s, "interrupted");
+ 
+     last_atom_start = -1;
+     last_capture_count = 0;
+--- a/quickjs/libunicode.c
++++ b/quickjs/libunicode.c
+@@ -973,7 +973,11 @@
+     }
+ }
+ 
+-static void sort_cc(int *buf, int len)
++/* OASIS: quadratic in the number of combining marks in a row, so ask
++   'check_timeout' for each of them from the 1000th on. Return -1 if it says
++   to stop. */
++static int sort_cc(int *buf, int len, UnicodeTimeoutFunc *check_timeout,
++                   void *opaque)
+ {
+     int i, j, k, cc, cc1, start, ch1;
+ 
+@@ -987,6 +991,8 @@
+                 cc1 = unicode_get_cc(ch1);
+                 if (cc1 == 0)
+                     break;
++                if (j - start >= 1000 && check_timeout(opaque))
++                    return -1;
+                 k = j - 1;
+                 while (k >= start) {
+                     if (unicode_get_cc(buf[k]) <= cc1)
+@@ -1000,6 +1006,7 @@
+             i = j;
+         }
+     }
++    return 0;
+ }
+ 
+ static void to_nfd_rec(DynBuf *dbuf,
+@@ -1048,7 +1055,8 @@
+ 
+ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
+                       UnicodeNormalizationEnum n_type,
+-                      void *opaque, DynBufReallocFunc *realloc_func)
++                      void *opaque, DynBufReallocFunc *realloc_func,
++                      UnicodeTimeoutFunc *check_timeout)
+ {
+     int *buf, buf_len, i, p, starter_pos, cc, last_cc, out_len;
+     bool is_compat;
+@@ -1087,7 +1095,10 @@
+     buf = (int *)dbuf->buf;
+     buf_len = dbuf->size / sizeof(int);
+ 
+-    sort_cc(buf, buf_len);
++    if (sort_cc(buf, buf_len, check_timeout, opaque)) {
++        dbuf_free(dbuf);
++        goto fail;
++    }
+ 
+     if (buf_len <= 1 || (n_type & 1) != 0) {
+         /* NFD / NFKD */
+--- a/quickjs/libunicode.h
++++ b/quickjs/libunicode.h
+@@ -109,9 +109,13 @@
+ bool lre_is_id_continue(uint32_t c);
+ bool lre_is_white_space(uint32_t c);
+ 
++/* return true to stop */
++typedef int UnicodeTimeoutFunc(void *opaque);
++
+ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
+                       UnicodeNormalizationEnum n_type,
+-                      void *opaque, void *(*realloc_func)(void *opaque, void *ptr, size_t size));
++                      void *opaque, void *(*realloc_func)(void *opaque, void *ptr, size_t size),
++                      UnicodeTimeoutFunc *check_timeout);
+ 
+ /* Unicode character range functions */
+ 
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -2116,10 +2116,28 @@
+     return js_calloc_rt(rt, 1, size);
+ }
+ 
++/* OASIS: js_poll_interrupts() counts bytecode steps, but one C function can do
++   any amount of work. Code whose work depends on the size of its operands
++   accounts for it here, 64 bytes or elements for one step, so that the next
++   js_poll_interrupts() asks the interrupt handler in time. */
++static inline void js_charge_work(JSContext *ctx, uint64_t work)
++{
++    work >>= 6;
++    if (unlikely(work >= (uint64_t)max_int(ctx->interrupt_counter, 0)))
++        ctx->interrupt_counter = 0;
++    else
++        ctx->interrupt_counter -= (int)work;
++}
++
++static no_inline __exception int __js_poll_interrupts(JSContext *ctx);
++static inline __exception int js_poll_interrupts(JSContext *ctx);
++static void JS_ThrowInterrupted(JSContext *ctx);
++
+ /* Throw out of memory in case of error */
+ void *js_calloc(JSContext *ctx, size_t count, size_t size)
+ {
+     void *ptr;
++    js_charge_work(ctx, (uint64_t)count * size);
+     ptr = js_calloc_rt(ctx->rt, count, size);
+     if (unlikely(!ptr)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -2132,6 +2150,7 @@
+ void *js_malloc(JSContext *ctx, size_t size)
+ {
+     void *ptr;
++    js_charge_work(ctx, size);
+     ptr = js_malloc_rt(ctx->rt, size);
+     if (unlikely(!ptr)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -2144,6 +2163,7 @@
+ void *js_mallocz(JSContext *ctx, size_t size)
+ {
+     void *ptr;
++    js_charge_work(ctx, size);
+     ptr = js_mallocz_rt(ctx->rt, size);
+     if (unlikely(!ptr)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -2161,6 +2181,7 @@
+ void *js_realloc(JSContext *ctx, void *ptr, size_t size)
+ {
+     void *ret;
++    js_charge_work(ctx, size);
+     ret = js_realloc_rt(ctx->rt, ptr, size);
+     if (unlikely(!ret && size != 0)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -2667,6 +2688,7 @@
+ static JSString *js_alloc_string(JSContext *ctx, int max_len, int is_wide_char)
+ {
+     JSString *p;
++    js_charge_work(ctx, (uint64_t)max_len << is_wide_char);
+     p = js_alloc_string_rt(ctx->rt, max_len, is_wide_char);
+     if (unlikely(!p)) {
+         JS_ThrowOutOfMemory(ctx);
+@@ -3909,6 +3931,7 @@
+ {
+     JSRuntime *rt = ctx->rt;
+     uint32_t n;
++    js_charge_work(ctx, p->len);
+     if (is_num_string(&n, p)) {
+         if (n <= JS_ATOM_MAX_INT) {
+             js_free_string(rt, p);
+@@ -8330,6 +8353,7 @@
+     if (!p)
+         goto fail;
+     p_end = p + b->pc2line_len;
++    js_charge_work(ctx, b->pc2line_len);
+     pc = 0;
+     line_num = b->line_num;
+     col_num = b->col_num;
+@@ -8902,6 +8926,9 @@
+     ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
+     if (rt->interrupt_handler) {
+         if (rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
++            /* OASIS: ask again at the next poll, so that C code that goes on
++               after an exception is stopped at once */
++            ctx->interrupt_counter = 0;
+             JS_ThrowInterrupted(ctx);
+             return -1;
+         }
+@@ -8982,6 +9009,7 @@
+             }
+             /* Note: for Proxy objects, proto is NULL */
+             p1 = p1->shape->proto;
++            ctx->interrupt_counter--; /* OASIS: the chain can be long */
+         } while (p1 != NULL);
+         js_dup(proto_val);
+     }
+@@ -9144,6 +9172,7 @@
+             break;
+         }
+         p = proto1;
++        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+         if (proto == p) {
+             ret = true;
+             break;
+@@ -9496,6 +9525,7 @@
+             }
+         }
+         p = p->shape->proto;
++        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+         if (!p)
+             break;
+     }
+@@ -9783,6 +9813,7 @@
+     exotic_count = 0;
+     tab_exotic = NULL;
+     sh = p->shape;
++    js_charge_work(ctx, (uint64_t)sh->prop_count * 16);
+     for(i = 0, prs = get_shape_prop(sh); i < sh->prop_count; i++, prs++) {
+         atom = prs->atom;
+         if (atom != JS_ATOM_NULL) {
+@@ -10163,6 +10194,7 @@
+             }
+         }
+         p = p->shape->proto;
++        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+         if (!p)
+             break;
+     }
+@@ -10331,6 +10363,12 @@
+     JSAtom prop;
+     int present;
+ 
++    /* OASIS: builtins loop over array-likes of any length with these
++       JS_*PropertyInt64() functions */
++    if (js_poll_interrupts(ctx)) {
++        *pval = JS_EXCEPTION;
++        return -1;
++    }
+     if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
+                (uint64_t)idx <= INT32_MAX)) {
+         /* fast path for array and typed array access */
+@@ -10361,6 +10399,8 @@
+     JSAtom prop;
+     JSValue val;
+ 
++    if (js_poll_interrupts(ctx))
++        return JS_EXCEPTION;
+     if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
+                (uint64_t)idx <= INT32_MAX)) {
+         /* fast path for array and typed array access */
+@@ -10959,6 +10999,7 @@
+             }
+         }
+         p1 = p1->shape->proto;
++        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+     prototype_lookup:
+         if (!p1)
+             break;
+@@ -11237,6 +11278,10 @@
+     JSAtom prop;
+     int res;
+ 
++    if (js_poll_interrupts(ctx)) {
++        JS_FreeValue(ctx, val);
++        return -1;
++    }
+     if ((uint64_t)idx <= INT32_MAX) {
+         /* fast path for fast arrays */
+         return JS_SetPropertyValue(ctx, this_obj, js_int32(idx), val,
+@@ -11811,6 +11856,10 @@
+ int JS_DefinePropertyValueInt64(JSContext *ctx, JSValueConst this_obj,
+                                 int64_t idx, JSValue val, int flags)
+ {
++    if (js_poll_interrupts(ctx)) {
++        JS_FreeValue(ctx, val);
++        return -1;
++    }
+     return JS_DefinePropertyValueValue(ctx, this_obj, js_int64(idx),
+                                        val, flags);
+ }
+@@ -12200,6 +12249,8 @@
+     JSAtom prop;
+     int res;
+ 
++    if (js_poll_interrupts(ctx))
++        return -1;
+     if ((uint64_t)idx <= JS_ATOM_MAX_INT) {
+         /* fast path for fast arrays */
+         return JS_DeleteProperty(ctx, obj, __JS_AtomFromUInt32(idx), flags);
+@@ -12709,7 +12760,8 @@
+ }
+ 
+ /* size of the result : op1_size + op2_size. */
+-static void js_mp_mul_basecase(js_limb_t *result,
++/* OASIS: return -1 with an exception if interrupted */
++static int js_mp_mul_basecase(JSContext *ctx, js_limb_t *result,
+                             const js_limb_t *op1, js_limb_t op1_size,
+                             const js_limb_t *op2, js_limb_t op2_size)
+ {
+@@ -12718,9 +12770,13 @@
+ 
+     result[op1_size] = js_mp_mul1(result, op1, op1_size, op2[0], 0);
+     for(i=1;i<op2_size;i++) {
++        js_charge_work(ctx, op1_size);
++        if (js_poll_interrupts(ctx))
++            return -1;
+         r = js_mp_add_mul1(result + i, op1, op1_size, op2[i]);
+         result[i + op1_size] = r;
+     }
++    return 0;
+ }
+ 
+ /* tabr[] -= taba[] * b. Return the value to substract to the high
+@@ -12799,8 +12855,9 @@
+ /* base case division: divides taba[0..na-1] by tabb[0..nb-1]. tabb[nb
+    - 1] must be >= 1 << (JS_LIMB_BITS - 1). na - nb must be >= 0. 'taba'
+    is modified and contains the remainder (nb limbs). tabq[0..na-nb]
+-   contains the quotient with tabq[na - nb] <= 1. */
+-static void js_mp_divnorm(js_limb_t *tabq, js_limb_t *taba, js_limb_t na,
++   contains the quotient with tabq[na - nb] <= 1.
++   OASIS: return -1 with an exception if interrupted */
++static int js_mp_divnorm(JSContext *ctx, js_limb_t *tabq, js_limb_t *taba, js_limb_t na,
+                        const js_limb_t *tabb, js_limb_t nb)
+ {
+     js_limb_t r, a, c, q, v, b1, b1_inv, n, dummy_r;
+@@ -12809,7 +12866,7 @@
+     b1 = tabb[nb - 1];
+     if (nb == 1) {
+         taba[0] = js_mp_div1norm(tabq, taba, na, b1, 0);
+-        return;
++        return 0;
+     }
+     n = na - nb;
+ 
+@@ -12833,6 +12890,9 @@
+     }
+ 
+     for(i = n - 1; i >= 0; i--) {
++        js_charge_work(ctx, nb);
++        if (js_poll_interrupts(ctx))
++            return -1;
+         if (unlikely(taba[i + nb] >= b1)) {
+             q = -1;
+         } else if (b1_inv) {
+@@ -12865,6 +12925,7 @@
+         }
+         tabq[i] = q;
+     }
++    return 0;
+ }
+ 
+ /* 1 <= shift <= JS_LIMB_BITS - 1 */
+@@ -13155,7 +13216,10 @@
+     r = js_bigint_new(ctx, a->len + b->len);
+     if (!r)
+         return NULL;
+-    js_mp_mul_basecase(r->tab, a->tab, a->len, b->tab, b->len);
++    if (js_mp_mul_basecase(ctx, r->tab, a->tab, a->len, b->tab, b->len)) {
++        js_free(ctx, r);
++        return NULL;
++    }
+     /* correct the result if negative operands (no overflow is
+        possible) */
+     if (js_bigint_sign(a))
+@@ -13245,7 +13309,12 @@
+ 
+     //    js_bigint_dump1(ctx, "a", r->tab, na);
+     //    js_bigint_dump1(ctx, "b", tabb, nb);
+-    js_mp_divnorm(q->tab, r->tab, na, tabb, nb);
++    if (js_mp_divnorm(ctx, q->tab, r->tab, na, tabb, nb)) {
++        js_free(ctx, q);
++        js_free(ctx, r);
++        js_free(ctx, tabb);
++        return NULL;
++    }
+     js_free(ctx, tabb);
+ 
+     if (is_rem) {
+@@ -13457,14 +13526,18 @@
+     memcpy(r->tab, a->tab, a->len * sizeof(a->tab[0]));
+     for(i = n_bits - 2; i >= 0; i--) {
+         r1 = js_bigint_mul(ctx, r, r);
+-        if (!r1)
++        if (!r1) {
++            js_free(ctx, r);
+             return NULL;
++        }
+         js_free(ctx, r);
+         r = r1;
+         if ((e >> i) & 1) {
+             r1 = js_bigint_mul(ctx, r, a);
+-            if (!r1)
++            if (!r1) {
++                js_free(ctx, r);
+                 return NULL;
++            }
+             js_free(ctx, r);
+             r = r1;
+         }
+@@ -13687,6 +13760,7 @@
+                 res = 1 - 2 * a_sign;
+         } else {
+             res = 0;
++            js_charge_work(ctx, (uint64_t)a->len * 4);
+             for(i = a->len -1; i >= 0; i--) {
+                 if (a->tab[i] != b->tab[i]) {
+                     if (a->tab[i] < b->tab[i])
+@@ -13759,6 +13833,11 @@
+         r->tab[0] = 0;
+         for(;;) {
+             /* XXX: slow */
++            js_charge_work(ctx, len);
++            if (js_poll_interrupts(ctx)) {
++                js_free(ctx, r);
++                return NULL;
++            }
+             v = 0;
+             for(i = 0; i < digits_per_limb; i++) {
+                 c = js_to_digit(*p);
+@@ -13949,6 +14028,12 @@
+                     }
+                     break;
+                 } else {
++                    js_charge_work(ctx, (uint64_t)len * 8); /* divisions */
++                    if (js_poll_interrupts(ctx)) {
++                        js_free(ctx, tmp);
++                        js_free(ctx, buf);
++                        return JS_EXCEPTION;
++                    }
+                     v = js_mp_div1(r->tab, r->tab, len, radix_base, 0);
+                     q = js_limb_to_a(q, v, radix, js_digits_per_limb_table[radix - 2]);
+                 }
+@@ -16222,6 +16307,8 @@
+     tag2 = JS_VALUE_GET_NORM_TAG(op2);
+ 
+     if (tag_is_string(tag1) && tag_is_string(tag2)) {
++        js_charge_work(ctx, min_uint32(string_rope_get_len(op1),
++                                       string_rope_get_len(op2)));
+         if (tag1 == JS_TAG_STRING && tag2 == JS_TAG_STRING) {
+             res = js_string_compare(JS_VALUE_GET_STRING(op1),
+                                     JS_VALUE_GET_STRING(op2));
+@@ -16500,6 +16587,13 @@
+     return -1;
+ }
+ 
++/* OASIS: account for the comparison of two strings */
++static void js_charge_compare(JSContext *ctx, JSValueConst op1, JSValueConst op2)
++{
++    js_charge_work(ctx, min_uint32(string_rope_get_len(op1),
++                                   string_rope_get_len(op2)));
++}
++
+ static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
+                           JSStrictEqModeEnum eq_mode)
+ {
+@@ -16526,7 +16620,8 @@
+         {
+             if (!tag_is_string(tag2)) {
+                 res = false;
+-            } else if (tag1 == JS_TAG_STRING && tag2 == JS_TAG_STRING) {
++            } else if (js_charge_compare(ctx, op1, op2),
++                       tag1 == JS_TAG_STRING && tag2 == JS_TAG_STRING) {
+                 res = js_string_eq(JS_VALUE_GET_STRING(op1),
+                                    JS_VALUE_GET_STRING(op2));
+             } else {
+@@ -17626,6 +17721,7 @@
+         if (len != count32)
+             goto general_case;
+         /* Handle fast arrays explicitly */
++        js_charge_work(ctx, (uint64_t)count32 * 8);
+         for (i = 0; i < count32; i++) {
+             if (JS_DefinePropertyValueUint32(ctx, sp[-3], pos++,
+                                              js_dup(arrp[i]), JS_PROP_C_W_E) < 0)
+@@ -18109,6 +18205,34 @@
+ #define JS_CALL_FLAG_COPY_ARGV   (1 << 1)
+ #define JS_CALL_FLAG_GENERATOR   (1 << 2)
+ 
++/* OASIS: account for a builtin that reads all of 'val', as most do. Those that
++   do more than that account for the rest themselves. */
++static inline void js_charge_operand(JSContext *ctx, JSValueConst val)
++{
++    uint32_t n;
++
++    switch(JS_VALUE_GET_TAG(val)) {
++    case JS_TAG_STRING:
++        n = JS_VALUE_GET_STRING(val)->len;
++        break;
++    case JS_TAG_STRING_ROPE:
++        n = JS_VALUE_GET_STRING_ROPE(val)->len;
++        break;
++    case JS_TAG_BIG_INT:
++        n = ((JSBigInt *)JS_VALUE_GET_PTR(val))->len;
++        break;
++    case JS_TAG_OBJECT:
++        {
++            JSObject *p = JS_VALUE_GET_OBJ(val);
++            n = p->fast_array ? p->u.array.count : p->shape->prop_count;
++        }
++        break;
++    default:
++        return;
++    }
++    js_charge_work(ctx, n / 4);
++}
++
+ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
+                                   JSValueConst this_obj,
+                                   int argc, JSValueConst *argv, int flags)
+@@ -18126,6 +18250,15 @@
+     cproto = p->u.cfunc.cproto;
+     arg_count = p->u.cfunc.length;
+ 
++    /* OASIS: getters do little, and are called in loops */
++    if (cproto != JS_CFUNC_getter && cproto != JS_CFUNC_getter_magic) {
++        js_charge_operand(ctx, this_obj);
++        for(i = 0; i < argc; i++)
++            js_charge_operand(ctx, argv[i]);
++    }
++    if (js_poll_interrupts(ctx))
++        return JS_EXCEPTION;
++
+     /* better to always check stack overflow */
+     if (js_check_stack_overflow(rt, sizeof(arg_buf[0]) * arg_count))
+         return JS_ThrowStackOverflow(ctx);
+@@ -18377,6 +18510,9 @@
+         not_a_function:
+             return JS_ThrowTypeErrorNotAFunction(caller_ctx);
+         }
++        /* OASIS: the work of a function of the host is unknown */
++        if (p->class_id >= JS_CLASS_INIT_COUNT && __js_poll_interrupts(caller_ctx))
++            return JS_EXCEPTION;
+         return call_func(caller_ctx, func_obj, this_obj, argc,
+                          argv, flags);
+     }
+@@ -18513,6 +18649,7 @@
+                             goto get_length_slow_path;
+                         }
+                         p = p->shape->proto;
++                        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+                         if (!p) {
+                             val = JS_UNDEFINED;
+                             break;
+@@ -19840,6 +19977,7 @@
+                             goto get_field_slow_path;
+                         }
+                         p = p->shape->proto;
++                        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+                         if (!p) {
+                             val = JS_UNDEFINED;
+                             break;
+@@ -19888,6 +20026,7 @@
+                             goto get_field2_slow_path;
+                         }
+                         p = p->shape->proto;
++                        ctx->interrupt_counter--; /* OASIS: the chain can be long */
+                         if (!p) {
+                             val = JS_UNDEFINED;
+                             break;
+@@ -23390,6 +23529,8 @@
+         JS_ThrowStackOverflow(s->ctx);
+         return -1;
+     }
++    if (js_poll_interrupts(s->ctx))
++        return -1;
+ 
+     free_token(s, &s->token);
+ 
+@@ -24042,6 +24183,9 @@
+         return -1;
+     }
+ 
++    if (js_poll_interrupts(s->ctx))
++        return -1;
++
+     json_free_token(s, &s->token);
+ 
+     p = s->last_ptr = s->buf_ptr;
+@@ -24540,6 +24684,7 @@
+ static int find_arg(JSContext *ctx, JSFunctionDef *fd, JSAtom name)
+ {
+     int i;
++    js_charge_work(ctx, fd->arg_count);
+     for(i = fd->arg_count; i-- > 0;) {
+         if (fd->args[i].var_name == name)
+             return i | ARGUMENT_VAR_OFFSET;
+@@ -24577,6 +24722,7 @@
+     int scope_idx;
+     for(scope_idx = fd->scopes[scope_level].first; scope_idx >= 0;
+         scope_idx = fd->vars[scope_idx].scope_next) {
++        ctx->interrupt_counter--; /* OASIS: there can be many variables */
+         if (fd->vars[scope_idx].scope_level != scope_level)
+             break;
+         if (fd->vars[scope_idx].var_name == name)
+@@ -24603,6 +24749,7 @@
+                                    JSAtom name, int scope_level)
+ {
+     int i;
++    js_charge_work(ctx, (uint64_t)fd->var_count * 8);
+     for(i = 0; i < fd->var_count; i++) {
+         JSVarDef *vd = &fd->vars[i];
+         if (vd->var_name == name && vd->scope_level == 0) {
+@@ -24641,6 +24788,7 @@
+ {
+     while (scope_idx >= 0) {
+         JSVarDef *vd = &fd->vars[scope_idx];
++        ctx->interrupt_counter--; /* OASIS: there can be many variables */
+         if (vd->var_name == name &&
+             (vd->is_lexical || (vd->var_kind == JS_VAR_CATCH &&
+                                 check_catch_var)))
+@@ -24649,6 +24797,7 @@
+     }
+ 
+     if (fd->is_eval && fd->eval_type == JS_EVAL_TYPE_GLOBAL) {
++        js_charge_work(ctx, (uint64_t)fd->global_var_count * 8);
+         if (find_lexical_global_var(fd, name))
+             return GLOBAL_VAR_OFFSET;
+     }
+@@ -34056,6 +34205,7 @@
+                             JSAtom var_name)
+ {
+     int i;
++    js_charge_work(ctx, (uint64_t)s->closure_var_count * 8);
+     for(i = 0; i < s->closure_var_count; i++) {
+         JSClosureVar *cv = &s->closure_var[i];
+         if (cv->var_name == var_name)
+@@ -34085,6 +34235,7 @@
+         if (closure_type != JS_CLOSURE_GLOBAL_REF)
+             closure_type = JS_CLOSURE_REF;
+     }
++    js_charge_work(ctx, (uint64_t)s->closure_var_count * 8);
+     for(i = 0; i < s->closure_var_count; i++) {
+         JSClosureVar *cv = &s->closure_var[i];
+         if (cv->var_idx == var_idx && cv->closure_type == closure_type)
+@@ -35586,6 +35737,11 @@
+         JSGlobalVar *hf = &s->global_vars[i];
+         int flags;
+ 
++        js_charge_work(ctx, (uint64_t)s->closure_var_count * 8);
++        if (js_poll_interrupts(ctx)) {
++            pos = 0;
++            goto fail;
++        }
+         /* check if global variable (XXX: simplify) */
+         for(idx = 0; idx < s->closure_var_count; idx++) {
+             JSClosureVar *cv = &s->closure_var[idx];
+@@ -35622,6 +35778,8 @@
+     line_num = 0; /* avoid warning */
+     col_num = 0;
+     for (pos = 0; pos < bc_len; pos = pos_next) {
++        if (js_poll_interrupts(ctx))
++            goto fail;
+         op = bc_buf[pos];
+         len = opcode_info[op].size;
+         pos_next = pos + len;
+@@ -37042,6 +37200,16 @@
+         JumpSlot *jp1;
+         int j, pos, diff, delta;
+ 
++        /* OASIS: shortening a jump visits all that follows. The jumps that are
++           left long work too, and this function cannot fail safely here. */
++        js_charge_work(ctx, (uint64_t)bc_out.size +
++                       ((uint64_t)s->label_count + s->jump_count +
++                        s->source_loc_count) * 8);
++        if (ctx->interrupt_counter <= 0) {
++            if (lre_check_timeout(ctx))
++                break;
++            ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
++        }
+         delta = 3;
+         switch (op = jp->op) {
+         case OP_goto16:
+@@ -44315,6 +44483,8 @@
+         }
+         if (js_get_fast_array(ctx, obj, &arrp, &count)) {
+             for (; n < count; n++) {
++                if (js_poll_interrupts(ctx))
++                    goto exception;
+                 if (js_strict_eq2(ctx, argv[0], arrp[n],
+                                   JS_EQ_SAME_VALUE_ZERO)) {
+                     goto done;
+@@ -44364,6 +44534,8 @@
+         }
+         if (js_get_fast_array(ctx, obj, &arrp, &count)) {
+             for (; n < count; n++) {
++                if (js_poll_interrupts(ctx))
++                    goto exception;
+                 if (js_strict_eq2(ctx, argv[0], arrp[n], JS_EQ_STRICT)) {
+                     goto done;
+                 }
+@@ -44415,6 +44587,8 @@
+         }
+         if (js_get_fast_array(ctx, obj, &arrp, &count) && count == len) {
+             for (; n >= 0; n--) {
++                if (js_poll_interrupts(ctx))
++                    goto exception;
+                 if (js_strict_eq2(ctx, argv[0], arrp[n],
+                                   JS_EQ_STRICT)) {
+                     goto done;
+@@ -45228,6 +45402,9 @@
+                 goto exception;
+             bp->str = JS_VALUE_GET_STRING(str);
+         }
++        js_charge_work(ctx, min_uint32(ap->str->len, bp->str->len));
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         cmp = js_string_compare(ap->str, bp->str);
+     }
+     if (cmp != 0)
+@@ -47772,7 +47949,8 @@
+     return -1;
+ }
+ 
+-static int string_indexof(JSString *p1, JSString *p2, int from)
++/* OASIS: return -2 with an exception if interrupted */
++static int string_indexof(JSContext *ctx, JSString *p1, JSString *p2, int from)
+ {
+     /* assuming 0 <= from <= p1->len */
+     int c, i, j, len1 = p1->len, len2 = p2->len;
+@@ -47782,6 +47960,9 @@
+         j = string_indexof_char(p1, c, i);
+         if (j < 0 || j + len2 > len1)
+             break;
++        js_charge_work(ctx, (uint64_t)(j - i) + len2);
++        if (js_poll_interrupts(ctx))
++            return -2;
+         if (!string_cmp(p1, p2, j + 1, 1, len2 - 1))
+             return j;
+     }
+@@ -47922,9 +48103,14 @@
+     ret = -1;
+     if (inc > 0) {
+         if (len >= v_len && start <= stop)
+-            ret = string_indexof(p, p1, start);
++            ret = string_indexof(ctx, p, p1, start);
++        if (ret < -1)
++            goto fail;
+     } else if (len >= v_len && inc * (stop - start) >= 0) {
+         for (i = start;; i += inc) {
++            js_charge_work(ctx, v_len);
++            if (js_poll_interrupts(ctx))
++                goto fail;
+             if (!string_cmp(p, p1, i, 0, v_len)) {
+                 ret = i;
+                 break;
+@@ -47990,9 +48176,12 @@
+         start = stop = pos;
+     }
+     if (start >= 0 && start <= stop) {
+-        if (magic == 0)
+-            ret = string_indexof(p, p1, start) >= 0;
+-        else
++        if (magic == 0) {
++            ret = string_indexof(ctx, p, p1, start);
++            if (ret < -1)
++                goto fail;
++            ret = ret >= 0;
++        } else
+             ret = !string_cmp(p, p1, start, 0, v_len);
+     }
+  done:
+@@ -48248,6 +48437,8 @@
+     endOfLastMatch = 0;
+     is_first = true;
+     for(;;) {
++        if (js_poll_interrupts(ctx))
++            goto exception;
+         if (unlikely(searchp->len == 0)) {
+             if (is_first)
+                 pos = 0;
+@@ -48256,7 +48447,9 @@
+             else
+                 pos = endOfLastMatch + 1;
+         } else {
+-            pos = string_indexof(sp, searchp, endOfLastMatch);
++            pos = string_indexof(ctx, sp, searchp, endOfLastMatch);
++            if (pos < -1)
++                goto exception;
+         }
+         if (pos < 0) {
+             if (is_first) {
+@@ -48367,7 +48560,9 @@
+     }
+     q = p;
+     for (q = p; (q += !r) <= s - r - !r; q = p = e + r) {
+-        e = string_indexof(sp, rp, q);
++        e = string_indexof(ctx, sp, rp, q);
++        if (e < -1)
++            goto exception;
+         if (e < 0)
+             break;
+         T = js_sub_string(ctx, sp, p, e);
+@@ -48703,6 +48898,20 @@
+     return j;
+ }
+ 
++/* OASIS: return -1 with an exception in case of error or if interrupted */
++static int js_unicode_normalize(JSContext *ctx, uint32_t **pdst,
++                                const uint32_t *src, int src_len,
++                                UnicodeNormalizationEnum n_type)
++{
++    int len;
++
++    len = unicode_normalize(pdst, src, src_len, n_type, ctx, js_dbuf_realloc,
++                            lre_check_timeout);
++    if (len < 0 && !JS_HasException(ctx))
++        JS_ThrowInterrupted(ctx);
++    return len;
++}
++
+ static JSValue js_string_localeCompare(JSContext *ctx, JSValueConst this_val,
+                                        int argc, JSValueConst *argv)
+ {
+@@ -48731,14 +48940,14 @@
+         goto exception;
+ 
+     // TODO(bnoordhuis) skip normalization when input is latin1
+-    an = unicode_normalize(&ts, as, an, UNICODE_NFC, ctx, js_dbuf_realloc);
++    an = js_unicode_normalize(ctx, &ts, as, an, UNICODE_NFC);
+     if (an == -1)
+         goto exception;
+     js_free(ctx, as);
+     as = ts;
+ 
+     // TODO(bnoordhuis) skip normalization when input is latin1
+-    bn = unicode_normalize(&ts, bs, bn, UNICODE_NFC, ctx, js_dbuf_realloc);
++    bn = js_unicode_normalize(ctx, &ts, bs, bn, UNICODE_NFC);
+     if (bn == -1)
+         goto exception;
+     js_free(ctx, bs);
+@@ -48879,8 +49088,7 @@
+         JS_FreeCString(ctx, form);
+     }
+ 
+-    out_len = unicode_normalize(&out_buf, buf, buf_len, n_type,
+-                                ctx, js_dbuf_realloc);
++    out_len = js_unicode_normalize(ctx, &out_buf, buf, buf_len, n_type);
+     js_free(ctx, buf);
+     if (out_len < 0)
+         return JS_EXCEPTION;
+@@ -50134,8 +50342,14 @@
+ {
+     JSContext *ctx = opaque;
+     JSRuntime *rt = ctx->rt;
+-    return (rt->interrupt_handler &&
+-            rt->interrupt_handler(ctx, rt->interrupt_opaque));
++    if (rt->interrupt_handler &&
++        rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
++        /* OASIS: the caller may report it as another error: make the next
++           js_poll_interrupts() stop the script */
++        ctx->interrupt_counter = 0;
++        return true;
++    }
++    return false;
+ }
+ 
+ void *lre_realloc(void *opaque, void *ptr, size_t size)
+@@ -52597,6 +52811,11 @@
+     JSProxyData *s = JS_GetOpaque(obj, JS_CLASS_PROXY);
+     JSValue method;
+ 
++    /* OASIS: a proxy whose handler and target are proxies doubles the work at
++       each level, without running any bytecode */
++    if (js_poll_interrupts(ctx))
++        return NULL;
++
+     /* safer to test recursion in all proxy methods */
+     if (js_check_stack_overflow(ctx->rt, 0)) {
+         JS_ThrowStackOverflow(ctx);

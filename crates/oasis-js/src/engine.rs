@@ -23,6 +23,20 @@ pub const DEFAULT_MAX_EXEC_MS: u64 = 5_000;
 /// bounds the work per drain; leftover jobs run on the next drain.
 pub const MAX_MICROTASKS_PER_DRAIN: usize = 10_000;
 
+/// Stack that scripts may use, counted from the host's call into the engine.
+///
+/// QuickJS stops deeper recursion with a `RangeError`. Its own default (1 MiB)
+/// is all the stack a Windows main thread has, where the shell runs:
+/// `function f(){f()} f()` or `JSON.parse('['.repeat(1e6))` ended the process
+/// instead. The PSP's main thread has 256 KiB.
+const MAX_STACK_BYTES: usize = if cfg!(target_os = "psp") {
+    160 * 1024
+} else if cfg!(windows) {
+    640 * 1024
+} else {
+    1024 * 1024
+};
+
 // `JsValue` and `JsError` live in `crate::types` so the boa-backed
 // engine can return the same types without pulling in rquickjs. The
 // re-export here keeps existing `use crate::engine::{JsValue, JsError}`
@@ -63,6 +77,7 @@ impl JsEngine {
             stack: None,
         })?;
         runtime.set_memory_limit(max_memory_bytes);
+        runtime.set_max_stack_size(MAX_STACK_BYTES);
 
         let context = Context::full(&runtime).map_err(|e| JsError {
             message: format!("failed to create JS context: {e}"),
@@ -854,6 +869,88 @@ mod tests {
     }
 
     // -- Watchdog tests --
+
+    /// QuickJS as published asks the interrupt handler only between bytecode
+    /// steps. Each of these ran for minutes (or hours) inside one call into
+    /// its C library; `vendor/rquickjs-sys.patch` stops them.
+    #[test]
+    fn native_loops_are_interrupted() {
+        const SETUP: &str = "var big = {length: 2 ** 53 - 1}, s = 'a'.repeat(1e5) + 'b';
+            var deep = [1]; for (var i = 0; i < 40; i++) deep = [deep, deep];";
+        let calls = [
+            "[].reverse.call(big)",
+            "[].join.call(big)",
+            "[].copyWithin.call(big, 0, 1)",
+            "[].sort.call({length: 2 ** 31})",
+            "[].splice.call(big, 0, 1)",
+            "[].unshift.call(big, 1)",
+            "String.raw({raw: big})",
+            "Array(200).fill(s.repeat(50)).join('b').split(s + 'c')",
+            "for (;;) new Uint8Array(4e7).indexOf(1)",
+            "for (;;) s.repeat(100).includes(s + 'c')",
+            "JSON.stringify(deep)",
+            "deep.flat(Infinity)",
+            "/(a+)+c/.test(s)",
+            "new RegExp('(?<a>.)|'.repeat(3e4) + 'b')",
+            "(3n ** 2000000n).toString()",
+            "for (;;) ('a' + '\\u0315\\u0300'.repeat(2e5)).normalize('NFD')",
+        ];
+        let calls: Vec<String> = calls.iter().map(|c| c.replace("\\\\", "\\")).collect();
+        // On a thread of its own, so that a loop that does not end fails
+        // the test and not the run.
+        let (done, results) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for call in calls {
+                let mut engine = JsEngine::new(64 * 1024 * 1024).unwrap();
+                engine.eval(SETUP).unwrap();
+                engine.set_max_exec_ms(50);
+                let result = engine.eval(&call);
+                let alive = engine.eval("1 + 1").is_ok();
+                if done.send((call, result.is_err(), alive)).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut last = String::from("the setup");
+        loop {
+            match results.recv_timeout(Duration::from_secs(20)) {
+                Ok((call, stopped, alive)) => {
+                    assert!(stopped, "{call} was not stopped");
+                    assert!(alive, "the engine is unusable after {call}");
+                    last = call;
+                },
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(_) => panic!("what comes after {last} is not interrupted"),
+            }
+        }
+        assert!(last.contains("normalize"), "ended after {last}");
+    }
+
+    /// Each of these used to end the process on a thread with 1 MiB of stack,
+    /// like the main thread on Windows.
+    #[test]
+    fn deep_recursion_is_an_error() {
+        // (Unoptimized Rust needs more around the engine.)
+        let around = if cfg!(debug_assertions) { 1024 } else { 384 };
+        let stack = MAX_STACK_BYTES + around * 1024;
+        let run = || {
+            let engine = JsEngine::new(64 * 1024 * 1024).unwrap();
+            for script in [
+                "(function f() { f(); })()",
+                "JSON.parse('['.repeat(1e6))",
+                "var a = []; for (var i = 0; i < 1e5; i++) a = [a]; JSON.stringify(a)",
+                "eval('('.repeat(1e5))",
+                "new RegExp('('.repeat(1e5))",
+            ] {
+                assert!(engine.eval(script).is_err(), "{script}");
+            }
+            let depth = "var n = 0; try { (function f() { n++; f(); })() } catch (e) {} n";
+            let depth = engine.eval(depth).unwrap();
+            assert!(matches!(depth, JsValue::Int(n) if n > 20), "{depth:?}");
+        };
+        let thread = std::thread::Builder::new().stack_size(stack).spawn(run);
+        thread.unwrap().join().unwrap();
+    }
 
     #[test]
     fn guarded_context_interrupts_infinite_loop() {
