@@ -135,6 +135,8 @@ pub struct DashboardState {
     pub drag_index: Option<usize>,
     /// The pressed icon of a free layout (see [`pointer`]).
     icon_drag: Option<pointer::IconDrag>,
+    /// Where the pointer went down beside the icons (see [`pointer`]).
+    swipe_from: Option<(i32, i32)>,
     /// Cached scaled vector icon scenes keyed by global icon index.
     /// `RefCell` because the render path borrows the dashboard immutably;
     /// single-threaded like the rest of the SDI pipeline.
@@ -174,6 +176,7 @@ impl DashboardState {
             positions: HashMap::new(),
             drag_index: None,
             icon_drag: None,
+            swipe_from: None,
             scene_cache: std::cell::RefCell::new(HashMap::new()),
             label_wrap_cache: labels::LabelWrapCache::default(),
             hover_index: None,
