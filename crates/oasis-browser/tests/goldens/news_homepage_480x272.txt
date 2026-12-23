@@ -87,10 +87,10 @@ draw_text "improvements ", 161, 246, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "on", 239, 246, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "mixed ", 17, 258, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "workloads.", 53, 258, 8, Color { r: 0, g: 0, b: 0, a: 255 }
-fill_rect 287, 134, 184, 455, Color { r: 255, g: 255, b: 255, a: 255 }
+fill_rect 287, 134, 184, 453, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 286, 133, 186, 1, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 471, 133, 1, 457, Color { r: 221, g: 221, b: 221, a: 255 }
-fill_rect 286, 133, 1, 457, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 471, 133, 1, 455, Color { r: 221, g: 221, b: 221, a: 255 }
+fill_rect 286, 133, 1, 455, Color { r: 221, g: 221, b: 221, a: 255 }
 draw_text "Trending", 295, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Trending", 296, 155, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "•", 326, 178, 8, Color { r: 0, g: 0, b: 0, a: 255 }

@@ -27,6 +27,7 @@
 mod mask;
 mod optimize;
 mod replay;
+pub(crate) use replay::darken_color;
 
 use std::cell::RefCell;
 use std::rc::Rc;

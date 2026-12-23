@@ -184,6 +184,19 @@ fn apply_hue_rotate(pixels: &mut [u8], degrees: f32) {
 /// `blur(1e20px)` would make the box width overflow.
 const MAX_BLUR_SIGMA: f32 = 100.0;
 
+/// The most [`blur_reach`] one blur has.
+pub(crate) const MAX_BLUR_REACH: i32 = 3 * MAX_BLUR_SIGMA as i32;
+
+/// How far, in pixels, the blurs among `filters` move what is drawn.
+pub(crate) fn blur_reach(filters: &[FilterFunction]) -> i32 {
+    let reach = |f: &FilterFunction| match f {
+        // (Three passes of a box as wide as twice the deviation.)
+        FilterFunction::Blur(sigma) => (sigma.clamp(0.0, MAX_BLUR_SIGMA) * 3.0).ceil() as i32,
+        _ => 0,
+    };
+    filters.iter().map(reach).sum()
+}
+
 /// `filter: blur(radius)` — 3-pass separable box blur. Approximates a
 /// Gaussian within ~3% for typical radii. RGBA is separated so the
 /// alpha channel is blurred in lockstep with RGB.
@@ -204,6 +217,16 @@ fn apply_blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
     // stays within the image so the running sums stay small.
     let half = (box_w / 2).min(width.max(height)) as usize;
     let (w, h) = (width as usize, height as usize);
+    // (Transparent pixels have no color to mix in.)
+    let premultiply = |c: u8, a: u8| (u32::from(c) * u32::from(a) / 255) as u8;
+    for px in pixels.as_chunks_mut::<4>().0 {
+        *px = [
+            premultiply(px[0], px[3]),
+            premultiply(px[1], px[3]),
+            premultiply(px[2], px[3]),
+            px[3],
+        ];
+    }
     let mut tmp = pixels.to_vec();
     for _ in 0..3 {
         // Horizontal pass: pixels → tmp, one row at a time.
@@ -213,6 +236,12 @@ fn apply_blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
         // Vertical pass: tmp → pixels, one column at a time.
         for x in 0..w {
             box_blur_line(&tmp, pixels, x * 4, w * 4, h, half);
+        }
+    }
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]).max(1);
+        for c in &mut px[..3] {
+            *c = (u32::from(*c) * 255 / a).min(255) as u8;
         }
     }
 }

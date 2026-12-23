@@ -307,7 +307,20 @@ impl CssTokenizer {
                 }
             }
         }
-        s.parse::<f32>().unwrap_or(0.0)
+        // Exponent (`1e3px`, as minifiers write it), not a unit such as `em`.
+        if matches!(self.peek(), Some('e' | 'E')) {
+            let sign = usize::from(matches!(self.peek_at(1), Some('+' | '-')));
+            if self.peek_at(1 + sign).is_some_and(|c| c.is_ascii_digit()) {
+                for _ in 0..1 + sign {
+                    s.extend(self.advance());
+                }
+                while let Some(ch) = self.peek().filter(char::is_ascii_digit) {
+                    s.push(ch);
+                    self.advance();
+                }
+            }
+        }
+        s.parse::<f32>().unwrap_or(0.0).min(f32::MAX)
     }
 
     /// Consume a quoted string (§4.3.5). Escapes are decoded per CSS:
@@ -663,6 +676,17 @@ mod tests {
     fn decimal_only_number() {
         let tokens = tokenize(".75em");
         assert_eq!(tokens[0], CssToken::Dimension(0.75, "em".into()));
+    }
+
+    #[test]
+    fn numbers_with_an_exponent() {
+        let first = |s: &str| tokenize(s).remove(0);
+        assert_eq!(first("1e3px"), CssToken::Dimension(1000.0, "px".into()));
+        assert_eq!(first("2.5E-1"), CssToken::Number(0.25));
+        assert_eq!(first("1e+2%"), CssToken::Percentage(100.0));
+        assert_eq!(first("1em"), CssToken::Dimension(1.0, "em".into()));
+        assert_eq!(first("1e-x"), CssToken::Dimension(1.0, "e-x".into()));
+        assert_eq!(first("1e99px"), CssToken::Dimension(f32::MAX, "px".into()));
     }
 
     #[test]

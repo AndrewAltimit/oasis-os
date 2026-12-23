@@ -53,6 +53,10 @@ use parsers::{
     parse_timing_function, parse_transform, parse_transform_origin, string_or_keyword,
 };
 
+/// Largest used font size, in pixels. A glyph is drawn into a buffer of
+/// its size: `font-size: 1e9px` took 4 GB for one letter.
+const MAX_FONT_SIZE: f32 = 2000.0;
+
 impl ComputedStyle {
     /// Apply a parsed CSS declaration to this style.
     ///
@@ -104,6 +108,7 @@ impl ComputedStyle {
                 if let Some(kw) = as_keyword(value) {
                     let display = match kw {
                         "block" => Display::Block,
+                        "flow-root" => Display::FlowRoot,
                         "inline" => Display::Inline,
                         "inline-block" => Display::InlineBlock,
                         "list-item" => Display::ListItem,
@@ -424,6 +429,7 @@ impl ComputedStyle {
                 if !size.is_finite() || size < 0.0 {
                     return;
                 }
+                let size = size.min(MAX_FONT_SIZE);
                 self.font_size = size;
                 // (A line height with a unit does not follow the font size.)
                 if let Some(factor) = self.line_height_factor {

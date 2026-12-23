@@ -8,7 +8,7 @@
 
 use super::block::{TextMeasurer, layout_absolute};
 use super::box_model::{BoxType, LayoutBox, Rect};
-use crate::css::values::{Dimension, Position};
+use crate::css::values::{Dimension, Float, Position};
 use crate::paint::{contains_fixed_boxes, sorts_items, stack_level};
 
 /// Apply positioning to a layout tree after normal-flow layout is
@@ -99,8 +99,13 @@ pub(crate) fn assign_layering(root: &mut LayoutBox) {
         let in_page = in_page && !contains_fixed_boxes(b);
         let (mut positioned, mut fixed) = (false, false);
         let mut absolute = false;
+        let border = b.dimensions.border_box();
+        let bottom = border.y + border.height;
         for child in &mut b.children {
             walk(child, order, in_page);
+            let margin = child.dimensions.margin_box();
+            child.layering.hangs =
+                child.style.float != Float::None && margin.y + margin.height > bottom + 0.5;
             child.layering.positioned |= stack_level(child, items).is_some();
             child.layering.fixed |= in_page && child.style.position == Position::Fixed;
             positioned |= child.layering.positioned;

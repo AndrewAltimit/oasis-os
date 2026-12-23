@@ -134,12 +134,19 @@ impl BrowserWidget {
             .find_map(|n| Some((n, self.href_map.get(&n)?.as_str())))
     }
 
-    /// The deepest DOM node shown at a screen position.
+    /// The deepest element shown at a screen position. (The one around a
+    /// text: events have no text nodes as targets.)
     pub(crate) fn node_at(&self, x: i32, y: i32) -> Option<NodeId> {
         let (lx, ly) = self.screen_to_layout(x, y);
-        self.layout_root
+        let hit = self
+            .layout_root
             .as_ref()?
-            .hit_test_in(lx, ly, &self.scroll_view())
+            .hit_test_in(lx, ly, &self.scroll_view())?;
+        let node = self.document.as_ref()?.nodes.get(hit)?;
+        match node.kind {
+            crate::html::dom::NodeKind::Text(_) => node.parent,
+            _ => Some(hit),
+        }
     }
 
     /// The current scroll state of the page and the containers in it.

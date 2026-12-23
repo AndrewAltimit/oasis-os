@@ -77,6 +77,7 @@ the `LayoutBox` tree by dispatching on each element's `display`:
 - `flex` / `inline-flex` → flex container
 - `grid` / `inline-grid` → grid container
 - `table` / `table-row` / `table-cell` → table layout
+- `flow-root` → block container with a formatting context of its own
 - `none` → skipped entirely (no `LayoutBox` is created)
 
 Anonymous boxes are inserted as needed: inline children of a

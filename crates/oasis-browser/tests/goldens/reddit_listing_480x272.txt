@@ -30,7 +30,7 @@ draw_text "top", 115, 99, 10, Color { r: 0, g: 121, b: 211, a: 255 }
 draw_text "·", 21, 112, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text " ", 33, 112, 10, Color { r: 136, g: 136, b: 136, a: 255 }
 draw_text "rising", 39, 112, 10, Color { r: 0, g: 121, b: 211, a: 255 }
-fill_rect 10, 135, 135, 277, Color { r: 245, g: 253, b: 253, a: 255 }
+fill_rect 10, 135, 135, 257, Color { r: 245, g: 253, b: 253, a: 255 }
 set_clip_rect 10, 135, 135, 137
 set_clip_rect 59, 198, 86, 74
 draw_text "This ", 59, 200, 16, Color { r: 34, g: 34, b: 34, a: 255 }

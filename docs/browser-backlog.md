@@ -52,7 +52,8 @@ small enough for a focused PR.
   baseline` sit at the top. `<tfoot>` stays where it is in the source, and
   the style and colour of two equally wide collapsed borders do not decide
   between them. `<col>` widths are ignored, and `table-layout: fixed` makes
-  all columns equally wide.
+  all columns equally wide. A percentage `height` and `min-height` do
+  nothing on a table.
 - **Background details.** `background-attachment: fixed` is accepted and
   scrolls; `round` and `space` repeat without adjusting;
   `background-clip: text` fills the text from the colour and gradients,
@@ -84,8 +85,11 @@ small enough for a focused PR.
   4352 px on a side gets an offscreen target covering only the part that
   can reach the surface (`bound_layer_axis` in
   `paint/display_list/replay.rs`); a `mask-image` on such a layer is
-  positioned against the clipped rect. Layers without a filter or mask
-  cover only the part in view.
+  positioned against the clipped rect. Layers without a mask cover only
+  the part in view, and what a blur brings into it.
+- **Filters are limited** to 16 times the pixels of the surface in a frame
+  (`MAX_FILTER_SURFACES`); the layers past that get the per-colour
+  approximation.
 
 ### Parsers
 

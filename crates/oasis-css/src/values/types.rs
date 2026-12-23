@@ -63,6 +63,8 @@ pub fn current_root_font_size() -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display {
     Block,
+    /// A block that contains its floats and margins.
+    FlowRoot,
     Inline,
     InlineBlock,
     Flex,

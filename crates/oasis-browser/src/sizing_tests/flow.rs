@@ -383,7 +383,7 @@ fn table_parts_get_the_boxes_they_miss() {
 #[test]
 fn tables_shrink_to_fit_and_centre_their_cells() {
     let p = text_page(
-        "<style>td{padding:0;border:0}</style><table id=t style='margin:0 auto'>\
+        "<style>table{border-spacing:0}td{padding:0}</style><table id=t style='margin:0 auto'>\
          <caption id=cap style='padding:0'>cap</caption>\
          <tr id=r style='height:60px'><td><p id=a style='width:80px;height:20px'></p>\
          <td style='vertical-align:top'><p id=b style='width:20px;height:20px'></p></table>\
@@ -395,6 +395,105 @@ fn tables_shrink_to_fit_and_centre_their_cells() {
     assert_eq!(p.rect("a"), [190, 40, 80, 20]);
     assert_eq!(p.rect("b"), [270, 20, 20, 20]);
     assert_eq!(p.rect("v")[3], 90);
+}
+
+/// HTML §15.3.8: cells are 2px apart with 1px of padding, and have lines
+/// around them only with a `border` attribute.
+#[test]
+fn table_defaults_have_no_grid_lines() {
+    let p = text_page(
+        "<table id=t><tr><td id=a><p style='width:40px;height:20px'></p></table>\
+         <table id=u border=3><tr><td id=b><p style='width:40px;height:20px'></p></table>\
+         <table id=v cellspacing=0 cellpadding=5><tr><td id=c>\
+         <p style='width:40px;height:20px'></p></table>",
+    );
+    assert_eq!(p.boxed("a").dimensions.border.top, 0.0);
+    assert_eq!(p.rect("a"), [2, 2, 42, 22]);
+    assert_eq!(p.rect("t"), [0, 0, 46, 26]);
+    assert_eq!(p.boxed("u").dimensions.border.left, 3.0);
+    assert_eq!(p.boxed("b").dimensions.border.left, 1.0);
+    assert_eq!(p.rect("u"), [0, 26, 54, 34]);
+    assert_eq!(p.rect("v"), [0, 60, 50, 30]);
+}
+
+/// A column with a percentage makes the table so wide that its content
+/// fits into that share (CSS Tables §4.1).
+#[test]
+fn percentage_columns_widen_a_shrink_to_fit_table() {
+    let p = text_page(
+        "<style>table{border-spacing:0}td{padding:0}</style>\
+         <table id=t><tr><td id=a width=25%><td id=b><p style='width:90px;height:9px'></p>\
+         <td id=c width=25%></table>",
+    );
+    assert_eq!(p.rect("t")[2], 180);
+    assert_eq!(p.rect("a")[2], 45);
+    assert_eq!(p.rect("b"), [45, 0, 90, 9]);
+}
+
+/// Absolutely positioned images and controls take no space.
+#[test]
+fn absolute_replaced_elements_leave_the_flow() {
+    let p = text_page(
+        "<div id=a><img id=i width=20 height=100 style='position:absolute;top:50px'>\
+         <p id=p>x</p></div><div id=b>x<input id=k style='position:absolute'></div>",
+    );
+    assert_eq!(p.rect("i"), [0, 50, 20, 100]);
+    assert_eq!(p.rect("a"), [0, 0, 480, 20]);
+    assert_eq!(p.rect("p")[1], 0);
+    assert_eq!(p.rect("b")[3], 20);
+    assert_eq!(p.rect("k")[1], 20);
+}
+
+/// The space at the start of a line is gone, so it is no place to break
+/// before something too wide (it left an empty line).
+#[test]
+fn space_before_a_wide_box_makes_no_empty_line() {
+    let p = text_page(
+        "<style>div{width:60px} .w{display:inline-block;width:90px;height:20px;vertical-align:top}\
+         </style>\
+         <div id=a> <i id=i class=w></i> <u></u></div>\
+         <div id=b><b style='background:red'> <i class=w></i></b></div>\
+         <div id=c> <span>wwwwwwwwwwwwwwwwwwwww</span></div>\
+         <div id=d>x <i class=w></i></div>\
+         <div id=e style='overflow-wrap:anywhere'> <span>wwwwwwwwwwww</span></div>",
+    );
+    assert_eq!(p.rect("a"), [0, 0, 60, 20]);
+    assert_eq!(p.rect("i")[0], 0);
+    assert_eq!(p.rect("b")[3], 20);
+    assert_eq!(p.rect("c")[3], 20);
+    assert_eq!(p.rect("d")[3], 40);
+    assert_eq!(p.text("e")[0].0.y, 105.0);
+}
+
+/// The rows of a table that is a flex container are in an anonymous table,
+/// and `align` moves the table itself (HTML §15.3.8).
+#[test]
+fn flex_and_aligned_tables() {
+    let p = text_page(
+        "<style>table{border-spacing:0}td{padding:0} p{width:50px;height:10px}</style>\
+         <table style='display:flex'><tr><td id=a><p></p><td id=b><p></p></table>\
+         <table id=c align=center><tr><td><p></p></table>\
+         <table id=r align=right><tr><td><p></p></table>",
+    );
+    assert_eq!(p.rect("a"), [0, 0, 50, 10]);
+    assert_eq!(p.rect("b"), [50, 0, 50, 10]);
+    assert_eq!(p.rect("c"), [215, 10, 50, 10]);
+    assert_eq!(p.rect("r"), [430, 20, 50, 10]);
+}
+
+/// CSS Display 3 §2.3: `flow-root` is a block that contains its floats
+/// and the margins of its children. (An empty table keeps its height.)
+#[test]
+fn flow_root_contains_floats_and_margins() {
+    let p = text_page(
+        "<div id=a style='display:flow-root'><p style='float:left;width:9px;height:30px'></p>\
+         </div><div id=b style='display:flow-root'><p id=c style='margin:10px;height:5px'></p>\
+         </div><div id=t style='display:table;height:15px'></div><p id=end>x</p>",
+    );
+    assert_eq!(p.rect("a"), [0, 0, 480, 30]);
+    assert_eq!(p.rect("b"), [0, 30, 480, 25]);
+    assert_eq!(p.rect("c")[1], 40);
+    assert_eq!(p.rect("end")[1], 70);
 }
 
 // -- Flex (Flexbox §8.3, §9.4) --------------------------------------

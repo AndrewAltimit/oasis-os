@@ -4,7 +4,9 @@
 use super::*;
 use crate::css::values::types::BackgroundBox;
 use crate::css::values::{BackgroundImage, BackgroundLayer, BackgroundSize, ComputedStyle};
+use crate::layout::box_model::MAX_LAYOUT_PX;
 use crate::paint::background::{BgTile, MAX_BG_TILES, Sampler, over, tiles_over};
+use crate::paint::display_list::darken_color;
 use crate::paint::region::Corners;
 
 /// Whether the element has a background to give to the canvas.
@@ -140,8 +142,8 @@ pub(super) fn record_background(
 /// A box of the layout on the screen, in whole pixels.
 fn on_screen(r: Rect, offset_x: i32, offset_y: i32, ctx: &RecordContext) -> ClipBox {
     (
-        (r.x - ctx.scroll_x + offset_x as f32).floor() as i32,
-        (r.y - ctx.scroll_y + offset_y as f32).floor() as i32,
+        region::pixel((r.x - ctx.scroll_x + offset_x as f32).floor()),
+        region::pixel((r.y - ctx.scroll_y + offset_y as f32).floor()),
         r.width as u32,
         r.height as u32,
     )
@@ -476,6 +478,17 @@ fn record_background_image(
     }
 }
 
+/// `inset` and `outset` are solid, with the light from the top left.
+fn lit_side(side: usize, style: BorderStyle, color: Color) -> (BorderStyle, Color) {
+    let top_left = matches!(side, 0 | 3);
+    match style {
+        BorderStyle::Inset if top_left => (BorderStyle::Solid, darken_color(color)),
+        BorderStyle::Outset if !top_left => (BorderStyle::Solid, darken_color(color)),
+        BorderStyle::Inset | BorderStyle::Outset => (BorderStyle::Solid, color),
+        _ => (style, color),
+    }
+}
+
 pub(super) fn record_borders(
     layout_box: &LayoutBox,
     dl: &mut DisplayList,
@@ -492,7 +505,10 @@ pub(super) fn record_borders(
     // Top, right, bottom, left.
     let widths = [b.top, b.right, b.bottom, b.left];
     let edges = layout_box.border_edges();
-    let sides: [_; 4] = std::array::from_fn(|i| (widths[i], edges[i].style, edges[i].color));
+    let sides: [_; 4] = std::array::from_fn(|i| {
+        let (style, color) = lit_side(i, edges[i].style, edges[i].color);
+        (widths[i], style, color)
+    });
     let shown = |i: usize| sides[i].0 > 0.0 && sides[i].1 != BorderStyle::None;
     if !(0..4).any(shown) {
         return;
@@ -563,10 +579,10 @@ pub(super) fn record_outline(
     }
 
     let border = layout_box.dimensions.border_box();
-    let ow = style.outline_width;
-    let oo = style.outline_offset;
-    let ox = (border.x - ctx.scroll_x + offset_x as f32 - oo - ow).floor() as i32;
-    let oy = (border.y - ctx.scroll_y + offset_y as f32 - oo - ow).floor() as i32;
+    let ow = style.outline_width.min(MAX_LAYOUT_PX);
+    let oo = style.outline_offset.clamp(-MAX_LAYOUT_PX, MAX_LAYOUT_PX);
+    let ox = region::pixel((border.x - ctx.scroll_x + offset_x as f32 - oo - ow).floor());
+    let oy = region::pixel((border.y - ctx.scroll_y + offset_y as f32 - oo - ow).floor());
     let total_w = (border.width + 2.0 * (oo + ow)).max(0.0) as u32;
     let total_h = (border.height + 2.0 * (oo + ow)).max(0.0) as u32;
     let thickness = ow as u32;

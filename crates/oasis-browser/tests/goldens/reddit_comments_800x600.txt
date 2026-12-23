@@ -348,55 +348,6 @@ fill_rect 34, 593, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 34, 595, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 34, 597, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 fill_rect 34, 599, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 601, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 603, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 605, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 607, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 609, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 611, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 613, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 615, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 617, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 619, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 621, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 623, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 625, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 627, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 629, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 631, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 633, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 635, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 637, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 639, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 641, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 643, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 645, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 647, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 649, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 651, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 653, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 655, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 657, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 659, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 661, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 663, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 665, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 667, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 669, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 671, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 673, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 675, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 677, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 679, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 681, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 683, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 685, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 687, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 689, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 691, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 693, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 695, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
-fill_rect 34, 697, 1, 1, Color { r: 199, g: 199, b: 199, a: 255 }
 draw_text "▲", 25, 201, 16, Color { r: 135, g: 138, b: 140, a: 255 }
 draw_text "▼", 25, 218, 16, Color { r: 135, g: 138, b: 140, a: 255 }
 set_clip_rect 0, 0, 800, 600
@@ -739,4 +690,4 @@ draw_text "▲", 103, 487, 16, Color { r: 255, g: 69, b: 0, a: 255 }
 draw_text "▼", 103, 504, 16, Color { r: 135, g: 138, b: 140, a: 255 }
 set_clip_rect 68, 401, 407, 186
 set_clip_rect 0, 0, 800, 600
-# totals fill_rect=468 draw_text=254 other=18
+# totals fill_rect=419 draw_text=254 other=18

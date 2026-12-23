@@ -8,7 +8,7 @@ use crate::paint::region::{self, ClipBox, Corners};
 /// Most rings a blurred edge is made of.
 const RINGS: f32 = 12.0;
 /// Larger blurs are cut down to this.
-const MAX_BLUR: f32 = 256.0;
+pub(crate) const MAX_BLUR: f32 = 256.0;
 
 /// The rectangles [`rects`] makes of a shadow, with the part of the opacity
 /// each gets, relative to the corner of the box.

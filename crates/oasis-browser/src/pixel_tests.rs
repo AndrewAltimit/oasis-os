@@ -434,12 +434,28 @@ fn text_does_not_repeat_the_effects_of_its_box() {
 fn filters_of_a_stylesheet_are_applied() {
     let mut s = screen(
         "<style>body{margin:0} p{margin:0;height:40px;background:#f00}</style>\
-         <p style='filter:invert(1)'></p><p style='filter:blur(1e30px)'></p>\
+         <p style='filter:invert(1)'></p>\
          <p style='clip-path:inset(0 100px 0 0)'></p>",
     );
     s.paint();
     assert_eq!(s.at(100, 20), CYAN);
-    assert_eq!((s.at(100, 100), s.at(250, 100)), (RED, [255; 3]));
+    assert_eq!((s.at(100, 60), s.at(250, 60)), (RED, [255; 3]));
+}
+
+/// A blur fades out past the edges of the box, to transparent and not to
+/// black, and stops at no edge of the view.
+#[test]
+fn blur_spreads_past_the_box() {
+    let s = screen(
+        "<style>body{margin:0} p{margin:0;height:40px;background:#f00}</style>\
+         <p style='margin:-100px 100px 0;height:200px;filter:blur(8px)'></p>",
+    );
+    let (inside, edge, near, far) = (s.at(150, 0), s.at(100, 50), s.at(92, 50), s.at(70, 50));
+    assert_eq!((inside, far), (RED, [255; 3]));
+    let red = |c: [u8; 3]| c[0] >= 253 && c[1].abs_diff(c[2]) <= 2;
+    assert!(red(edge) && red(near), "{edge:?} {near:?}");
+    assert!((100..160).contains(&edge[1]), "{edge:?}");
+    assert!(near[1] > edge[1] && near[1] < 250, "{near:?}");
 }
 
 /// The background of `<html>`, or else of `<body>`, covers the canvas:

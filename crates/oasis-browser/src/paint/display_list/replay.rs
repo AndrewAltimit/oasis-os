@@ -24,6 +24,7 @@ use super::{DisplayItem, DisplayList};
 use crate::css::values::BorderStyle;
 use crate::css::values::types::{BlendMode as CssBlendMode, FilterFunction};
 use crate::layout::box_model::Rect;
+use crate::paint::filter_chain::{MAX_BLUR_REACH, blur_reach};
 use crate::paint::projected::{Projected, Projection, intersect};
 use crate::paint::region::{self, ClipBox, Region};
 
@@ -49,6 +50,9 @@ const TURNED_ROWS: u32 = 3;
 /// How many times over a replay may filter as many pixels as the surface
 /// has for `backdrop-filter`.
 const MAX_BACKDROP_SURFACES: u64 = 4;
+/// The same for the layers of `filter`. Those past it change the colours
+/// of what is drawn, but blur nothing.
+const MAX_FILTER_SURFACES: u64 = 16;
 
 /// The glyph renderer handed to a replay (`None` = backend bitmap text).
 #[cfg(feature = "web-fonts")]
@@ -192,6 +196,8 @@ struct ReplayState<'a> {
     shaped_draws: usize,
     /// How many pixels may still be filtered for `backdrop-filter`.
     backdrop_pixels: u64,
+    /// And how many for `filter`.
+    filter_pixels: u64,
     /// How far each open sticky group has moved since recording (its own
     /// and the enclosing groups' shifts).
     sticky_stack: Vec<(i32, i32)>,
@@ -226,6 +232,7 @@ impl DisplayList {
         let mut st = ReplayState::new(base_clip);
         let (w, h) = backend.viewport_size();
         st.backdrop_pixels = u64::from(w) * u64::from(h) * MAX_BACKDROP_SURFACES;
+        st.filter_pixels = u64::from(w) * u64::from(h) * MAX_FILTER_SURFACES;
 
         let walked = self.walk(
             &mut st,
@@ -287,15 +294,17 @@ impl DisplayList {
                     // the layer lands now is shifted by the replay
                     // scroll delta and any enclosing sticky correction.
                     let sticky = st.sticky();
-                    let x = bounds.x.floor() as i32 + scroll_dx + sticky.0;
-                    let y = bounds.y.floor() as i32 + scroll_dy + sticky.1;
-                    let (w, h) = (bounds.width.max(1.0) as u32, bounds.height.max(1.0) as u32);
+                    let (left, top) = (bounds.x.floor(), bounds.y.floor());
+                    let x = region::pixel(left) + scroll_dx + sticky.0;
+                    let y = region::pixel(top) + scroll_dy + sticky.1;
+                    let w = (bounds.x + bounds.width - left).ceil().max(0.0) as u32;
+                    let h = (bounds.y + bounds.height - top).ceil().max(0.0) as u32;
                     let (x, y, w, h) = st.on_screen((x, y, w, h));
                     let layer = PendingLayer {
                         x,
                         y,
-                        w: w.max(1),
-                        h: h.max(1),
+                        w,
+                        h,
                         opacity: *opacity,
                         blend: css_blend_to_backend(*blend),
                         filters,
@@ -445,6 +454,7 @@ impl<'a> ReplayState<'a> {
             clip_stack: Vec::new(),
             shaped_draws: MAX_SHAPED_DRAWS,
             backdrop_pixels: u64::MAX,
+            filter_pixels: u64::MAX,
             sticky_stack: Vec::new(),
             transforms: Vec::new(),
             layer_stack: Vec::new(),
@@ -841,25 +851,32 @@ impl<'a> ReplayState<'a> {
         supports_rt: bool,
         layer: PendingLayer<'a>,
     ) {
-        // Only the part in view, unless pixels out of view matter: a
-        // filter moves them, and a mask is as large as the layer. (With
-        // opacity on a page's main column that is its whole height, at the
-        // square of the window's scale.)
-        let whole = |filters: &[FilterFunction], mask: Option<&MaskParams>| {
-            !filters.is_empty() || mask.is_some()
-        };
+        // Only the part in view, and as far around it as a blur here or
+        // further out moves pixels. (With opacity on a page's main column
+        // the layer is as tall as that, at the square of the window's
+        // scale.) A mask is as large as its layer.
         let (mut x, mut y, mut w, mut h) = (layer.x, layer.y, layer.w, layer.h);
-        if !whole(layer.filters, layer.mask)
-            && !self.layer_stack.iter().any(|l| whole(l.filters, l.mask))
-            && let Some(clip) = self.clip()
-        {
-            (x, y, w, h) = intersect_clip((x, y, w, h), clip);
+        let masked = layer.mask.is_some() || self.layer_stack.iter().any(|l| l.mask.is_some());
+        if let Some(clip) = self.clip().filter(|_| !masked) {
+            let outer = self.layer_stack.iter().map(|l| l.filters);
+            let reach: i32 = outer.chain([layer.filters]).map(blur_reach).sum();
+            // (As far as one blur goes at most.)
+            let reach = reach.min(MAX_BLUR_REACH);
+            let around = (
+                clip.0 - reach,
+                clip.1 - reach,
+                clip.2 + 2 * reach as u32,
+                clip.3 + 2 * reach as u32,
+            );
+            (x, y, w, h) = intersect_clip((x, y, w, h), around);
         }
         // Express the layer in the currently bound surface (the
         // framebuffer, or an enclosing layer's target), clipped to the
         // part that can reach it.
-        let (dst_x, dst_w) = bound_layer_axis(x + self.compositor_dx, w.max(1));
-        let (dst_y, dst_h) = bound_layer_axis(y + self.compositor_dy, h.max(1));
+        // (A surface has at least one pixel; one out of view shows nothing.)
+        let opacity = if w == 0 || h == 0 { 0.0 } else { layer.opacity };
+        let (dst_x, dst_w) = bound_layer_axis(x.saturating_add(self.compositor_dx), w.max(1));
+        let (dst_y, dst_h) = bound_layer_axis(y.saturating_add(self.compositor_dy), h.max(1));
         let id = if supports_rt {
             match backend.create_render_target(dst_w, dst_h) {
                 Ok(id) if backend.bind_render_target(id).is_ok() => Some(id),
@@ -881,20 +898,29 @@ impl<'a> ReplayState<'a> {
             self.compositor_dx = -(dst_x - saved_compositor.0);
             self.compositor_dy = -(dst_y - saved_compositor.1);
         } else {
-            self.opacity_stack.push(layer.opacity);
+            self.opacity_stack.push(opacity);
         }
-        let per_pixel_filter = id.is_some() && backend.supports_render_target_readback();
-        self.filter_stack
-            .push(if per_pixel_filter { &[] } else { layer.filters });
+        let pixels = u64::from(dst_w) * u64::from(dst_h);
+        let mut per_pixel_filter = id.is_some() && backend.supports_render_target_readback();
+        if per_pixel_filter && !layer.filters.is_empty() {
+            per_pixel_filter = pixels <= self.filter_pixels;
+            self.filter_pixels = self.filter_pixels.saturating_sub(pixels);
+        }
+        let (by_pixel, by_color): (&[_], &[_]) = if per_pixel_filter {
+            (layer.filters, &[])
+        } else {
+            (&[], layer.filters)
+        };
+        self.filter_stack.push(by_color);
         self.layer_stack.push(ActiveLayer {
             id,
             dst_x,
             dst_y,
             dst_w,
             dst_h,
-            opacity: layer.opacity,
+            opacity,
             blend: layer.blend,
-            filters: layer.filters,
+            filters: by_pixel,
             mask: layer.mask,
             saved_compositor,
         });
@@ -1112,6 +1138,7 @@ impl<'a> ReplayState<'a> {
                 color(*c),
                 *style,
                 *horizontal,
+                self.transforms.is_empty(),
             ),
             DisplayItem::Svg { .. } | DisplayItem::Canvas { .. } => {
                 replay_embedded(backend, item, dx, dy)
@@ -1453,6 +1480,9 @@ fn layer_gradient(
     }
 }
 
+/// Most dashes or dots drawn of a side in a transform.
+const MAX_TURNED_DASHES: usize = 2000;
+
 /// Replay a border edge using the correct style (solid, dashed, dotted, double).
 #[allow(clippy::too_many_arguments)]
 fn replay_border_edge(
@@ -1464,7 +1494,28 @@ fn replay_border_edge(
     color: Color,
     style: BorderStyle,
     horizontal: bool,
+    in_place: bool,
 ) -> Result<()> {
+    // The dashes in view (only known without a transform, `in_place`), or
+    // the first ones: those of a hostile height are millions.
+    let (surface_w, surface_h) = backend.viewport_size();
+    let in_view = |period: u32| {
+        if !in_place {
+            let length = if horizontal { w } else { h };
+            return (0..length).step_by(period as usize).take(MAX_TURNED_DASHES);
+        }
+        let (start, length, limit) = if horizontal {
+            (x, w, surface_w)
+        } else {
+            (y, h, surface_h)
+        };
+        let before = start.min(0).unsigned_abs();
+        let end = i64::from(limit) - i64::from(start);
+        let first = before / period * period;
+        (first..length.min(end.clamp(0, i64::from(u32::MAX)) as u32))
+            .step_by(period as usize)
+            .take(usize::MAX)
+    };
     match style {
         BorderStyle::Solid => {
             backend.fill_rect(x, y, w, h, color)?;
@@ -1472,35 +1523,30 @@ fn replay_border_edge(
         BorderStyle::Dashed => {
             let length = if horizontal { w } else { h };
             let thickness = if horizontal { h } else { w };
-            let dash_len = (thickness * 3).max(4);
-            let mut pos = 0u32;
-            let mut draw = true;
-            while pos < length {
+            let dash_len = thickness.saturating_mul(3).max(4);
+            for pos in in_view(dash_len.saturating_mul(2)) {
                 let seg = dash_len.min(length - pos);
-                if draw {
-                    if horizontal {
-                        backend.fill_rect(x + pos as i32, y, seg, thickness, color)?;
-                    } else {
-                        backend.fill_rect(x, y + pos as i32, thickness, seg, color)?;
-                    }
+                if horizontal {
+                    backend.fill_rect(x + pos as i32, y, seg, thickness, color)?;
+                } else {
+                    backend.fill_rect(x, y + pos as i32, thickness, seg, color)?;
                 }
-                pos += seg;
-                draw = !draw;
             }
         },
         BorderStyle::Dotted => {
-            let length = if horizontal { w } else { h };
             let thickness = if horizontal { h } else { w };
             let dot_size = thickness.max(1);
-            let mut pos = 0u32;
-            while pos < length {
+            for pos in in_view(dot_size.saturating_mul(2)) {
                 if horizontal {
                     backend.fill_rect(x + pos as i32, y, dot_size, thickness, color)?;
                 } else {
                     backend.fill_rect(x, y + pos as i32, thickness, dot_size, color)?;
                 }
-                pos += dot_size * 2;
             }
+        },
+        // (Too thin for two lines, it is one.)
+        BorderStyle::Double if (if horizontal { h } else { w }) < 3 => {
+            backend.fill_rect(x, y, w, h, color)?;
         },
         BorderStyle::Double => {
             let thickness = if horizontal { h } else { w };
@@ -1532,19 +1578,15 @@ fn replay_border_edge(
                 backend.fill_rect(x + half as i32, y, other.max(1), h, inner)?;
             }
         },
-        BorderStyle::Inset | BorderStyle::Outset => {
-            let shade = match (style, horizontal) {
-                (BorderStyle::Inset, true) | (BorderStyle::Outset, false) => darken_color(color),
-                _ => lighten_color(color),
-            };
-            backend.fill_rect(x, y, w, h, shade)?;
-        },
+        // (Those of a box are recorded as solid sides; this is a rule.)
+        BorderStyle::Inset => backend.fill_rect(x, y, w, h, darken_color(color))?,
+        BorderStyle::Outset => backend.fill_rect(x, y, w, h, color)?,
         BorderStyle::None => {},
     }
     Ok(())
 }
 
-fn darken_color(c: Color) -> Color {
+pub(crate) fn darken_color(c: Color) -> Color {
     Color::rgba(
         (c.r as f32 * 0.6) as u8,
         (c.g as f32 * 0.6) as u8,
@@ -2066,7 +2108,7 @@ mod tests {
 
     /// A layer is as large as the part of it in view: an `opacity` on a
     /// whole article took a target of the article's height, 9 times that
-    /// in a window drawn at 3x. Filters and masks need all of it.
+    /// in a window drawn at 3x. A blur needs what is around that, too.
     #[test]
     fn layer_targets_cover_the_part_in_view() {
         use super::{ClipBox, FilterFunction};
@@ -2101,7 +2143,9 @@ mod tests {
         let inner = Some((20, 40, 50, 60));
         assert_eq!(target(Vec::new(), inner), (50, 60));
         let blur = vec![FilterFunction::Blur(4.0)];
-        assert_eq!(target(blur, None), (300, 3000));
+        assert_eq!(target(blur, None), (300, 242 + 2 * 12));
+        let gray = vec![FilterFunction::Grayscale(1.0)];
+        assert_eq!(target(gray, None), (300, 242));
         // Out of view altogether.
         let out = Some((400, 40, 50, 60));
         assert_eq!(target(Vec::new(), out).0, 1);

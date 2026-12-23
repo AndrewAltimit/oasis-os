@@ -110,8 +110,8 @@ pub(super) fn record_text(
         let shadow_color = apply_opacity(shadow.color, 1.0);
         dl.push(DisplayItem::DrawText {
             text: display_text.to_string(),
-            x: sx + shadow.offset_x as i32,
-            y: sy + shadow.offset_y as i32,
+            x: sx + region::pixel(shadow.offset_x.trunc()),
+            y: sy + region::pixel(shadow.offset_y.trunc()),
             font_size,
             color: shadow_color,
             bold,
@@ -232,10 +232,10 @@ pub(super) fn record_list_marker(
 
     let content = &layout_box.dimensions.content;
     let x = (content.x - ctx.scroll_x + offset_x as f32).floor() as i32;
-    let y = (content.y - ctx.scroll_y + offset_y as f32).floor() as i32;
+    let y = (content.y - ctx.scroll_y + offset_y as f32).floor();
     let style = &layout_box.style;
     // On the first line, whose text is in the middle of its height.
-    let y = y + ((style.line_height - style.font_size) / 2.0).floor() as i32;
+    let y = region::pixel(y + ((style.line_height - style.font_size) / 2.0).floor());
     let font_size = style.font_size as u16;
     let color = style.color;
 

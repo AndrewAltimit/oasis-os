@@ -485,7 +485,12 @@ fn is_flow_block(style: &ComputedStyle) -> bool {
     !blockified(style)
         && matches!(
             style.display,
-            Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
+            Display::Block
+                | Display::FlowRoot
+                | Display::ListItem
+                | Display::Flex
+                | Display::Grid
+                | Display::Table
         )
 }
 
@@ -508,7 +513,7 @@ fn box_type_for_element(_elem: &ElementData, style: &ComputedStyle) -> BoxType {
         {
             BoxType::Block
         },
-        Display::Block => BoxType::Block,
+        Display::Block | Display::FlowRoot => BoxType::Block,
         Display::Inline => BoxType::Inline,
         Display::InlineBlock => BoxType::InlineBlock,
         Display::Flex | Display::InlineFlex => BoxType::Flex,
@@ -558,9 +563,12 @@ fn make_pseudo_box(pseudo_style: &Option<Box<ComputedStyle>>) -> Option<LayoutBo
         // `display: table` / `block` with `clear: both` is the clearfix
         // idiom: it must be a block for `clear` to apply. (The box holds
         // only text, so the other block-level displays lay out the same.)
-        Display::Block | Display::Table | Display::Flex | Display::Grid | Display::ListItem => {
-            BoxType::Block
-        },
+        Display::Block
+        | Display::FlowRoot
+        | Display::Table
+        | Display::Flex
+        | Display::Grid
+        | Display::ListItem => BoxType::Block,
         _ if blockified(ps) => BoxType::Block,
         _ => BoxType::Inline,
     };
@@ -1119,9 +1127,11 @@ fn wrap_table_parts(children: Vec<LayoutBox>, parent_style: &ComputedStyle) -> V
 #[inline(never)]
 pub(super) fn wrap_flex_items(
     doc: &Document,
-    mut children: Vec<LayoutBox>,
+    children: Vec<LayoutBox>,
     parent_style: &ComputedStyle,
 ) -> Vec<LayoutBox> {
+    // (The rows of a `<table style="display:flex">` make one item.)
+    let mut children = wrap_table_parts(children, parent_style);
     for child in &mut children {
         child.style.display = match child.style.display {
             Display::InlineFlex => Display::Flex,
