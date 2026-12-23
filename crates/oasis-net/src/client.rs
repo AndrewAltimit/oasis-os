@@ -78,6 +78,9 @@ pub struct RemoteClient {
     /// Commands sent whose output has not begun to arrive. The server's
     /// `> ` prompt has no line break, so it comes glued to that output.
     prompts_due: usize,
+    /// The server has said something: only its first line can be a
+    /// challenge, later ones are output.
+    greeted: bool,
 }
 
 impl RemoteClient {
@@ -92,6 +95,7 @@ impl RemoteClient {
             psk: None,
             challenge_answered: false,
             prompts_due: 0,
+            greeted: false,
         }
     }
 
@@ -117,6 +121,7 @@ impl RemoteClient {
         self.read_buf.clear();
         self.challenge_answered = false;
         self.prompts_due = 0;
+        self.greeted = false;
         if let Some(key) = psk {
             self.psk = Some(key.to_string());
             self.state = ClientState::Authenticating;
@@ -250,7 +255,8 @@ impl RemoteClient {
                 }
             }
 
-            if self.state == ClientState::Connected && line.starts_with("AUTH_REQUIRED ") {
+            let first = !std::mem::replace(&mut self.greeted, true);
+            if first && self.state == ClientState::Connected && line.starts_with("AUTH_REQUIRED ") {
                 self.disconnect();
                 self.received_lines.push(
                     "The remote host wants a key: add psk = \"...\" to its entry in \
@@ -533,6 +539,11 @@ mod tests {
         let lines = c.poll();
         assert!(lines[0].contains("wants a key"), "{lines:?}");
         assert!(!c.is_connected());
+        // In a command's output the words mean nothing.
+        let mut c = client(b"OASIS_OS remote terminal\n> AUTH_REQUIRED 00\n");
+        c.send("cat log").unwrap();
+        assert_eq!(c.poll(), ["OASIS_OS remote terminal", "AUTH_REQUIRED 00"]);
+        assert!(c.is_connected());
     }
 
     #[test]

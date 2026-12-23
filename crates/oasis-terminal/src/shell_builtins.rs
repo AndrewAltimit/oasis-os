@@ -54,8 +54,10 @@ impl CommandRegistry {
     }
 
     /// `read [-r] [VAR...]`: take one line of the piped or redirected
-    /// input and split it into the variables (the last gets the rest;
-    /// default `REPLY`). Fails at the end of the input.
+    /// input and split it at blanks, or the characters of `$IFS`, into the
+    /// variables (the last gets the rest; default `REPLY`). Without `-r` a
+    /// backslash makes the next character plain. Fails at the end of the
+    /// input.
     pub(crate) fn execute_read(
         &self,
         args: &[&str],
@@ -75,25 +77,24 @@ impl CommandRegistry {
         };
         let at_end = input.is_empty();
         let end = input.find('\n').unwrap_or(input.len());
-        let mut line = input[..end].trim_end_matches('\r').to_string();
+        let line = input[..end].trim_end_matches('\r').to_string();
         input.drain(..(end + 1).min(input.len()));
-        if !flags.has('r') {
-            line = line.replace('\\', "");
+        // Each character and whether a backslash made it plain.
+        let mut chars: Vec<(char, bool)> = Vec::with_capacity(line.len());
+        let mut rest = line.chars();
+        while let Some(c) = rest.next() {
+            if c == '\\' && !flags.has('r') {
+                chars.extend(rest.next().map(|c| (c, true)));
+            } else {
+                chars.push((c, false));
+            }
         }
-        match names {
-            [] => self.assign_variable("REPLY", &line)?,
-            _ => {
-                let mut rest = line.trim();
-                for (i, name) in names.iter().enumerate() {
-                    let cut = if i + 1 == names.len() {
-                        rest.len()
-                    } else {
-                        rest.find(char::is_whitespace).unwrap_or(rest.len())
-                    };
-                    self.assign_variable(name, &rest[..cut])?;
-                    rest = rest[cut..].trim_start();
-                }
-            },
+        if names.is_empty() {
+            self.assign_variable("REPLY", &chars.iter().map(|c| c.0).collect::<String>())?;
+        }
+        let ifs = self.get_variable("IFS").unwrap_or(" \t\n".to_string());
+        for (name, field) in names.iter().zip(split_read(&chars, &ifs, names.len())) {
+            self.assign_variable(name, &field)?;
         }
         Ok(CommandOutput::status(
             i32::from(at_end),
@@ -132,13 +133,9 @@ impl CommandRegistry {
     /// `exit [CODE]`: end the script or subshell.
     pub(crate) fn execute_exit(&self, args: &[&str]) -> Result<CommandOutput> {
         let code: i32 = match args.first() {
-            Some(s) => s
-                .parse()
-                .map_err(|_| error(format!("exit: {s}: not a number")))?,
-            None => self
-                .get_variable("?")
-                .and_then(|c| c.parse().ok())
-                .unwrap_or(0),
+            Some(s) => crate::builtins::exit_status(s)
+                .ok_or_else(|| error(format!("exit: {s}: not a number")))?,
+            None => self.previous_status(),
         };
         if self.subshells.get() == 0 && self.script_depth.get() == 0 {
             return Err(error(
@@ -284,6 +281,45 @@ impl CommandRegistry {
         }
         Some(out.trim_end().to_string())
     }
+}
+
+/// Split the characters `read` got into `count` fields at the characters of
+/// `ifs`: runs of blanks among them count as one separator, any other
+/// separates by itself. The last field is the rest of the line.
+fn split_read(chars: &[(char, bool)], ifs: &str, count: usize) -> Vec<String> {
+    let blank = |&(c, plain): &(char, bool)| !plain && c.is_whitespace() && ifs.contains(c);
+    let separator = |&(c, plain): &(char, bool)| !plain && ifs.contains(c);
+    let end = chars.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+    let skip_blanks = |mut at: usize| {
+        while at < end && blank(&chars[at]) {
+            at += 1;
+        }
+        at
+    };
+    // The separator at `at` and the blanks around it.
+    let skip_separator = |at: usize| {
+        let at = skip_blanks(at);
+        if at < end && separator(&chars[at]) {
+            skip_blanks(at + 1)
+        } else {
+            at
+        }
+    };
+    let mut at = skip_blanks(0);
+    (1..=count)
+        .map(|n| {
+            let stop = (at..end).find(|&i| separator(&chars[i])).unwrap_or(end);
+            // The rest of the line, unless only one separator ends it.
+            let to = if n == count && skip_separator(stop) < end {
+                end
+            } else {
+                stop
+            };
+            let field = chars[at..to].iter().map(|c| c.0).collect();
+            at = skip_separator(to);
+            field
+        })
+        .collect()
 }
 
 /// What the shell understands besides commands, for `help syntax`.

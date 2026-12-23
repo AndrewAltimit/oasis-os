@@ -704,9 +704,12 @@ const FLOWS = {
     };
     await page.eval("navigator.clipboard.writeText('echo pasted\\necho wait')");
     await paste();
-    await page.until("a paste runs all lines but the last",
-      (s) => s.output.includes("pasted") && s.prompt === "echo wait");
+    const waiting = await page.until("a paste waits at the prompt",
+      (s) => s.prompt === "echo pasted\necho wait" && s);
+    if (waiting.output.includes("pasted")) throw new Error("the paste ran by itself");
     await page.key("Enter");
+    await page.until("Enter runs the pasted lines",
+      (s) => s.output.includes("pasted") && s.output.includes("wait") && s.prompt === "");
     await page.command("echo hi > /var/clipboard");
     await page.until("the shell's copies reach the browser",
       () => page.eval("navigator.clipboard.readText().then((t) => t.trim() === 'hi')"));

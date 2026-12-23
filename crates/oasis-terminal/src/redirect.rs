@@ -134,7 +134,14 @@ impl CommandRegistry {
         let files = redirections
             .files
             .iter()
-            .map(|r| Ok::<_, OasisError>((self.redirect_target(r.path, env)?, r.append)))
+            .map(|r| {
+                // Resolved now: the command may change the directory.
+                let path = self.redirect_target(r.path, env)?;
+                if path.is_empty() {
+                    return Err(OasisError::Command("'': no such path".into()));
+                }
+                Ok((resolve_path(&env.cwd, &path), r.append))
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(RedirectTargets { stdin, files })
     }
@@ -237,7 +244,7 @@ fn truncate_unused(
         if written.contains(&idx) {
             continue;
         }
-        let resolved = resolve_path(&env.cwd, path.trim());
+        let resolved = resolve_path(&env.cwd, path);
         if *append && env.vfs.exists(&resolved) {
             continue;
         }

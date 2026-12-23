@@ -1,6 +1,8 @@
 //! Core filesystem and shell commands: ls, cd, pwd, cat, mkdir, rm, clear,
 //! status, touch, cp, mv, find, basename, dirname.
 
+use std::collections::BTreeSet;
+
 use oasis_types::error::{OasisError, Result};
 use oasis_vfs::{EntryKind, Vfs};
 
@@ -330,12 +332,18 @@ define_command!(
         if !force {
             require_args(&flags.positional, 1, RM_USAGE)?;
         }
-        let paths: Vec<String> = flags
-            .positional
-            .iter()
-            .map(|p| resolve_path(&env.cwd, p))
-            .collect();
-        transfer_each("rm", &paths, env, |vfs, path| {
+        let cwd = env.cwd.clone();
+        transfer_each("rm", &flags.positional, env, |vfs, operand| {
+            // `rm -rf "$UNSET"` must not mean the working directory.
+            if operand.is_empty() && force {
+                return Ok(None);
+            }
+            let path = &operand_path("rm", &cwd, operand)?;
+            if is_dot_operand(operand) {
+                return Err(OasisError::Command(
+                    format!("rm: refusing to remove '.' or '..': {operand}").into(),
+                ));
+            }
             if path == "/" {
                 return Err(OasisError::Command("rm: refusing to remove '/'".into()));
             }
@@ -434,7 +442,7 @@ define_command!(
     |args, env| {
         require_args(args, 1, "touch <file>...")?;
         for arg in args {
-            let path = resolve_path(&env.cwd, arg);
+            let path = operand_path("touch", &env.cwd, arg)?;
             if !env.vfs.exists(&path) {
                 env.vfs.write(&path, &[])?;
             }
@@ -450,14 +458,31 @@ define_command!(
 const CP_USAGE: &str = "cp [-rnv] <src>... <dst>";
 const MV_USAGE: &str = "mv [-nv] <src>... <dst>";
 
-/// Split `cp` / `mv` operands into sources and destination. Several
-/// sources need an existing directory to go into.
-fn transfer_operands(
+/// The path operand `arg` of `command` names. An empty one names nothing
+/// (it is not the working directory).
+fn operand_path(command: &str, cwd: &str, arg: &str) -> Result<String> {
+    if arg.is_empty() {
+        return Err(OasisError::Command(
+            format!("{command}: '': no such path").into(),
+        ));
+    }
+    Ok(resolve_path(cwd, arg))
+}
+
+/// Whether the last component of `operand` is `.` or `..`.
+fn is_dot_operand(operand: &str) -> bool {
+    let last = operand.trim_end_matches('/').rsplit('/').next();
+    matches!(last, Some("." | ".."))
+}
+
+/// Split `cp` / `mv` operands into sources and the destination's path.
+/// Several sources need an existing directory to go into.
+fn transfer_operands<'o, 'a>(
     command: &str,
     usage: &str,
-    operands: &[&str],
+    operands: &'o [&'a str],
     env: &Environment<'_>,
-) -> Result<(Vec<String>, String)> {
+) -> Result<(&'o [&'a str], String)> {
     let [sources @ .., last] = operands else {
         return Err(OasisError::Command(format!("usage: {usage}").into()));
     };
@@ -466,13 +491,12 @@ fn transfer_operands(
             format!("{command}: missing destination after '{last}'\nusage: {usage}").into(),
         ));
     }
-    let dst = resolve_path(&env.cwd, last);
+    let dst = operand_path(command, &env.cwd, last)?;
     if !is_dir(env.vfs, &dst) && (sources.len() > 1 || last.ends_with('/')) {
         return Err(OasisError::Command(
             format!("{command}: {last}: not a directory").into(),
         ));
     }
-    let sources = sources.iter().map(|s| resolve_path(&env.cwd, s)).collect();
     Ok((sources, dst))
 }
 
@@ -483,6 +507,17 @@ fn transfer_target(vfs: &dyn Vfs, src: &str, dst: &str) -> String {
         return dst.to_string();
     }
     child(dst, src.rsplit('/').next().unwrap_or(src))
+}
+
+/// Record that `src` goes to `dst`. Of several sources with the same name
+/// only the first may: the next would overwrite it (`mv a/x b/x dir`).
+fn note_target(command: &str, src: &str, dst: &str, written: &mut BTreeSet<String>) -> Result<()> {
+    if written.insert(dst.to_string()) {
+        return Ok(());
+    }
+    Err(OasisError::Command(
+        format!("{command}: will not overwrite just-created '{dst}' with '{src}'").into(),
+    ))
 }
 
 /// Reject copying or moving `src` onto itself or into its own subtree.
@@ -504,7 +539,7 @@ fn check_transfer(command: &str, src: &str, dst: &str) -> Result<()> {
 /// on when there are several.
 fn transfer_each(
     command: &str,
-    sources: &[String],
+    sources: &[&str],
     env: &mut Environment<'_>,
     mut one: impl FnMut(&mut dyn Vfs, &str) -> Result<Option<String>>,
 ) -> Result<CommandOutput> {
@@ -567,15 +602,27 @@ define_command!(
         let flags = parse_flags(args, &FlagSpec::switches("rRafnpv"), CP_USAGE)?;
         let recursive = flags.has('r') || flags.has('R') || flags.has('a');
         let (sources, dst) = transfer_operands("cp", CP_USAGE, &flags.positional, env)?;
-        transfer_each("cp", &sources, env, |vfs, src| {
+        let cwd = env.cwd.clone();
+        let mut written = BTreeSet::new();
+        transfer_each("cp", sources, env, |vfs, operand| {
+            let src = &operand_path("cp", &cwd, operand)?;
             let from_dir = vfs.stat(src)?.kind == EntryKind::Directory;
             if from_dir && !recursive {
                 return Err(OasisError::Command(
                     format!("cp: {src} is a directory (use -r)").into(),
                 ));
             }
-            let dst = transfer_target(vfs, src, &dst);
+            // `cp -r . dir` copies what is in `.`, not a directory of the
+            // name `.` happens to have.
+            let dst = if is_dot_operand(operand) {
+                dst.clone()
+            } else {
+                transfer_target(vfs, src, &dst)
+            };
             check_transfer("cp", src, &dst)?;
+            if !from_dir {
+                note_target("cp", src, &dst, &mut written)?;
+            }
             if flags.has('n') && vfs.exists(&dst) {
                 return Ok(None);
             }
@@ -598,11 +645,20 @@ define_command!(
     |args, env| {
         let flags = parse_flags(args, &FlagSpec::switches("fnv"), MV_USAGE)?;
         let (sources, dst) = transfer_operands("mv", MV_USAGE, &flags.positional, env)?;
-        transfer_each("mv", &sources, env, |vfs, src| {
+        let cwd = env.cwd.clone();
+        let mut written = BTreeSet::new();
+        transfer_each("mv", sources, env, |vfs, operand| {
+            let src = &operand_path("mv", &cwd, operand)?;
+            if is_dot_operand(operand) {
+                return Err(OasisError::Command(
+                    format!("mv: cannot move '{operand}'").into(),
+                ));
+            }
             // Fails (without side effects) when the source does not exist.
             vfs.stat(src)?;
             let dst = transfer_target(vfs, src, &dst);
             check_transfer("mv", src, &dst)?;
+            note_target("mv", src, &dst, &mut written)?;
             if flags.has('n') && vfs.exists(&dst) {
                 return Ok(None);
             }

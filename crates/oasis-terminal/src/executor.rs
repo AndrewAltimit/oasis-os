@@ -308,9 +308,9 @@ impl CommandRegistry {
                         CommandOutput::None => {},
                         other => all_outputs.push(other),
                     }
-                    // Stop executing further segments if `return` or
-                    // `exit` was called.
-                    if self.unwinding() {
+                    // `return`, `exit`, `break` and `continue` leave the
+                    // rest of the list.
+                    if self.unwinding() || self.break_flag.get() || self.continue_flag.get() {
                         break;
                     }
                 },
@@ -360,8 +360,11 @@ impl CommandRegistry {
             let result = if n == last {
                 self.execute_with_redirect(segment, env)
             } else {
-                let (result, shown) =
-                    self.with_error_sink(|| self.execute_with_redirect(segment, env));
+                let (result, shown) = self.with_error_sink(|| {
+                    // Only the last stage runs in the shell itself, so
+                    // that `cmd | read X` is of use.
+                    self.in_subshell(env, |env| self.execute_with_redirect(segment, env))
+                });
                 let shown = join_lines(std::mem::take(&mut env.stderr), &shown);
                 if !shown.is_empty() {
                     errors.push(shown);
@@ -398,6 +401,8 @@ impl CommandRegistry {
                 CommandOutput::Text(_) | CommandOutput::Table { .. } | CommandOutput::Multi(_) => {
                     Some(capture_text(&result))
                 },
+                // Nothing is still input: the next stage reads an empty one.
+                _ if n < last => Some(String::new()),
                 _ => None,
             };
         }

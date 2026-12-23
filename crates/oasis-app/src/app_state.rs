@@ -103,6 +103,11 @@ impl TerminalLayer {
     pub fn print(&mut self, line: impl Into<String>) {
         self.output_lines.push(line.into());
     }
+
+    /// [`print`](Self::print) several lines.
+    pub fn print_lines(&mut self, lines: Vec<String>) {
+        self.output_lines.extend(lines);
+    }
 }
 
 /// Networking: TCP backends, remote listener/client, FTP, TLS.

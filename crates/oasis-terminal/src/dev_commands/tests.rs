@@ -157,8 +157,10 @@ fn test_rejects_bad_expressions() {
     let mut reg = CommandRegistry::new();
     register_dev_commands(&mut reg);
     let mut vfs = MemoryVfs::new();
-    assert!(exec(&reg, &mut vfs, "test x -lt 3").is_err());
-    assert!(exec(&reg, &mut vfs, "test a -wat b").is_err());
+    for line in ["test x -lt 3", "test a -wat b"] {
+        exec(&reg, &mut vfs, line).unwrap();
+        assert_eq!(reg.last_exit_code(), 2, "{line}");
+    }
     assert!(exec(&reg, &mut vfs, "[ a = a").is_err());
 }
 

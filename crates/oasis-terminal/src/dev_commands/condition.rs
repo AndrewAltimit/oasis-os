@@ -3,6 +3,7 @@
 use oasis_types::error::{OasisError, Result};
 use oasis_vfs::{AccessMode, EntryKind};
 
+use crate::cmd_helpers::{complain, error_text};
 use crate::interpreter::{CommandOutput, Environment};
 
 // ---------------------------------------------------------------------------
@@ -206,13 +207,23 @@ fn run_test(args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
     ))
 }
 
+/// [`run_test`]; an expression that makes no sense is status 2, so that
+/// it is told from a false one.
+fn test_status(args: &[&str], env: &mut Environment<'_>) -> Result<CommandOutput> {
+    run_test(args, env).or_else(|e| {
+        let text = error_text(&e);
+        complain(env, "test", text.trim_start_matches("test: "));
+        Ok(CommandOutput::status(2, CommandOutput::None))
+    })
+}
+
 define_command!(
     TestCmd,
     "test",
     "Evaluate a condition; exit status 0 if true, 1 if false",
     "test [!] -e|-f|-d|-s path | -n|-z str | a =|!=|<|>|-eq|-ne|-lt|-le|-gt|-ge b [-a|-o ...]",
     "dev",
-    |args, env| { run_test(args, env) }
+    |args, env| { test_status(args, env) }
 );
 
 define_command!(
@@ -223,7 +234,7 @@ define_command!(
     "dev",
     |args, env| {
         match args.split_last() {
-            Some((&"]", expr)) => run_test(expr, env),
+            Some((&"]", expr)) => test_status(expr, env),
             _ => Err(OasisError::Command("[: missing ']'".into())),
         }
     }

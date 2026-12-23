@@ -12,7 +12,7 @@ use oasis_types::error::{OasisError, Result};
 use crate::jobs::JobManager;
 use crate::types::{
     Command, CommandOutput, Environment, MAX_CALL_DEPTH, MAX_COMMANDS_PER_LINE, MAX_HISTORY,
-    MAX_VAR_LEN, MAX_VARIABLES, ShellFunction,
+    MAX_LINE_TIME, MAX_VAR_LEN, MAX_VARIABLES, ShellFunction,
 };
 
 /// Whether `name` can be assigned by the user: a letter or `_`, then
@@ -77,6 +77,8 @@ pub struct CommandRegistry {
     /// Simple commands run since the current top-level line started (see
     /// [`MAX_COMMANDS_PER_LINE`]).
     pub(crate) commands_run: Cell<u64>,
+    /// When the current top-level line started (see [`MAX_LINE_TIME`]).
+    pub(crate) line_start: Cell<Option<web_time::Instant>>,
     /// When the outermost running loop began.
     pub(crate) loop_start: Cell<Option<web_time::Instant>>,
     /// Aliases being expanded by [`CommandRegistry::operator_alias`] (an
@@ -119,6 +121,7 @@ impl CommandRegistry {
             jobs: RefCell::new(JobManager::new()),
             script_depth: Cell::new(0),
             commands_run: Cell::new(0),
+            line_start: Cell::new(None),
             loop_start: Cell::new(None),
             alias_stack: RefCell::new(Vec::new()),
             random: Cell::new(0),
@@ -192,12 +195,23 @@ impl CommandRegistry {
     pub(crate) fn begin_top_level(&self) {
         if self.exec_depth.get() == 0 {
             self.commands_run.set(0);
+            self.line_start.set(Some(web_time::Instant::now()));
         }
     }
 
     /// Count one simple command against the per-line budget; errors once
-    /// [`MAX_COMMANDS_PER_LINE`] is exceeded.
+    /// [`MAX_COMMANDS_PER_LINE`] or [`MAX_LINE_TIME`] is exceeded. (Loops
+    /// stop sooner; the time limit is for recursion and `xargs`.)
     pub(crate) fn charge_command(&self) -> Result<()> {
+        if let Some(start) = self.line_start.get()
+            && start.elapsed() > MAX_LINE_TIME
+        {
+            // Out of time is out of budget, for whoever asks.
+            self.commands_run.set(MAX_COMMANDS_PER_LINE + 1);
+            return Err(OasisError::Command(
+                format!("stopped after {} seconds", MAX_LINE_TIME.as_secs()).into(),
+            ));
+        }
         let n = self.commands_run.get().saturating_add(1);
         self.commands_run.set(n);
         if n > MAX_COMMANDS_PER_LINE {
@@ -393,6 +407,10 @@ impl CommandRegistry {
 
         let result = f();
 
+        // `set -- ...` in `f` may have made more than either had.
+        for i in save_range + 1..=self.positional_params().len() {
+            self.unset_variable(&i.to_string());
+        }
         for (key, old_val) in saved_args {
             match old_val {
                 Some(v) => self.set_variable(&key, &v),
