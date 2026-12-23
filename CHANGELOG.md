@@ -28,7 +28,7 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
   `RemoteClient::poll` returns untrimmed and blank lines.
 - **oasis-css:** `style_tree` returns shared styles; `BackgroundImage`, `RadialGradient`,
   `ConicGradient`, `GradientStop`, `ClipPath` and `BorderRadius` changed shape; `Display` gains
-  `TableRowGroup` and `TableCaption`.
+  `TableRowGroup`, `TableCaption` and `FlowRoot`; `Layering` has new public fields.
 - **oasis-browser:** `forms` is private; `LayoutBox.style` and the `InlineFragment` styles are
   `SharedStyle`; `LineBox`, `InlineFragment`, `BoxType` and `DisplayItem` changed;
   `console_output()` returns a `Vec`; `NavigationController::go_home` is gone;
@@ -106,6 +106,9 @@ CSS real pages use, a shell language closer to bash, and fixes for several ways 
 - **Painting:** every background layer, radial / conic / repeating gradients, gradient text,
   `box-shadow`, `backdrop-filter` (not on PSP), `data:` images, SVG images, rounded images and
   real `clip-path` shapes. All HTML named character references are known.
+- **Fixed:** absolutely positioned images and inputs no longer push other content away; clicks
+  follow rounded corners and `clip-path`; `display: flow-root` and numbers such as `1e3px` work;
+  extreme sizes no longer stall the browser.
 - **Use:** a caret and selection in form fields, Tab through links and fields, validation messages,
   select lists, find in page (Ctrl+F), bookmarks (Ctrl+D), page zoom, scroll restoration, and a
   page that stays usable while the next one loads. Words typed in the URL bar are searched for
