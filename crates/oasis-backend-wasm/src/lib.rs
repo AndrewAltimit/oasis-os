@@ -13,11 +13,13 @@ pub mod archive;
 pub mod audio;
 mod batch;
 mod clip;
+mod device;
 pub mod font;
+mod frame;
+mod glyphs;
 mod gradients;
 pub mod iframe;
 pub mod input;
-mod lru;
 pub mod network;
 mod persist;
 pub mod platform;
@@ -205,7 +207,9 @@ pub struct OasisWasm {
     /// `tune_url` request from the per-frame request drain, or an
     /// auto-advance. Consumed by the TV section of the same frame.
     pending_tv_tune: Option<oasis_core::ipc::TvTune>,
-    shader_bridge: Option<shader_bridge::WasmShaderBridge>,
+    shader_bridge: shader_bridge::WasmShaderBridge,
+    /// Which frames get drawn, and the caches between them.
+    frame: frame::FrameState,
     /// Window id of the currently fullscreen-kiosk app (if any).
     fullscreen_app: Option<String>,
     /// Drops the gamepad-style twin of a key press already consumed as a
@@ -329,7 +333,7 @@ impl OasisWasm {
         let platform = WasmPlatform::new();
 
         // Iframe overlay for real web page rendering.
-        let iframe = IframeOverlay::new(&canvas)
+        let iframe = IframeOverlay::new(&canvas, (width, height))
             .map_err(|e| JsValue::from_str(&format!("iframe overlay: {e:?}")))?;
 
         // In-canvas video player for TV Guide playback.
@@ -485,6 +489,7 @@ impl OasisWasm {
             pending_tv_catalog: None,
             pending_tv_tune: None,
             shader_bridge: shader_bridge::WasmShaderBridge::new(width, height),
+            frame: frame::FrameState::default(),
             fullscreen_app: None,
             key_filter: oasis_core::input::KeyTwinFilter::default(),
             #[cfg(feature = "wasm-youtube")]
@@ -507,10 +512,12 @@ impl OasisWasm {
     /// Advance the OS state by one frame.
     ///
     /// Call this from `requestAnimationFrame`. Processes input events,
-    /// updates the scene graph, and renders to the canvas.
+    /// updates the scene graph, and renders to the canvas if anything on it
+    /// can have changed.
     pub fn tick(&mut self, delta_seconds: f32) {
         self.frame_counter += 1;
         self.anim_secs += delta_seconds.clamp(0.0, 1.0);
+        self.frame.advance(delta_seconds);
 
         // Update system info on the first frame (so the clock never shows
         // a placeholder) and then every ~60 frames (~1s at 60fps).
@@ -520,29 +527,19 @@ impl OasisWasm {
 
         // Process queued input events.
         let events = self.input.poll_events();
+        if !events.is_empty() {
+            self.frame.touch();
+        }
         for event in &events {
             self.mouse_cursor.handle_input(event);
             self.handle_event(event);
         }
         self.input.sync_keyboard(self.text_focus());
 
-        // Run the next queued background terminal job (`cmd &`), if any.
-        self.poll_terminal_jobs();
-
-        // Carry out every request the apps queued (radio tune, settings,
-        // ...), then advance the open apps.
-        self.tick_app_requests(delta_seconds);
-        self.poll_settings_ipc();
+        self.tick_services(delta_seconds);
         if self.frame_counter.is_multiple_of(SAVE_INTERVAL_FRAMES) {
             self.save_state();
         }
-
-        // Internet radio, the Music Player, then the TV Guide.
-        self.tick_radio();
-        self.tick_music();
-        self.tick_tv_catalog();
-        self.start_pending_tv_tune();
-        self.tick_video();
 
         // Update SDI scene graph for the active mode.
         self.update_sdi();
@@ -552,7 +549,9 @@ impl OasisWasm {
             bw.tick(&self.vfs);
         }
 
-        self.render_frame();
+        if self.needs_redraw() {
+            self.render_frame();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1243,6 +1242,7 @@ impl OasisWasm {
     ///
     /// Also pushes output to the in-canvas terminal display.
     pub fn send_command(&mut self, cmd: &str) -> String {
+        self.frame.touch();
         self.output_lines.push(format!("> {cmd}"));
         let mut env = Environment {
             cwd: self.cwd.clone(),
@@ -1314,6 +1314,7 @@ impl OasisWasm {
 
     /// Add a file to the in-memory VFS.
     pub fn add_vfs_file(&mut self, path: &str, data: &[u8]) {
+        self.frame.touch();
         let _ = self.vfs.write(path, data);
     }
 
@@ -1392,6 +1393,7 @@ impl OasisWasm {
     /// ASCII case-insensitive): any registered app, with or without a
     /// dashboard tile, or the Browser.
     pub fn launch_app(&mut self, title: &str) {
+        self.frame.touch();
         let entry = if title.eq_ignore_ascii_case(oasis_apps::titles::BROWSER) {
             AppEntry::for_title(oasis_apps::titles::BROWSER)
         } else if let Some(reg) = self.apps.find(title) {

@@ -5,7 +5,8 @@
 // - every skin boots, and every desktop icon (on every page of icons) opens
 //   the app drawn there;
 // - the user flows in FLOWS below: start menu, terminal, touch, dragging,
-//   files and settings that survive a reload, ...
+//   files and settings that survive a reload, ...;
+// - the canvas is sized, sharpened and redrawn as it should be.
 //
 //   ./scripts/build-wasm.sh --release && node scripts/wasm-smoke.mjs
 //
@@ -503,6 +504,52 @@ async function run(cdp, base, name, test, options) {
   return !page.errors.length;
 }
 
+/**
+ * The canvas has one pixel per device pixel and sits on whole ones at any
+ * window size and density, the API keeps talking in screen pixels, and an
+ * idle desktop is not redrawn.
+ */
+async function testDisplay(page) {
+  const { errors } = page;
+  const resize = (width, height, deviceScaleFactor) =>
+    page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+  const expect = (ok, what) => { if (!ok) errors.push(what); };
+  await resize(1337, 871, 1);
+  await page.boot("classic");
+  for (const [w, h, dpr] of [[1337, 871, 1], [1280, 800, 1.5], [1440, 900, 2], [400, 700, 1]]) {
+    await resize(w, h, dpr);
+    await sleep(400);
+    const at = `${w}x${h} @${dpr}`;
+    const m = await page.eval(`(() => {
+      const c = document.getElementById("oasis"), o = window.__oasis;
+      const b = c.getBoundingClientRect(), s = document.getElementById("container").getBoundingClientRect();
+      return { dpr: devicePixelRatio, buffer: [c.width, c.height], box: [b.left, b.top, b.width, b.height],
+        stage: [s.width, s.height], screen: [o.screen_width(), o.screen_height()], read: o.read_pixels().length };
+    })()`);
+    const shown = [m.box[2] * m.dpr, m.box[3] * m.dpr];
+    expect(shown[0] <= m.stage[0] * m.dpr + 1 && shown[1] <= m.stage[1] * m.dpr + 1, `${at}: larger than its stage`);
+    // Shrunk below the skin's resolution, the buffer keeps that instead.
+    const want = shown[0] < m.screen[0] ? m.screen : shown;
+    expect(want.every((v, i) => Math.abs(v - m.buffer[i]) < 0.1), `${at}: ${m.buffer} pixels shown on ${shown}`);
+    const off = [0, 1].map((i) => Math.abs(m.box[i] * m.dpr - Math.round(m.box[i] * m.dpr)));
+    expect(Math.max(...off) < 0.05, `${at}: not on whole device pixels (${m.box})`);
+    expect(m.read === m.screen[0] * m.screen[1] * 4, `${at}: read_pixels() returned ${m.read} bytes`);
+  }
+  const frames = await page.eval(`(async () => {
+    const proto = CanvasRenderingContext2D.prototype, fill = proto.fillRect;
+    let drew = false, drawn = 0, ticks = 0;
+    proto.fillRect = function (...a) { drew = true; return fill.apply(this, a); };
+    const o = window.__oasis, tick = o.tick;
+    o.tick = (dt) => { drew = false; tick.call(o, dt); drawn += drew; ticks += 1; };
+    await new Promise((r) => setTimeout(r, 1500));
+    proto.fillRect = fill;
+    delete o.tick;
+    return { drawn, ticks };
+  })()`);
+  expect(frames.drawn >= 1 && frames.drawn <= frames.ticks / 5,
+    `an idle desktop drew ${frames.drawn} of ${frames.ticks} frames`);
+}
+
 const profile = mkdtempSync(join(tmpdir(), "oasis-smoke-"));
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const server = await serve();
@@ -538,6 +585,12 @@ try {
   await Promise.all(Array.from({ length: JOBS }, async () => {
     for (let test; (test = queue.shift());) if (!await test()) failed += 1;
   }));
+  // Alone, since it counts frames.
+  const name = "canvas size, density and idle frames";
+  if (!FLOW_FILTER || FLOW_FILTER.some((f) => name.includes(f))) {
+    total += 1;
+    if (!await run(cdp, base, name, testDisplay)) failed += 1;
+  }
 } finally {
   chrome.removeAllListeners("exit");
   const gone = new Promise((r) => chrome.on("exit", r));

@@ -39,6 +39,7 @@ impl OasisWasm {
     pub(crate) fn toast(&mut self, message: impl Into<String>, level: ToastLevel) {
         self.toasts
             .show(message, level, self.active_theme.toast.ttl);
+        self.frame.touch();
     }
 
     /// Publish the state the Settings app shows, and create the directory
@@ -181,6 +182,7 @@ impl OasisWasm {
 
         if changed {
             self.publish_runtime_state();
+            self.frame.touch();
         }
     }
 

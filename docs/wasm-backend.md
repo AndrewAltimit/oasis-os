@@ -114,16 +114,24 @@ is there for manual testing of remote media that lacks CORS headers.
 | File | Role |
 |------|------|
 | `www/index.html` | Local page shell: `<canvas id="oasis">` inside `#container` (the positioned parent the iframe overlay attaches to), a skin `<select>` grouped like the landing page that reloads with `?skin=<name>` (and follows skin changes made inside the shell, through the `oasis:skin` event), a controls card that goes away on the first press on the canvas and holds the button that resets the saved state, a full-screen toggle and a boot panel. Styles and chrome script come from `site/css/{site,demo}.css` and `site/js/demo.js`, shared with the deployed `site/demo/index.html` |
-| `www/index.js` | Loads `pkg/oasis_backend_wasm.js`, constructs `OasisWasm`, drives `tick()` from `requestAnimationFrame`, letterbox-fits the canvas to `#container`; sets `window.__oasisReady` once booted. The Pages deploy copies it to `demo/index.js` |
+| `www/index.js` | Loads `pkg/oasis_backend_wasm.js`, constructs `OasisWasm`, drives `tick()` from `requestAnimationFrame` (up to 60 Hz), letterbox-fits the canvas to `#container`; sets `window.__oasisReady` once booted. The Pages deploy copies it to `demo/index.js` |
 
-**Canvas fit.** The canvas buffer is the skin's resolution; `index.js` sizes
-its CSS box to fit `#container` with the buffer's aspect ratio (the container
-centers it, so the rest is letterbox). The scale is a whole number when 2x or
-more fits (crisp pixels for the 480x272 skins) and fractional below that,
-rounded down to whole device pixels so the canvas never overflows the
-container (which would clip its right / bottom edge). A `ResizeObserver` on
+**Canvas fit.** `index.js` sizes the canvas's CSS box to fit `#container` with
+the skin's aspect ratio (the container centers it, so the rest is letterbox)
+and tells the shell the density with `set_display_scale`, so the canvas buffer
+has one pixel per *device* pixel and the browser never enlarges anything. The
+scale fills the space, except that a whole number of device pixels per screen
+pixel is preferred when it costs at most a tenth of the size (pixel art is
+then perfectly even). Below 1 (a phone) the buffer stays at the skin's
+resolution and the browser shrinks it smoothly. The box is a whole number of
+device pixels and is nudged onto whole ones. A `ResizeObserver` on
 `#container` re-fits when the demo bar wraps or the web font loads, not only
-on window resize.
+on window resize, and a `matchMedia` listener when the density changes.
+
+**Frame loop.** `index.js` ticks at most 60 times a second: the shell's
+animations advance one step per tick, so a 144 Hz screen would run them too
+fast. While the page is hidden, a one-second timer calls `tick_hidden()`
+instead, so the radio still moves on to its next track.
 
 ### Skin list
 
@@ -174,10 +182,12 @@ URL parameters read by `index.js`:
 
 | Method | Description |
 |--------|-------------|
-| `new OasisWasm(canvasId, skinName?)` | Attach to a `<canvas>`; resizes its buffer to the skin's declared resolution (e.g. classic 480x272, xp 1024x768) |
-| `tick(dt)` | Poll input, update, and render one frame |
+| `new OasisWasm(canvasId, skinName?)` | Attach to a `<canvas>`; resizes its buffer to the skin's declared resolution (e.g. classic 480x272, xp 1024x768) until `set_display_scale` |
+| `tick(dt)` | Poll input, update, and render one frame if anything can have changed |
+| `tick_hidden()` | Stand-in for `tick` while the page is hidden: radio, music and TV Guide go on, nothing is drawn |
+| `set_display_scale(scale)` | Draw with `scale` canvas pixels per screen pixel (clamped to between 1 and about 4K in all) from the next frame on. Coordinates, `ui_state()` and `read_pixels()` stay in screen pixels |
 | `send_command(cmd)` | Run a terminal command; returns its text output (also echoed to the in-canvas terminal) |
-| `read_pixels()` | RGBA framebuffer (`width * height * 4` bytes), e.g. for Playwright screenshots |
+| `read_pixels()` | RGBA framebuffer at the skin's resolution (`screen_width * screen_height * 4` bytes), e.g. for Playwright screenshots |
 | `add_vfs_file(path, bytes)` | Write a file into the in-memory VFS |
 | `screen_width()` / `screen_height()` | Current virtual resolution |
 | `skin_name()` | Name of the active skin |
@@ -400,9 +410,7 @@ to `/tmp/video_embed_request`, and the backend publishes a JSON result blob to
 
 - **Rendering** (`src/renderer.rs`, `shapes.rs`, `gradients.rs`,
   `textures.rs`, `batch.rs`): Canvas 2D implementation of all `SdiBackend`
-  traits. Text uses the shared `oasis-rasterize` glyph cache. Shader
-  wallpapers are rendered by the software renderer in `oasis-shader` and
-  blitted to the canvas (`src/shader_bridge.rs`).
+  traits, see [Rendering](#rendering).
 - **Audio** (`src/audio.rs`): in-memory tracks (`load_track`, music) are
   wrapped in a typed `Blob` and played by an `<audio>` element, so the
   browser decodes MP3 / Ogg / WAV / FLAC natively and reports real position
@@ -425,6 +433,31 @@ to `/tmp/video_embed_request`, and the backend publishes a JSON result blob to
 - **JavaScript in pages**: the `javascript` feature is off, so the OASIS
   browser engine does not execute `<script>` on VFS pages (framed pages run
   their scripts natively in the iframe).
+
+## Rendering
+
+- **Density.** Callers work in virtual screen pixels; `DeviceScale`
+  (`src/device.rs`) converts them to canvas pixels. It rounds the *edges* of a
+  rectangle, not its size, so rectangles that touch on screen still touch at
+  a fractional scale. The canvas transform stays the identity. Render targets
+  get the density of the surface they will be drawn on.
+- **Text.** `src/glyphs.rs` rasterizes the bitmap font at the canvas density
+  with one stroke width for the whole glyph, where plain enlargement by 1.3
+  makes some strokes one pixel wide and others two. Glyphs live in one atlas
+  canvas and a run of text crosses to JS as one call.
+- **Images** are drawn unsmoothed at whole-number scales and smoothed in
+  between. A large texture (the wallpaper) keeps a copy at its drawn size.
+- **Shader wallpapers** (`src/shader_bridge.rs`) run on the GPU: the GLSL
+  sources of `oasis-shader` on a small WebGL2 canvas, drawn like an image, 30
+  times a second. Without hardware WebGL2, or if the context is lost, the CPU
+  renderer takes over at a third of the resolution.
+- **Idle frames** (`src/frame.rs`). `tick` draws only if the scene graph
+  changed, something is animating, a visible window wants a frame, or there
+  was input in the last quarter second, and at least once a second. A JS
+  entry point that changes what is on screen must call `frame.touch()`.
+
+`scripts/wasm-smoke.mjs` checks the density, the alignment and the idle rule
+in a real browser.
 
 ## Deployment
 

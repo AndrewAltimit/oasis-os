@@ -55,6 +55,8 @@ impl crate::OasisWasm {
     /// Rebuild the wallpaper texture, layout textures and image layers for
     /// the current skin (after a skin swap), freeing the previous ones.
     pub(crate) fn refresh_skin_assets(&mut self) {
+        self.frame.background_cache.invalidate();
+        self.frame.chrome_cache.invalidate();
         let (w, h) = (self.width, self.height);
         let old_tex = self.sdi.get("wallpaper").ok().and_then(|o| o.texture);
         let pixels = wallpaper_pixels(w, h, &self.active_theme, &self.skin);

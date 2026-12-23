@@ -82,9 +82,12 @@
     repeating-conic-gradient(#0a0c11 0% 25%, #08090d 0% 50%) 50% / 28px 28px;
 }
 /* www/index.js sizes the canvas to fit #container while keeping its aspect
-   ratio (object-fit: contain is unreliable on <canvas> in Firefox). */
+   ratio (object-fit: contain is unreliable on <canvas> in Firefox), and
+   sets left / top to move it onto whole device pixels. Its buffer has one
+   pixel per device pixel; image-rendering only matters until it is redrawn
+   after a resize. */
 #oasis {
-  display: block; background: #000; cursor: none; outline: none;
+  position: relative; display: block; background: #000; cursor: none; outline: none;
   image-rendering: pixelated; image-rendering: crisp-edges;
   box-shadow: 0 0 0 1px var(--line-2), 0 30px 90px -30px rgba(0, 0, 0, 0.95);
 }
