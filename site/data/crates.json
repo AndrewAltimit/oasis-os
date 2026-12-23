@@ -980,7 +980,7 @@
    "features": [
     "psp-bindgen"
    ],
-   "loc": 3321,
+   "loc": 3341,
    "files": 7,
    "deps": []
   },
@@ -1582,8 +1582,8 @@
     "kernel-mode",
     "kernel-volatile"
    ],
-   "loc": 21797,
-   "files": 68,
+   "loc": 21869,
+   "files": 69,
    "deps": [
     {
      "name": "oasis-app-tv-guide",
