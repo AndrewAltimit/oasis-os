@@ -188,6 +188,61 @@ pub(crate) fn install(
 
     globals.set("console", console)?;
 
+    // Objects are shown as their content, and errors with their stack.
+    ctx.eval::<(), _>(
+        br#"(function() {
+var MAX = 4096, depth = 0;
+function show(v) {
+    if (typeof v === 'function') return 'function ' + v.name;
+    if (typeof v === 'symbol' || typeof v === 'bigint') return String(v);
+    if (v === null || typeof v !== 'object') return v;
+    try {
+        if (v instanceof Error) return v + (v.stack ? '\n' + v.stack : '');
+        if (v.nodeType === 1) return v.cloneNode(false).outerHTML;
+        // (A long list says no more than its start.)
+        if (Array.isArray(v) && v.length > 100) {
+            return JSON.stringify(v.slice(0, 100)).slice(0, -1) + ',... ' + v.length + ' items]';
+        }
+        var text = JSON.stringify(v);
+        return text === undefined ? String(v) : text.slice(0, MAX);
+    } catch (e) {
+        return Object.prototype.toString.call(v);
+    }
+}
+var counts = Object.create(null), times = Object.create(null);
+['log', 'info', 'warn', 'error'].forEach(function(name) {
+    var write = console[name];
+    console[name] = function() {
+        var args = Array.prototype.map.call(arguments, show);
+        if (depth) args.unshift('  '.repeat(depth - 1) + ' ');
+        write.apply(undefined, args);
+    };
+});
+console.debug = console.trace = console.dir = console.table = console.log;
+console.assert = function(ok) {
+    if (ok) return;
+    console.error.apply(undefined,
+        ['Assertion failed:'].concat(Array.prototype.slice.call(arguments, 1)));
+};
+console.group = console.groupCollapsed = function() {
+    if (arguments.length) console.log.apply(undefined, arguments);
+    depth = Math.min(depth + 1, 20);
+};
+console.groupEnd = function() { depth = Math.max(depth - 1, 0); };
+console.count = function(label) {
+    label = String(label === undefined ? 'default' : label);
+    counts[label] = (counts[label] || 0) + 1;
+    console.log(label + ': ' + counts[label]);
+};
+console.time = function(label) { times[String(label)] = Date.now(); };
+console.timeEnd = console.timeLog = function(label) {
+    var from = times[String(label)];
+    if (from !== undefined) console.log((label || 'default') + ': ' + (Date.now() - from) + ' ms');
+};
+console.clear = function() {};
+})();"#,
+    )?;
+
     // -- alert() -------------------------------------------------------
     let b = Rc::clone(&buf);
     globals.set(
@@ -243,7 +298,9 @@ pub(crate) fn install(
 // Store the callback of timer `id`. Source text that does not compile
 // (syntax error, or refused by the page's CSP) is reported, not thrown,
 // and the timer dropped.
-function __set_timer_cb(id, cb) {
+// `args` is what the page gave `setTimeout`: what follows the delay is
+// passed to the callback.
+function __set_timer_cb(id, cb, args) {
     // ID 0: live-timer cap reached, registration refused.
     if (id === 0) return 0;
     if (typeof cb === 'string') {
@@ -255,14 +312,18 @@ function __set_timer_cb(id, cb) {
             return id;
         }
     }
+    if (typeof cb === 'function' && args.length > 2) {
+        var fn = cb, rest = Array.prototype.slice.call(args, 2);
+        cb = function() { fn.apply(undefined, rest); };
+    }
     if (typeof cb === 'function') globalThis['__oasis_timer_cb_' + id] = cb;
     return id;
 }
 globalThis.setTimeout = function(cb, delay) {
-    return __set_timer_cb(__oasis_add_timeout(typeof delay === 'number' ? delay : 0), cb);
+    return __set_timer_cb(__oasis_add_timeout(Number(delay) || 0), cb, arguments);
 };
 globalThis.setInterval = function(cb, delay) {
-    return __set_timer_cb(__oasis_add_interval(typeof delay === 'number' ? delay : 0), cb);
+    return __set_timer_cb(__oasis_add_interval(Number(delay) || 0), cb, arguments);
 };
 // Pre-compiled dispatcher the host calls (with typed args) when a timer
 // fires, so firing never re-parses JS source. Non-writable so page
@@ -292,4 +353,53 @@ globalThis.clearInterval = function(id) {
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::JsEngine;
+
+    fn output(script: &str) -> Vec<String> {
+        let engine = JsEngine::new(8 << 20).unwrap();
+        engine.eval(script).unwrap();
+        engine.tick_timers(1.0e6);
+        let out = engine.console_output();
+        out.into_iter().map(|e| e.message).collect()
+    }
+
+    #[test]
+    fn timers_pass_their_arguments() {
+        let got = output(
+            "setTimeout((a, b) => console.log(a, b), '10', 'x', 2);
+             setTimeout(function() { console.log(arguments.length) });",
+        );
+        assert_eq!(got, ["0", "x 2"]);
+    }
+
+    #[test]
+    fn objects_are_shown_by_content() {
+        let got = output(
+            "var loop = {}; loop.me = loop;
+             console.log({a: [1, null]}, 'x', undefined); console.log(loop);
+             console.group('g'); console.debug(1n); console.groupEnd();
+             console.assert(true); console.assert(false, 'why'); console.count(); console.count();
+             console.table([1, 2]); console.log(Array(1000).fill(0));
+             console.error(new TypeError('bad'));",
+        );
+        assert_eq!(
+            got[..8],
+            [
+                r#"{"a":[1,null]} x undefined"#,
+                "[object Object]",
+                "g",
+                "  1",
+                "Assertion failed: why",
+                "default: 1",
+                "default: 2",
+                "[1,2]",
+            ]
+        );
+        assert!(got[8].ends_with(",... 1000 items]"), "{}", got[8]);
+        assert!(got[9].starts_with("TypeError: bad\n"), "{}", got[9]);
+    }
 }

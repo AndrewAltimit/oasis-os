@@ -24,9 +24,10 @@ use super::display_list::{DisplayItem, DisplayList};
 use super::intersect_rects;
 use super::projected::Projection;
 use super::region::{self, ClipBox, Region};
-use super::{LinkRegion, PaintViewport};
+use super::{Editing, LinkRegion, PaintViewport};
+pub(crate) use controls::range_geometry;
 
-mod controls;
+pub(super) mod controls;
 mod decorations;
 #[cfg(test)]
 mod form_tests;
@@ -76,9 +77,8 @@ struct RecordContext<'a> {
     text_cells: usize,
     /// Where text that goes on gets cut off and "..." appended.
     ellipsis_at: Option<f32>,
-    /// DOM node id with keyboard focus, used to draw a caret in
-    /// focused `<input>` / `<textarea>` form controls.
-    focused_node: Option<NodeId>,
+    /// The text control being edited.
+    editing: Option<Editing>,
     /// `@counter-style` rules for custom list markers.
     counter_styles: Vec<crate::css::parser::CounterStyleRule>,
     /// The open transforms: from the coordinates items are recorded in
@@ -100,6 +100,13 @@ struct RecordContext<'a> {
     deferred: BTreeMap<(i32, u32, u32), Deferred<'a>>,
     /// The canvas has the background of the root box, which paints none.
     root_background_moved: bool,
+}
+
+impl RecordContext<'_> {
+    /// The editing state of `b`, if it is the control being edited.
+    fn editing(&self, b: &LayoutBox) -> Option<&Editing> {
+        self.editing.as_ref().filter(|e| b.node == Some(e.node))
+    }
 }
 
 /// What clips, scrolls and holds the content of a box.
@@ -211,7 +218,7 @@ pub fn record<'a>(
         text_paint: None,
         text_cells: MAX_TEXT_CELLS,
         ellipsis_at: None,
-        focused_node: viewport.focused_node,
+        editing: viewport.editing,
         counter_styles: viewport.counter_styles.clone(),
         projection: None,
         perspective_context: None,

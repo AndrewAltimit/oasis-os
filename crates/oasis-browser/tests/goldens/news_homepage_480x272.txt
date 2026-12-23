@@ -124,7 +124,9 @@ draw_text "Newsletter", 295, 248, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 draw_text "Newsletter", 296, 248, 8, Color { r: 0, g: 0, b: 0, a: 255 }
 fill_rect 295, 269, 168, 18, Color { r: 255, g: 255, b: 255, a: 255 }
 fill_rect 295, 269, 168, 1, Color { r: 118, g: 118, b: 118, a: 255 }
+fill_rect 462, 269, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
 fill_rect 295, 269, 1, 18, Color { r: 118, g: 118, b: 118, a: 255 }
-fill_rect 462, 269, 1, 18, Color { r: 200, g: 200, b: 200, a: 255 }
-draw_text "you@example.com", 298, 274, 8, Color { r: 160, g: 160, b: 160, a: 255 }
-# totals fill_rect=32 draw_text=96 other=0
+set_clip_rect 298, 269, 163, 3
+draw_text "you@example.com", 298, 274, 8, Color { r: 130, g: 130, b: 130, a: 255 }
+set_clip_rect 0, 0, 480, 272
+# totals fill_rect=32 draw_text=96 other=2

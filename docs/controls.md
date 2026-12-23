@@ -75,7 +75,7 @@ of an app that has one.
 | App | Keys |
 |---|---|
 | Terminal | Line editing, history and completion: [terminal-commands.md](terminal-commands.md#line-editing) |
-| Browser | Ctrl+L or F6 address bar; Alt+Left / Right back, forward; F5 or Ctrl+R reload; Page Up / Down, Home, End; Tab next link or field; Space reader mode; Ctrl+A, Ctrl+C |
+| Browser | Ctrl+L or F6 address bar; Alt+Left / Right back, forward; F5 or Ctrl+R reload; Ctrl+F or F3 find in the page; Ctrl+`+` / Ctrl+`-` / Ctrl+0 zoom; Ctrl+D bookmark the page; Ctrl+B bookmarks; Ctrl+H history; Page Up / Down, Home, End; Tab next link or field; Space reader mode; Esc stop loading, leave a field, back; Ctrl+A / C / X / V |
 | File Manager | Enter open; Backspace parent folder; Space mark; F2 rename; F4 edit; Delete; Ctrl+C / X / V, Ctrl+A, Ctrl+F find; Ctrl+Shift+N new folder |
 | Text Editor | Ctrl+N new, Ctrl+S save, Ctrl+Shift+S save as; Ctrl+Z / Y undo, redo; Ctrl+F / H find, replace, F3 next match; Ctrl+G go to line; Ctrl+A / C / X / V |
 | Paint | `[` `]` brush size; Ctrl+S, Ctrl+Z, Ctrl+Y |

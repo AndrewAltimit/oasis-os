@@ -31,7 +31,14 @@ fn make_text_input_box(value: &str, focused: bool, caret: Option<Color>) -> (Lay
 fn record_input_items(value: &str, focused: bool, caret: Option<Color>) -> Vec<DisplayItem> {
     let (lb, focused) = make_text_input_box(value, focused, caret);
     let mut dl = DisplayList::new();
-    record_text_input(&lb, &mut dl, 0, 0, value, "", false, focused);
+    let editing = Editing {
+        node: 7,
+        caret: value.len(),
+        anchor: value.len(),
+        scroll: 0,
+    };
+    let c = Control::new(&lb, 0, 0);
+    record_text_input(&c, &mut dl, value, "", false, focused.then_some(&editing));
     dl.items().to_vec()
 }
 
@@ -85,7 +92,7 @@ fn checkbox_uses_accent_color_when_checked() {
         ..Dimensions::default()
     };
     let mut dl = DisplayList::new();
-    record_checkbox(&lb, &mut dl, 0, 0, true);
+    record_checkbox(&Control::new(&lb, 0, 0), &mut dl, true);
     // The first FillRect is the background and should now be pink.
     let first_bg = dl.items().iter().find_map(|it| match it {
         DisplayItem::FillRect { color, w, h, .. } if *w == 13 && *h == 13 => Some(*color),
@@ -109,12 +116,10 @@ fn radio_uses_accent_color_for_dot() {
         ..Dimensions::default()
     };
     let mut dl = DisplayList::new();
-    record_radio_button(&lb, &mut dl, 0, 0, true);
-    // The dot is the rect at the inset; ensure at least one rect
-    // uses the teal accent.
+    record_radio_button(&Control::new(&lb, 0, 0), &mut dl, true);
     let any_teal = dl
         .items()
         .iter()
-        .any(|it| matches!(it, DisplayItem::FillRect { color, .. } if *color == teal));
+        .any(|it| matches!(it, DisplayItem::FillRoundedRect { color, .. } if *color == teal));
     assert!(any_teal, "radio dot should use accent-color");
 }

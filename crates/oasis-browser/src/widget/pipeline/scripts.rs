@@ -92,6 +92,7 @@ impl BrowserWidget {
         let scripts = std::mem::take(&mut self.deferred_scripts);
         if let Some(engine) = &self.js_engine {
             let refs: Vec<&str> = scripts.iter().map(String::as_str).collect();
+            self.tell_page();
             engine.eval_all(&refs);
             // Check if deferred scripts triggered any DOM mutations that
             // require relayout.
@@ -104,7 +105,8 @@ impl BrowserWidget {
 
     /// Console output from JavaScript execution on the current page.
     #[cfg(feature = "javascript")]
-    pub fn console_output(&self) -> &[oasis_js::ConsoleEntry] {
-        &self.console_output
+    pub fn console_output(&self) -> Vec<oasis_js::ConsoleEntry> {
+        let engine = self.js_engine.as_ref();
+        engine.map(|e| e.console_output()).unwrap_or_default()
     }
 }

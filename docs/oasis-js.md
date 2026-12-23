@@ -74,7 +74,9 @@ formats as `"<message>\n<stack>"` when a stack is present; non-object throws
 ## Console buffer
 
 `JsEngine` installs a JS `console` global with `log` / `info` / `warn` /
-`error`. Each call appends a `ConsoleEntry { level, message }` to an internal
+`error`, and `debug`, `trace`, `dir`, `table`, `assert`, `group`, `count` and
+`time` on top of them. Objects are shown as JSON, elements as their tag and
+errors with their stack. Each call appends a `ConsoleEntry { level, message }` to an internal
 ring (`ConsoleLog` in `console.rs`). Eval errors and unhandled exceptions are
 also pushed at `ConsoleLevel::Error`. The ring lives on the Rust side, outside
 the QuickJS heap limit, so it is bounded on its own: it keeps the newest
@@ -97,6 +99,9 @@ and fired through a pre-compiled, non-writable `__oasis_fire_timer(id, repeat)`
 dispatcher (`TimerQueue::tick_fired` reports `FiredTimer { id, repeat }`), so a
 firing never re-parses JS source. The legacy `TimerQueue::tick`, which returns
 eval strings, is kept for API compatibility.
+
+What a page passes after the delay goes to the callback. Timers due in the
+same tick fire in the order they came due.
 
 Limits (see also [Watchdog](#watchdog)):
 
@@ -150,6 +155,11 @@ about `2 * max_exec_ms` per frame (the budget plus one callback that started
 just before it ran out), then catches up over the following frames. Other
 entry points (each inline script at load, each event dispatch) are bounded per
 entry.
+
+**Not covered:** QuickJS looks at the deadline only while it runs bytecode.
+A loop inside its C library is not interrupted: `[].indexOf.call({length:
+2 ** 53}, 1)`, `join` on an array with a huge `length`, arithmetic on enormous
+BigInts. See [`browser-backlog.md`](browser-backlog.md#scripts).
 
 Memory is bounded by the `JsEngine::new` heap limit: the browser uses
 `BrowserConfig::js_memory_limit_bytes` (64 MiB desktop, 8 MiB PSP). A script
@@ -277,9 +287,10 @@ API on top":
 | `fetch.rs` | `BrowserFetchHandler`: origin-aware `FetchHandler` behind `oasis-js`'s `fetch()` (URL resolution, TLS, CSP `connect-src`, private-network and same-origin policy). |
 | `storage.rs` | Per-origin, quota'd `localStorage` / `sessionStorage`; page-scoped `document.cookie`. |
 | `serialize.rs` | `innerHTML` / `outerHTML` serialization + depth-capped fragment deep-copy. |
+| `page.rs` | What the page's window asks of the host: control state, focus, boxes, URLs, history, compiling `on*` attributes, requests to the widget (`JsNavAction`). |
 | `canvas.rs` | `__oasis_canvas_*` (feature `canvas`). |
 | `compat_shims.rs` | Site-compat helpers (reddit `togglecomment` & co.). |
-| `bootstrap.js` / `canvas.js` / `compat_shims.js` | The JS halves, embedded with `include_str!`. |
+| `bootstrap.js` / `window.js` / `canvas.js` / `compat_shims.js` | The JS halves, embedded with `include_str!`. |
 
 ### Node wrappers and identity
 
@@ -309,7 +320,7 @@ nodes stay allocated until the page unloads.
 | `createElement(tag)` / `createElementNS(ns, name)` | Detached element; tag lower-cased. |
 | `createTextNode(text)` / `createComment(text)` / `createDocumentFragment()` | Appending a fragment moves its children. |
 | `createEvent(kind)` | Legacy; pair with `initEvent` / `initCustomEvent`. |
-| `documentElement`, `head`, `body`, `activeElement` | Getters (`activeElement` is always `body`). |
+| `documentElement`, `head`, `body`, `activeElement` | Getters. |
 | `title` | Getter and setter. |
 | `readyState` | `loading` while parser-inserted scripts run, then `interactive` → `complete`. |
 | `URL`, `documentURI`, `location`, `defaultView`, `characterSet`, `compatMode`, `visibilityState`, `hidden` | Getters. |
@@ -367,16 +378,27 @@ nodes stay allocated until the page unloads.
   so trigger a relayout).
 - `style.<property>` proxy with camelCase ↔ kebab-case conversion,
   `cssText`, `getPropertyValue` / `setProperty`.
-- Form controls reflect onto DOM attributes (not the form manager's live
-  edit state): `value` (input / option /
-  textarea — which also rewrites its text — and `<select>`, which selects
-  the matching option), `checked` (unchecks same-name radios), `selectedIndex`,
-  `options`, `type`, `htmlFor`, `name`, `href`, `src`, `title`, `alt`,
-  `placeholder`, `rel`, `target`, `lang`, `action`, `method`, and the
-  boolean `disabled`, `selected`, `hidden`, `required`, `readOnly`,
-  `multiple`.
-- `click()` dispatches a bubbling, cancelable `MouseEvent`; `focus()` and
-  `blur()` are no-ops.
+- Form controls: `value`, `checked`, `selected`, `selectedIndex`, `options`,
+  `selectedOptions`, `valueAsNumber`, `stepUp()` / `stepDown()`,
+  `selectionStart` / `selectionEnd`, `select()`, `setSelectionRange()` are what
+  the user sees and edits; the attributes stay the defaults (`defaultValue`,
+  `defaultChecked`). `validity`, `checkValidity()`, `reportValidity()`,
+  `setCustomValidity()`. `form.elements`, controls as properties of the form,
+  `submit()`, `requestSubmit()`, `reset()`. Text that scripts enter counts
+  against the page's byte budget.
+- Reflected attributes: `type`, `htmlFor`, `name`, `href`, `src`, `title`,
+  `alt`, `placeholder`, `rel`, `target`, `lang`, `action`, `method`,
+  `tabIndex`, and the boolean `disabled`, `hidden`, `required`, `readOnly`,
+  `multiple`. `href` and the like are absolute; links also have `pathname`,
+  `search`, `hash`, ...
+- Boxes: `getBoundingClientRect()`, `offsetWidth`, `clientHeight`,
+  `scrollTop`, `scrollIntoView()`, ... from the last layout (zero before the
+  first).
+- Tables: `rows`, `tBodies`, `cells`, `insertRow()`, `insertCell()`,
+  `deleteRow()`, `rowIndex`, `cellIndex`. `<template>` has `content`,
+  `<dialog>` `showModal()` / `close()`.
+- `click()` dispatches a bubbling, cancelable `MouseEvent` and does what a
+  click does; `focus()` and `blur()` move the focus.
 
 ### Events
 
@@ -391,10 +413,18 @@ nodes stay allocated until the page unloads.
   connected nodes, and returns `!evt.defaultPrevented`. Plain `{type}`
   objects and type strings are accepted for legacy callers.
 - `Event`, `CustomEvent` (`detail`), `UIEvent`, `MouseEvent`,
-  `KeyboardEvent`, `FocusEvent`, `InputEvent` constructors with init dicts;
+  `KeyboardEvent`, `FocusEvent`, `InputEvent`, `SubmitEvent`, ... constructors with init dicts;
   `stopPropagation`, `stopImmediatePropagation`, `preventDefault` (only on
   `cancelable` events), `composedPath`, `eventPhase`, `currentTarget`,
   `target`.
+- `EventTarget` can be constructed and extended.
+- Sent by the browser: `click`, `dblclick`, mouse events with `mouseover` /
+  `mouseenter` and their opposites, `keydown`, `input`,
+  `change`, `focus` / `blur` (and `focusin` / `focusout`), `submit`, `reset`,
+  `invalid`, `toggle`, `scroll`, `resize`, `hashchange`, `popstate`. A page
+  can prevent the browser's own action of `keydown`, `click`, `submit`, ...
+- `on*` attributes, also those scripts set, are compiled only if the page's
+  CSP allows it.
 - A listener that throws is reported through `console.error` and does not
   stop the remaining listeners. Watchdog interrupts are uncatchable and
   still abort the dispatch.
@@ -417,9 +447,20 @@ clears it. `performance.now()` is provided when the engine lacks one.
 ### Window, location, history
 
 `location.href` getter/setter, `location.assign(url)`, `location.replace(url)`,
-`location.reload()`, `history.back()`, `history.forward()`. Navigation actions
-are queued and consumed by the host browser layer rather than acted on
-synchronously.
+`location.reload()`, `location.hash = ..`, `history.back()`, `forward()`,
+`go(n)`, `length`, `state`, `pushState()` / `replaceState()`. A state can only
+have a URL of the page's own origin (`SecurityError` otherwise). Navigation
+actions are queued (at most 16 at a time) and consumed by the host browser
+layer rather than acted on synchronously.
+
+`URL`, `URLSearchParams`, `FormData`, `AbortController`, `XMLHttpRequest` (over
+`fetch()`), `matchMedia` with `change` events, `MutationObserver`,
+`structuredClone`, `queueMicrotask`, `atob` / `btoa`, `TextEncoder` /
+`TextDecoder` (UTF-8), `requestIdleCallback`, `getSelection()`, `CSS.escape`.
+`IntersectionObserver` and `ResizeObserver` report each element once. `Intl`
+(numbers, dates, lists, plurals) and `toLocaleString` know American English
+only. `alert`, `confirm` and `prompt` cannot wait for an answer: the text is
+shown in the status bar, `confirm` is `false` and `prompt` `null`.
 
 ### Storage and fetch
 
@@ -483,10 +524,9 @@ checked there.
 
 These are intentional — file an issue or extend `js_dom/` if you need them:
 
-- `getComputedStyle()` only offers `getPropertyValue` (styles from the last
-  cascade), not property access or live updates.
-- `getBoundingClientRect()` and the `scroll*` family.
-- `MutationObserver`, `IntersectionObserver`, Shadow DOM, custom elements.
+- `getComputedStyle()` reads the styles of the last cascade.
+- Shadow DOM, custom elements, `Range`, `Blob`, workers, `WebSocket`.
+- External scripts (`<script src>`) are not loaded.
 - Removed nodes stay allocated until the page unloads (no GC hook).
 
 ## Adding a host capability

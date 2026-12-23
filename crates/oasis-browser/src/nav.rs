@@ -22,6 +22,9 @@ pub struct BrowserHistoryEntry {
     /// returning to it repeats the request on that page's behalf, so
     /// `SameSite` cookies stay withheld.
     pub initiator: Option<String>,
+    /// The loaded document that showed this entry, and by which number its
+    /// scripts know the state they gave it (`history.pushState`).
+    pub document: (u32, u32),
 }
 
 /// A bookmark.
@@ -29,6 +32,53 @@ pub struct BrowserHistoryEntry {
 pub struct Bookmark {
     pub url: String,
     pub title: String,
+}
+
+/// What `typed` in the URL bar asks for: an address, or with `search` (a URL
+/// with `%s` for the words) a search for it. `None`: neither, so it is
+/// relative to the current page. `secure`: whether `https` works.
+pub(crate) fn typed_target(typed: &str, search: &str, secure: bool) -> Option<String> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.starts_with(['/', '#', '.']) {
+        return None;
+    }
+    let has_space = typed.contains(char::is_whitespace);
+    if typed.contains("://") && !has_space || typed.starts_with("about:") {
+        return Some(typed.to_string());
+    }
+    let end = typed.find(['/', '?', '#']).unwrap_or(typed.len());
+    let authority = &typed[..end];
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => (host, true),
+        _ => (authority, false),
+    };
+    let is_name = |c: char| c.is_alphanumeric() || "-._[]:".contains(c);
+    if !has_space && !host.is_empty() && host.chars().all(is_name) {
+        let ip = host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok();
+        let local = ip || host == "localhost";
+        // (`notes.html` is a file next to the page.)
+        let last = host.rsplit('.').next().unwrap_or("");
+        let is_file = end == typed.len()
+            && !port
+            && matches!(
+                last,
+                "html" | "htm" | "txt" | "gmi" | "css" | "js" | "png" | "jpg"
+            );
+        let dotted = host.contains('.') && !last.is_empty() && !last.contains(' ');
+        if local || port || dotted && !is_file {
+            let scheme = if secure && !local && !port {
+                "https"
+            } else {
+                "http"
+            };
+            return Some(format!("{scheme}://{typed}"));
+        }
+        if is_file {
+            return None;
+        }
+    }
+    let query = crate::forms::url_encode(typed);
+    search.contains("%s").then(|| search.replace("%s", &query))
 }
 
 /// Navigation controller managing history and bookmarks.
@@ -70,7 +120,18 @@ impl NavigationController {
             reader_mode: false,
             timestamp: 0,
             initiator: None,
+            document: (0, 0),
         });
+    }
+
+    /// The entry before the current one.
+    pub(crate) fn peek_back(&self) -> Option<&BrowserHistoryEntry> {
+        self.back_stack.last()
+    }
+
+    /// The entry after the current one.
+    pub(crate) fn peek_forward(&self) -> Option<&BrowserHistoryEntry> {
+        self.forward_stack.last()
     }
 
     /// Go back in history. Returns the URL to load, or None.
@@ -93,13 +154,6 @@ impl NavigationController {
         Some(next)
     }
 
-    /// Navigate to the home page.
-    pub fn go_home(&mut self) -> String {
-        let url = self.home_url.clone();
-        self.navigate(&url, "");
-        url
-    }
-
     /// Get the current URL, if any.
     pub fn current_url(&self) -> Option<&str> {
         self.current.as_ref().map(|e| e.url.as_str())
@@ -108,6 +162,42 @@ impl NavigationController {
     /// Get the current page title, if any.
     pub fn current_title(&self) -> Option<&str> {
         self.current.as_ref().map(|e| e.title.as_str())
+    }
+
+    /// The current entry's [`BrowserHistoryEntry::document`].
+    pub fn current_document(&self) -> (u32, u32) {
+        self.current.as_ref().map_or((0, 0), |e| e.document)
+    }
+
+    /// Set the current entry's [`BrowserHistoryEntry::document`].
+    pub fn set_document(&mut self, document: u32, state: u32) {
+        if let Some(entry) = self.current.as_mut() {
+            entry.document = (document, state);
+        }
+    }
+
+    /// Change the current entry's address (`history.replaceState`).
+    pub fn replace_url(&mut self, url: &str) {
+        if let Some(entry) = self.current.as_mut() {
+            entry.url = url.to_string();
+        }
+    }
+
+    /// Where the current page was scrolled to when it was left.
+    pub fn current_scroll(&self) -> i32 {
+        self.current.as_ref().map_or(0, |e| e.scroll_y)
+    }
+
+    /// How many entries there are, after a page was loaded: into a new
+    /// entry (`push`) or the current one.
+    #[cfg(feature = "javascript")]
+    pub(crate) fn len_after_load(&self, push: bool) -> u32 {
+        let back = self.back_stack.len() + usize::from(self.current.is_some());
+        (if push {
+            back + 1
+        } else {
+            back + self.forward_stack.len()
+        }) as u32
     }
 
     /// The current entry's [`BrowserHistoryEntry::initiator`].
@@ -170,15 +260,19 @@ impl NavigationController {
 
     /// Add a bookmark for the current page.
     pub fn add_bookmark(&mut self) {
-        if let Some(entry) = &self.current {
-            let bm = Bookmark {
+        if let Some(entry) = &self.current
+            && !self.is_bookmarked()
+        {
+            self.bookmarks.push(Bookmark {
                 url: entry.url.clone(),
                 title: entry.title.clone(),
-            };
-            if !self.bookmarks.contains(&bm) {
-                self.bookmarks.push(bm);
-            }
+            });
         }
+    }
+
+    /// Replace the bookmarks, e.g. with those a host saved.
+    pub fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
+        self.bookmarks = bookmarks;
     }
 
     /// Remove a bookmark by URL.
@@ -402,14 +496,35 @@ mod tests {
     }
 
     #[test]
-    fn home_navigation() {
-        let mut nav = NavigationController::new("about:home");
-        nav.navigate("https://a.com", "A");
-
-        let url = nav.go_home();
-        assert_eq!(url, "about:home");
-        assert_eq!(nav.current_url(), Some("about:home"));
-        assert!(nav.can_go_back());
+    fn what_is_typed_is_an_address_or_a_search() {
+        let to = |typed| typed_target(typed, "https://s.test/?q=%s", true);
+        for (typed, want) in [
+            (
+                "https://a.com/x y",
+                "https://s.test/?q=https%3A%2F%2Fa.com%2Fx+y",
+            ),
+            (" gemini://a.space/ ", "gemini://a.space/"),
+            ("about:blank", "about:blank"),
+            ("a.com", "https://a.com"),
+            ("a.com/b?c=1.2", "https://a.com/b?c=1.2"),
+            ("localhost:8080/x", "http://localhost:8080/x"),
+            ("10.0.0.1", "http://10.0.0.1"),
+            ("[::1]:80", "http://[::1]:80"),
+            ("nas:8000", "http://nas:8000"),
+            ("rust", "https://s.test/?q=rust"),
+            ("what is 1.5?", "https://s.test/?q=what+is+1.5%3F"),
+            ("a & b", "https://s.test/?q=a+%26+b"),
+        ] {
+            assert_eq!(to(typed).as_deref(), Some(want), "{typed}");
+        }
+        for relative in ["", "/x", "#top", "../a.html", "page2.html"] {
+            assert_eq!(to(relative), None, "{relative}");
+        }
+        assert_eq!(
+            typed_target("a.com", "", false).as_deref(),
+            Some("http://a.com")
+        );
+        assert_eq!(typed_target("some words", "", true), None);
     }
 
     #[test]

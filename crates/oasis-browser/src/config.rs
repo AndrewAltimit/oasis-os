@@ -21,6 +21,9 @@ pub struct BrowserFeatures {
     pub sandbox_only: bool,
     /// Home page URL.
     pub home_url: String,
+    /// Where words typed in the URL bar are searched for: a URL with `%s`
+    /// for them. Empty: nowhere.
+    pub search_url: String,
     /// Resource cache limit in MB.
     pub max_cache_mb: usize,
     /// Defer http/https pages to the host (e.g. a `<iframe>` overlay in
@@ -41,6 +44,7 @@ impl Default for BrowserFeatures {
             reader_mode: true,
             sandbox_only: false,
             home_url: "vfs://sites/home/index.html".to_string(),
+            search_url: "https://html.duckduckgo.com/html/?q=%s".to_string(),
             max_cache_mb: 8,
             iframe_http_mode: false,
         }

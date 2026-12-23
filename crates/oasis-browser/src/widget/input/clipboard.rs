@@ -1,79 +1,52 @@
-//! Copy and paste in the URL bar and form fields. The host owns the
-//! clipboard and decides which keys mean what.
+//! Copy and paste in the URL bar, the find bar and form fields. The host
+//! owns the clipboard and decides which keys mean what.
 
-use crate::BrowserWidget;
-use crate::forms::{FormElement, FormKey, InputType};
+use crate::forms::controls::Kind;
+use crate::{BrowserWidget, Focus};
 
 impl BrowserWidget {
-    /// Insert pasted `text` where typing goes. A URL loses its line breaks
-    /// (long ones arrive wrapped), a one-line field gets spaces for them.
-    /// Scripts see one `input` event.
+    /// Insert pasted `text` where typing goes, over what is selected. A URL
+    /// loses its line breaks (long ones arrive wrapped), a one-line field
+    /// gets spaces for them. Scripts see one `input` event.
     pub fn paste(&mut self, text: &str) {
-        if self.url_bar_focused() {
-            let text: String = text.trim().chars().filter(|c| !c.is_control()).collect();
-            self.url_delete_selection();
-            self.url_input.insert_str(self.url_cursor, &text);
-            self.url_cursor += text.len();
-            return;
-        }
-        let multiline = match self.form_manager.focused_field() {
-            Some(FormElement::TextArea { .. }) => true,
-            Some(FormElement::TextInput { .. }) => false,
-            _ => return,
-        };
-        let text = text.replace("\r\n", "\n");
-        let text = if multiline {
-            text.as_str()
-        } else {
-            text.trim_end_matches('\n')
-        };
-        for c in text.chars() {
-            let c = match c {
-                '\n' if !multiline => ' ',
-                '\n' | '\t' => c,
-                c if c.is_control() => continue,
-                c => c,
-            };
-            self.form_manager.handle_input(FormKey::Char(c));
-        }
-        self.sync_form_values_to_dom();
-        #[cfg(feature = "javascript")]
+        let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let node = self.edit.as_ref().map(|e| e.node);
+        if self.focus == Focus::Content && node.and_then(|n| self.usable(n)) != Some(Kind::TextArea)
         {
-            if let (Some(engine), Some(nid)) = (&self.js_engine, self.focused_node) {
-                Self::dispatch_js_event(engine, nid, "input");
-            }
-            self.apply_js_dom_mutations();
+            text = text.trim_end_matches('\n').replace('\n', " ");
         }
+        self.replace_selection(&text, "insertFromPaste");
     }
 
-    /// The text to copy: the selected part of the URL (all of it when
-    /// nothing is selected), which `cut` also removes, or the focused
-    /// field's value. A password stays where it is.
+    /// The text to copy: what is selected, which `cut` also removes. With
+    /// nothing selected all of the text is, except to cut it from a field. A
+    /// password stays where it is.
     pub fn copy(&mut self, cut: bool) -> Option<String> {
-        let text = if self.url_bar_focused() {
-            if self.url_selection_range().is_none() {
-                self.url_selection_anchor = Some(0);
-                self.url_cursor = self.url_input.len();
+        let in_page = self.focus == Focus::Content;
+        let masked = in_page
+            && self.edit.as_ref().is_some_and(|e| {
+                self.text_shape(e.node)
+                    .is_some_and(|(_, shape, _)| shape.masked)
+            });
+        if masked {
+            return None;
+        }
+        let edit = self.text_with_focus()?;
+        if edit.selection().is_none() {
+            if cut && in_page {
+                return None;
             }
-            let (lo, hi) = self.url_selection_range()?;
-            let text = self.url_input[lo..hi].to_string();
-            if cut {
-                self.url_delete_selection();
-            }
-            text
-        } else {
-            match self.form_manager.focused_field()? {
-                FormElement::TextInput {
-                    input_type: InputType::Password,
-                    ..
-                } => return None,
-                FormElement::TextInput { value, .. } | FormElement::TextArea { value, .. } => {
-                    value.clone()
-                },
-                _ => return None,
-            }
-        };
-        (!text.is_empty()).then_some(text)
+            edit.select_all();
+        }
+        let text = edit.selected().to_string();
+        self.full_repaint_needed = true;
+        if text.is_empty() {
+            return None;
+        }
+        if cut {
+            self.replace_selection("", "deleteByCut");
+        }
+        Some(text)
     }
 }
 
@@ -89,7 +62,6 @@ mod tests {
             &format!("<form action=\"/s\">{field}</form>"),
             "http://t.test/",
         );
-        bw.form_manager.focus_element(0, "q");
         bw
     }
 
@@ -98,22 +70,23 @@ mod tests {
         let mut bw = page("");
         bw.focus_url_bar();
         bw.paste(" http://b.test/\nlong \n");
-        assert_eq!(bw.url_input, "http://b.test/long");
+        assert_eq!(bw.url_edit.text(), "http://b.test/long");
         assert_eq!(bw.copy(false).as_deref(), Some("http://b.test/long"));
         assert_eq!(bw.copy(true).as_deref(), Some("http://b.test/long"));
-        assert_eq!(bw.url_input, "");
+        assert_eq!(bw.url_edit.text(), "");
         assert_eq!(bw.copy(false), None);
     }
 
     #[test]
     fn fields_take_what_they_can_hold() {
-        let mut bw = page("<input name=q value=ab maxlength=6>");
-        bw.paste("c\td\r\nefgh\n");
-        assert_eq!(bw.copy(false).as_deref(), Some("abc\td "));
-        let mut bw = page("<textarea name=q></textarea>");
-        bw.paste("one\r\ntwo\u{7}");
+        let mut bw = page("<input autofocus value=ab maxlength=6>");
+        assert_eq!(bw.copy(true), None, "only a selection is cut");
+        bw.paste("cd\r\nefgh\n");
+        assert_eq!(bw.copy(false).as_deref(), Some("abcd e"));
+        let mut bw = page("<textarea autofocus></textarea>");
+        bw.paste("one\r\ntwo");
         assert_eq!(bw.copy(false).as_deref(), Some("one\ntwo"));
-        let mut bw = page("<input type=password name=q>");
+        let mut bw = page("<input type=password autofocus>");
         bw.paste("secret");
         assert_eq!(bw.copy(false), None);
     }

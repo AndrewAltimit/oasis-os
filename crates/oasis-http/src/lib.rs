@@ -141,8 +141,9 @@ impl ContentType {
     /// Detect content type from a MIME type string.
     pub fn from_mime(mime: &str) -> Self {
         let mime = mime.split(';').next().unwrap_or("").trim();
-        match mime {
-            "text/html" => ContentType::Html,
+        let mime = mime.to_ascii_lowercase();
+        match mime.as_str() {
+            "text/html" | "application/xhtml+xml" => ContentType::Html,
             "text/css" => ContentType::Css,
             "image/jpeg" => ContentType::Jpeg,
             "image/png" => ContentType::Png,
@@ -154,6 +155,9 @@ impl ContentType {
             "font/otf" | "application/x-font-opentype" => ContentType::FontOtf,
             "font/woff" | "application/font-woff" => ContentType::FontWoff,
             "font/woff2" => ContentType::FontWoff2,
+            // Text, never markup: it must not run as a page of its site.
+            "application/json" | "application/javascript" => ContentType::PlainText,
+            other if other.starts_with("text/") => ContentType::PlainText,
             _ => ContentType::Unknown,
         }
     }

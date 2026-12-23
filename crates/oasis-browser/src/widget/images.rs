@@ -432,7 +432,7 @@ impl BrowserWidget {
                 let io_images_done = self.pending_io_images.is_empty();
                 if self.image_decode_in_flight == 0
                     && io_images_done
-                    && self.pending_page_load.is_none()
+                    && self.pending_page.is_none()
                     && self.state == LoadingState::Loading
                 {
                     self.state = LoadingState::Idle;
@@ -669,7 +669,7 @@ impl BrowserWidget {
                 let io_images_done = self.pending_io_images.is_empty();
                 if self.image_decode_in_flight == 0
                     && io_images_done
-                    && self.pending_page_load.is_none()
+                    && self.pending_page.is_none()
                     && self.state == LoadingState::Loading
                 {
                     self.state = LoadingState::Idle;
@@ -732,10 +732,14 @@ impl BrowserWidget {
     /// accessing `self.cached_image_info` directly.
     pub(crate) fn refresh_image_info(&mut self) {
         if self.image_info_dirty {
+            let zoomed = |v: u32| (v as f32 * self.config.zoom_level).round() as u32;
             self.cached_image_info = self
                 .decoded_images
                 .iter()
-                .map(|(url, img)| (url.clone(), (img.natural_width, img.natural_height)))
+                .map(|(url, img)| {
+                    let size = (zoomed(img.natural_width), zoomed(img.natural_height));
+                    (url.clone(), size)
+                })
                 .collect();
             self.image_info_dirty = false;
         }
@@ -1001,8 +1005,8 @@ impl BrowserWidget {
         let Some(doc) = &self.document else { return };
         let content_h = self.config.content_height(self.window_h);
         let base_url = self.nav.current_url().map(String::from);
-        let viewport_w = self.window_w as f32 / self.config.zoom_level;
-        let viewport_h = content_h as f32 / self.config.zoom_level;
+        let viewport_w = self.window_w as f32;
+        let viewport_h = content_h as f32;
 
         if let Some(layout_root) = &mut self.layout_root {
             let updated = update_image_dimensions(
@@ -1026,7 +1030,7 @@ impl BrowserWidget {
         layout_measurer!(self, measurer);
         let layout_root = layout::block::build_layout_tree(
             doc,
-            &self.styles,
+            &crate::zoomed(&self.styles, self.config.zoom_level),
             measurer,
             viewport_w,
             viewport_h,

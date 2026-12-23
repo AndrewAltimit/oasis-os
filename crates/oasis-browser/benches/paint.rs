@@ -144,7 +144,7 @@ fn bench_paint(c: &mut Criterion) {
                     width: 480.0,
                     height: 272.0,
                     visible_height: 272.0,
-                    focused_node: None,
+                    editing: None,
                     counter_styles: Vec::new(),
                 };
                 b.iter(|| paint_page(layout, &mut backend, vp.clone(), link_map));
@@ -193,7 +193,7 @@ fn bench_full_pipeline(c: &mut Criterion) {
                         width: 480.0,
                         height: 272.0,
                         visible_height: 272.0,
-                        focused_node: None,
+                        editing: None,
                         counter_styles: Vec::new(),
                     };
                     paint_page(&layout, &mut backend, vp, &link_map)

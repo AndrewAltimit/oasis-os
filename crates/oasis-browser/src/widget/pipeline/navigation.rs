@@ -3,6 +3,9 @@
 //! `process_response`).
 
 use super::*;
+use crate::Landing;
+#[cfg(native_net)]
+use crate::PendingPage;
 
 impl BrowserWidget {
     /// Navigate via HTTP POST to a URL with the given body.
@@ -11,9 +14,6 @@ impl BrowserWidget {
     /// data is sent as the request body with
     /// `Content-Type: application/x-www-form-urlencoded`.
     pub fn navigate_post(&mut self, url: &str, body: Vec<u8>, vfs: &dyn Vfs) {
-        self.reset_for_navigation();
-        self.skip_nav_push = false;
-
         let source = if self.config.features.sandbox_only {
             ResourceSource::Vfs
         } else {
@@ -32,7 +32,6 @@ impl BrowserWidget {
             // no `SameSite=Lax` / `Strict` cookies (CSRF).
             initiator: self.nav.page_as_initiator(),
         };
-        self.load_initiator = request.initiator.clone();
 
         // POST requests always go to the network, so offload to IO thread.
         #[cfg(native_net)]
@@ -40,88 +39,110 @@ impl BrowserWidget {
             // `ensure_io_thread` fails only if the OS refuses to spawn a
             // thread; fall through to the synchronous load in that case.
             if self.should_use_io_thread(&request, vfs) && self.ensure_io_thread() {
-                self.submit_page_load_to_io_thread(request);
+                self.submit_page_load_to_io_thread(request, Landing::New, 0);
                 return;
             }
         }
 
         // Synchronous fallback (VFS-only or WASM/PSP).
+        self.leave_page(Landing::New, request.initiator.clone());
         self.execute_sync_load(url, vfs, request);
     }
 
-    /// Navigate using the in-memory cache if available, otherwise fetch.
-    ///
-    /// Used by back/forward navigation to avoid re-fetching pages that
-    /// were already loaded. Falls back to `navigate_vfs()` on cache miss.
-    pub fn navigate_cached_or_fetch(&mut self, url: &str, vfs: &dyn Vfs) {
-        use crate::loader::ContentType;
-
+    /// Show `url` from the in-memory cache, if it is there: used by
+    /// back/forward navigation to avoid re-fetching pages.
+    pub(crate) fn load_cached(&mut self, url: &str, landing: Landing, scroll_y: i32) -> bool {
         // Check if we have a cached response for this URL. The fragment
         // is not part of the resource's identity.
         let key = match url.split_once('#') {
             Some((base, _)) if self.cache.get(url).is_none() => base,
             _ => url,
         };
-        if let Some(entry) = self.cache.get(key) {
-            let body = entry.response.body.clone();
-            let ct = entry.response.content_type;
-            let csp = entry.csp.clone();
-            if ct == ContentType::Html || ct == ContentType::PlainText || ct == ContentType::Unknown
-            {
-                // Re-render from cached HTML without a network round-trip.
-                // Skip nav.navigate() to preserve forward stack.
-                self.skip_nav_push = true;
-                self.state = LoadingState::Loading;
-                self.selected_link = -1;
-                self.reader_mode = false;
-                self.reader_html = None;
-                self.error_message = None;
-                // The re-render runs the page's scripts again: under the
-                // policy it was served with, not none.
-                self.page_csp = csp;
-                self.page_errors.clear();
-                self.decoded_images.clear();
-                self.mask_image_arcs.clear();
-                self.retire_image_textures();
-                self.pending_images.clear();
-                self.decoded_image_bytes = 0;
-                self.decoded_image_lru.clear();
-                self.cached_image_info.clear();
-                self.image_info_dirty = false;
-
-                let text = html_for_text_body(ct, &body);
-                self.load_html(&text, url);
-
-                self.collect_page_image_requests();
-                if !self.pending_images.is_empty() {
-                    self.state = LoadingState::Loading;
-                }
-                return;
-            }
+        let Some(entry) = self.cache.get(key) else {
+            return false;
+        };
+        let response = entry.response.clone();
+        let csp = entry.csp.clone();
+        self.leave_page(landing, None);
+        // The re-render runs the page's scripts again: under the policy it
+        // was served with, not none.
+        self.page_csp = csp;
+        self.show_response(&response, url);
+        self.scroll.scroll_to(scroll_y);
+        self.collect_page_image_requests();
+        if !self.pending_images.is_empty() {
+            self.state = LoadingState::Loading;
         }
-
-        // Cache miss or non-HTML content — fetch from network. The
-        // history entry already moved (back/forward), so the load must
-        // not push a new one: that would clear the forward stack.
-        let initiator = self.nav.current_initiator().map(String::from);
-        self.navigate_vfs_inner(url, vfs, false, initiator);
+        true
     }
 
     /// Reload the current page from its source (VFS or network),
-    /// keeping the history entry and the scroll position.
+    /// keeping the history entry and the scroll position. A page that is
+    /// still loading is asked for again.
     pub fn reload(&mut self, vfs: &dyn Vfs) {
+        #[cfg(native_net)]
+        if let Some(p) = self.pending_page.take() {
+            self.load_page(&p.url, vfs, p.landing, p.initiator, p.scroll_y);
+            return;
+        }
         let Some(url) = self.nav.current_url().map(str::to_string) else {
             return;
         };
         let scroll_y = self.scroll.scroll_y;
-        self.nav.update_scroll(scroll_y);
         let initiator = self.nav.current_initiator().map(String::from);
-        self.navigate_vfs_inner(&url, vfs, false, initiator);
-        // Synchronous (VFS) reloads are laid out already; restore the
-        // offset. Network reloads land at the top like a fresh load.
-        if self.document.is_some() {
-            self.scroll.scroll_to(scroll_y);
+        self.load_page(&url, vfs, Landing::Same, initiator, scroll_y);
+    }
+
+    /// The address of the page in flight, if any.
+    pub fn loading_url(&self) -> Option<&str> {
+        #[cfg(native_net)]
+        return self.pending_page.as_ref().map(|p| p.url.as_str());
+        #[cfg(not(native_net))]
+        None
+    }
+
+    /// Give up on the page in flight and stay on the one before it.
+    /// Returns whether there was one.
+    pub fn stop_loading(&mut self) -> bool {
+        let stopped = self.cancel_loading();
+        if stopped {
+            self.show_notice(None, "Stopped loading".to_string());
         }
+        stopped
+    }
+
+    pub(crate) fn cancel_loading(&mut self) -> bool {
+        #[cfg(native_net)]
+        if self.pending_page.take().is_some() {
+            self.state = LoadingState::Idle;
+            return true;
+        }
+        false
+    }
+
+    /// Move the history to the entry a page is loaded into.
+    pub(crate) fn land(&mut self, landing: Landing) {
+        match landing {
+            Landing::Back => {
+                self.nav.go_back();
+            },
+            Landing::Forward => {
+                self.nav.go_forward();
+            },
+            Landing::New | Landing::Same => {},
+        }
+    }
+
+    /// Drop the page being shown for one that has arrived, or is about to
+    /// be loaded without waiting.
+    fn leave_page(&mut self, landing: Landing, initiator: Option<String>) {
+        if self.document.is_some() {
+            self.nav.update_scroll(self.scroll.scroll_y);
+        }
+        self.reset_for_navigation();
+        self.land(landing);
+        self.skip_nav_push = landing != Landing::New;
+        self.load_initiator = initiator;
     }
 
     /// Drop the page's image and atlas textures, queueing their GPU
@@ -164,8 +185,7 @@ impl BrowserWidget {
         self.image_info_dirty = false;
         #[cfg(native_net)]
         {
-            self.pending_page_load = None;
-            self.pending_page_url = None;
+            self.pending_page = None;
             self.pending_io_images.clear();
         }
     }
@@ -178,26 +198,36 @@ impl BrowserWidget {
     pub(super) fn clear_node_references(&mut self) {
         self.hover_node = None;
         self.focused_node = None;
+        self.edit = None;
+        self.popup = None;
+        self.notice = None;
+        self.hovered_href = None;
         self.transition_engine = css::transition::TransitionEngine::new();
     }
 
     /// Navigate to an absolute URL on the user's behalf (address bar,
     /// home, a host command), from the VFS or the network.
     pub fn navigate_vfs(&mut self, url: &str, vfs: &dyn Vfs) {
-        self.navigate_vfs_inner(url, vfs, true, None);
+        self.load_page(url, vfs, Landing::New, None, 0);
     }
 
-    /// [`Self::navigate_vfs`]; `push_history` is false for loads of the
-    /// current history entry (reload, back/forward cache misses).
-    /// `initiator` is the page that asked for the navigation, `None` for
-    /// the user; it decides which `SameSite` cookies the request carries.
-    pub(crate) fn navigate_vfs_inner(
+    /// [`Self::navigate_vfs`] into the history entry `landing`, scrolled to
+    /// `scroll_y`. `initiator` is the page that asked for the navigation,
+    /// `None` for the user; it decides which `SameSite` cookies the request
+    /// carries.
+    pub(crate) fn load_page(
         &mut self,
         url: &str,
         vfs: &dyn Vfs,
-        push_history: bool,
+        landing: Landing,
         initiator: Option<String>,
+        scroll_y: i32,
     ) {
+        // The page being shown, once more, is the same entry.
+        let landing = match landing {
+            Landing::New if self.nav.current_url() == Some(url) => Landing::Same,
+            other => other,
+        };
         // iframe-overlay mode (WASM): an external browser iframe paints
         // http(s) pages. The OASIS engine only needs to track the URL
         // for the chrome bar and history, so skip the sync fetch, DOM
@@ -206,7 +236,11 @@ impl BrowserWidget {
         if self.config.features.iframe_http_mode
             && (url.starts_with("http://") || url.starts_with("https://"))
         {
-            self.reset_for_navigation();
+            self.leave_page(landing, None);
+            if landing != Landing::New {
+                self.state = LoadingState::Idle;
+                return;
+            }
             // We don't parse the page so no <title> is ever extracted;
             // use the hostname (falling back to the full URL) as a
             // human-readable placeholder for the chrome bar and the
@@ -222,18 +256,9 @@ impl BrowserWidget {
             return;
         }
 
-        self.reset_for_navigation();
-        // Consumed by `load_html` when this load (sync or from the I/O
-        // thread) finishes; a later navigation overrides it.
-        self.skip_nav_push = !push_history;
-        self.load_initiator = initiator.clone();
-
         // Internal pages: serve directly without hitting the VFS or
-        // network. Only `vfs://bookmarks` is wired up for now — the
-        // bookmarks button in the chrome navigates here. History is
-        // available through `nav.history_page_html()` if we ever wire
-        // a second button for it.
-        let internal = match url {
+        // network.
+        let internal = match url.trim_end_matches('/') {
             "vfs://bookmarks" | "oasis://bookmarks" => Some(self.nav.bookmarks_page_html()),
             "vfs://history" | "oasis://history" => Some(self.nav.history_page_html()),
             _ => None,
@@ -246,7 +271,9 @@ impl BrowserWidget {
                 body,
                 status: 200,
             };
+            self.leave_page(landing, initiator);
             self.process_response(response);
+            self.scroll.scroll_to(scroll_y);
             return;
         }
 
@@ -273,13 +300,17 @@ impl BrowserWidget {
             // `ensure_io_thread` fails only if the OS refuses to spawn a
             // thread; fall through to the synchronous load in that case.
             if self.should_use_io_thread(&request, vfs) && self.ensure_io_thread() {
-                self.submit_page_load_to_io_thread(request);
+                self.submit_page_load_to_io_thread(request, landing, scroll_y);
                 return;
             }
         }
 
         // Synchronous path: VFS-only or fallback.
+        self.leave_page(landing, request.initiator.clone());
         self.execute_sync_load(url, vfs, request);
+        if scroll_y != 0 {
+            self.scroll.scroll_to(scroll_y);
+        }
     }
 
     /// Synchronous resource load and processing (VFS or fallback).
@@ -411,17 +442,28 @@ impl BrowserWidget {
 
     /// Submit a page load request to the I/O thread.
     #[cfg(native_net)]
-    pub(super) fn submit_page_load_to_io_thread(&mut self, request: ResourceRequest) {
+    pub(super) fn submit_page_load_to_io_thread(
+        &mut self,
+        request: ResourceRequest,
+        landing: Landing,
+        scroll_y: i32,
+    ) {
         self.ensure_io_thread();
 
         // Extract cache validators before sending.
         let validators = self.cache.peek_validators(&request.url);
 
         if let Some(ref mut io) = self.io_thread {
-            let url = request.url.clone();
+            let (url, initiator) = (request.url.clone(), request.initiator.clone());
             let id = io.send(IoRequestKind::PageLoad, request, validators, None);
-            self.pending_page_load = Some(id);
-            self.pending_page_url = Some(url);
+            self.pending_page = Some(PendingPage {
+                id,
+                url,
+                landing,
+                initiator,
+                scroll_y,
+            });
+            self.state = LoadingState::Loading;
         }
     }
 
@@ -476,9 +518,8 @@ impl BrowserWidget {
 
         // Process page load results.
         for result in page_results {
-            if self.pending_page_load == Some(result.id) {
-                self.pending_page_load = None;
-                let requested_url = self.pending_page_url.take();
+            if let Some(page) = self.pending_page.take_if(|p| p.id == result.id) {
+                self.leave_page(page.landing, page.initiator);
                 match result.result {
                     Ok(mut loaded) => {
                         // `304 Not Modified` answers our conditional
@@ -505,13 +546,15 @@ impl BrowserWidget {
                         // Render the error page under the URL that
                         // failed so it stays in the URL bar / history
                         // and can be retried with a reload.
-                        let url = requested_url.as_deref().unwrap_or("about:error");
-                        let err_resp = loader::vfs::error_page(url, &err_msg);
+                        let err_resp = loader::vfs::error_page(&page.url, &err_msg);
                         self.process_response(err_resp);
                         self.state = LoadingState::Error;
                         self.error_message = Some(err_msg.clone());
                         self.record_error(crate::BrowserErrorKind::Network, err_msg);
                     },
+                }
+                if page.scroll_y != 0 {
+                    self.scroll.scroll_to(page.scroll_y);
                 }
 
                 self.collect_page_image_requests();
@@ -613,14 +656,7 @@ impl BrowserWidget {
                         continue;
                     }
                     let css_text = String::from_utf8_lossy(&body).into_owned();
-                    let viewport = css::parser::MediaViewport {
-                        width: self.window_w as f32,
-                        height: self.window_h as f32,
-                        dark_mode: false,
-                        prefers_reduced_motion: false,
-                        hover: true,
-                        pointer: "fine",
-                    };
+                    let viewport = self.media_viewport();
                     let sheet = css::parser::Stylesheet::parse_with_viewport(&css_text, viewport);
                     (sheet, css_text, sheet_url)
                 },
@@ -644,7 +680,6 @@ impl BrowserWidget {
     /// Process a loaded resource response.
     pub fn process_response(&mut self, response: ResourceResponse) {
         let url = response.url.clone();
-        let content_type = response.content_type;
 
         // Cache the response first (clone on PSP, move-after-borrow on desktop).
         self.cache.insert(
@@ -660,6 +695,17 @@ impl BrowserWidget {
             },
         );
 
+        self.show_response(&response, &url);
+    }
+
+    /// Render a response as the page at `url`.
+    fn show_response(&mut self, response: &ResourceResponse, url: &str) {
+        let content_type = response.content_type;
+        let is_text = matches!(content_type, ContentType::PlainText | ContentType::Unknown);
+        if is_text && is_binary(&response.body) {
+            self.load_html(&binary_page(url, response.body.len()), url);
+            return;
+        }
         match content_type {
             ContentType::Html
             | ContentType::PlainText
@@ -669,11 +715,11 @@ impl BrowserWidget {
                 // it used to be wrapped in `<pre>` raw, so a
                 // `</pre><script>` in it ran as page script.
                 let body = html_for_text_body(content_type, &response.body);
-                self.load_html(&body, &url);
+                self.load_html(&body, url);
             },
             ContentType::GeminiText => {
                 let body = String::from_utf8_lossy(&response.body);
-                self.load_gemini(&body, &url);
+                self.load_gemini(&body, url);
             },
             _ if content_type.is_image() => {
                 // Decode the bytes we already have so the wrapping
@@ -701,14 +747,14 @@ impl BrowserWidget {
                         }
                     }
                     self.decoded_image_bytes += img_bytes;
-                    self.decoded_image_lru.push_front(url.clone());
-                    self.decoded_images.insert(url.clone(), decoded);
+                    self.decoded_image_lru.push_front(url.to_string());
+                    self.decoded_images.insert(url.to_string(), decoded);
                     self.image_info_dirty = true;
                 } else {
-                    self.broken_image_urls.insert(url.clone());
+                    self.broken_image_urls.insert(url.to_string());
                 }
                 let mut escaped = String::with_capacity(url.len());
-                push_escaped(&mut escaped, &url);
+                push_escaped(&mut escaped, url);
                 let wrapped = format!(
                     "<!DOCTYPE html><html><head><title>{escaped}</title><style>\
                      html,body{{margin:0;padding:0;background:#1f1f1f;}}\
@@ -719,16 +765,36 @@ impl BrowserWidget {
                      <img src=\"{escaped}\" alt=\"{escaped}\">\
                      </div></body></html>",
                 );
-                self.load_html(&wrapped, &url);
+                self.load_html(&wrapped, url);
             },
-            _ => {
-                let wrapped = format!(
-                    "<html><body><p>Cannot display \
-                     content type: {:?}</p></body></html>",
-                    content_type
-                );
-                self.load_html(&wrapped, &url);
-            },
+            _ => self.load_html(&binary_page(url, response.body.len()), url),
         }
     }
+}
+
+/// Whether a body starts with bytes that text does not have.
+fn is_binary(body: &[u8]) -> bool {
+    let start = &body[..body.len().min(1024)];
+    // (UTF-16 has zero bytes.)
+    if start.starts_with(&[0xFE, 0xFF]) || start.starts_with(&[0xFF, 0xFE]) {
+        return false;
+    }
+    start
+        .iter()
+        .any(|b| matches!(b, 0..=8 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F))
+}
+
+/// The page shown for a file the browser cannot show.
+fn binary_page(url: &str, size: usize) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let mut name = String::new();
+    push_escaped(&mut name, path.rsplit('/').next().unwrap_or(path));
+    let size = match size {
+        0..1024 => format!("{size} bytes"),
+        _ => format!("{} KB", size.div_ceil(1024)),
+    };
+    format!(
+        "<!DOCTYPE html><title>{name}</title><h2>{name}</h2>\
+         <p>This file ({size}) cannot be shown here, and the browser does not save files.</p>"
+    )
 }

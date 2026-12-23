@@ -5,10 +5,91 @@ use oasis_types::error::Result;
 use oasis_vfs::Vfs;
 
 use crate::css::values::ComputedStyle;
+use crate::forms::controls;
+use crate::forms::edit::{TextEdit, TextShape};
 use crate::html::dom::NodeId;
 use crate::layout::box_model::{LayoutBox, Rect};
 use crate::paint;
+use crate::widget::input::chrome::FindBar;
+use crate::widget::input::control::Notice;
+use crate::widget::input::control::{POPUP_FONT, POPUP_ROW};
 use crate::{BrowserWidget, Focus, LoadingState};
+
+/// Behind selected text.
+const SELECTION_BG: Color = Color::rgb(66, 133, 244);
+
+/// How far text edited in a bar `width` wide is scrolled to show the caret.
+fn edit_scroll(edit: &TextEdit, shape: TextShape, width: i32) -> i32 {
+    let caret = shape.width(&edit.text()[..edit.caret()]);
+    // (The end of a long text is kept at the end of the bar.)
+    let most = (shape.width(edit.text()) + 2 - width).max(0);
+    (caret + 2 - width * 3 / 4).clamp(0, most)
+}
+
+/// Draw text being edited, with its selection and caret, in a bar.
+fn paint_edit(
+    backend: &mut dyn SdiBackend,
+    edit: &TextEdit,
+    (x, y, width): (i32, i32, i32),
+    font_size: u16,
+    color: Color,
+) -> Result<()> {
+    if width <= 0 {
+        return Ok(());
+    }
+    let shape = TextShape::plain(font_size);
+    let text = edit.text();
+    let scroll = edit_scroll(edit, shape, width);
+    let at = |i: usize| x + shape.width(&text[..i]) - scroll;
+    let h = u32::from(font_size) + 2;
+    backend.push_clip_rect(x, y - 2, width as u32, h + 2)?;
+    if let Some((lo, hi)) = edit.selection() {
+        let (from, to) = (at(lo), at(hi));
+        backend.fill_rect(from, y - 1, (to - from).max(0) as u32, h, SELECTION_BG)?;
+    }
+    // (Only what shows: a pasted text can be long.)
+    let from = shape.at(text, scroll);
+    let from = text[..from].char_indices().next_back().map_or(0, |c| c.0);
+    let shown = truncate_to_pixels(&text[from..], font_size, width + 2 * i32::from(font_size));
+    backend.draw_text(shown, at(from), y, font_size, color)?;
+    backend.fill_rect(at(edit.caret()), y - 1, 2, h, color)?;
+    backend.pop_clip_rect()
+}
+
+/// A star of `size` around `(cx, cy)`, filled if the page is bookmarked.
+fn paint_star(
+    backend: &mut dyn SdiBackend,
+    (cx, cy, size): (f32, f32, f32),
+    filled: bool,
+    color: Color,
+) -> Result<()> {
+    let point = |i: usize| {
+        let angle = (i as f32 * 36.0 - 90.0).to_radians();
+        let r = if i.is_multiple_of(2) {
+            size
+        } else {
+            size * 0.43
+        };
+        (
+            (cx + r * angle.cos()).round() as i32,
+            (cy + r * angle.sin()).round() as i32,
+        )
+    };
+    let color = if filled {
+        Color::rgb(231, 176, 43)
+    } else {
+        color
+    };
+    let (mx, my) = (cx as i32, cy as i32);
+    for i in 0..10 {
+        let ((x1, y1), (x2, y2)) = (point(i), point((i + 1) % 10));
+        if filled {
+            backend.fill_triangle(mx, my, x1, y1, x2, y2, color)?;
+        }
+        backend.draw_line(x1, y1, x2, y2, 1, color)?;
+    }
+    Ok(())
+}
 
 /// Truncate `text` to the longest UTF-8 prefix that renders in
 /// `max_width_px` or fewer pixels at the given font size.
@@ -157,11 +238,14 @@ impl BrowserWidget {
         // Tick JS timers (setTimeout / setInterval).
         #[cfg(feature = "javascript")]
         if let Some(engine) = &self.js_engine {
+            self.tell_page();
             let fired = engine.tick_timers(dt_ms as f64);
             if fired > 0 {
                 self.layout_dirty = true;
             }
         }
+        #[cfg(feature = "javascript")]
+        self.tell_view_changes();
 
         // Execute deferred scripts after first paint.
         #[cfg(feature = "javascript")]
@@ -173,15 +257,44 @@ impl BrowserWidget {
         // document; pull those mutations into the rendered document
         // (re-cascade + relayout) or they never reach the screen.
         #[cfg(feature = "javascript")]
-        self.apply_js_dom_mutations();
+        self.after_script();
 
         // Process pending JS navigation actions.
         #[cfg(feature = "javascript")]
         {
             use crate::js_dom;
             let actions = js_dom::drain_nav_actions(&self.js_nav_actions);
+            let document = self.document_id;
             for action in actions {
+                // (The rest is about the page before.)
+                if self.document_id != document || self.document.is_none() {
+                    break;
+                }
                 match action {
+                    js_dom::JsNavAction::State { url, id, replace } => {
+                        if replace {
+                            self.nav.replace_url(&url);
+                            self.nav.set_document(self.document_id, id);
+                        } else {
+                            self.nav.update_scroll(self.scroll.scroll_y);
+                            self.push_same_document(&url, id);
+                        }
+                    },
+                    js_dom::JsNavAction::Submit {
+                        form,
+                        submitter,
+                        checked,
+                    } => {
+                        self.submit(form, submitter, checked, vfs);
+                    },
+                    js_dom::JsNavAction::ScrollTo(y) => {
+                        let y = y as f32 * self.config.zoom_level;
+                        self.scroll.scroll_to(y as i32);
+                    },
+                    js_dom::JsNavAction::ScrollToNode(node) => self.scroll_to_node(node),
+                    js_dom::JsNavAction::Notice(text) => {
+                        self.show_notice(None, format!("The page says: {text}"));
+                    },
                     js_dom::JsNavAction::Navigate(url) => {
                         self.follow_link(&url, vfs);
                     },
@@ -196,6 +309,7 @@ impl BrowserWidget {
         }
     }
 
+    /// Paint the browser: its chrome and the page.
     pub fn paint(&mut self, backend: &mut dyn SdiBackend) -> Result<()> {
         // Rebuild layout if the viewport was resized since last paint.
         let layout_changed = self.relayout_if_dirty();
@@ -261,7 +375,6 @@ impl BrowserWidget {
                     0,
                     Some((self.window_x, content_y, self.window_w, content_h)),
                 )?;
-                self.full_repaint_needed = false;
             } else {
                 // Scroll changed but layout didn't — replay with scroll delta.
                 let dy = self.display_list_scroll_y - self.scroll.scroll_y;
@@ -345,21 +458,11 @@ impl BrowserWidget {
         if self.layout_root.is_some() {
             self.display_list_stale = false;
         }
+        self.full_repaint_needed = false;
 
-        // Paint link highlight if a link is selected.
-        if self.selected_link >= 0 {
-            let idx = self.selected_link as usize;
-            if let Some(node) = self.link_map.get(idx).map(|link| link.node) {
-                for link in self.link_map.iter().filter(|link| link.node == node) {
-                    paint::paint_link_highlight(link, backend, Color::rgb(255, 200, 0))?;
-                }
-            }
-        }
-
-        // Paint focus indicator around the focused form element.
-        if let Some(focused_nid) = self.focused_node {
-            self.paint_focus_indicator(backend, focused_nid, content_y)?;
-        }
+        self.paint_matches(backend, content_y)?;
+        self.paint_popup(backend)?;
+        self.paint_bubble(backend)?;
 
         // Paint scrollbar when content overflows viewport.
         if self.scroll.max_scroll() > 0 {
@@ -369,7 +472,8 @@ impl BrowserWidget {
             let track_h = content_h;
 
             // Track.
-            backend.fill_rect(sb_x, track_y, sb_w, track_h, Color::rgba(255, 255, 255, 20))?;
+            // (Grey shows on light and dark pages.)
+            backend.fill_rect(sb_x, track_y, sb_w, track_h, Color::rgba(128, 128, 128, 40))?;
 
             // Thumb: proportional to viewport/content ratio.
             let ratio = self.scroll.viewport_height as f32 / self.scroll.content_height as f32;
@@ -382,11 +486,12 @@ impl BrowserWidget {
                 thumb_y,
                 sb_w,
                 thumb_h,
-                Color::rgba(255, 255, 255, 100),
+                Color::rgba(128, 128, 128, 180),
             )?;
         }
 
-        // Paint status bar.
+        // Paint status bar, below the content viewport.
+        backend.set_clip_rect(self.window_x, self.window_y, self.window_w, self.window_h)?;
         self.paint_status_bar(backend)?;
 
         backend.reset_clip_rect()?;
@@ -418,7 +523,7 @@ impl BrowserWidget {
             width: self.window_w as f32,
             height: content_h as f32 + self.scroll.buffer_zone as f32,
             visible_height: content_h as f32,
-            focused_node: self.focused_node,
+            editing: self.editing(),
             counter_styles: counter_styles.to_vec(),
         };
         self.link_map = paint::build_display_list(
@@ -430,6 +535,7 @@ impl BrowserWidget {
         );
         self.display_list_scroll_y = self.scroll.scroll_y;
         self.display_list_scroll_x = self.scroll.scroll_x;
+        self.select_focused_link();
         self.link_map_scroll_y = self.scroll.scroll_y;
         self.link_map_scroll_x = self.scroll.scroll_x;
     }
@@ -475,6 +581,24 @@ impl BrowserWidget {
         self.paint_status_bar(backend)?;
         backend.reset_clip_rect()?;
         Ok(())
+    }
+
+    /// Width of the text in the URL bar.
+    fn url_text_width(&self) -> i32 {
+        let bar = self.window_w as i32 - 4 * self.config.button_width as i32;
+        let star = if bar > crate::STAR_WIDTH * 3 {
+            crate::STAR_WIDTH
+        } else {
+            4
+        };
+        (bar - 4 - star).max(0)
+    }
+
+    /// The character `x` pixels from the start of the text in the URL bar.
+    pub(crate) fn url_index_at(&self, x: i32) -> usize {
+        let shape = TextShape::plain(self.config.chrome_font_size());
+        let scroll = edit_scroll(&self.url_edit, shape, self.url_text_width());
+        shape.at(self.url_edit.text(), x + scroll)
     }
 
     /// Paint the URL bar and navigation buttons.
@@ -563,102 +687,54 @@ impl BrowserWidget {
             None,
         )?;
 
-        // URL bar.
+        // URL bar, up to the bookmark and home buttons.
         let url_x = self.window_x + (bw * 2) as i32;
-        // Reserve room for two buttons on the right (bookmark + home).
         let url_w = self.window_w.saturating_sub(bw * 4);
 
-        let bar_bg = if self.focus == Focus::UrlBar {
-            Color::rgb(60, 60, 80)
-        } else {
-            self.config.url_bar_bg
-        };
         if themed {
-            backend.fill_rounded_rect(url_x, self.window_y + 2, url_w, h - 4, r, bar_bg)?;
-            backend.stroke_rounded_rect(
-                url_x,
-                self.window_y + 2,
-                url_w,
-                h - 4,
-                r,
-                1,
-                Color::rgba(255, 255, 255, 30),
-            )?;
+            let (y, h) = (self.window_y + 2, h - 4);
+            backend.fill_rounded_rect(url_x, y, url_w, h, r, self.config.url_bar_bg)?;
+            let edge = if self.focus == Focus::UrlBar {
+                SELECTION_BG
+            } else {
+                Color::rgba(255, 255, 255, 30)
+            };
+            backend.stroke_rounded_rect(url_x, y, url_w, h, r, 1, edge)?;
         } else {
-            backend.fill_rect(url_x, self.window_y + 2, url_w, h - 4, bar_bg)?;
+            let (y, h) = (self.window_y + 2, h - 4);
+            backend.fill_rect(url_x, y, url_w, h, self.config.url_bar_bg)?;
         }
 
-        // URL text: editing buffer when focused, navigation URL otherwise.
-        //
-        // Cursor and selection are positioned with `bitmap_measure_text`
-        // (the same measurer the paint pass uses for content text),
-        // so the caret lands exactly on the glyph edge regardless of
-        // variable character widths. The old hardcoded 8-px-per-char
-        // was what made the caret feel misaligned.
+        // The edited text, or the address of the page shown or coming.
         let text_x = url_x + 4;
-        let text_max_w = url_w.saturating_sub(8) as i32;
+        let text_w = self.url_text_width();
+        let text_color = self.config.url_bar_text;
         if self.focus == Focus::UrlBar {
-            // Truncate the buffer to fit the visible bar, preserving
-            // UTF-8 boundaries.
-            let display = truncate_to_pixels(&self.url_input, label_fs, text_max_w);
-
-            // Selection highlight (behind the text).
-            if let Some((lo, hi)) = self.url_selection_range() {
-                let lo_px = bitmap_measure_text(&self.url_input[..lo], label_fs) as i32;
-                let hi_px = bitmap_measure_text(&self.url_input[..hi], label_fs) as i32;
-                let sel_x = (text_x + lo_px).max(text_x);
-                let sel_end = (text_x + hi_px).min(url_x + url_w as i32 - 4);
-                let sel_w = (sel_end - sel_x).max(0);
-                if sel_w > 0 {
-                    backend.fill_rect(
-                        sel_x,
-                        label_y - 1,
-                        sel_w as u32,
-                        (label_h + 2) as u32,
-                        Color::rgb(66, 133, 244),
-                    )?;
-                }
-            }
-
-            backend.draw_text(display, text_x, label_y, label_fs, self.config.url_bar_text)?;
-
-            // Caret: a 2-px wide vertical bar, to be visible.
-            let cursor_px =
-                bitmap_measure_text(&self.url_input[..self.url_cursor], label_fs) as i32;
-            let caret_x = text_x + cursor_px;
-            if caret_x < url_x + url_w as i32 - 4 {
-                backend.fill_rect(
-                    caret_x,
-                    label_y - 1,
-                    2,
-                    (label_h + 2) as u32,
-                    self.config.url_bar_text,
-                )?;
-            }
+            let area = (text_x, label_y, text_w);
+            paint_edit(backend, &self.url_edit, area, label_fs, text_color)?;
         } else {
-            let url_text = self.nav.current_url().unwrap_or("about:blank");
-            let display_url = truncate_to_pixels(url_text, label_fs, text_max_w);
-            backend.draw_text(
-                display_url,
-                text_x,
-                label_y,
-                label_fs,
-                self.config.url_bar_text,
-            )?;
+            let url = self
+                .loading_url()
+                .or(self.nav.current_url())
+                .unwrap_or("about:blank");
+            let shown = truncate_to_pixels(url, label_fs, text_w);
+            backend.draw_text(shown, text_x, label_y, label_fs, text_color)?;
         }
 
-        // Bookmark button: highlighted when the current page is
-        // bookmarked. A click navigates to `vfs://bookmarks` (the saved
-        // list). We label it "B" rather than a unicode star because the
-        // bitmap font in use only reliably covers ASCII — ★/☆ render
-        // as tofu on several of our backends.
-        let is_bookmarked = self.nav.is_bookmarked();
-        let bookmark_highlight = if is_bookmarked {
-            Some(Color::rgb(231, 176, 43))
-        } else {
-            None
-        };
-        paint_button(backend, bookmark_x, "B", true, bookmark_highlight)?;
+        // The mark that bookmarks the page, at the end of the bar.
+        if url_w as i32 > crate::STAR_WIDTH * 3 {
+            let marked = self.nav.is_bookmarked();
+            let center = (
+                (url_x + url_w as i32 - crate::STAR_WIDTH / 2) as f32,
+                (self.window_y + h as i32 / 2) as f32,
+                (h as f32 / 2.0 - 2.0).clamp(3.0, 7.0),
+            );
+            paint_star(backend, center, marked, text_color)?;
+        }
+
+        // Bookmarks button. (Labelled "B" as the bitmap font reliably
+        // covers only ASCII.)
+        paint_button(backend, bookmark_x, "B", true, None)?;
 
         // Home button.
         paint_button(backend, home_x, "H", true, None)?;
@@ -679,23 +755,38 @@ impl BrowserWidget {
             self.config.status_bar_bg,
         )?;
 
-        // Status text.
-        let status = match self.state {
-            LoadingState::Idle => {
-                if self.reader_mode {
-                    "Reader mode"
-                } else {
-                    "Ready"
-                }
-            },
-            LoadingState::Loading => "Loading...",
-            LoadingState::Error => "Error",
+        // The bar of a small screen has room for the font's own 8 px.
+        let (fs, text_y) = if sh >= 14 { (10, sy + 2) } else { (8, sy + 1) };
+
+        if let Some(find) = &self.find {
+            return self.paint_find_bar(backend, find, text_y, fs);
+        }
+
+        // Status text: a message, where the link under the pointer goes,
+        // or what is going on.
+        let loading;
+        let status = if let Some(Notice { node: None, text }) = &self.notice {
+            text.as_str()
+        } else if let Some(url) = self.loading_url() {
+            loading = format!("Loading {url} (Esc to stop)");
+            &loading
+        } else if let Some(href) = &self.hovered_href {
+            href
+        } else {
+            match self.state {
+                LoadingState::Idle if self.reader_mode => "Reader mode",
+                LoadingState::Idle => "Ready",
+                LoadingState::Loading => "Loading...",
+                LoadingState::Error => "Error",
+            }
         };
+        let status = status.lines().next().unwrap_or("");
+        let room = (self.window_w as i32 - 100).max(40);
         backend.draw_text(
-            status,
+            truncate_to_pixels(status, fs, room),
             self.window_x + 4,
-            sy + 2,
-            10,
+            text_y,
+            fs,
             self.config.status_bar_text,
         )?;
 
@@ -708,63 +799,147 @@ impl BrowserWidget {
                 error_count,
                 if error_count == 1 { "" } else { "s" }
             );
-            let err_w = oasis_types::backend::bitmap_measure_text(&err_text, 10) as i32;
+            let err_w = oasis_types::backend::bitmap_measure_text(&err_text, fs) as i32;
             let err_color = Color::rgb(220, 50, 50);
             right_edge -= err_w + 8;
-            backend.draw_text(&err_text, right_edge, sy + 2, 10, err_color)?;
+            backend.draw_text(&err_text, right_edge, text_y, fs, err_color)?;
+            right_edge -= 8;
         }
 
-        // Scroll indicator on the right.
+        // Scroll indicator on the right, and the zoom if there is one.
         let frac = self.scroll.scroll_fraction();
         let pct = (frac * 100.0) as u32;
-        let scroll_text = format!("{}%", pct);
-        let text_w = oasis_types::backend::bitmap_measure_text(&scroll_text, 10) as i32;
+        let zoom = (self.config.zoom_level * 100.0).round() as u32;
+        let scroll_text = match zoom {
+            100 => format!("{pct}%"),
+            _ => format!("{zoom}% zoom  {pct}%"),
+        };
+        let text_w = oasis_types::backend::bitmap_measure_text(&scroll_text, fs) as i32;
         backend.draw_text(
             &scroll_text,
             right_edge - text_w,
-            sy + 2,
-            10,
+            text_y,
+            fs,
             self.config.status_bar_text,
         )?;
 
         Ok(())
     }
 
-    /// Draw a 2px focus outline around the layout box for `node_id`.
-    fn paint_focus_indicator(
+    /// The find bar, in place of the status bar.
+    fn paint_find_bar(
         &self,
         backend: &mut dyn SdiBackend,
-        node_id: NodeId,
-        content_y: i32,
+        find: &FindBar,
+        y: i32,
+        fs: u16,
     ) -> Result<()> {
-        let layout = match &self.layout_root {
-            Some(l) => l,
-            None => return Ok(()),
+        let color = self.config.status_bar_text;
+        let x = self.window_x + 4;
+        backend.draw_text("Find:", x, y, fs, color)?;
+        let text_x = x + 38;
+        let count = match find.matches.len() {
+            _ if find.edit.text().is_empty() => String::new(),
+            0 => "Not found".to_string(),
+            n => format!("{} of {n}", find.current + 1),
         };
-        let view = self.scroll_view();
-        let Some(rect) = crate::layout::sticky::shown_rect(layout, node_id, &view) else {
+        let count_w = oasis_types::backend::bitmap_measure_text(&count, fs) as i32;
+        let right = self.window_x + self.window_w as i32 - 4;
+        backend.draw_text(&count, right - count_w, y, fs, color)?;
+        let width = right - count_w - 8 - text_x;
+        if self.focus == Focus::Find {
+            return paint_edit(backend, &find.edit, (text_x, y, width), fs, color);
+        }
+        let shown = truncate_to_pixels(find.edit.text(), fs, width);
+        backend.draw_text(shown, text_x, y, fs, color)
+    }
+
+    /// Mark what was found on the page.
+    fn paint_matches(&self, backend: &mut dyn SdiBackend, content_y: i32) -> Result<()> {
+        let Some(find) = &self.find else {
             return Ok(());
         };
-
-        let scroll_y = self.scroll.scroll_y as f32;
-        let scroll_x = self.scroll.scroll_x as f32;
-        let x = (rect.x - scroll_x + self.window_x as f32) as i32 - 2;
-        let y = (rect.y - scroll_y + content_y as f32) as i32 - 2;
-        let w = rect.width as u32 + 4;
-        let h = rect.height as u32 + 4;
-        let focus_color = Color::rgb(0, 120, 212); // Blue focus ring.
-        let thickness: u32 = 2;
-
-        // Top edge
-        backend.fill_rect(x, y, w, thickness, focus_color)?;
-        // Bottom edge
-        backend.fill_rect(x, y + h as i32, w, thickness, focus_color)?;
-        // Left edge
-        backend.fill_rect(x, y, thickness, h + thickness, focus_color)?;
-        // Right edge
-        backend.fill_rect(x + w as i32, y, thickness, h + thickness, focus_color)?;
-
+        let dx = self.window_x - self.scroll.scroll_x;
+        let dy = content_y - self.scroll.scroll_y;
+        let bottom = content_y + self.config.content_height(self.window_h) as i32;
+        for (i, rects) in find.matches.iter().enumerate() {
+            let color = if i == find.current {
+                Color::rgba(255, 140, 0, 130)
+            } else {
+                Color::rgba(255, 230, 0, 90)
+            };
+            for r in rects {
+                let (x, y, w, h) = (r.x as i32 + dx, r.y as i32 + dy, r.width, r.height);
+                if y < bottom && y + h as i32 > content_y {
+                    backend.fill_rect(x, y, w.ceil() as u32, h as u32, color)?;
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// The open list of a `<select>`.
+    fn paint_popup(&self, backend: &mut dyn SdiBackend) -> Result<()> {
+        let (Some(popup), Some(doc)) = (&self.popup, &self.document) else {
+            return Ok(());
+        };
+        let Some((x, y, w, h)) = self.popup_rect() else {
+            return Ok(());
+        };
+        backend.fill_rect(x, y, w as u32, h as u32, Color::WHITE)?;
+        backend.stroke_rect(x, y, w as u32, h as u32, 1, Color::rgb(118, 118, 118))?;
+        let options = controls::options(doc, popup.select);
+        let selected = controls::selected(doc, popup.select, &options);
+        let rows = (h / POPUP_ROW) as usize;
+        for (i, &option) in popup
+            .options
+            .iter()
+            .enumerate()
+            .skip(popup.first)
+            .take(rows)
+        {
+            let row_y = y + 1 + (i - popup.first) as i32 * POPUP_ROW;
+            let current = i == popup.current;
+            if current {
+                backend.fill_rect(x + 1, row_y, w as u32 - 2, POPUP_ROW as u32, SELECTION_BG)?;
+            }
+            let color = match (controls::is_option_disabled(doc, option), current) {
+                (true, _) => Color::rgb(150, 150, 150),
+                (false, true) => Color::WHITE,
+                (false, false) => Color::BLACK,
+            };
+            let on = options.iter().position(|&o| o == option);
+            if on.is_some_and(|i| selected.contains(&i)) {
+                // A bar marks what is selected.
+                backend.fill_rect(x + 3, row_y + 4, 2, POPUP_ROW as u32 - 8, color)?;
+            }
+            let label = controls::option_label(doc, option);
+            let label = truncate_to_pixels(&label, POPUP_FONT, w - 12);
+            backend.draw_text(label, x + 8, row_y + 3, POPUP_FONT, color)?;
+        }
+        Ok(())
+    }
+
+    /// A message below a control.
+    fn paint_bubble(&self, backend: &mut dyn SdiBackend) -> Result<()> {
+        let Some(Notice {
+            node: Some(node),
+            text,
+        }) = &self.notice
+        else {
+            return Ok(());
+        };
+        let Some(control) = self.shown_box(*node) else {
+            return Ok(());
+        };
+        let w = oasis_types::backend::bitmap_measure_text(text, 12) as i32 + 12;
+        let x = (control.x as i32).min(self.window_x + self.window_w as i32 - w - 2);
+        let (x, y) = (
+            x.max(self.window_x),
+            (control.y + control.height) as i32 + 4,
+        );
+        backend.fill_rounded_rect(x, y, w as u32, 20, 3, Color::rgb(60, 60, 60))?;
+        backend.draw_text(text, x + 6, y + 4, 12, Color::WHITE)
     }
 
     /// Find the border-box rectangle of a layout box associated with a DOM node.

@@ -169,21 +169,22 @@ pub fn error_page(url: &str, message: &str) -> ResourceResponse {
 
     let html = format!(
         "<html><head><style>\
-         body {{ font-family: sans-serif; margin: 40px; color: #333; \
+         body {{ font-family: sans-serif; margin: 16px; color: #333; \
                 background: #f8f8f8; }}\
          .error-box {{ background: white; border: 1px solid #ddd; \
-                       border-radius: 8px; padding: 24px; max-width: 480px; }}\
+                       border-radius: 8px; padding: 16px; max-width: 480px; }}\
          h1 {{ color: #c33; font-size: 18px; margin: 0 0 12px 0; }}\
          p {{ font-size: 13px; line-height: 1.5; margin: 8px 0; }}\
          ul {{ font-size: 13px; line-height: 1.6; padding-left: 20px; }}\
          code {{ background: #eee; padding: 2px 4px; border-radius: 3px; \
                  font-size: 12px; word-break: break-all; }}\
-         .detail {{ color: #888; font-size: 11px; margin-top: 16px; \
-                    border-top: 1px solid #eee; padding-top: 12px; }}\
+         .detail {{ color: #888; font-size: 11px; margin-top: 12px; \
+                    border-top: 1px solid #eee; padding-top: 4px; }}\
          </style></head>\
          <body><div class=\"error-box\">\
          <h1>{title}</h1>\
          <p>{explanation}</p>\
+         <p><a href=\"{escaped_url}\">Try again</a></p>\
          <p><strong>Try:</strong></p>\
          <ul>{suggestions}</ul>\
          <div class=\"detail\">\

@@ -13,9 +13,13 @@
 
 #![allow(clippy::unwrap_used)]
 
+#[cfg(feature = "javascript")]
+mod apps;
 mod forms;
+mod fuzz;
 mod harness;
 mod http;
+mod interaction;
 #[cfg(feature = "javascript")]
 mod js;
 mod navigation;

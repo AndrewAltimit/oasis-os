@@ -1364,6 +1364,8 @@ pub(crate) fn inline_margins(style: &ComputedStyle) -> EdgeSizes {
 /// Intrinsic (natural) size of a replaced inline element.
 fn replaced_dimensions(replaced: &ReplacedContent, style: &ComputedStyle) -> (f32, f32) {
     use crate::css::values::types::FieldSizing;
+    let font_size = style.font_size as u16;
+    let measure = |text: &str| oasis_types::backend::bitmap_measure_text(text, font_size) as f32;
     match replaced {
         ReplacedContent::Image { width, height, .. } => (*width as f32, *height as f32),
         ReplacedContent::HorizontalRule => (0.0, 2.0),
@@ -1374,13 +1376,13 @@ fn replaced_dimensions(replaced: &ReplacedContent, style: &ComputedStyle) -> (f3
             placeholder,
             ..
         } => {
-            let char_w = oasis_types::backend::bitmap_measure_text("M", 8) as f32;
+            let char_w = measure("M");
             let w = if style.field_sizing == FieldSizing::Content {
                 // Track the visible content (value, or placeholder when empty).
                 // Always reserve at least one glyph so the caret has somewhere
                 // to land in an empty content-sized input.
                 let visible: &str = if value.is_empty() { placeholder } else { value };
-                let text_w = oasis_types::backend::bitmap_measure_text(visible, 8) as f32;
+                let text_w = measure(visible);
                 text_w.max(char_w) + 8.0
             } else {
                 *size as f32 * char_w + 8.0
@@ -1393,8 +1395,9 @@ fn replaced_dimensions(replaced: &ReplacedContent, style: &ComputedStyle) -> (f3
             let (text_w, line_h) = control_label_size(label, style);
             (text_w + 16.0, line_h.max(20.0))
         },
-        ReplacedContent::SelectBox { label, .. } => {
-            let (text_w, line_h) = control_label_size(label, style);
+        ReplacedContent::Range { .. } => (120.0, 16.0),
+        ReplacedContent::SelectBox { widest, .. } => {
+            let (text_w, line_h) = control_label_size(widest, style);
             (text_w + 20.0, line_h.max(18.0)) // extra space for dropdown arrow
         },
         ReplacedContent::Checkbox { .. } => (13.0, 13.0),
@@ -1406,8 +1409,8 @@ fn replaced_dimensions(replaced: &ReplacedContent, style: &ComputedStyle) -> (f3
             placeholder,
             ..
         } => {
-            let char_w = oasis_types::backend::bitmap_measure_text("M", 8) as f32;
-            let line_height = 14.0;
+            let char_w = measure("M");
+            let line_height = crate::forms::edit::line_height(font_size) as f32;
             if style.field_sizing == FieldSizing::Content {
                 // Wrap on existing newlines; size to the longest line.
                 let visible: &str = if value.is_empty() { placeholder } else { value };
@@ -1415,7 +1418,7 @@ fn replaced_dimensions(replaced: &ReplacedContent, style: &ComputedStyle) -> (f3
                 let mut lines: u32 = 0;
                 for line in visible.split('\n') {
                     lines += 1;
-                    let w = oasis_types::backend::bitmap_measure_text(line, 8) as f32;
+                    let w = measure(line);
                     if w > max_w {
                         max_w = w;
                     }
@@ -1898,6 +1901,7 @@ impl OpenBox {
             (right - left - d.border.horizontal() - d.padding.horizontal()).max(0.0),
             font * (1.0 + 2.0 * CONTENT_AREA_OVERHANG),
         );
+        b.cut = [!self.starts, !self.ends];
         b.children = std::mem::take(&mut self.absolute);
         Some(b)
     }

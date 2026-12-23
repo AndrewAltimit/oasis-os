@@ -26,9 +26,12 @@
 //! - [`node_api`] -- node types, text-inclusive child lists, detached-safe
 //!   insertion, cloning, fragment parsing, `matches()` / `getElementsBy*`
 //! - [`serialize`] -- `innerHTML` serialization and fragment deep-copy
+//! - [`page`] -- what scripts share with the widget: focus, form controls,
+//!   the address, the viewport and where elements are
 //! - [`compat_shims`] -- site-compat helpers for inline `onclick` code
 //! - `canvas` -- `<canvas>` 2D context bindings (feature `canvas`)
-//! - `bootstrap.js` / `compat_shims.js` / `canvas.js` -- the JS halves,
+//! - `bootstrap.js` (nodes, events, documents) / `window.js` (the rest of
+//!   the browser API) / `compat_shims.js` / `canvas.js` -- the JS halves,
 //!   embedded with `include_str!`.
 
 mod bindings;
@@ -37,6 +40,7 @@ mod canvas;
 mod compat_shims;
 mod fetch;
 mod node_api;
+mod page;
 mod serialize;
 mod storage;
 
@@ -46,6 +50,7 @@ mod tests;
 #[cfg(feature = "canvas")]
 pub use canvas::install_canvas_bindings;
 pub(crate) use compat_shims::install_site_compat_shims;
+pub use page::SharedPage;
 pub use storage::WebStorage;
 
 use std::cell::{Cell, RefCell};
@@ -107,6 +112,26 @@ pub enum JsNavAction {
     Back,
     /// Go forward in history (`history.forward()`).
     Forward,
+    /// The page changed its address (`history.pushState()`): a new history
+    /// entry of the same document, or the current one with `replace`.
+    /// `id` is what the page's scripts know its state by.
+    State {
+        url: String,
+        id: u32,
+        replace: bool,
+    },
+    /// Submit a form; `checked`: only if it is valid and its `submit`
+    /// event is not prevented (`form.requestSubmit()`).
+    Submit {
+        form: NodeId,
+        submitter: Option<NodeId>,
+        checked: bool,
+    },
+    /// Scroll the page to a position in CSS pixels, or to an element.
+    ScrollTo(i32),
+    ScrollToNode(NodeId),
+    /// Show a message (`alert()`).
+    Notice(String),
 }
 
 /// Shared queue of pending navigation actions produced by JS.
@@ -123,16 +148,18 @@ pub type SharedNavActions = Rc<RefCell<Vec<JsNavAction>>>;
 /// capture them.
 #[cfg(test)]
 pub fn install_document_global(ctx: &Ctx<'_>, doc: &SharedDoc) -> JsResult<()> {
+    let page = SharedPage::default();
     let nav = Rc::new(RefCell::new(Vec::new()));
-    install_document_global_full(ctx, doc, "", &nav, None, None, None, None, None)
+    install_document_global_full(ctx, doc, "", &nav, None, None, None, None, None, &page)
 }
 
 /// Like [`install_document_global`] but accepts an explicit URL for
 /// `window.location`.
 #[cfg(test)]
 pub fn install_document_global_with_url(ctx: &Ctx<'_>, doc: &SharedDoc, url: &str) -> JsResult<()> {
+    let page = SharedPage::default();
     let nav = Rc::new(RefCell::new(Vec::new()));
-    install_document_global_full(ctx, doc, url, &nav, None, None, None, None, None)
+    install_document_global_full(ctx, doc, url, &nav, None, None, None, None, None, &page)
 }
 
 /// Like [`install_document_global_with_url`] but also accepts a shared
@@ -145,7 +172,19 @@ pub fn install_document_global_with_nav(
     url: &str,
     nav_actions: &SharedNavActions,
 ) -> JsResult<()> {
-    install_document_global_full(ctx, doc, url, nav_actions, None, None, None, None, None)
+    let page = SharedPage::default();
+    install_document_global_full(
+        ctx,
+        doc,
+        url,
+        nav_actions,
+        None,
+        None,
+        None,
+        None,
+        None,
+        &page,
+    )
 }
 
 /// Installs the document global with a navigation action queue, the
@@ -162,6 +201,7 @@ pub fn install_document_global_with_csp(
     tls: Option<Arc<dyn TlsProvider>>,
     persistent_local_storage: Option<&SharedLocalStorage>,
     dom_dirty: Option<&SharedDirty>,
+    page: &SharedPage,
 ) -> JsResult<()> {
     install_document_global_full(
         ctx,
@@ -173,6 +213,7 @@ pub fn install_document_global_with_csp(
         tls,
         persistent_local_storage,
         dom_dirty,
+        page,
     )
 }
 
@@ -189,6 +230,7 @@ fn install_document_global_full(
     tls: Option<Arc<dyn TlsProvider>>,
     persistent_local_storage: Option<&SharedLocalStorage>,
     dom_dirty: Option<&SharedDirty>,
+    page: &SharedPage,
 ) -> JsResult<()> {
     // Local clone stored per binding closure so each `move` capture owns
     // its own handle. `Option<Rc<Cell<bool>>>` is cheap to clone.
@@ -200,14 +242,17 @@ fn install_document_global_full(
     bindings::install_dom_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
     node_api::install_node_bindings(ctx, doc, &dirty, &freed, &budget, &csp)?;
     bindings::install_nav_bindings(ctx, nav_actions)?;
+    *page.location.borrow_mut() = url.to_string();
+    page::install_form_bindings(ctx, doc, &dirty, &budget)?;
+    page::install_page_bindings(ctx, page, doc, nav_actions, &csp)?;
     fetch::install_fetch_binding(ctx, url, csp, tls)?;
     bindings::install_computed_style_binding(ctx, styles)?;
-    bindings::install_location_bindings(ctx, url)?;
     storage::install_cookie_bindings(ctx)?;
     storage::install_storage_bindings(ctx, url, persistent_local_storage)?;
 
     // -- JavaScript-side Element class + document global ---------------
     let _: () = ctx.eval(JS_DOM_BOOTSTRAP)?;
+    let _: () = ctx.eval(JS_WINDOW)?;
 
     Ok(())
 }
@@ -215,6 +260,10 @@ fn install_document_global_full(
 /// JavaScript code that defines the `Element` wrapper and `document`
 /// global using the `__oasis_*` Rust-backed helper functions.
 const JS_DOM_BOOTSTRAP: &str = include_str!("bootstrap.js");
+
+/// JavaScript code for the rest of the browser API: `URL`, `FormData`,
+/// `history`, `matchMedia`, `MutationObserver`, `XMLHttpRequest`, ...
+const JS_WINDOW: &str = include_str!("window.js");
 
 /// Drain and return all pending navigation actions from the queue.
 pub fn drain_nav_actions(nav: &SharedNavActions) -> Vec<JsNavAction> {
@@ -229,19 +278,6 @@ pub fn fire_document_lifecycle(engine: &oasis_js::JsEngine) {
     let _ =
         engine.eval("if (typeof __oasis_fire_lifecycle === 'function') __oasis_fire_lifecycle();");
 }
-
-/// Inline event handler attribute names and the corresponding DOM
-/// event type.
-const INLINE_HANDLERS: &[(&str, &str)] = &[
-    ("onclick", "click"),
-    ("onchange", "change"),
-    ("onsubmit", "submit"),
-    ("onmouseover", "mouseover"),
-    ("onmouseout", "mouseout"),
-    ("onkeydown", "keydown"),
-    ("oninput", "input"),
-    ("onload", "load"),
-];
 
 /// Elements reachable from the document root, in document order,
 /// without the contents of `<template>` elements (inert per HTML: their
@@ -262,6 +298,12 @@ pub(crate) fn active_elements(doc: &Document) -> Vec<NodeId> {
     out
 }
 
+/// Whether an attribute is an event handler (`onclick`).
+fn is_handler(name: &str) -> bool {
+    let is_event = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_lowercase());
+    name.strip_prefix("on").is_some_and(is_event)
+}
+
 /// Whether an element of the page gets an event handler without a script:
 /// it has an inline one ([`register_inline_handlers`], if the CSP allows
 /// it) or a site shim wires one.
@@ -269,56 +311,43 @@ pub(crate) fn has_handlers(doc: &Document) -> bool {
     active_elements(doc).into_iter().any(|id| {
         matches!(&doc.nodes[id].kind, NodeKind::Element(elem)
             if compat_shims::wire_handlers(elem)
-                || INLINE_HANDLERS.iter().any(|(attr, _)| elem.get_attribute(attr).is_some()))
+                || elem.attributes.iter().any(|a| is_handler(&a.name)))
     })
 }
 
-/// Walk the DOM and register inline event handler attributes
-/// (e.g. `onclick="..."`) as `addEventListener` calls on the JS side.
+/// Compile the event handler attributes (`onclick="..."`) of the page as
+/// it was parsed.
 ///
 /// `allowed` is asked about every handler, by element and source text
 /// (CSP `script-src-attr`, incl. `'unsafe-hashes'` hashes of that text);
-/// refused handlers are not registered.
+/// refused handlers are never called. Handlers that scripts add later are
+/// compiled when their event comes, under the page's full policy.
 ///
-/// Call this after `engine.eval_all()` in `load_html()` so that inline
-/// handlers declared in the HTML source are wired up.
+/// Call this when the scripts of the page have run, as handlers use what
+/// they define.
 pub fn register_inline_handlers(
     engine: &oasis_js::JsEngine,
     doc: &Document,
     allowed: &dyn Fn(NodeId, &str) -> bool,
 ) {
     for id in active_elements(doc) {
-        if let NodeKind::Element(elem) = &doc.nodes[id].kind {
-            for &(attr_name, event_type) in INLINE_HANDLERS {
-                if let Some(handler_body) = elem.get_attribute(attr_name) {
-                    if !allowed(id, handler_body) {
-                        log::warn!("CSP script-src blocked an inline {attr_name} handler");
-                        continue;
-                    }
-                    // `<body onload>` is a window `load` handler.
-                    let target = if elem.tag == TagName::Body && event_type == "load" {
-                        "window".to_string()
-                    } else {
-                        format!("new Element({id})")
-                    };
-                    // Wrap the handler so `return false` / a falsy
-                    // return calls `event.preventDefault()`, matching
-                    // the HTML spec. Without this, reddit-style
-                    // `onclick="return togglecomment(this)"` would
-                    // toggle the class then navigate to `#` anyway.
-                    let js = format!(
-                        "(function(){{ var el = {target}; \
-                         el.addEventListener(\"{event_type}\", \
-                         function(event) {{ \
-                           var __r = (function(){{ {handler_body} }}).call(el); \
-                           if (__r === false && event && event.preventDefault) \
-                             event.preventDefault(); \
-                           return __r; \
-                         }}); }})()"
-                    );
-                    let _ = engine.eval(&js);
-                }
+        let Some(elem) = doc.element(id) else {
+            continue;
+        };
+        for attr in &elem.attributes {
+            let name = attr.name.as_str();
+            if !is_handler(name) {
+                continue;
             }
+            let source = page::handler_source(&attr.value, "__oasis_compiled");
+            if !allowed(id, &attr.value) {
+                log::warn!("CSP script-src blocked an inline {name} handler");
+                let _ = engine.eval("__oasis_compiled = null");
+            } else if engine.eval(&source).is_err() {
+                // (The engine reported it.)
+                let _ = engine.eval("__oasis_compiled = null");
+            }
+            let _ = engine.eval(&format!("__oasis_inline({id}, \"{name}\")"));
         }
     }
 }
