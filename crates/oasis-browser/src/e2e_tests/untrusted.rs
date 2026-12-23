@@ -169,12 +169,14 @@ fn keys_do_not_go_to_the_list_of_a_removed_select() {
 /// and what is in a password field is not found on the page.
 #[test]
 fn the_browsers_own_bars_are_not_for_the_page() {
+    // "ready-" is written last: the listener and the timer are in place.
     let (_server, mut s) = serve_unsettled(
-        "<input id=i><input type=password value=hunter2><p id=o>-</p><script>\
+        "<input id=i><input type=password value=hunter2><p id=o></p><script>\
          document.addEventListener('keydown', function(e) {\
            document.getElementById('o').textContent += e.key; });\
-         setInterval(function() { document.getElementById('i').focus(); }, 1);</script>",
-        "-",
+         setInterval(function() { document.getElementById('i').focus(); }, 1);\
+         document.getElementById('o').textContent = 'ready-';</script>",
+        "ready-",
     );
     s.browser.focus_url_bar();
     for c in "secret".chars() {
